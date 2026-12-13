@@ -1818,6 +1818,9 @@ impl AppShell {
                 if let Some(players) = self.workspaces.players.clone() {
                     players.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
+                if let Some(study) = self.workspaces.study.clone() {
+                    study.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
             }
             WorkspaceEvent::LibraryMutated { changed } => {
                 if let Some(library) = self.workspaces.library.clone() {
@@ -1828,6 +1831,9 @@ impl AppShell {
                 }
                 if let Some(players) = self.workspaces.players.clone() {
                     players.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
+                if let Some(study) = self.workspaces.study.clone() {
+                    study.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
             }
             WorkspaceEvent::AnnotationSaved { .. } => {

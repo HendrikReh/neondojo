@@ -35,6 +35,7 @@ pub struct StudyReportSummary {
     pub first_attempt_rating: Option<f64>,
     pub assisted: bool,
     pub analysis_plies: i32,
+    pub has_assessment: bool,
 }
 #[derive(Serialize)]
 pub struct StudyReportPage {

@@ -1101,6 +1101,9 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
         version: 1,
         card_count: 1,
         due_count: 0,
+        review_due_count: 0,
+        new_count: 0,
+        today_due_count: 0,
         created_at: Utc::now(),
     };
     cx.update_window(window, |_, window, cx| {
@@ -2236,6 +2239,9 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 version: 0,
                 card_count: 0,
                 due_count: 0,
+                review_due_count: 0,
+                new_count: 0,
+                today_due_count: 0,
                 created_at: Utc::now(),
             }];
             ws.selected_deck_id = Some(deck_id);

@@ -229,6 +229,8 @@ impl DecisionFilterDraft {
             direction: Some(direction),
             page: Some(page.max(1)),
             limit: Some(page_size),
+            theme: None,
+            score_situation: None,
         })
     }
 }

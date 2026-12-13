@@ -274,6 +274,16 @@ pub struct StudyUiPrefs {
     pub independent_only: bool,
     #[serde(default)]
     pub pending_similar_practice: Vec<PendingSimilarPractice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_player: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mistakes_database_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mistakes_min_loss: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mistakes_game_plan: Option<String>,
 }
 
 impl Default for StudyUiPrefs {
@@ -283,6 +293,11 @@ impl Default for StudyUiPrefs {
             practice_round_id: None,
             independent_only: false,
             pending_similar_practice: Vec::new(),
+            active_tab: None,
+            selected_player: None,
+            mistakes_database_id: None,
+            mistakes_min_loss: None,
+            mistakes_game_plan: None,
         }
     }
 }
@@ -842,6 +857,11 @@ mod tests {
                     id: pending_id,
                     payload_json: "{\"ok\":true}".into(),
                 }],
+                active_tab: Some("mistakes".into()),
+                selected_player: Some("Alice".into()),
+                mistakes_database_id: Some("db-1".into()),
+                mistakes_min_loss: Some("0.12".into()),
+                mistakes_game_plan: Some("holding".into()),
             },
             ..LocalUiState::default()
         };
@@ -1127,5 +1147,47 @@ mod tests {
         };
         invalid.sanitize();
         assert_eq!(invalid, PlayersUiPrefs::default());
+    }
+
+    #[test]
+    fn legacy_study_prefs_without_new_fields_deserialize_and_round_trip() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("legacy_study_ui_state.json");
+        std::fs::write(
+            &path,
+            r#"{"study":{"deck_id":"all","independent_only":true}}"#,
+        )
+        .expect("write legacy study json");
+
+        let legacy = LocalUiState::load_or_default(&path);
+        assert_eq!(legacy.study.deck_id, "all");
+        assert!(legacy.study.independent_only);
+        assert_eq!(legacy.study.active_tab, None);
+        assert_eq!(legacy.study.selected_player, None);
+        assert_eq!(legacy.study.mistakes_database_id, None);
+        assert_eq!(legacy.study.mistakes_min_loss, None);
+        assert_eq!(legacy.study.mistakes_game_plan, None);
+
+        let updated = LocalUiState {
+            study: StudyUiPrefs {
+                deck_id: "all".into(),
+                practice_round_id: None,
+                independent_only: false,
+                pending_similar_practice: Vec::new(),
+                active_tab: Some("mistakes".into()),
+                selected_player: Some("Alice".into()),
+                mistakes_database_id: Some("db-7".into()),
+                mistakes_min_loss: Some("0.10".into()),
+                mistakes_game_plan: Some("race".into()),
+            },
+            ..LocalUiState::default()
+        };
+        updated.save_atomic(&path).expect("save study prefs");
+        let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(loaded.study.active_tab.as_deref(), Some("mistakes"));
+        assert_eq!(loaded.study.selected_player.as_deref(), Some("Alice"));
+        assert_eq!(loaded.study.mistakes_database_id.as_deref(), Some("db-7"));
+        assert_eq!(loaded.study.mistakes_min_loss.as_deref(), Some("0.10"));
+        assert_eq!(loaded.study.mistakes_game_plan.as_deref(), Some("race"));
     }
 }

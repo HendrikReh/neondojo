@@ -4,13 +4,19 @@
 use crate::local_state::LocalUiState;
 use crate::review::checker_turn::{InteractiveCheckerTurn, compute_checker_turns};
 use crate::review::cube_details::{CubeEquityUnit, CubeEvaluationData};
+use crate::theme::{NeonPalette, NeonTypographyExt};
+use chrono::{DateTime, Utc};
 use gpui_kit::{
-    App, BorrowAppContext, Styled, Window,
+    App, BorrowAppContext, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, TestSupportExt, Window,
+    base::StyledExt,
     component::{
         checkbox::Checkbox,
         radio::{Radio, RadioGroup},
     },
+    div, px,
 };
+use std::collections::BTreeSet;
 use std::collections::btree_map::Entry;
 use std::rc::Rc;
 
@@ -26,13 +32,15 @@ pub type UiCallback3<A, B, C> = Rc<dyn Fn(A, B, C, &mut Window, &mut App)>;
 pub type UiCallback4<A, B, C, D> = Rc<dyn Fn(A, B, C, D, &mut Window, &mut App)>;
 /// Five-argument GPUI UI callback alias.
 pub type UiCallback5<A, B, C, D, E> = Rc<dyn Fn(A, B, C, D, E, &mut Window, &mut App)>;
+use neondojo::checker_themes::CheckerTheme;
 use neondojo::facade::BackendFacade;
 use neondojo::game_plan::GamePlan;
-use neondojo::learning::{CardBrowseItem, CardKind, Rating};
+use neondojo::learning::{CardBrowseItem, CardKind, Rating, Xg2AnkiContext};
 use neondojo::match_analysis::{CubeEquityUnit as BackendCubeUnit, CubeEvaluation};
 use neondojo::match_assessment::TopicName;
 use neondojo::model::Position;
 use neondojo::play::{PlayMode, PlayStep};
+use neondojo::player_insights::ScoreSituation;
 use neondojo::practice::evaluation::{CubeOfferAction, CubeResponseAction, PracticeVerdict};
 use neondojo::recurring_mistakes::MistakeKind;
 use neondojo_board::{
@@ -460,12 +468,416 @@ pub fn preview_for_notation(pos: &Position, notation: &str) -> Option<MovePrevie
     preview.is_ok().then_some(preview)
 }
 
-/// Maps internal engine identifiers (`gnubg`, `neongammon`) to user-facing engine names.
-pub fn engine_display_name(engine_id: &str) -> &'static str {
-    match crate::review::engine_display_name(engine_id) {
-        "NeonGammon" => "NeonGammon",
-        _ => "GNUbg",
+/// Maps internal engine identifiers (`gnubg`, `neongammon`, `puretd`, `tachiai`) to user-facing engine names.
+pub fn engine_display_name(engine_id: &str) -> &str {
+    crate::review::engine_display_name(engine_id)
+}
+
+/// Decoded match, cube, rule, and roll context for a native study position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeMatchContext {
+    /// `0` means money game; `> 0` is match length in points.
+    pub match_length: i32,
+    /// `[white_away, black_away]` in match play; `None` in money play.
+    pub away: Option<[i32; 2]>,
+    pub crawford: bool,
+    pub jacoby: bool,
+    pub beaver: Option<bool>,
+    pub cube_value: i32,
+    /// `None` = centered, `Some(0)` = White, `Some(1)` = Black.
+    pub cube_owner: Option<u8>,
+    pub max_cube_value: Option<i32>,
+    /// Rolled dice when present (`1..=6`).
+    pub dice: Option<[u8; 2]>,
+    /// Player on roll (`0` = White, `1` = Black).
+    pub mover: u8,
+}
+
+/// Decodes match/score/cube/rule/dice context directly from `position.gnubg_match_id`.
+pub fn decode_match_context(
+    position: &Position,
+    xg2anki: Option<&Xg2AnkiContext>,
+) -> Option<NativeMatchContext> {
+    use neondojo_rules::backgammon::ids::{Field, MatchId};
+    let id = MatchId::decode(&position.gnubg_match_id)?;
+    let match_length = id.get(Field::LENGTH);
+    let scores = [id.get(Field::SCORE_0), id.get(Field::SCORE_1)];
+    let away = (match_length > 0).then(|| {
+        [
+            (match_length - scores[0]).max(0),
+            (match_length - scores[1]).max(0),
+        ]
+    });
+    let crawford = match_length > 0 && id.get(Field::CRAWFORD) != 0;
+    let jacoby = match_length == 0 && id.get(Field::NO_JACOBY) == 0;
+    let beaver = (match_length == 0)
+        .then(|| xg2anki.map(|ctx| ctx.beaver))
+        .flatten();
+    let cube_value = 1_i32 << id.get(Field::CUBE_LOG2).clamp(0, 15);
+    let cube_owner = match id.get(Field::CUBE_OWNER) {
+        0 => Some(0),
+        1 => Some(1),
+        _ => None,
+    };
+    let dice = if position.dice.len() == 2
+        && (1..=6).contains(&position.dice[0])
+        && (1..=6).contains(&position.dice[1])
+    {
+        Some([position.dice[0] as u8, position.dice[1] as u8])
+    } else {
+        let d0 = id.get(Field::DIE_0);
+        let d1 = id.get(Field::DIE_1);
+        ((1..=6).contains(&d0) && (1..=6).contains(&d1)).then_some([d0 as u8, d1 as u8])
+    };
+    let mover = if position.player == 1 { 1 } else { 0 };
+    Some(NativeMatchContext {
+        match_length,
+        away,
+        crawford,
+        jacoby,
+        beaver,
+        cube_value,
+        cube_owner,
+        max_cube_value: xg2anki.map(|ctx| ctx.max_cube_value),
+        dice,
+        mover,
+    })
+}
+
+/// Formats compact match-context badge strings for any native study exercise or preview.
+pub fn format_match_context_badges(
+    ctx: &NativeMatchContext,
+    players: &[String; 2],
+    kind: &str,
+    locale: Locale,
+) -> Vec<String> {
+    let mut badges = Vec::new();
+    if ctx.match_length > 0 {
+        let base = I18n::match_length(locale, ctx.match_length);
+        if let Some([w_away, b_away]) = ctx.away {
+            let own = if ctx.mover == 0 { w_away } else { b_away };
+            let opp = if ctx.mover == 0 { b_away } else { w_away };
+            badges.push(format!("{base} ({own}a / {opp}a)"));
+        } else {
+            badges.push(base);
+        }
+        if ctx.crawford {
+            badges.push(I18n::t(locale, "review-statistics", "crawford").to_string());
+        }
+    } else {
+        badges.push(I18n::t(locale, "app", "common.moneyGame").to_string());
+        badges.push(
+            I18n::t(
+                locale,
+                "learning",
+                if ctx.jacoby {
+                    "withJacoby"
+                } else {
+                    "withoutJacoby"
+                },
+            )
+            .to_string(),
+        );
+        if let Some(beaver) = ctx.beaver {
+            badges.push(
+                I18n::t(
+                    locale,
+                    "learning",
+                    if beaver {
+                        "withBeavers"
+                    } else {
+                        "withoutBeavers"
+                    },
+                )
+                .to_string(),
+            );
+        }
     }
+
+    let cube_badge = match ctx.cube_owner {
+        None => I18n::format(
+            locale,
+            "cube-context",
+            "cubeCentered",
+            &[("value", Param::from(ctx.cube_value))],
+        ),
+        Some(owner) => {
+            let owner_name = players
+                .get(usize::from(owner))
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if owner == 0 {
+                        I18n::t(locale, "app", "common.white")
+                    } else {
+                        I18n::t(locale, "app", "common.black")
+                    }
+                });
+            I18n::format(
+                locale,
+                "cube-context",
+                "cubeOwned",
+                &[
+                    ("value", Param::from(ctx.cube_value)),
+                    ("player", Param::from(owner_name)),
+                ],
+            )
+        }
+    };
+    badges.push(cube_badge);
+
+    if let Some(max_cube) = ctx.max_cube_value {
+        badges.push(format!(
+            "{} {max_cube}",
+            I18n::t(locale, "learning", "maximumCube")
+        ));
+    }
+
+    if kind == "checker" {
+        if let Some([d0, d1]) = ctx.dice {
+            badges.push(format!("{d0}-{d1}"));
+        }
+    } else if matches!(kind, "cube_offer" | "cube_response") {
+        badges.push(card_kind_str_label(locale, kind).to_string());
+    }
+    badges
+}
+
+/// Renders a shared compact match-context badge strip for FSRS Review, Practice Rounds,
+/// Transfer Practice, Mistake Practice modal, and Flashcards Preview.
+#[allow(clippy::too_many_arguments)]
+pub fn render_match_context_strip(
+    id: impl Into<SharedString>,
+    position: &Position,
+    players: &[String; 2],
+    kind: &str,
+    xg2anki: Option<&Xg2AnkiContext>,
+    game_plan: Option<GamePlan>,
+    locale: Locale,
+    palette: NeonPalette,
+) -> Option<gpui_kit::AnyElement> {
+    let ctx = decode_match_context(position, xg2anki)?;
+    let mut badges = format_match_context_badges(&ctx, players, kind, locale);
+    if let Some(plan) = game_plan {
+        badges.push(game_plan_label(locale, plan).to_string());
+    }
+    if badges.is_empty() {
+        return None;
+    }
+    let mut strip = div()
+        .id(id.into())
+        .test_support()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(5.0));
+    for (idx, text) in badges.into_iter().enumerate() {
+        let is_primary = idx == 0;
+        strip = strip.child(
+            div()
+                .px(px(7.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(if is_primary {
+                    palette.accent
+                } else {
+                    palette.border
+                })
+                .bg(if is_primary {
+                    palette.selected
+                } else {
+                    palette.surface_alt
+                })
+                .text_micro()
+                .tabular_nums()
+                .font_weight(if is_primary {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(if is_primary {
+                    palette.accent
+                } else {
+                    palette.text
+                })
+                .child(text),
+        );
+    }
+    Some(strip.into_any_element())
+}
+
+/// Deduplicated sorted union of user-added `browse.card_tags` and source annotation `browse.tags`.
+pub fn merged_card_tags(item: &CardBrowseItem) -> Vec<String> {
+    let mut merged = BTreeSet::new();
+    for tag in &item.browse.card_tags {
+        let t = tag.trim();
+        if !t.is_empty() {
+            merged.insert(t.to_string());
+        }
+    }
+    for tag in &item.browse.tags {
+        let t = tag.trim();
+        if !t.is_empty() {
+            merged.insert(t.to_string());
+        }
+    }
+    merged.into_iter().collect()
+}
+
+/// Builds a scannable position-identifying summary for a Flashcards table row.
+pub fn format_card_position_summary(item: &CardBrowseItem, locale: Locale) -> String {
+    let card = &item.card;
+    if card.kind == "anki" {
+        return if card.prompt.trim().is_empty() {
+            card_kind_str_label(locale, "anki").to_string()
+        } else {
+            card.prompt.trim().to_string()
+        };
+    }
+    let Some(pos) = card.position.as_ref() else {
+        return if card.prompt.trim().is_empty() {
+            format!("{} vs {}", card.players[0], card.players[1])
+        } else {
+            card.prompt.clone()
+        };
+    };
+    let mut parts = Vec::new();
+    if let Some(ctx) =
+        decode_match_context(pos, card.source.as_ref().and_then(|s| s.xg2anki.as_ref()))
+    {
+        if card.kind == "checker" {
+            if let Some([d0, d1]) = ctx.dice {
+                parts.push(format!("{d0}-{d1}"));
+            } else {
+                parts.push(card_kind_str_label(locale, "checker").to_string());
+            }
+        } else {
+            parts.push(format!(
+                "{} ({})",
+                card_kind_str_label(locale, &card.kind),
+                ctx.cube_value
+            ));
+        }
+        if ctx.match_length > 0 {
+            if let Some([w_away, b_away]) = ctx.away {
+                let own = if ctx.mover == 0 { w_away } else { b_away };
+                let opp = if ctx.mover == 0 { b_away } else { w_away };
+                let mut score_str = format!(
+                    "{} ({own}a/{opp}a)",
+                    I18n::match_length(locale, ctx.match_length)
+                );
+                if ctx.crawford {
+                    score_str.push_str(" · ");
+                    score_str.push_str(I18n::t(locale, "review-statistics", "crawford"));
+                }
+                parts.push(score_str);
+            } else {
+                parts.push(I18n::match_length(locale, ctx.match_length));
+            }
+        } else {
+            parts.push(I18n::t(locale, "app", "common.moneyGame").to_string());
+        }
+    } else if !card.prompt.trim().is_empty() {
+        parts.push(card.prompt.trim().to_string());
+    }
+    let white = card.players[0].trim();
+    let black = card.players[1].trim();
+    if !white.is_empty() || !black.is_empty() {
+        parts.push(format!("{white} vs {black}"));
+    }
+    if parts.is_empty() {
+        card_kind_str_label(locale, &card.kind).to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// Visual tone for a card's scheduling status pill in the Flashcards table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DueBadgeTone {
+    New,
+    DueNow,
+    Upcoming,
+}
+
+/// Formats a concise scheduling status label (`New`, `Due`, or `In Nd`) and tone.
+pub fn format_card_due_badge(
+    review_count: i32,
+    due_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    locale: Locale,
+) -> (String, DueBadgeTone) {
+    if review_count <= 0 {
+        return (
+            I18n::t(locale, "card-search", "new").to_string(),
+            DueBadgeTone::New,
+        );
+    }
+    if due_at <= now {
+        return (
+            I18n::t(locale, "card-search", "due").to_string(),
+            DueBadgeTone::DueNow,
+        );
+    }
+    let secs = (due_at - now).num_seconds().max(60);
+    let interval = format_interval(locale, secs);
+    (
+        I18n::format(
+            locale,
+            "study",
+            "dueIn",
+            &[("interval", Param::from(interval.as_str()))],
+        ),
+        DueBadgeTone::Upcoming,
+    )
+}
+
+/// Recommends an FSRS rating hint from an automated `PracticeVerdict` (advisory only).
+pub fn recommended_fsrs_rating(verdict: PracticeVerdict) -> Rating {
+    match verdict {
+        PracticeVerdict::Best | PracticeVerdict::Forced => Rating::Good,
+        PracticeVerdict::Playable => Rating::Hard,
+        PracticeVerdict::Error => Rating::Again,
+    }
+}
+
+pub fn game_plan_slug(plan: GamePlan) -> &'static str {
+    match plan {
+        GamePlan::Opening => "opening",
+        GamePlan::PureRace => "pure_race",
+        GamePlan::Racing => "racing",
+        GamePlan::Attacking => "attacking",
+        GamePlan::Priming => "priming",
+        GamePlan::Anchoring => "anchoring",
+    }
+}
+
+pub fn checker_theme_label(locale: Locale, theme: CheckerTheme) -> &'static str {
+    let key = match theme {
+        CheckerTheme::Hitting => "themeHitting",
+        CheckerTheme::MakingPoints => "themeMakingPoints",
+        CheckerTheme::BackCheckers => "themeBackCheckers",
+        CheckerTheme::Safety => "themeSafety",
+        CheckerTheme::Flexibility => "themeFlexibility",
+        CheckerTheme::Race => "themeRace",
+        CheckerTheme::Bearoff => "bearoffTheme",
+        CheckerTheme::Other => "themeOther",
+    };
+    I18n::t(locale, "player-insights", key)
+}
+
+pub fn score_situation_label(locale: Locale, situation: ScoreSituation) -> &'static str {
+    let key = match situation {
+        ScoreSituation::Money => "scoreMoney",
+        ScoreSituation::Dmp => "scoreDmp",
+        ScoreSituation::GammonGo => "scoreGammonGo",
+        ScoreSituation::GammonSave => "scoreGammonSave",
+        ScoreSituation::Trailing => "scoreTrailing",
+        ScoreSituation::Even => "scoreEven",
+        ScoreSituation::Leading => "scoreLeading",
+    };
+    I18n::t(locale, "player-insights", key)
 }
 
 /// Interactive click-to-move checker turn controller shared by FSRS Review,

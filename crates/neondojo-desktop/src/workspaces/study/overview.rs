@@ -4,8 +4,8 @@
 
 use super::common::{
     MAX_NEW_CARDS_PER_DAY, UiAction, UiCallback, UiCallback2, clamp_new_cards_per_day,
-    format_due_count, game_plan_label, independent_only_checkbox, mistake_kind_label,
-    parse_and_clamp_new_cards_per_day,
+    format_due_count, game_plan_from_str, game_plan_label, independent_only_checkbox,
+    mistake_kind_from_str, mistake_kind_label, parse_and_clamp_new_cards_per_day,
 };
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTypographyExt};
@@ -16,15 +16,24 @@ use gpui_kit::{
     App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        input::{Input, InputState},
+        tooltip::Tooltip,
+    },
     div,
     prelude::FluentBuilder,
     px,
 };
 use neondojo::game_plan::GamePlan;
 use neondojo::learning::{LearningSummary, StudyDeck};
-use neondojo::recurring_mistakes::{MistakeGroup, MistakeKind, MistakeRates, Mistakes};
-use neondojo_i18n::{I18n, Param, format_datetime_medium_local, format_decimal, format_int};
+use neondojo::recurring_mistakes::{
+    MistakeGroup, MistakeKind, MistakePracticeDay, MistakeRates, Mistakes,
+};
+use neondojo::study::StudyReportSummary;
+use neondojo_i18n::{
+    I18n, Param, format_datetime_medium_local, format_datetime_short_local, format_decimal,
+    format_int, format_naive_date_medium, format_percent, format_pr,
+};
 use std::cmp::Ordering;
 use uuid::Uuid;
 
@@ -160,19 +169,23 @@ pub struct StudyOverviewState {
     pub summary_error: Option<String>,
     pub new_cards_per_day: i32,
     pub new_cards_input: Entity<InputState>,
+    /// Queued value from an async overview fetch to sync into `new_cards_input` on next window frame.
+    pub pending_input_sync: Option<i32>,
     pub saving_preferences: bool,
     pub preferences_notice: Option<String>,
     pub mistakes: Option<Mistakes>,
     pub mistakes_loading: bool,
     pub mistakes_error: Option<String>,
+    pub recent_reports: Vec<StudyReportSummary>,
+    pub recent_practice_days: Vec<MistakePracticeDay>,
 }
 
 impl StudyOverviewState {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
-        let default_limit = 20;
+        let default_limit = 10;
         let new_cards_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("20")
+                .placeholder("10")
                 .default_value(default_limit.to_string())
         });
         Self {
@@ -181,17 +194,21 @@ impl StudyOverviewState {
             summary_error: None,
             new_cards_per_day: default_limit,
             new_cards_input,
+            pending_input_sync: None,
             saving_preferences: false,
             preferences_notice: None,
             mistakes: None,
             mistakes_loading: false,
             mistakes_error: None,
+            recent_reports: Vec::new(),
+            recent_practice_days: Vec::new(),
         }
     }
 
     pub fn sync_new_cards_input(&mut self, value: i32, window: &mut Window, cx: &mut App) {
         let clamped = clamp_new_cards_per_day(value);
         self.new_cards_per_day = clamped;
+        self.pending_input_sync = None;
         self.new_cards_input.update(cx, |state, cx| {
             state.set_value(clamped.to_string(), window, cx);
         });
@@ -211,6 +228,10 @@ pub struct OverviewCallbacks {
     pub on_save_new_cards_per_day: UiCallback<i32>,
     pub on_set_independent: UiCallback<bool>,
     pub on_refresh: UiAction,
+    pub on_open_player_insights: UiCallback<String>,
+    pub on_open_report: UiCallback<Uuid>,
+    pub on_open_reports_tab: UiAction,
+    pub on_open_history_tab: UiAction,
 }
 
 /// Renders Study → Overview.
@@ -257,13 +278,19 @@ pub fn render_study_overview(
 
     let recommendation = recommend_study_action(cards_input, mistakes_input);
 
-    // ── Section 1: Next Action Recommender ──────────────────────────────────
+    let top_leak = top_three
+        .first()
+        .copied()
+        .map(|g| (g.game_plan, g.mistake_kind));
+    let selected_player_trimmed = selected_player.trim().to_string();
+
+    // ── Section 1: Compact Hero Next-Action Banner ──────────────────────────
     let mut next_card = div()
         .id("study-overview-next-action")
         .test_support()
         .v_flex()
-        .gap(px(10.0))
-        .p(px(16.0))
+        .gap(px(8.0))
+        .p(px(14.0))
         .rounded(px(10.0))
         .border_1()
         .border_color(palette.border)
@@ -273,26 +300,82 @@ pub fn render_study_overview(
                 .h_flex()
                 .items_center()
                 .justify_between()
+                .gap(px(8.0))
                 .child(div().text_panel().text_color(palette.text).child(I18n::t(
                     locale,
                     "study-overview",
                     "next",
                 )))
-                .child({
-                    let on_refresh = callbacks.on_refresh.clone();
-                    ActionButton::new("study-overview-refresh")
-                        .icon(ActionIconName::Refresh)
-                        .tooltip(I18n::t(locale, "recurring-mistakes", "refresh"))
-                        .variant(ActionButtonVariant::Ghost)
-                        .dense_nav()
-                        .palette(palette)
-                        .on_click(move |_, window, cx| on_refresh(window, cx))
-                }),
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .when(!selected_player_trimmed.is_empty(), |row| {
+                            let player = selected_player_trimmed.clone();
+                            let on_insights = callbacks.on_open_player_insights.clone();
+                            row.child(
+                                ActionButton::new("study-overview-open-insights")
+                                    .icon(ActionIconName::Open)
+                                    .label(I18n::t(locale, "study-overview", "openPlayerInsights"))
+                                    .variant(ActionButtonVariant::Ghost)
+                                    .palette(palette)
+                                    .on_click(move |_, window, cx| {
+                                        on_insights(player.clone(), window, cx)
+                                    }),
+                            )
+                        })
+                        .child({
+                            let on_refresh = callbacks.on_refresh.clone();
+                            ActionButton::new("study-overview-refresh")
+                                .icon(ActionIconName::Refresh)
+                                .tooltip(I18n::t(locale, "recurring-mistakes", "refresh"))
+                                .variant(ActionButtonVariant::Ghost)
+                                .dense_nav()
+                                .palette(palette)
+                                .on_click(move |_, window, cx| on_refresh(window, cx))
+                        }),
+                ),
         );
 
     match recommendation {
         RecommendedStudyAction::Deck { deck_id, deck_name } => {
             let on_study = callbacks.on_study_deck.clone();
+            let mut cta_row = div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    ActionButton::new("study-overview-study-due")
+                        .icon(ActionIconName::Cards)
+                        .label(I18n::t(locale, "study-overview", "studyDue"))
+                        .primary()
+                        .palette(palette)
+                        .on_click(move |_, window, cx| on_study(deck_id, window, cx)),
+                );
+            if let Some((gp, mk)) = top_leak {
+                let on_practice = callbacks.on_practice_mistake.clone();
+                cta_row = cta_row.child(
+                    ActionButton::new("study-overview-practice-top-leak")
+                        .icon(ActionIconName::Play)
+                        .label(I18n::format(
+                            locale,
+                            "study-overview",
+                            "practiceTopLeak",
+                            &[(
+                                "group",
+                                Param::from(format!(
+                                    "{} · {}",
+                                    game_plan_label(locale, gp),
+                                    mistake_kind_label(locale, mk)
+                                )),
+                            )],
+                        ))
+                        .palette(palette)
+                        .on_click(move |_, window, cx| on_practice(gp, mk, window, cx)),
+                );
+            }
             next_card = next_card
                 .child(
                     div()
@@ -305,16 +388,7 @@ pub fn render_study_overview(
                             &[("name", Param::from(deck_name.as_str()))],
                         )),
                 )
-                .child(
-                    div().h_flex().gap(px(8.0)).child(
-                        ActionButton::new("study-overview-study-due")
-                            .icon(ActionIconName::Cards)
-                            .label(I18n::t(locale, "study-overview", "studyDue"))
-                            .primary()
-                            .palette(palette)
-                            .on_click(move |_, window, cx| on_study(deck_id, window, cx)),
-                    ),
-                );
+                .child(cta_row);
         }
         RecommendedStudyAction::Mistake {
             game_plan,
@@ -521,7 +595,8 @@ pub fn render_study_overview(
                     None => I18n::t(locale, "study-overview", "noDue").to_string(),
                 };
                 this.child(div().text_meta().text_color(palette.muted).child(note))
-            });
+            })
+            .child(render_fsrs_retention_strip(summary, palette, locale));
     } else {
         cards_card = cards_card.child(
             div()
@@ -540,21 +615,22 @@ pub fn render_study_overview(
     cards_card = cards_card.child(
         div()
             .v_flex()
-            .gap(px(6.0))
-            .pt(px(10.0))
+            .gap(px(4.0))
+            .pt(px(8.0))
             .border_t_1()
             .border_color(palette.border)
-            .child(div().text_label().text_color(palette.text).child(format!(
-                "{} (0–{MAX_NEW_CARDS_PER_DAY})",
-                I18n::t(locale, "study-overview", "newPerDay")
-            )))
             .child(
                 div()
                     .h_flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
+                    .child(div().text_label().text_color(palette.muted).child(format!(
+                        "{} (0–{MAX_NEW_CARDS_PER_DAY})",
+                        I18n::t(locale, "study-overview", "newPerDay")
+                    )))
                     .child(
-                        div().w(px(110.0)).tabular_nums().child(
+                        div().w(px(76.0)).tabular_nums().child(
                             Input::new(&state.new_cards_input).id("study-new-cards-per-day"),
                         ),
                     )
@@ -572,7 +648,7 @@ pub fn render_study_overview(
                             }),
                     ),
             )
-            .child(div().text_meta().text_color(palette.muted).child(I18n::t(
+            .child(div().text_micro().text_color(palette.muted).child(I18n::t(
                 locale,
                 "study-overview",
                 "newPerDayHint",
@@ -772,20 +848,356 @@ pub fn render_study_overview(
         }
     }
 
+    let recent_strip = render_recent_activity_strip(
+        &state.recent_reports,
+        &state.recent_practice_days,
+        palette,
+        locale,
+        callbacks.on_open_report,
+        callbacks.on_open_reports_tab,
+        callbacks.on_open_history_tab,
+    );
+
     div()
         .id("study-overview-panel")
         .test_support()
         .v_flex()
-        .gap(px(16.0))
+        .gap(px(14.0))
         .w_full()
         .child(next_card)
         .child(
             div()
                 .h_flex()
-                .items_start()
-                .gap(px(16.0))
+                .items_stretch()
+                .gap(px(14.0))
                 .w_full()
                 .child(cards_card)
                 .child(mistakes_card),
         )
+        .when_some(recent_strip, |this, strip| this.child(strip))
+}
+
+fn render_fsrs_retention_strip(
+    summary: &LearningSummary,
+    palette: NeonPalette,
+    locale: neondojo_i18n::Locale,
+) -> impl IntoElement {
+    let retention_txt = summary
+        .retention_7d
+        .map(|r| format_percent(locale, r, 0))
+        .unwrap_or_else(|| "—".to_string());
+    let streak_txt = I18n::format(
+        locale,
+        "study-overview",
+        "streakDays",
+        &[("count", Param::from(summary.streak_days as i64))],
+    );
+    let max_bar = summary
+        .upcoming_7d
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .max(1) as f32;
+
+    let mut forecast_bars = div().h_flex().items_end().gap(px(4.0)).h(px(34.0));
+    for (idx, &count) in summary.upcoming_7d.iter().enumerate() {
+        let bar_h = if count == 0 {
+            3.0
+        } else {
+            ((count as f32 / max_bar) * 28.0).clamp(5.0, 28.0)
+        };
+        let day_label = if idx == 0 {
+            I18n::t(locale, "study-overview", "todayShort").to_string()
+        } else {
+            format!("+{idx}d")
+        };
+        let tip = format!("{day_label}: {}", format_int(locale, count as i64));
+        forecast_bars =
+            forecast_bars.child(
+                div()
+                    .id(SharedString::from(format!("study-overview-forecast-{idx}")))
+                    .v_flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(2.0))
+                    .flex_1()
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .child(div().w_full().h(px(bar_h)).rounded(px(2.0)).bg(
+                        if idx == 0 && count > 0 {
+                            palette.accent
+                        } else if count > 0 {
+                            palette.control_border
+                        } else {
+                            palette.border
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_micro()
+                            .tabular_nums()
+                            .text_color(palette.muted)
+                            .child(day_label),
+                    ),
+            );
+    }
+
+    div()
+        .id("study-overview-retention-strip")
+        .test_support()
+        .v_flex()
+        .gap(px(8.0))
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .bg(palette.surface_alt)
+        .border_1()
+        .border_color(palette.border)
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(retention_kpi(
+                    I18n::t(locale, "study-overview", "reviewsToday"),
+                    format_int(locale, summary.reviews_today as i64),
+                    palette,
+                ))
+                .child(retention_kpi(
+                    I18n::t(locale, "study-overview", "retention7d"),
+                    retention_txt,
+                    palette,
+                ))
+                .child(retention_kpi(
+                    I18n::t(locale, "study-overview", "streak"),
+                    streak_txt,
+                    palette,
+                )),
+        )
+        .child(
+            div()
+                .v_flex()
+                .gap(px(4.0))
+                .child(div().text_micro().text_color(palette.muted).child(I18n::t(
+                    locale,
+                    "study-overview",
+                    "upcoming7d",
+                )))
+                .child(forecast_bars),
+        )
+}
+
+fn retention_kpi(label: &str, value: String, palette: NeonPalette) -> impl IntoElement {
+    div()
+        .v_flex()
+        .gap(px(1.0))
+        .child(
+            div()
+                .text_micro()
+                .text_color(palette.muted)
+                .child(label.to_string()),
+        )
+        .child(
+            div()
+                .text_body()
+                .font_weight(FontWeight::SEMIBOLD)
+                .tabular_nums()
+                .text_color(palette.text)
+                .child(value),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_recent_activity_strip(
+    recent_reports: &[StudyReportSummary],
+    recent_practice: &[MistakePracticeDay],
+    palette: NeonPalette,
+    locale: neondojo_i18n::Locale,
+    on_open_report: UiCallback<Uuid>,
+    on_open_reports_tab: UiAction,
+    on_open_history_tab: UiAction,
+) -> Option<impl IntoElement> {
+    if recent_reports.is_empty() && recent_practice.is_empty() {
+        return None;
+    }
+    let mut reports_box = div()
+        .id("study-overview-recent-reports")
+        .test_support()
+        .v_flex()
+        .gap(px(6.0))
+        .flex_1()
+        .p(px(14.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.surface)
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_panel().text_color(palette.text).child(I18n::t(
+                    locale,
+                    "study-overview",
+                    "recentReports",
+                )))
+                .child(
+                    ActionButton::new("study-overview-all-reports")
+                        .label(I18n::t(locale, "study", "reports"))
+                        .variant(ActionButtonVariant::Ghost)
+                        .palette(palette)
+                        .on_click(move |_, window, cx| on_open_reports_tab(window, cx)),
+                ),
+        );
+    if recent_reports.is_empty() {
+        reports_box = reports_box.child(
+            div()
+                .text_meta()
+                .text_color(palette.muted)
+                .child(I18n::t(locale, "study", "empty")),
+        );
+    } else {
+        for (idx, rep) in recent_reports.iter().take(3).enumerate() {
+            let rid = rep.id;
+            let on_open = on_open_report.clone();
+            let hover_bg = palette.surface_alt;
+            let pr_txt = rep
+                .first_attempt_rating
+                .map(|v| format_pr(locale, v))
+                .unwrap_or_else(|| "—".to_string());
+            reports_box = reports_box.child(
+                div()
+                    .id(SharedString::from(format!("study-overview-report-{idx}")))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .bg(palette.surface_alt)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(move |_, window, cx| on_open(rid, window, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_table()
+                            .text_color(palette.text)
+                            .child(format!(
+                                "{} · {}",
+                                rep.name,
+                                format_datetime_short_local(locale, rep.updated_at)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(palette.muted)
+                            .child(pr_txt),
+                    ),
+            );
+        }
+    }
+
+    let mut practice_box = div()
+        .id("study-overview-recent-practice")
+        .test_support()
+        .v_flex()
+        .gap(px(6.0))
+        .flex_1()
+        .p(px(14.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.surface)
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_panel().text_color(palette.text).child(I18n::t(
+                    locale,
+                    "study-overview",
+                    "recentPractice",
+                )))
+                .child(
+                    ActionButton::new("study-overview-all-history")
+                        .label(I18n::t(locale, "position-browser", "practiceHistory"))
+                        .variant(ActionButtonVariant::Ghost)
+                        .palette(palette)
+                        .on_click(move |_, window, cx| on_open_history_tab(window, cx)),
+                ),
+        );
+    if recent_practice.is_empty() {
+        practice_box =
+            practice_box.child(div().text_meta().text_color(palette.muted).child(I18n::t(
+                locale,
+                "position-browser",
+                "practiceHistoryEmpty",
+            )));
+    } else {
+        for (idx, day) in recent_practice.iter().take(3).enumerate() {
+            let plan = game_plan_from_str(&day.game_plan)
+                .map(|p| game_plan_label(locale, p))
+                .unwrap_or(&day.game_plan);
+            let kind = mistake_kind_from_str(&day.mistake_kind)
+                .map(|k| mistake_kind_label(locale, k))
+                .unwrap_or(&day.mistake_kind);
+            let acc = if day.attempts > 0 {
+                day.best as f64 / day.attempts as f64
+            } else {
+                0.0
+            };
+            practice_box = practice_box.child(
+                div()
+                    .id(SharedString::from(format!("study-overview-practice-{idx}")))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .bg(palette.surface_alt)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_table()
+                            .text_color(palette.text)
+                            .child(format!(
+                                "{} · {plan} · {kind}",
+                                format_naive_date_medium(locale, day.day)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(palette.muted)
+                            .child(format!(
+                                "{} · {}",
+                                format_percent(locale, acc, 0),
+                                format_decimal(locale, day.average_equity_loss, 3, 3)
+                            )),
+                    ),
+            );
+        }
+    }
+
+    Some(
+        div()
+            .h_flex()
+            .items_stretch()
+            .gap(px(14.0))
+            .w_full()
+            .child(reports_box)
+            .child(practice_box),
+    )
 }

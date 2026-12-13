@@ -12,10 +12,12 @@
 
 use super::common::{
     ALL_CARDS_DECK, ALL_GAME_PLANS, CARD_SELECTION_LIMIT, CardSelectionSet, DECK_FILTER_THRESHOLD,
-    DEFAULT_CARD_PREVIEW_WIDTH, SelectedCardMeta, UiAction, UiCallback, UiCallback2, UiCallback3,
-    UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label, card_kind_str_label,
-    clamp_preview_width, clamp_preview_width_for_viewport, format_cards_count, format_due_count,
-    game_plan_label, position_to_board_position, preview_for_notation, study_board_height_px,
+    DEFAULT_CARD_PREVIEW_WIDTH, DueBadgeTone, SelectedCardMeta, UiAction, UiCallback, UiCallback2,
+    UiCallback3, UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label, card_kind_str_label,
+    clamp_preview_width, clamp_preview_width_for_viewport, format_card_due_badge,
+    format_card_position_summary, format_cards_count, format_due_count, format_interval,
+    game_plan_label, merged_card_tags, position_to_board_position, preview_for_notation,
+    render_match_context_strip, study_board_height_px,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
@@ -479,6 +481,25 @@ impl FlashcardsState {
         let total = self.card_page.as_ref().map_or(0, |p| p.total.max(0)) as usize;
         total.div_ceil(self.page_size).max(1)
     }
+
+    /// Moves the previewed card selection up or down by `delta` rows (`j`/`k`/`↑`/`↓`).
+    pub fn step_preview_row(&mut self, delta: isize) -> Option<Uuid> {
+        let items = &self.card_page.as_ref()?.items;
+        if items.is_empty() {
+            return None;
+        }
+        let next_idx = match self
+            .preview_card_id
+            .and_then(|id| items.iter().position(|item| item.card.id == id))
+        {
+            Some(cur) => (cur as isize + delta).clamp(0, (items.len() - 1) as isize) as usize,
+            None => 0,
+        };
+        let next_id = items[next_idx].card.id;
+        self.preview_card_id = Some(next_id);
+        self.preview_answer = None;
+        Some(next_id)
+    }
 }
 
 /// Callbacks wired from `StudyWorkspace` into the Flashcards browser renderer.
@@ -516,6 +537,7 @@ pub struct FlashcardsCallbacks {
     pub on_clear_selection: UiAction,
     pub on_preview_card: UiCallback<Uuid>,
     pub on_reveal_preview: UiCallback<Uuid>,
+    pub on_open_in_analysis: UiCallback3<Uuid, Option<i32>, Option<i32>>,
     pub on_open_pips_modal: UiCallback<CardQuestion>,
     pub on_open_score_variants: UiCallback<Uuid>,
     pub on_open_timed_preview: UiAction,
@@ -604,7 +626,11 @@ pub fn render_flashcards_browser(
         )
         .child(
             ActionButton::new("flashcards-practice-20")
-                .label("20")
+                .icon(ActionIconName::Play)
+                .label(format!(
+                    "{} (20)",
+                    I18n::t(locale, "card-practice", "start")
+                ))
                 .palette(palette)
                 .on_click(move |_, window, cx| on_round_20(20, window, cx)),
         )
@@ -927,10 +953,21 @@ pub fn render_flashcards_browser(
         for (deck, label) in group.decks {
             let id_str = deck.id.to_string();
             let active = state.selected_deck == id_str;
-            let meta = if deck.due_count > 0 {
-                format!("{} / {}", deck.due_count, deck.card_count)
+            let meta = if deck.today_due_count > 0 {
+                I18n::format(
+                    locale,
+                    "study",
+                    "deckTodayTotal",
+                    &[
+                        (
+                            "today",
+                            Param::from(format_int(locale, deck.today_due_count as i64)),
+                        ),
+                        ("total", Param::from(format_int(locale, deck.card_count))),
+                    ],
+                )
             } else {
-                deck.card_count.to_string()
+                format_int(locale, deck.card_count)
             };
             deck_sidebar = deck_sidebar.child(render_deck_row(
                 SharedString::from(format!("deck-option-{}", deck.id)),
@@ -1013,7 +1050,7 @@ pub fn render_flashcards_browser(
                 .child(
                     crate::ui::panel_toggle(
                         "card-filter-advanced-toggle",
-                        I18n::t(locale, "card-search", "kind"),
+                        I18n::t(locale, "study", "filters"),
                         Some(ActionIconName::Filter),
                         state.show_advanced_filters,
                     )
@@ -1414,11 +1451,14 @@ pub fn render_flashcards_browser(
                 )
                 .into_any_element()
         } else {
+            let now = chrono::Utc::now();
             let layout = table::Layout::new("study-card-browser-table", cx);
             let columns = layout.columns([
                 (Fixed(22.), ""),
                 (Fill(0.), I18n::t(locale, "learning", "question")),
-                (Fixed(92.), I18n::t(locale, "learning", "tags")),
+                (Fixed(88.), I18n::t(locale, "card-search", "status")),
+                (Fixed(64.), I18n::t(locale, "study", "reviewsColumn")),
+                (Fixed(130.), I18n::t(locale, "learning", "tags")),
             ]);
             let cell = table::cells(&columns);
             let mut table =
@@ -1465,11 +1505,53 @@ pub fn render_flashcards_browser(
                 let on_toggle = cb.on_toggle_card_select.clone();
                 let on_prev = cb.on_preview_card.clone();
                 let hover_bg = palette.surface_alt;
-                let prompt_summary = if item.card.prompt.trim().is_empty() {
-                    format!("{} vs {}", item.card.players[0], item.card.players[1])
-                } else {
-                    item.card.prompt.clone()
+                let position_summary = format_card_position_summary(item, locale);
+                let all_tags = merged_card_tags(item);
+                let (due_label, due_tone) =
+                    format_card_due_badge(item.card.review_count, item.card.due_at, now, locale);
+                let (due_fg, due_bg) = match due_tone {
+                    DueBadgeTone::New => (palette.accent, palette.selected),
+                    DueBadgeTone::DueNow => (palette.warning_text, palette.warning_bg),
+                    DueBadgeTone::Upcoming => (palette.muted, palette.surface_alt),
                 };
+                let mut subtitle_parts =
+                    vec![card_kind_str_label(locale, &item.card.kind).to_string()];
+                if let Some(plan) = item.card.game_plan {
+                    subtitle_parts.push(game_plan_label(locale, plan).to_string());
+                }
+                if let Some(stability) = item.card.stability
+                    && stability > 0.0
+                {
+                    subtitle_parts.push(format!(
+                        "S {}",
+                        format_interval(locale, (stability * 86_400.0).round() as i64)
+                    ));
+                }
+
+                let mut tags_cell = div().h_flex().flex_wrap().gap(px(3.0)).overflow_hidden();
+                for tag in all_tags.iter().take(3) {
+                    tags_cell = tags_cell.child(
+                        div()
+                            .text_micro()
+                            .truncate()
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(palette.surface_alt)
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_color(palette.muted)
+                            .child(tag.clone()),
+                    );
+                }
+                if all_tags.len() > 3 {
+                    tags_cell = tags_cell.child(
+                        div()
+                            .text_micro()
+                            .text_color(palette.muted)
+                            .child(format!("+{}", all_tags.len() - 3)),
+                    );
+                }
 
                 table = table.child(
                     table::row(
@@ -1494,7 +1576,7 @@ pub fn render_flashcards_browser(
                                     locale,
                                     "library",
                                     "select",
-                                    &[("name", prompt_summary.as_str().into())],
+                                    &[("name", position_summary.as_str().into())],
                                 ))
                                 .on_change(move |_, window, cx| {
                                     cx.stop_propagation();
@@ -1512,44 +1594,39 @@ pub fn render_flashcards_browser(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(palette.text)
                                     .truncate()
-                                    .child(prompt_summary),
+                                    .child(position_summary),
                             )
                             .child(
                                 div()
                                     .text_meta()
                                     .text_color(palette.muted)
                                     .truncate()
-                                    .child(format!(
-                                        "{} · {}",
-                                        card_kind_str_label(locale, &item.card.kind),
-                                        I18n::format(
-                                            locale,
-                                            "learning",
-                                            "reviewCount",
-                                            &[(
-                                                "count",
-                                                Param::from(i64::from(item.card.review_count))
-                                            )],
-                                        )
-                                    )),
+                                    .child(subtitle_parts.join(" · ")),
                             ),
                     )
-                    .child(cell(3).when(
-                        !item.browse.tags.is_empty(),
-                        |this| {
-                            this.child(
-                                div()
-                                    .text_micro()
-                                    .truncate()
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .bg(palette.surface_alt)
-                                    .text_color(palette.muted)
-                                    .child(item.browse.tags.join(", ")),
-                            )
-                        },
-                    )),
+                    .child(
+                        cell(3).h_flex().items_center().child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(4.0))
+                                .bg(due_bg)
+                                .text_micro()
+                                .font_weight(FontWeight::MEDIUM)
+                                .tabular_nums()
+                                .text_color(due_fg)
+                                .child(due_label),
+                        ),
+                    )
+                    .child(
+                        cell(4)
+                            .text_right()
+                            .tabular_nums()
+                            .text_meta()
+                            .text_color(palette.muted)
+                            .child(format_int(locale, i64::from(item.card.review_count))),
+                    )
+                    .child(cell(5).when(!all_tags.is_empty(), |this| this.child(tags_cell))),
                 );
             }
             table::scroll("study-card-browser-scroll", table).into_any_element()
@@ -1701,24 +1778,13 @@ pub fn render_flashcards_browser(
         .border_1()
         .border_color(palette.border)
         .bg(palette.surface)
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .child(div().text_panel().text_color(palette.text).child(I18n::t(
-                    locale,
-                    "learning",
-                    "cardPreview",
-                )))
-                .child(
-                    div()
-                        .text_micro()
-                        .tabular_nums()
-                        .text_color(palette.muted)
-                        .child(format!("{preview_width}px")),
-                ),
-        );
+        .child(div().h_flex().items_center().justify_between().child(
+            div().text_panel().text_color(palette.text).child(I18n::t(
+                locale,
+                "learning",
+                "cardPreview",
+            )),
+        ));
 
     if let Some(item) = state.preview_item() {
         let card = &item.card;
@@ -1727,6 +1793,31 @@ pub fn render_flashcards_browser(
         let on_reveal = cb.on_reveal_preview.clone();
         let on_pips = cb.on_open_pips_modal.clone();
         let on_score = cb.on_open_score_variants.clone();
+        let on_open_analysis = cb.on_open_in_analysis.clone();
+        let on_review_deck = cb.on_study_deck.clone();
+        let first_deck_id = item.browse.decks.first().map(|d| d.id).or(deck_uuid);
+        let analysis_source = card
+            .source
+            .as_ref()
+            .filter(|s| !s.match_id.is_nil())
+            .map(|s| (s.match_id, Some(s.game_no), s.decision_no));
+        let all_tags = merged_card_tags(item);
+
+        if card.kind != "anki"
+            && let Some(pos) = &card.position
+            && let Some(ctx_strip) = render_match_context_strip(
+                "study-preview-match-context",
+                pos,
+                &card.players,
+                &card.kind,
+                card.source.as_ref().and_then(|s| s.xg2anki.as_ref()),
+                card.game_plan,
+                locale,
+                palette,
+            )
+        {
+            preview_pane = preview_pane.child(ctx_strip);
+        }
 
         preview_pane = preview_pane
             .child(if card.kind == "anki" {
@@ -1758,6 +1849,27 @@ pub fn render_flashcards_browser(
                             .palette(palette)
                             .on_click(move |_, window, cx| on_reveal(card_id, window, cx)),
                     )
+                    .when_some(first_deck_id, |this, did| {
+                        this.child(
+                            ActionButton::new("preview-review-card")
+                                .icon(ActionIconName::Cards)
+                                .label(I18n::t(locale, "study", "reviewCard"))
+                                .palette(palette)
+                                .on_click(move |_, window, cx| on_review_deck(did, window, cx)),
+                        )
+                    })
+                    .when_some(analysis_source, |this, (mid, gno, dno)| {
+                        this.child(
+                            ActionButton::new("preview-open-analysis")
+                                .icon(ActionIconName::Open)
+                                .label(I18n::t(locale, "study", "openInAnalysis"))
+                                .variant(ActionButtonVariant::Ghost)
+                                .palette(palette)
+                                .on_click(move |_, window, cx| {
+                                    on_open_analysis(mid, gno, dno, window, cx)
+                                }),
+                        )
+                    })
                     .when(card.kind != "anki" && card.position.is_some(), |this| {
                         this.child(
                             ActionButton::new("preview-pips-practice")
@@ -1781,6 +1893,124 @@ pub fn render_flashcards_browser(
                         },
                     ),
             );
+
+        // Card metadata: decks, tags, FSRS stats, and comment excerpt
+        let mut meta_box = div()
+            .id("study-preview-metadata")
+            .test_support()
+            .v_flex()
+            .gap(px(6.0))
+            .pt(px(8.0))
+            .border_t_1()
+            .border_color(palette.border);
+
+        let mut fsrs_parts = vec![I18n::format(
+            locale,
+            "learning",
+            "reviewCount",
+            &[("count", Param::from(i64::from(card.review_count)))],
+        )];
+        if let Some(stability) = card.stability
+            && stability > 0.0
+        {
+            fsrs_parts.push(format!(
+                "S {}",
+                format_interval(locale, (stability * 86_400.0).round() as i64)
+            ));
+        }
+        fsrs_parts.push(I18n::format(
+            locale,
+            "learning",
+            "nextDue",
+            &[(
+                "date",
+                Param::from(neondojo_i18n::format_datetime_short_local(
+                    locale,
+                    card.due_at,
+                )),
+            )],
+        ));
+        meta_box = meta_box.child(
+            div()
+                .text_micro()
+                .tabular_nums()
+                .text_color(palette.muted)
+                .child(fsrs_parts.join(" · ")),
+        );
+
+        if !item.browse.decks.is_empty() {
+            let mut decks_row = div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_micro()
+                        .text_color(palette.muted)
+                        .child(format!("{}:", I18n::t(locale, "deck-library", "decks"))),
+                );
+            for d in &item.browse.decks {
+                decks_row = decks_row.child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(palette.surface_alt)
+                        .border_1()
+                        .border_color(palette.border)
+                        .text_micro()
+                        .text_color(palette.text)
+                        .child(d.name.clone()),
+                );
+            }
+            meta_box = meta_box.child(decks_row);
+        }
+
+        if !all_tags.is_empty() {
+            let mut tags_row = div()
+                .id("study-preview-tags")
+                .test_support()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_micro()
+                        .text_color(palette.muted)
+                        .child(format!("{}:", I18n::t(locale, "learning", "tags"))),
+                );
+            for tag in &all_tags {
+                tags_row = tags_row.child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(palette.selected)
+                        .text_micro()
+                        .text_color(palette.accent)
+                        .child(tag.clone()),
+                );
+            }
+            meta_box = meta_box.child(tags_row);
+        }
+
+        if !item.browse.comment_excerpt.trim().is_empty() {
+            meta_box = meta_box.child(
+                div()
+                    .id("study-preview-comment-excerpt")
+                    .test_support()
+                    .p(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(palette.surface_alt)
+                    .text_meta()
+                    .text_color(palette.text)
+                    .child(item.browse.comment_excerpt.clone()),
+            );
+        }
+
+        preview_pane = preview_pane.child(meta_box);
 
         if let Some(ans) = &state.preview_answer {
             let best_str = ans

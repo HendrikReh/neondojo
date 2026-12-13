@@ -77,10 +77,13 @@ pub struct CardQuery {
     pub status: Option<CardReviewState>,
 }
 /// Sort order for page-based native card browsing.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardTableSort {
     Question,
     Tags,
+    DueAt,
+    ReviewCount,
+    CreatedAt,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

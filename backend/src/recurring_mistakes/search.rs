@@ -64,6 +64,12 @@ pub struct DecisionSearchQuery {
     /// One-based page.
     pub page: Option<usize>,
     pub limit: Option<usize>,
+    /// Optional checker tactical theme filter.
+    #[serde(default)]
+    pub theme: Option<crate::checker_themes::CheckerTheme>,
+    /// Optional match-score situation filter.
+    #[serde(default)]
+    pub score_situation: Option<crate::player_insights::ScoreSituation>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -219,6 +225,8 @@ pub(super) struct Search {
     pub(super) opponent_away: Option<i32>,
     pub(super) cube_value: Option<i32>,
     pub(super) owner: Option<&'static str>,
+    pub(super) theme: Option<&'static str>,
+    pub(super) score_situation: Option<&'static str>,
     pub(super) direction: LossDirection,
     pub(super) sort: DecisionSearchSort,
     pub(super) page: usize,
@@ -274,6 +282,10 @@ impl Search {
             opponent_away: q.opponent_away,
             cube_value: q.cube_value,
             owner: q.cube_owner.map(CubeOwnerFilter::name),
+            theme: q.theme.map(crate::checker_themes::CheckerTheme::label),
+            score_situation: q
+                .score_situation
+                .map(crate::player_insights::ScoreSituation::label),
             direction: q.direction.unwrap_or_default(),
             sort: DecisionSearchSort::Loss,
             page,

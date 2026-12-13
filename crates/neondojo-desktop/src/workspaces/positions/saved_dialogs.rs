@@ -616,6 +616,9 @@ mod tests {
             name: name.into(),
             card_count: 1,
             due_count: 0,
+            review_due_count: 0,
+            new_count: 0,
+            today_due_count: 0,
             version: 1,
             created_at: chrono::Utc::now(),
         }

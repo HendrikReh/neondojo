@@ -121,6 +121,15 @@ pub struct Deck {
     pub version: i64,
     pub card_count: i64,
     pub due_count: i64,
+    /// Due cards in this deck that have been reviewed before.
+    #[serde(default)]
+    pub review_due_count: u64,
+    /// Due cards in this deck that have never been reviewed.
+    #[serde(default)]
+    pub new_count: u64,
+    /// Due reviews plus new cards still allowed today.
+    #[serde(default)]
+    pub today_due_count: u64,
     pub created_at: DateTime<Utc>,
 }
 
@@ -147,6 +156,14 @@ pub struct LearningSummary {
     pub next_due_at: Option<DateTime<Utc>>,
     /// Deck of the next card to study today.
     pub next_deck: Option<StudyDeck>,
+    /// Reviews completed since the start of the current local day.
+    pub reviews_today: u64,
+    /// Fraction (`0.0..=1.0`) of non-'again' reviews in the last 7 local days.
+    pub retention_7d: Option<f64>,
+    /// Consecutive local days (including today, or ending yesterday) with at least one review.
+    pub streak_days: u64,
+    /// Reviewed (non-new) cards in decks coming due over the next 7 local days (`[today, +1d, ..., +6d]`).
+    pub upcoming_7d: [u64; 7],
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -355,6 +372,14 @@ pub struct CardQuestion {
     pub source: Option<CardSource>,
     pub due_at: DateTime<Utc>,
     pub review_count: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stability: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_review: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_plan: Option<crate::game_plan::GamePlan>,
     pub tags_version: i64,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -534,16 +559,19 @@ impl CardRow {
     }
 
     fn question(&self) -> CardQuestion {
-        let (kind, position, players, prompt, source) = match &self.payload {
+        let (kind, position, players, prompt, source, game_plan) = match &self.payload {
             CardPayload::Anki(card) => (
                 card.kind.clone(),
                 None,
                 [String::new(), String::new()],
                 card.prompt.clone(),
                 None,
+                None,
             ),
             CardPayload::Decision(content) => {
                 let c = content.as_ref();
+                let game_plan =
+                    crate::game_plan::classify_for_player(&c.position.board, c.position.player);
                 let mut position = c.position.clone();
                 position.id = self.id;
                 position.notation.clear();
@@ -559,6 +587,7 @@ impl CardRow {
                     c.players.clone(),
                     c.prompt.clone(),
                     (c.source.kind != "ndeck").then(|| c.source.clone()),
+                    game_plan,
                 )
             }
         };
@@ -572,6 +601,10 @@ impl CardRow {
             source,
             due_at: self.due_at,
             review_count: self.review_count + self.anki_review_count,
+            stability: self.stability,
+            difficulty: self.difficulty,
+            last_review: self.last_review,
+            game_plan,
             tags_version: self.tags_version,
         }
     }

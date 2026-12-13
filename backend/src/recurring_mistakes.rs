@@ -73,6 +73,12 @@ pub struct MistakesQuery {
     /// A match name, such as the configured profile name, to translate into
     /// the player choice that covers it.
     pub resolve: Option<String>,
+    /// Restrict checker mistakes to this tactical theme.
+    #[serde(default)]
+    pub theme: Option<crate::checker_themes::CheckerTheme>,
+    /// Restrict decisions to this match-score situation.
+    #[serde(default)]
+    pub score_situation: Option<crate::player_insights::ScoreSituation>,
 }
 #[derive(Serialize)]
 pub struct MistakeGroup {
@@ -133,6 +139,12 @@ pub struct MistakePracticeRequest {
     /// Ask only from matches played without learning aids.
     #[serde(default)]
     pub independent_only: bool,
+    /// Restrict checker practice questions to this tactical theme.
+    #[serde(default)]
+    pub theme: Option<crate::checker_themes::CheckerTheme>,
+    /// Restrict practice questions to this match-score situation.
+    #[serde(default)]
+    pub score_situation: Option<crate::player_insights::ScoreSituation>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -311,7 +323,15 @@ pub(crate) async fn practice_mistakes_service(
         let names = sqlite::names(library, player).await?;
         let rows = sqlite::practice_rows(library, q.database_id, names.clone(), q.independent_only)
             .await?;
-        let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
+        let items = select_practice_questions(
+            rows,
+            &names,
+            q.game_plan,
+            q.mistake_kind,
+            loss,
+            q.theme,
+            q.score_situation,
+        );
         Ok(MistakePractice { items })
     }
 }
@@ -322,6 +342,8 @@ fn select_practice_questions(
     game_plan: GamePlan,
     mistake_kind: MistakeKind,
     min_loss: f64,
+    theme: Option<crate::checker_themes::CheckerTheme>,
+    score_situation: Option<crate::player_insights::ScoreSituation>,
 ) -> Vec<MistakePracticeQuestion> {
     let contrast_opportunity = match mistake_kind {
         MistakeKind::MissedDouble => Some(MistakeKind::PrematureDouble),
@@ -330,11 +352,30 @@ fn select_practice_questions(
         _ => None,
     };
     rows.retain(|r| {
-        r.in_scope(player, Some(game_plan))
-            && ((r.meets_loss_threshold(min_loss) && kind(&r.decision) == mistake_kind)
-                || contrast_opportunity.is_some_and(|contrast| {
-                    correct_cube_opportunity(&r.decision) == Some(contrast)
-                }))
+        if !r.in_scope(player, Some(game_plan)) {
+            return false;
+        }
+        if let Some(expected_situation) = score_situation {
+            let actual = search::context(r).and_then(|ctx| {
+                crate::player_insights::ScoreSituation::classify(
+                    ctx.match_length,
+                    ctx.away.map(|a| a[0]),
+                    ctx.away.map(|a| a[1]),
+                )
+            });
+            if actual != Some(expected_situation) {
+                return false;
+            }
+        }
+        let is_mistake = r.meets_loss_threshold(min_loss)
+            && kind(&r.decision) == mistake_kind
+            && theme.is_none_or(|expected_theme| {
+                index::checker_theme(r).is_some_and(|c| c.theme == expected_theme)
+            });
+        let is_contrast = theme.is_none()
+            && contrast_opportunity
+                .is_some_and(|contrast| correct_cube_opportunity(&r.decision) == Some(contrast));
+        is_mistake || is_contrast
     });
     rows.sort_by(|a, b| {
         b.decision

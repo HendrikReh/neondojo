@@ -25,6 +25,7 @@ pub(super) enum TabInputs {
     Mistakes {
         player: String,
         independent_only: bool,
+        viewport_width_px: u32,
     },
     History,
 }
@@ -62,6 +63,7 @@ impl TabInputs {
             StudyTab::Mistakes => Self::Mistakes {
                 player: ws.selected_player.clone(),
                 independent_only: ws.independent_only,
+                viewport_width_px: ws.last_viewport_width.round().max(0.0) as u32,
             },
             StudyTab::History => Self::History,
         }
@@ -147,7 +149,15 @@ impl Render for StudyTabView {
                     on_practice_mistake: Rc::new({
                         let ws = ws_entity.clone();
                         move |gp, mk, window, cx| {
-                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx));
+                            ws.update(cx, |w, cx| {
+                                w.launch_mistake_practice_scoped(
+                                    gp,
+                                    mk,
+                                    MistakePracticeScope::overview_default(&w.selected_player),
+                                    window,
+                                    cx,
+                                );
+                            });
                         }
                     }),
                     on_save_new_cards_per_day: Rc::new({
@@ -165,6 +175,35 @@ impl Render for StudyTabView {
                     on_refresh: Rc::new({
                         let ws = ws_entity.clone();
                         move |_, cx| ws.update(cx, |w, cx| w.load_overview(cx))
+                    }),
+                    on_open_player_insights: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |name, _, cx| {
+                            ws.update(cx, |_, cx| {
+                                crate::events::open_player_by_name(name, None, true, cx);
+                            })
+                        }
+                    }),
+                    on_open_report: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |id, window, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.select_tab(StudyTab::Reports, window, cx);
+                                w.open_report_by_id(id, cx);
+                            })
+                        }
+                    }),
+                    on_open_reports_tab: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |window, cx| {
+                            ws.update(cx, |w, cx| w.select_tab(StudyTab::Reports, window, cx))
+                        }
+                    }),
+                    on_open_history_tab: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |window, cx| {
+                            ws.update(cx, |w, cx| w.select_tab(StudyTab::History, window, cx))
+                        }
                     }),
                 };
                 let player = self
@@ -313,6 +352,27 @@ impl Render for StudyTabView {
                             let ws = ws_entity.clone();
                             move |_, cx| ws.update(cx, |w, cx| w.load_next_fsrs_card(cx))
                         }),
+                        on_open_in_analysis: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |match_id, game_no, decision_no, _, cx| {
+                                ws.update(cx, |_, cx| {
+                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                        match_id,
+                                        game_no,
+                                        position_id: None,
+                                        decision_no,
+                                    });
+                                })
+                            }
+                        }),
+                        on_edit_card_tags: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |card_id, tags_version, window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.open_single_card_tags_modal(card_id, tags_version, window, cx)
+                                })
+                            }
+                        }),
                     };
                     render_fsrs_review(self.fsrs.read(cx), build_board_resize(), palette, cb, cx)
                         .into_any_element()
@@ -405,6 +465,41 @@ impl Render for StudyTabView {
                                     w.practice_round
                                         .update(cx, |state, cx| state.sync_visuals(cx));
                                     cx.notify();
+                                })
+                            }
+                        }),
+                        on_arrow_target: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |target, _, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.practice_round.as_mut(cx).arrow_target = target;
+                                    w.practice_round
+                                        .update(cx, |state, cx| state.sync_visuals(cx));
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                        on_preview_mode: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |mode, _, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.practice_round.as_mut(cx).preview_mode = mode;
+                                    w.practice_round
+                                        .update(cx, |state, cx| state.sync_visuals(cx));
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                        on_open_in_analysis: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |match_id, game_no, decision_no, _, cx| {
+                                ws.update(cx, |_, cx| {
+                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                        match_id,
+                                        game_no,
+                                        position_id: None,
+                                        decision_no,
+                                    });
                                 })
                             }
                         }),
@@ -785,13 +880,28 @@ impl Render for StudyTabView {
                             let ws = ws_entity.clone();
                             move |query, window, cx| {
                                 ws.update(cx, |w, cx| {
-                                    w.flashcards.as_mut(cx).filters =
-                                        flashcards::CardFilterState::from_topic_filter(&query);
+                                    let restored_deck = if query.without_deck == Some(true) {
+                                        WITHOUT_DECK_ID.to_string()
+                                    } else if let Some(deck_id) = query.deck_id {
+                                        deck_id.to_string()
+                                    } else {
+                                        ALL_CARDS_DECK.to_string()
+                                    };
+                                    {
+                                        let mut fc = w.flashcards.as_mut(cx);
+                                        fc.selected_deck = restored_deck.clone();
+                                        fc.deck_auto_sync = None;
+                                        fc.filters =
+                                            flashcards::CardFilterState::from_topic_filter(&query);
+                                        fc.page = 1;
+                                        fc.preview_card_id = None;
+                                        fc.preview_answer = None;
+                                    }
+                                    update_local_ui_state(cx, |s| s.study.deck_id = restored_deck);
                                     w.flashcards.update(cx, |state, cx| {
                                         state.push_filters_to_inputs(window, cx)
                                     });
-                                    w.flashcards.as_mut(cx).page = 1;
-                                    w.load_cards_only(cx);
+                                    w.load_decks_and_cards(cx);
                                     cx.notify();
                                 })
                             }
@@ -932,6 +1042,19 @@ impl Render for StudyTabView {
                                     });
                                 })
                                 .detach();
+                            }
+                        }),
+                        on_open_in_analysis: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |match_id, game_no, decision_no, _, cx| {
+                                ws.update(cx, |_, cx| {
+                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                        match_id,
+                                        game_no,
+                                        position_id: None,
+                                        decision_no,
+                                    });
+                                })
                             }
                         }),
                         on_open_pips_modal: Rc::new({
@@ -1093,6 +1216,15 @@ impl Render for StudyTabView {
                         let ws = ws_entity.clone();
                         move |_, cx| ws.update(cx, |w, cx| w.load_reports(true, cx))
                     }),
+                    on_set_filter: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |filter, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.reports.as_mut(cx).archive_filter = filter;
+                                cx.notify();
+                            })
+                        }
+                    }),
                     on_open_report: Rc::new({
                         let ws = ws_entity.clone();
                         move |id, _, cx| ws.update(cx, |w, cx| w.open_report_by_id(id, cx))
@@ -1213,6 +1345,7 @@ impl Render for StudyTabView {
             TabInputs::Mistakes {
                 player,
                 independent_only,
+                viewport_width_px,
             } => {
                 let cb = MistakesCallbacks {
                     on_select_database: Rc::new({
@@ -1225,10 +1358,41 @@ impl Render for StudyTabView {
                     }),
                     on_select_game_plan: Rc::new({
                         let ws = ws_entity.clone();
-                        move |gp, _, cx| {
+                        move |gp, _, cx| ws.update(cx, |w, cx| w.set_mistake_game_plan(gp, cx))
+                    }),
+                    on_select_theme: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |theme, _, cx| {
                             ws.update(cx, |w, cx| {
-                                w.mistakes.as_mut(cx).game_plan = gp;
+                                w.mistakes.as_mut(cx).theme = theme;
                                 w.load_mistakes(cx);
+                                w.reload_mistake_inspector_if_open(cx);
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_select_score_situation: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |sit, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.mistakes.as_mut(cx).score_situation = sit;
+                                w.load_mistakes(cx);
+                                w.reload_mistake_inspector_if_open(cx);
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_reset_min_loss: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |window, cx| {
+                            ws.update(cx, |w, cx| w.reset_mistake_min_loss(window, cx))
+                        }
+                    }),
+                    on_set_rank_mode: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |mode, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.mistakes.as_mut(cx).rank_mode = mode;
                                 cx.notify();
                             })
                         }
@@ -1243,10 +1407,88 @@ impl Render for StudyTabView {
                         let ws = ws_entity.clone();
                         move |_, cx| ws.update(cx, |w, cx| w.load_mistakes(cx))
                     }),
+                    on_select_group: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |gp, mk, _, cx| {
+                            ws.update(cx, |w, cx| w.select_mistake_group(gp, mk, cx))
+                        }
+                    }),
+                    on_clear_selected_group: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |_, cx| {
+                            ws.update(cx, |w, cx| {
+                                {
+                                    let mut m = w.mistakes.as_mut(cx);
+                                    m.selected_group = None;
+                                    m.inspector_hits.clear();
+                                    m.inspector_error = None;
+                                }
+                                cx.notify();
+                            })
+                        }
+                    }),
                     on_practice_group: Rc::new({
                         let ws = ws_entity.clone();
                         move |gp, mk, window, cx| {
-                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx));
+                            ws.update(cx, |w, cx| {
+                                let scope = w.current_mistakes_practice_scope(cx);
+                                w.launch_mistake_practice_scoped(gp, mk, scope, window, cx);
+                            });
+                        }
+                    }),
+                    on_explore_group: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |gp, mk, _, cx| {
+                            ws.update(cx, |w, cx| w.explore_mistake_group_in_positions(gp, mk, cx))
+                        }
+                    }),
+                    on_add_group_to_deck: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |gp, mk, window, cx| {
+                            ws.update(cx, |w, cx| w.add_mistake_group_to_deck(gp, mk, window, cx))
+                        }
+                    }),
+                    on_select_inspector_hit: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |idx, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.mistakes.as_mut(cx).inspector_hit_index = idx;
+                                w.mistakes
+                                    .update(cx, |state, cx| state.sync_inspector_board(cx));
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_toggle_inspector_arrow: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |_, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.mistakes.as_mut(cx).inspector_show_best ^= true;
+                                w.mistakes
+                                    .update(cx, |state, cx| state.sync_inspector_board(cx));
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_add_references_to_deck: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |refs, window, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.open_add_decisions_to_deck_modal(refs, window, cx)
+                            })
+                        }
+                    }),
+                    on_open_in_analysis: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |match_id, game_no, decision_no, _, cx| {
+                            ws.update(cx, |_, cx| {
+                                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                    match_id,
+                                    game_no,
+                                    position_id: None,
+                                    decision_no,
+                                });
+                            })
                         }
                     }),
                     on_toggle_unanalyzed: Rc::new({
@@ -1321,6 +1563,7 @@ impl Render for StudyTabView {
                         .child(database),
                     player,
                     *independent_only,
+                    *viewport_width_px as f32,
                     palette,
                     cb,
                     cx,
@@ -1343,6 +1586,51 @@ impl Render for StudyTabView {
                             ws.update(cx, |w, cx| {
                                 w.history.as_mut(cx).selected = sel;
                                 cx.notify();
+                            })
+                        }
+                    }),
+                    on_set_chart_mode: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |mode, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.history.as_mut(cx).chart_mode = mode;
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_set_player_filter: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |player, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                {
+                                    let mut h = w.history.as_mut(cx);
+                                    h.mistake_player_filter = player;
+                                    h.mistake_group_filter = None;
+                                }
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_set_group_filter: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |group, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.history.as_mut(cx).mistake_group_filter = group;
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_practice_again: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |player, gp, mk, window, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.launch_mistake_practice_scoped(
+                                    gp,
+                                    mk,
+                                    MistakePracticeScope::overview_default(&player),
+                                    window,
+                                    cx,
+                                );
                             })
                         }
                     }),
