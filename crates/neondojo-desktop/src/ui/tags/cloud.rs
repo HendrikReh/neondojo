@@ -159,6 +159,8 @@ pub(super) struct TagCloud<'a> {
     pub selected: &'a [String],
     pub disabled: bool,
     pub max_height: Pixels,
+    /// When `Some`, filters tags by this external query and omits the redundant internal search input.
+    pub external_query: Option<&'a str>,
 }
 
 pub(crate) fn edit_tag_cloud<V: 'static>(
@@ -166,6 +168,20 @@ pub(crate) fn edit_tag_cloud<V: 'static>(
     tags: &[AnnotationTagStyle],
     selected: &[String],
     disabled: bool,
+    on_pick: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    edit_tag_cloud_with_filter(id, tags, selected, disabled, None, on_pick, window, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn edit_tag_cloud_with_filter<V: 'static>(
+    id: &'static str,
+    tags: &[AnnotationTagStyle],
+    selected: &[String],
+    disabled: bool,
+    external_query: Option<&str>,
     on_pick: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -184,6 +200,7 @@ pub(crate) fn edit_tag_cloud<V: 'static>(
             selected,
             disabled,
             max_height: px(120.),
+            external_query,
         },
         on_pick,
         None,
@@ -221,7 +238,10 @@ pub(super) fn tag_cloud<V: 'static>(
 
     let input = state.read(cx).input.clone();
     let limit = state.read(cx).limit;
-    let query = input.read(cx).value().trim().to_lowercase();
+    let query = cloud
+        .external_query
+        .map(|q| q.trim().to_lowercase())
+        .unwrap_or_else(|| input.read(cx).value().trim().to_lowercase());
     let mut matching = cloud
         .tags
         .into_iter()
@@ -319,12 +339,14 @@ pub(super) fn tag_cloud<V: 'static>(
         .test_support()
         .v_flex()
         .gap(px(5.))
-        .child(
-            Input::new(&input)
-                .id("tag-cloud-search")
-                .aria_label(I18n::t(locale, "annotation", "searchTags"))
-                .disabled(cloud.disabled),
-        )
+        .when(cloud.external_query.is_none(), |panel| {
+            panel.child(
+                Input::new(&input)
+                    .id("tag-cloud-search")
+                    .aria_label(I18n::t(locale, "annotation", "searchTags"))
+                    .disabled(cloud.disabled),
+            )
+        })
         .when(empty, |panel| {
             panel.child(div().text_meta().text_color(palette.muted).child(I18n::t(
                 locale,

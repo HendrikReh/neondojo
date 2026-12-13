@@ -335,17 +335,21 @@ pub fn comparison_options<'a>(
                 return false;
             }
             if let Some(job) = entry.job.as_ref() {
-                return if slot == CompareEngineSlot::Gnubg {
-                    job.engine_snapshot.engine_id == "gnubg"
-                } else {
-                    job.engine_snapshot.engine_id == "neongammon"
+                return match slot {
+                    CompareEngineSlot::Xg => false,
+                    CompareEngineSlot::Gnubg => job.engine_snapshot.engine_id == "gnubg",
+                    CompareEngineSlot::NeonGammon => job.engine_snapshot.engine_id == "neongammon",
+                    CompareEngineSlot::Tachiai => job.engine_snapshot.engine_id == "tachiai",
+                    CompareEngineSlot::Puretd => job.engine_snapshot.engine_id == "puretd",
                 };
             }
             let engine = entry.engine.to_ascii_lowercase();
-            let names: &[&str] = if slot == CompareEngineSlot::Gnubg {
-                &["gnu backgammon", "gnubg"]
-            } else {
-                &["neongammon"]
+            let names: &[&str] = match slot {
+                CompareEngineSlot::Xg => &[],
+                CompareEngineSlot::Gnubg => &["gnu backgammon", "gnubg"],
+                CompareEngineSlot::NeonGammon => &["neongammon"],
+                CompareEngineSlot::Tachiai => &["tachiai", "bgblitz"],
+                CompareEngineSlot::Puretd => &["puretd"],
             };
             names.iter().any(|name| {
                 engine.strip_prefix(*name).is_some_and(|rest| {
@@ -396,7 +400,7 @@ pub fn board_key(pos: &Position, notation: &str) -> String {
 pub struct CandidateCompareRow<'a> {
     pub display_notation: &'a str,
     pub played: bool,
-    pub slots: [Option<&'a CheckerCandidate>; 3],
+    pub slots: [Option<&'a CheckerCandidate>; CompareEngineSlot::COUNT],
 }
 
 impl CandidateCompareRow<'_> {
@@ -407,7 +411,7 @@ impl CandidateCompareRow<'_> {
 
 pub fn build_candidate_compare_rows<'a>(
     position: &Position,
-    columns: [&'a [CheckerCandidate]; 3],
+    columns: [&'a [CheckerCandidate]; CompareEngineSlot::COUNT],
     sort: Option<CompareEngineSlot>,
 ) -> Vec<CandidateCompareRow<'a>> {
     let mut keys = HashMap::new();
@@ -426,7 +430,7 @@ pub fn build_candidate_compare_rows<'a>(
                 rows.push(CandidateCompareRow {
                     display_notation: &candidate.notation,
                     played: key == played,
-                    slots: [None; 3],
+                    slots: [None; CompareEngineSlot::COUNT],
                 });
                 rows.len() - 1
             });

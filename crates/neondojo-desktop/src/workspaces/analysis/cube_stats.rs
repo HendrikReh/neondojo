@@ -9,7 +9,9 @@
 //!   responsive `≥ 1050px` 2-column layout switch.
 
 use super::AnalysisWorkspace;
-use super::state::{Action2Cb, ActionCb, STATS_TWO_COLUMN_MIN_WIDTH, parse_severity};
+use super::state::{
+    Action2Cb, ActionCb, ClickCb, EquityDisplayMode, STATS_TWO_COLUMN_MIN_WIDTH, parse_severity,
+};
 use crate::i18n::current_locale;
 use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData};
 use crate::review::severity::SeverityStyle;
@@ -26,6 +28,8 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
+        Sizable,
+        radio::{Radio, RadioGroup},
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
         switch::Switch,
@@ -41,10 +45,13 @@ use neondojo::{
         catalog::{CatalogGameStatistics, MatchAnalysisStatistics},
     },
     match_analysis::CubeEquityUnit as BackendCubeUnit,
-    model::MoveSeverity,
+    model::{GameResultReason, MatchGame, MoveSeverity},
+    player_insights::luck::MatchLuckSummary,
     review_decisions::ReviewDecision,
 };
-use neondojo_i18n::{I18n, Locale, format_decimal, format_pr, localize_decision};
+use neondojo_i18n::{
+    I18n, Locale, Param, format_decimal, format_pr, format_signed_decimal, localize_decision,
+};
 
 // ── Cube Inspector Tab ───────────────────────────────────────────────────────
 
@@ -52,16 +59,23 @@ use neondojo_i18n::{I18n, Locale, format_decimal, format_pr, localize_decision};
 pub struct CubeCallbacks {
     pub on_select_decision: Action2Cb<String, i32>,
     pub on_calculate_chances: ActionCb<String>,
+    pub on_load_more: ClickCb,
+    pub on_select_equity_display: ActionCb<EquityDisplayMode>,
 }
 
 pub struct CubeViewProps<'a> {
     pub decisions: &'a [ReviewDecision],
+    pub total_count: Option<i64>,
+    pub has_more: bool,
+    pub loading_more: bool,
     pub selected: Option<&'a ReviewDecision>,
     pub filter_bar: gpui_kit::AnyElement,
     pub players: [SharedString; 2],
     pub loading: bool,
     pub calculating_chances_for: Option<&'a str>,
     pub override_chances: Option<([f64; 6], String, i32)>,
+    pub equity_display_mode: Option<EquityDisplayMode>,
+    pub cube_rollout_count: usize,
     pub callbacks: CubeCallbacks,
     pub palette: NeonPalette,
 }
@@ -111,40 +125,53 @@ impl AnalysisWorkspace {
                 ws.refresh_cube_filters(window, cx);
             }),
         );
-        let severity = filter_radios(
-            "cube-filter-severity",
-            &[
-                MoveSeverity::Doubtful,
-                MoveSeverity::Bad,
-                MoveSeverity::Blunder,
-                MoveSeverity::VeryBad,
-            ],
-            self.cube_filter.severity,
-            I18n::t(locale, "review-statistics", "allSeverities"),
-            |severity| {
-                let style = SeverityStyle::resolve(severity, &p);
-                format!("{} ({})", style.label(locale), style.symbol).into()
-            },
-            cx.listener(|ws, &severity, window, cx| {
-                ws.cube_filter.severity = severity;
+        let severity_choices: [Option<MoveSeverity>; 5] = [
+            None,
+            Some(MoveSeverity::Doubtful),
+            Some(MoveSeverity::Bad),
+            Some(MoveSeverity::Blunder),
+            Some(MoveSeverity::VeryBad),
+        ];
+        let severity = RadioGroup::horizontal("cube-filter-severity")
+            .flex_none()
+            .selected_index(
+                severity_choices
+                    .iter()
+                    .position(|&choice| choice == self.cube_filter.severity),
+            )
+            .children(
+                severity_choices
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, choice)| match choice {
+                        None => {
+                            let any = I18n::t(locale, "review-statistics", "allSeverities");
+                            Radio::new(("cube-sev", ix))
+                                .xsmall()
+                                .label(any)
+                                .accessibility_label(any)
+                        }
+                        Some(sev) => {
+                            let style = SeverityStyle::resolve(*sev, &p);
+                            let full = format!("{} ({})", style.label(locale), style.symbol);
+                            Radio::new(("cube-sev", ix))
+                                .xsmall()
+                                .label(style.symbol)
+                                .accessibility_label(full)
+                        }
+                    }),
+            )
+            .on_change(cx.listener(move |ws, &index: &usize, window, cx| {
+                ws.cube_filter.severity = severity_choices[index];
                 ws.refresh_cube_filters(window, cx);
-            }),
-        );
-        let labeled = |label: &'static str, radios: gpui_kit::component::radio::RadioGroup| {
-            div()
-                .v_flex()
-                .min_w_0()
-                .gap(px(4.))
-                .child(div().text_meta().text_color(p.muted).child(label))
-                .child(radios)
-        };
+            }));
         div()
             .id("analysis-cube-filter-bar")
             .test_support()
             .v_flex()
             .w_full()
-            .gap(px(6.))
-            .pb(px(8.))
+            .gap(px(5.))
+            .pb(px(6.))
             .border_b_1()
             .border_color(p.border)
             .child(
@@ -163,6 +190,8 @@ impl AnalysisWorkspace {
                             })),
                     )
                     .child(self.render_cube_game_filter(window, cx))
+                    .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
+                    .child(player)
                     .when(self.cube_filter.has_active_filters(), |row| {
                         row.child(
                             ActionButton::new("cube-filter-reset")
@@ -176,11 +205,19 @@ impl AnalysisWorkspace {
                         )
                     }),
             )
-            .child(labeled(I18n::t(locale, "library", "player"), player))
-            .child(labeled(
-                I18n::t(locale, "review-statistics", "filterSeverity"),
-                severity,
-            ))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(div().text_micro().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "review-statistics",
+                        "filterSeverity",
+                    )))
+                    .child(severity),
+            )
     }
 
     fn render_cube_game_filter(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -280,43 +317,79 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
         let calc_cb = props.callbacks.on_calculate_chances.clone();
         let calculating = props.calculating_chances_for == Some(dec.id.as_str());
 
+        let display_unit = props.equity_display_mode.map(|mode| match mode {
+            EquityDisplayMode::Emg => CubeEquityUnit::NormalizedCubeful,
+            EquityDisplayMode::Mwc => CubeEquityUnit::MatchWinningChance,
+        });
+        let on_unit = props.callbacks.on_select_equity_display.clone();
+
         let mut view = CubeDecisionDetailsView::new(
             "analysis-cube-details",
             player_idx,
             response,
             props.players.clone(),
         )
+        .played_action(dec.decision.played.clone())
         .evaluation(eval_data)
+        .display_unit(display_unit)
         .calculating_chances(calculating)
         .palette(p)
-        .on_calculate_chances(move |_, w, cx| calc_cb(dec_id.clone(), w, cx));
+        .on_calculate_chances(move |_, w, cx| calc_cb(dec_id.clone(), w, cx))
+        .on_display_unit(move |unit, w, cx| {
+            on_unit(
+                match unit {
+                    CubeEquityUnit::NormalizedCubeful => EquityDisplayMode::Emg,
+                    CubeEquityUnit::MatchWinningChance => EquityDisplayMode::Mwc,
+                },
+                w,
+                cx,
+            )
+        });
 
         if let Some(mid) = match_id_str {
             view = view.match_id(mid);
         }
 
+        let has_actions = dec.imported_rollout_id.is_some() || dec.move_id.is_some();
         div()
+            .v_flex()
+            .gap(px(8.0))
             .p(px(10.0))
             .rounded(px(6.0))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
             .child(view)
-            .when_some(dec.imported_rollout_id, |el, id| {
-                el.child(super::rollouts::imported_button(
-                    id,
-                    None,
-                    localize_decision(locale, &dec.decision.played),
-                    locale,
-                ))
-            })
-            .when_some(dec.move_id, |el, id| {
-                let doubler = if response { 1 - player_idx } else { player_idx };
-                el.child(super::rollouts::cube_button(
-                    id,
-                    dec.review_position.as_ref().map(|pos| (pos, doubler)),
-                    locale,
-                ))
+            .when(has_actions, |el| {
+                let mut actions = div().h_flex().flex_wrap().items_center().gap(px(6.0));
+                if let Some(id) = dec.imported_rollout_id {
+                    actions = actions.child(super::rollouts::imported_button(
+                        id,
+                        None,
+                        localize_decision(locale, &dec.decision.played),
+                        locale,
+                    ));
+                }
+                if let Some(id) = dec.move_id {
+                    let doubler = if response { 1 - player_idx } else { player_idx };
+                    let mut btn = super::rollouts::cube_button(
+                        id,
+                        dec.review_position.as_ref().map(|pos| (pos, doubler)),
+                        locale,
+                    );
+                    if props.cube_rollout_count > 0 {
+                        btn = btn
+                            .label(I18n::format(
+                                locale,
+                                "rollouts",
+                                "savedCount",
+                                &[("count", Param::from(props.cube_rollout_count as i64))],
+                            ))
+                            .active(true);
+                    }
+                    actions = actions.child(btn);
+                }
+                el.child(actions)
             })
             .into_any_element()
     } else {
@@ -358,10 +431,25 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
         let players = [props.players[0].to_string(), props.players[1].to_string()];
         let on_pick_cb = props.callbacks.on_select_decision.clone();
         let list_height = px((decision_count as f32 * 38.0).clamp(76.0, 460.0));
+        let on_load_more = props.callbacks.on_load_more.clone();
+        let total_shown = props.total_count.unwrap_or(decision_count as i64);
+        let show_footer =
+            props.has_more || total_shown > decision_count as i64 || decision_count > 0;
+        let count_caption = I18n::format(
+            locale,
+            "review-statistics",
+            "showingOf",
+            &[
+                ("shown", Param::from(decision_count as i64)),
+                ("total", Param::from(total_shown.max(decision_count as i64))),
+            ],
+        );
+
         div()
             .id("analysis-cube-list")
             .test_support()
             .v_flex()
+            .gap(px(6.0))
             .w_full()
             .child(
                 uniform_list(
@@ -449,6 +537,40 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                 .w_full()
                 .h(list_height),
             )
+            .when(show_footer, |el| {
+                el.child(
+                    div()
+                        .id("analysis-cube-list-footer")
+                        .test_support()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .pt(px(2.0))
+                        .child(
+                            div()
+                                .id("analysis-cube-list-count")
+                                .test_support()
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(p.muted)
+                                .child(count_caption),
+                        )
+                        .when(props.has_more, |row| {
+                            row.child(
+                                ActionButton::new("cube-load-more-btn")
+                                    .label(if props.loading_more {
+                                        I18n::t(locale, "analysis-catalog", "loading")
+                                    } else {
+                                        I18n::t(locale, "analysis-catalog", "more")
+                                    })
+                                    .disabled(props.loading_more)
+                                    .palette(p)
+                                    .on_click(move |ev, w, cx| on_load_more(ev, w, cx)),
+                            )
+                        }),
+                )
+            })
             .into_any_element()
     };
 
@@ -479,10 +601,16 @@ pub struct StatsCallbacks {
     pub on_open_drilldown: ActionCb<Option<StatsDrilldownTarget>>,
     pub on_drill_checker: Action2Cb<i32, MoveSeverity>,
     pub on_drill_cube: Action2Cb<i32, MoveSeverity>,
+    pub on_calculate_luck: ClickCb,
 }
 
 pub struct StatsViewProps<'a> {
     pub statistics: Option<&'a MatchAnalysisStatistics>,
+    pub games_meta: &'a [MatchGame],
+    pub match_luck: Option<&'a MatchLuckSummary>,
+    pub match_luck_loading: bool,
+    pub match_luck_calculating: bool,
+    pub match_luck_error: Option<&'a str>,
     pub(super) compare: &'a [super::ComparisonStatistics; 2],
     pub catalog_items: &'a [AnalysisCatalogEntry],
     pub players: [SharedString; 2],
@@ -665,7 +793,61 @@ pub fn render_statistics_inspector(
             );
         }
 
-        // Player summary cards (Total / Checker / Cube + grade matrix)
+        // Inline Match Luck banner / action when luck hasn't been calculated yet
+        if props.match_luck.is_none() {
+            let on_calc_luck = props.callbacks.on_calculate_luck.clone();
+            top_section = top_section.child(
+                div()
+                    .id("analysis-stats-luck-banner")
+                    .test_support()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .text_meta()
+                            .text_color(if props.match_luck_error.is_some() {
+                                p.danger_text
+                            } else {
+                                p.muted
+                            })
+                            .child(if let Some(err) = props.match_luck_error {
+                                err.to_string()
+                            } else if props.match_luck_loading {
+                                I18n::t(locale, "library", "loading").to_string()
+                            } else {
+                                I18n::t(locale, "review-statistics", "luckNotCalculated")
+                                    .to_string()
+                            }),
+                    )
+                    .child(
+                        ActionButton::new("stats-calculate-luck-btn")
+                            .label(I18n::t(
+                                locale,
+                                "review-statistics",
+                                if props.match_luck_calculating {
+                                    "calculatingLuck"
+                                } else {
+                                    "calculateLuck"
+                                },
+                            ))
+                            .icon(ActionIconName::Analysis)
+                            .disabled(props.match_luck_calculating || props.match_luck_loading)
+                            .palette(p)
+                            .on_click(move |ev, w, cx| on_calc_luck(ev, w, cx)),
+                    ),
+            );
+        }
+
+        // Player summary cards (Total / Checker / Cube + Luck + grade matrix)
         let player_cards = (0..2usize).map(|idx| {
             let ps = &summary.players[idx];
             let pr_val = summary
@@ -675,12 +857,20 @@ pub fn render_statistics_inspector(
                 .and_then(|p| p.value);
             let breakdown: Option<&PlayerErrorBreakdown> =
                 stats.error_breakdown.as_ref().and_then(|arr| arr.get(idx));
+            let luck_pair = props.match_luck.map(|ml| {
+                if idx == 0 {
+                    (ml.white_luck, ml.white_luck - ml.black_luck)
+                } else {
+                    (ml.black_luck, ml.black_luck - ml.white_luck)
+                }
+            });
 
             render_player_stats_card(
                 idx as i32,
                 &props.players[idx],
                 ps,
                 pr_val,
+                luck_pair,
                 breakdown,
                 props.active_drilldown,
                 &props.callbacks,
@@ -786,7 +976,15 @@ pub fn render_statistics_inspector(
     }
 
     // Per-game statistics table
-    let games_table = render_per_game_table(&stats.games, &props.callbacks, p, cx);
+    let games_table = render_per_game_table(
+        &stats.games,
+        props.games_meta,
+        props.match_luck,
+        &props.players,
+        &props.callbacks,
+        p,
+        cx,
+    );
 
     div()
         .id("analysis-statistics-inspector")
@@ -799,12 +997,80 @@ pub fn render_statistics_inspector(
         .into_any_element()
 }
 
+fn pr_highlight_color(pr: f64, p: &NeonPalette) -> gpui_kit::Hsla {
+    if pr < 5.0 {
+        p.success_text
+    } else if pr > 12.0 {
+        p.danger_text
+    } else if pr > 8.0 {
+        p.warning_text
+    } else {
+        p.text
+    }
+}
+
+fn luck_color(luck: f64, p: &NeonPalette) -> gpui_kit::Hsla {
+    if luck > 0.05 {
+        p.success_text
+    } else if luck < -0.05 {
+        p.danger_text
+    } else {
+        p.muted
+    }
+}
+
+fn kpi_tile(
+    label: &'static str,
+    value: String,
+    subtext: Option<String>,
+    value_color: gpui_kit::Hsla,
+    p: &NeonPalette,
+) -> Div {
+    div()
+        .v_flex()
+        .flex_1()
+        .min_w(px(64.0))
+        .gap(px(2.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(5.0))
+        .bg(p.surface_alt)
+        .border_1()
+        .border_color(p.border)
+        .child(
+            div()
+                .text_micro()
+                .text_color(p.muted)
+                .truncate()
+                .child(label),
+        )
+        .child(
+            div()
+                .text_label()
+                .tabular_nums()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(value_color)
+                .child(value),
+        )
+        .when_some(subtext, |el, sub| {
+            el.child(
+                div()
+                    .text_micro()
+                    .tabular_nums()
+                    .text_color(p.muted)
+                    .truncate()
+                    .child(sub),
+            )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_player_stats_card(
     player_idx: i32,
     player_name: &SharedString,
     summary: &neondojo::model::PlayerAnalysisSummary,
     pr_val: Option<f64>,
+    luck: Option<(f64, f64)>,
     breakdown: Option<&PlayerErrorBreakdown>,
     active_drilldown: Option<StatsDrilldownTarget>,
     callbacks: &StatsCallbacks,
@@ -893,28 +1159,53 @@ fn render_player_stats_card(
         .child(
             div()
                 .h_flex()
-                .items_center()
-                .justify_between()
-                .text_micro()
-                .tabular_nums()
-                .text_color(p.muted)
-                .child(format!(
-                    "{}: {} (-{})",
+                .items_stretch()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(kpi_tile(
                     I18n::t(locale, "review-statistics", "checker"),
-                    summary.checker_decisions,
-                    format_decimal(locale, summary.checker_equity_loss, 3, 3)
+                    format!(
+                        "-{}",
+                        format_decimal(locale, summary.checker_equity_loss, 3, 3)
+                    ),
+                    Some(format!("{}", summary.checker_decisions)),
+                    p.text,
+                    &p,
                 ))
-                .child(format!(
-                    "{}: {} (-{})",
+                .child(kpi_tile(
                     I18n::t(locale, "review-statistics", "cube"),
-                    summary.cube_decisions,
-                    format_decimal(locale, summary.cube_equity_loss, 3, 3)
+                    format!(
+                        "-{}",
+                        format_decimal(locale, summary.cube_equity_loss, 3, 3)
+                    ),
+                    Some(format!("{}", summary.cube_decisions)),
+                    p.text,
+                    &p,
                 ))
-                .child(format!(
-                    "{}: -{}",
+                .child(kpi_tile(
                     I18n::t(locale, "review-statistics", "total"),
-                    format_decimal(locale, total_loss, 3, 3)
-                )),
+                    format!("-{}", format_decimal(locale, total_loss, 3, 3)),
+                    None,
+                    p.text,
+                    &p,
+                ))
+                .when_some(luck, |row, (own_luck, net_luck)| {
+                    row.child(kpi_tile(
+                        I18n::t(locale, "player-insights", "luckTitle"),
+                        format_signed_decimal(locale, own_luck, 2, 2),
+                        Some(I18n::format(
+                            locale,
+                            "review-statistics",
+                            "netLuck",
+                            &[(
+                                "value",
+                                Param::from(format_signed_decimal(locale, net_luck, 2, 2)),
+                            )],
+                        )),
+                        luck_color(own_luck, &p),
+                        &p,
+                    ))
+                }),
         )
         .child(
             // Grade matrix: Severity | Total | Checker | Cube
@@ -1044,8 +1335,48 @@ pub(super) fn statistics_game_labels(locale: Locale, game_no: i32) -> (String, S
     )
 }
 
+fn compact_game_result(
+    locale: Locale,
+    meta: Option<&MatchGame>,
+    players: &[SharedString; 2],
+) -> String {
+    let Some(res) = meta.and_then(|g| g.result.as_ref()) else {
+        return "—".to_string();
+    };
+    let winner_idx = usize::try_from(res.winner).unwrap_or(0).min(1);
+    let initial: String = players[winner_idx]
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| {
+            if winner_idx == 0 {
+                "W".into()
+            } else {
+                "B".into()
+            }
+        });
+    let tag = match res.reason {
+        GameResultReason::Gammon => " (G)",
+        GameResultReason::Backgammon => " (BG)",
+        GameResultReason::Drop => {
+            return format!(
+                "{initial} +{} ({})",
+                res.points,
+                I18n::t(locale, "game-result", "drop")
+            );
+        }
+        GameResultReason::Resignation => " (R)",
+        GameResultReason::Single | GameResultReason::Recorded => "",
+    };
+    format!("{initial} +{}{tag}", res.points)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_per_game_table(
     games: &[CatalogGameStatistics],
+    games_meta: &[MatchGame],
+    match_luck: Option<&MatchLuckSummary>,
+    players: &[SharedString; 2],
     callbacks: &StatsCallbacks,
     p: NeonPalette,
     cx: &App,
@@ -1055,31 +1386,65 @@ fn render_per_game_table(
         return div().into_any_element();
     }
 
+    let meta_by_game: std::collections::HashMap<i32, &MatchGame> =
+        games_meta.iter().map(|g| (g.game_no, g)).collect();
+    let luck_by_game: std::collections::HashMap<i32, (f64, f64)> = match_luck
+        .map(|ml| {
+            ml.games
+                .iter()
+                .map(|g| (g.game_no, (g.white_luck, g.black_luck)))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let layout = table::Layout::new("analysis-stats-games-table", cx);
     let columns = layout.columns([
-        (Fixed(95.), I18n::t(locale, "review-statistics", "games")),
-        (Fixed(60.), I18n::t(locale, "library", "score")),
+        (Fixed(88.), I18n::t(locale, "review-statistics", "games")),
+        (Fixed(54.), I18n::t(locale, "library", "score")),
+        (Fixed(76.), I18n::t(locale, "review-statistics", "result")),
+        (Fixed(46.), I18n::t(locale, "review-statistics", "moves")),
         (
-            Fill(0.),
+            Fill(52.),
             I18n::t(locale, "analysis-match-header", "whitePr"),
         ),
         (
-            Fill(0.),
+            Fill(52.),
             I18n::t(locale, "analysis-match-header", "blackPr"),
+        ),
+        (
+            Fixed(54.),
+            I18n::t(locale, "review-statistics", "luckWhite"),
+        ),
+        (
+            Fixed(54.),
+            I18n::t(locale, "review-statistics", "luckBlack"),
         ),
     ]);
     let widths = columns.map(|(width, _)| width);
     let mut table = table::sized("analysis-stats-games-table", p, widths, 6.)
-        .child(layout.aligned_text_header("headings", p, &columns, |i| i >= 2));
+        .child(layout.aligned_text_header("headings", p, &columns, |i| i >= 3));
     let games = layout.sorted(games, |game, col| match col {
         0 => table::SortKey::number(game.game_no),
         1 => table::SortKey::Pair(game.white_score, game.black_score),
-        2..=3 => table::SortKey::optional(
+        2 => table::SortKey::optional(
+            meta_by_game
+                .get(&game.game_no)
+                .and_then(|m| m.result.as_ref())
+                .map(|r| f64::from(if r.winner == 0 { r.points } else { -r.points })),
+        ),
+        3 => table::SortKey::optional(
+            meta_by_game
+                .get(&game.game_no)
+                .map(|m| m.position_count as f64),
+        ),
+        4..=5 => table::SortKey::optional(
             game.summary
                 .as_ref()
                 .and_then(|summary| summary.performance_rating.as_ref())
-                .and_then(|rating| rating.players[col - 2].value),
+                .and_then(|rating| rating.players[col - 4].value),
         ),
+        6 => table::SortKey::optional(luck_by_game.get(&game.game_no).map(|(w, _)| *w)),
+        7 => table::SortKey::optional(luck_by_game.get(&game.game_no).map(|(_, b)| *b)),
         _ => table::SortKey::Missing,
     });
     for (index, g) in games.into_iter().enumerate() {
@@ -1092,6 +1457,12 @@ fn render_per_game_table(
             .and_then(|s| s.performance_rating.as_ref())
             .map(|r| (r.players[0].value, r.players[1].value))
             .unwrap_or((None, None));
+        let meta = meta_by_game.get(&gno).copied();
+        let result_text = compact_game_result(locale, meta, players);
+        let moves_text = meta
+            .map(|m| m.position_count.to_string())
+            .unwrap_or_else(|| "—".to_string());
+        let game_luck = luck_by_game.get(&gno).copied();
 
         table = table.child(
             table::row(("game", index), index + 2, p)
@@ -1129,8 +1500,27 @@ fn render_per_game_table(
                 .child(
                     widths[2]
                         .apply(table::cell(3))
-                        .text_right()
                         .text_color(p.text)
+                        .truncate()
+                        .child(result_text),
+                )
+                .child(
+                    widths[3]
+                        .apply(table::cell(4))
+                        .text_right()
+                        .text_color(p.muted)
+                        .child(moves_text),
+                )
+                .child(
+                    widths[4]
+                        .apply(table::cell(5))
+                        .text_right()
+                        .font_weight(if wpr.is_some() {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(wpr.map_or(p.muted, |v| pr_highlight_color(v, &p)))
                         .child(wpr.map(|v| format_pr(locale, v)).unwrap_or_else(|| {
                             if g.analyzed {
                                 "—"
@@ -1141,12 +1531,39 @@ fn render_per_game_table(
                         })),
                 )
                 .child(
-                    widths[3]
-                        .apply(table::cell(4))
+                    widths[5]
+                        .apply(table::cell(6))
                         .text_right()
-                        .text_color(p.text)
+                        .font_weight(if bpr.is_some() {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(bpr.map_or(p.muted, |v| pr_highlight_color(v, &p)))
                         .child(
                             bpr.map(|v| format_pr(locale, v))
+                                .unwrap_or_else(|| "—".to_string()),
+                        ),
+                )
+                .child(
+                    widths[6]
+                        .apply(table::cell(7))
+                        .text_right()
+                        .text_color(game_luck.map_or(p.muted, |(w, _)| luck_color(w, &p)))
+                        .child(
+                            game_luck
+                                .map(|(w, _)| format_signed_decimal(locale, w, 2, 2))
+                                .unwrap_or_else(|| "—".to_string()),
+                        ),
+                )
+                .child(
+                    widths[7]
+                        .apply(table::cell(8))
+                        .text_right()
+                        .text_color(game_luck.map_or(p.muted, |(_, b)| luck_color(b, &p)))
+                        .child(
+                            game_luck
+                                .map(|(_, b)| format_signed_decimal(locale, b, 2, 2))
                                 .unwrap_or_else(|| "—".to_string()),
                         ),
                 ),

@@ -25,8 +25,8 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 use neongammon_engine::{CubeContext, Engine, MatchInfo};
-use rusqlite::Connection;
-use serde::Serialize;
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// The calculation stored with each result. Change it when the definition
@@ -41,6 +41,27 @@ pub struct LuckProgress {
     pub calculated: usize,
     /// Matches of the scope still to calculate.
     pub pending: usize,
+}
+
+/// Per-game roll luck summary for a single match.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameLuckSummary {
+    pub game_no: i32,
+    pub white_luck: f64,
+    pub black_luck: f64,
+}
+
+/// Stored or freshly calculated roll luck summary for a single match.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchLuckSummary {
+    pub match_id: Uuid,
+    pub method: String,
+    pub white_rolls: usize,
+    pub black_rolls: usize,
+    pub skipped_rolls: usize,
+    pub white_luck: f64,
+    pub black_luck: f64,
+    pub games: Vec<GameLuckSummary>,
 }
 
 /// One recorded roll and where it was played.
@@ -217,6 +238,159 @@ fn rolls(db: &Connection, match_id: Uuid) -> rusqlite::Result<Option<(i64, Vec<R
     Ok(Some((revision, rolls)))
 }
 
+fn store_match_luck(
+    tx: &crate::sqlite_store::WriteTx<'_>,
+    match_id: Uuid,
+    revision: i64,
+    luck: &MatchLuck,
+) -> Result<bool, DomainError> {
+    // Store only for the record the rolls were read from.
+    let current: Option<i64> = tx
+        .query_row(
+            "SELECT source_revision FROM matches WHERE id = ?1",
+            [Id(match_id)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if current != Some(revision) {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT INTO match_luck (match_id, source_revision, method,
+         engine_fingerprint, white_rolls, black_rolls, skipped_rolls,
+         white_luck, black_luck, computed_at, games)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+     ON CONFLICT (match_id) DO UPDATE SET
+         source_revision = excluded.source_revision, method = excluded.method,
+         engine_fingerprint = excluded.engine_fingerprint,
+         white_rolls = excluded.white_rolls, black_rolls = excluded.black_rolls,
+         skipped_rolls = excluded.skipped_rolls,
+         white_luck = excluded.white_luck, black_luck = excluded.black_luck,
+         computed_at = excluded.computed_at, games = excluded.games",
+        rusqlite::params![
+            Id(match_id),
+            revision,
+            METHOD,
+            crate::engines::neongammon_fingerprint(),
+            luck.rolls[0] as i64,
+            luck.rolls[1] as i64,
+            luck.skipped as i64,
+            luck.luck[0],
+            luck.luck[1],
+            Micros(tx.now()),
+            Json(
+                luck.games
+                    .iter()
+                    .map(|(game, white, black)| serde_json::json!([game, white, black]))
+                    .collect::<Vec<_>>()
+            ),
+        ],
+    )?;
+    Ok(true)
+}
+
+/// Reads stored roll luck for a single match if up-to-date with the match's
+/// current `source_revision` and calculation [`METHOD`].
+pub(crate) async fn load_match_luck(
+    state: &AppState,
+    match_id: Uuid,
+) -> Result<Option<MatchLuckSummary>, DomainError> {
+    state
+        .library()
+        .read(move |db| -> Result<Option<MatchLuckSummary>, DomainError> {
+            let exists: Option<i64> = db
+                .query_row(
+                    "SELECT source_revision FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(revision) = exists else {
+                return Err(DomainError::missing());
+            };
+            let row = db
+                .query_row(
+                    "SELECT method, white_rolls, black_rolls, skipped_rolls,
+                            white_luck, black_luck, games
+                     FROM match_luck
+                     WHERE match_id = ?1 AND source_revision = ?2 AND method = ?3",
+                    rusqlite::params![Id(match_id), revision, METHOD],
+                    |row| {
+                        let method: String = row.get(0)?;
+                        let white_rolls: i64 = row.get(1)?;
+                        let black_rolls: i64 = row.get(2)?;
+                        let skipped_rolls: i64 = row.get(3)?;
+                        let white_luck: f64 = row.get(4)?;
+                        let black_luck: f64 = row.get(5)?;
+                        let games_json: Json<Vec<(i32, f64, f64)>> = row.get(6)?;
+                        Ok(MatchLuckSummary {
+                            match_id,
+                            method,
+                            white_rolls: usize::try_from(white_rolls.max(0)).unwrap_or(0),
+                            black_rolls: usize::try_from(black_rolls.max(0)).unwrap_or(0),
+                            skipped_rolls: usize::try_from(skipped_rolls.max(0)).unwrap_or(0),
+                            white_luck,
+                            black_luck,
+                            games: games_json
+                                .0
+                                .into_iter()
+                                .map(|(game_no, white_luck, black_luck)| GameLuckSummary {
+                                    game_no,
+                                    white_luck,
+                                    black_luck,
+                                })
+                                .collect(),
+                        })
+                    },
+                )
+                .optional()?;
+            Ok(row)
+        })
+        .await
+}
+
+/// Calculates (and persists) roll luck for a single match using NeonGammon 1-ply.
+pub(crate) async fn calculate_match_luck_service(
+    state: &AppState,
+    match_id: Uuid,
+) -> Result<MatchLuckSummary, DomainError> {
+    let library = state.library();
+    let read = library
+        .read(move |db| -> Result<_, DomainError> { Ok(rolls(db, match_id)?) })
+        .await?;
+    let Some((revision, match_rolls)) = read else {
+        return Err(DomainError::missing());
+    };
+    let assets = crate::engines::neongammon_assets()
+        .map_err(|error| DomainError::unavailable(format!("{error:#}")))?;
+    let computed =
+        tokio::task::spawn_blocking(move || match_luck(&assets.engine(true), &match_rolls))
+            .await
+            .map_err(anyhow::Error::from)??;
+    let luck_for_store = computed.clone();
+    library
+        .write(move |tx| store_match_luck(tx, match_id, revision, &luck_for_store))
+        .await?;
+    Ok(MatchLuckSummary {
+        match_id,
+        method: METHOD.to_string(),
+        white_rolls: computed.rolls[0],
+        black_rolls: computed.rolls[1],
+        skipped_rolls: computed.skipped,
+        white_luck: computed.luck[0],
+        black_luck: computed.luck[1],
+        games: computed
+            .games
+            .into_iter()
+            .map(|(game_no, white_luck, black_luck)| GameLuckSummary {
+                game_no,
+                white_luck,
+                black_luck,
+            })
+            .collect(),
+    })
+}
+
 /// Calculate the luck of up to `max_matches` matches of the scope still
 /// without it, latest first, and report what is left. Each match is stored
 /// on its own, so a cancelled request keeps the matches it finished.
@@ -260,60 +434,9 @@ pub(crate) async fn calculate_service(
             .await
             .map_err(anyhow::Error::from)??;
         let stored = library
-            .write_with(
-                Priority::Background,
-                move |tx| -> Result<bool, DomainError> {
-                    // Store only for the record the rolls were read from.
-                    let current: Option<i64> = tx
-                        .query_row(
-                            "SELECT source_revision FROM matches WHERE id = ?1",
-                            [Id(match_id)],
-                            |row| row.get(0),
-                        )
-                        .map(Some)
-                        .or_else(|error| match error {
-                            rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                            error => Err(error),
-                        })?;
-                    if current != Some(revision) {
-                        return Ok(false);
-                    }
-                    tx.execute(
-                        "INSERT INTO match_luck (match_id, source_revision, method,
-                         engine_fingerprint, white_rolls, black_rolls, skipped_rolls,
-                         white_luck, black_luck, computed_at, games)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                     ON CONFLICT (match_id) DO UPDATE SET
-                         source_revision = excluded.source_revision, method = excluded.method,
-                         engine_fingerprint = excluded.engine_fingerprint,
-                         white_rolls = excluded.white_rolls, black_rolls = excluded.black_rolls,
-                         skipped_rolls = excluded.skipped_rolls,
-                         white_luck = excluded.white_luck, black_luck = excluded.black_luck,
-                         computed_at = excluded.computed_at, games = excluded.games",
-                        rusqlite::params![
-                            Id(match_id),
-                            revision,
-                            METHOD,
-                            crate::engines::neongammon_fingerprint(),
-                            luck.rolls[0] as i64,
-                            luck.rolls[1] as i64,
-                            luck.skipped as i64,
-                            luck.luck[0],
-                            luck.luck[1],
-                            Micros(tx.now()),
-                            Json(
-                                luck.games
-                                    .iter()
-                                    .map(|(game, white, black)| serde_json::json!([
-                                        game, white, black
-                                    ]))
-                                    .collect::<Vec<_>>()
-                            ),
-                        ],
-                    )?;
-                    Ok(true)
-                },
-            )
+            .write_with(Priority::Background, move |tx| {
+                store_match_luck(tx, match_id, revision, &luck)
+            })
             .await?;
         calculated += usize::from(stored);
     }

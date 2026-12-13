@@ -9,6 +9,7 @@ use super::candidate_data::CandidatePreview;
 use super::state::{ActionCb, ActiveBoardTarget, ClickCb};
 use crate::i18n::current_locale;
 use crate::review::preview_controls::PreviewBoardControls;
+use crate::review::score_situation_label;
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
@@ -43,6 +44,8 @@ pub struct BoardPreviewState {
     pub mode: BoardViewMode,
     /// Candidate notation currently previewed (defaults to played notation when `None`).
     pub candidate: Option<CandidatePreview>,
+    /// Transient hover-preview route from hovering a candidate row (overrides `candidate` while hovered).
+    pub hover_candidate: Option<String>,
     /// Optional hypothetical roll preview from the 6×6 Dice Equity matrix.
     pub hypothetical_dice: Option<HypotheticalDicePreview>,
 }
@@ -52,6 +55,7 @@ impl Default for BoardPreviewState {
         Self {
             mode: BoardViewMode::Before,
             candidate: None,
+            hover_candidate: None,
             hypothetical_dice: None,
         }
     }
@@ -64,6 +68,7 @@ impl BoardPreviewState {
 
     pub fn reset(&mut self) {
         self.candidate = None;
+        self.hover_candidate = None;
         self.hypothetical_dice = None;
         self.mode = BoardViewMode::Before;
     }
@@ -128,6 +133,23 @@ pub fn sync_board_view(
             preview_state.mode
         };
         (d, hyp.best_notation.clone(), Some(projected), mode)
+    } else if let Some(hover_route) = &preview_state.hover_candidate {
+        let d: Vec<u8> = pos
+            .dice
+            .iter()
+            .filter_map(|&v| u8::try_from(v).ok())
+            .collect();
+        let projected = if !hover_route.trim().is_empty() && d.len() == 2 {
+            Some(project_move(&board_arr, player_u8, &d, hover_route))
+        } else {
+            None
+        };
+        let mode = if preview_state.mode == BoardViewMode::Before {
+            BoardViewMode::Arrows
+        } else {
+            preview_state.mode
+        };
+        (d, hover_route.clone(), projected, mode)
     } else {
         let d: Vec<u8> = pos
             .dice
@@ -152,8 +174,8 @@ pub fn sync_board_view(
         )
     };
 
-    let cube_offer_pending = cube_decision
-        .is_some_and(|c| matches!(c.decision.played.as_str(), "take" | "drop" | "double"));
+    let cube_offer_pending =
+        cube_decision.is_some_and(|c| matches!(c.decision.played.as_str(), "take" | "drop"));
 
     let board_pos = BoardPosition {
         board: board_arr,
@@ -219,6 +241,8 @@ pub struct BoardPaneProps<'a> {
     pub can_next_move: bool,
     pub error_index: Option<usize>,
     pub error_total: Option<usize>,
+    /// Optional custom counter label (e.g. `Decision i of N` on Cube tab or `Match error i of N`).
+    pub error_caption: Option<String>,
     pub copied_feedback: bool,
     pub game_plans: Option<GamePlans>,
     pub callbacks: BoardPaneCallbacks,
@@ -281,140 +305,9 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         .overflow_y_scroll()
         .test_support();
 
-    // Cube decision comparison banner when reviewing a cube decision.
-    if let Some(cube) = props.cube_decision {
-        let on_back = props.callbacks.on_return_to_checker.clone();
-        let on_notes = props.callbacks.on_open_move_notes.clone();
-        let played_lbl = localize_decision(locale, &cube.decision.played);
-        let best_lbl = localize_decision(locale, &cube.decision.best);
-        // An unevaluated decision has no best action and no loss to show.
-        let unavailable = super::state::review_unavailable(cube);
-        let headline = format!(
-            "{} #{} · {}: {}",
-            I18n::t(locale, "play", "cubeDecision"),
-            cube.decision.decision_no,
-            I18n::t(locale, "candidate", "played"),
-            played_lbl,
-        );
-        let headline = if unavailable {
-            format!(
-                "{headline} · {}",
-                I18n::t(locale, "app", "matchAnalysis.unavailable")
-            )
-        } else {
-            format!(
-                "{headline} · {}: {best_lbl}",
-                I18n::t(locale, "cube-context", "best")
-            )
-        };
-        let sev =
-            super::state::parse_severity(&cube.decision.severity).unwrap_or(MoveSeverity::None);
-        let st = SeverityStyle::resolve(sev, &p);
-
-        root = root.child(
-            div()
-                .id("analysis-cube-comparison-banner")
-                .test_support()
-                .h_flex()
-                .flex_wrap()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(6.0))
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.accent)
-                .child(
-                    div()
-                        .v_flex()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_label()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(headline),
-                        )
-                        .child(if unavailable {
-                            div()
-                                .id("analysis-cube-banner-unavailable")
-                                .test_support()
-                                .text_micro()
-                                .text_color(p.muted)
-                                .child(I18n::t(locale, "board-review", "cubeNotEvaluated"))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .id("analysis-cube-banner-loss")
-                                .text_micro()
-                                .tabular_nums()
-                                .text_color(st.fg)
-                                .child(format!(
-                                    "Δ -{}",
-                                    format_decimal(locale, cube.decision.equity_loss, 3, 3)
-                                ))
-                                .into_any_element()
-                        }),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .child(
-                            ActionButton::new("cube-banner-notes")
-                                .label(I18n::t(locale, "annotation", "moveNotes"))
-                                .icon(ActionIconName::Notes)
-                                .palette(p)
-                                .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
-                        )
-                        .child(
-                            ActionButton::new("cube-banner-back")
-                                .label(I18n::t(locale, "board-review", "returnToMove"))
-                                .icon(ActionIconName::Back)
-                                .palette(p)
-                                .on_click(move |ev, w, cx| on_back(ev, w, cx)),
-                        ),
-                ),
-        );
-    } else if let Some(ActiveBoardTarget::RecordedCube { unavailable, .. }) = props.active_target {
-        let on_notes = props.callbacks.on_open_move_notes.clone();
-        root = root.child(
-            div()
-                .h_flex()
-                .flex_wrap()
-                .gap(px(8.0))
-                .items_center()
-                .child(
-                    ActionButton::new("recorded-cube-notes")
-                        .label(I18n::t(locale, "annotation", "moveNotes"))
-                        .icon(ActionIconName::Notes)
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
-                )
-                .when(*unavailable, |el| {
-                    let message = if props.recorded_move.is_some_and(|mv| mv.kind == "cube") {
-                        I18n::t(locale, "board-review", "cubeNotEvaluated")
-                    } else {
-                        I18n::t(locale, "app", "matchAnalysis.unavailable")
-                    };
-                    el.child(
-                        div()
-                            .id("analysis-recorded-cube-unavailable")
-                            .test_support()
-                            .aria_label(message)
-                            .text_micro()
-                            .text_color(p.muted)
-                            .child(message),
-                    )
-                }),
-        );
-    }
-
     // Top controls row: Move steppers + Error navigation (E / Shift+E) + utility actions.
+    // Kept unconditionally at the top of the board column so the board canvas Y-coordinate
+    // never jumps when switching between Checker and Cube decisions.
     let on_prev = props.callbacks.on_prev_move.clone();
     let on_next = props.callbacks.on_next_move.clone();
     let on_prev_err = props.callbacks.on_prev_error.clone();
@@ -423,24 +316,27 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     let on_search = props.callbacks.on_search_position.clone();
     let on_copy = props.callbacks.on_copy_position_id.clone();
 
-    let error_caption = match (props.error_total, props.error_index) {
-        (Some(total), Some(idx)) => I18n::format(
-            locale,
-            "board-review",
-            "errorOrdinal",
-            &[
-                ("index", Param::from((idx + 1) as i64)),
-                ("total", Param::from(total as i64)),
-            ],
-        ),
-        (Some(total), None) => I18n::format(
-            locale,
-            "board-review",
-            "errorTotal",
-            &[("total", Param::from(total as i64))],
-        ),
-        (None, _) => "—".to_string(),
-    };
+    let error_caption =
+        props
+            .error_caption
+            .unwrap_or_else(|| match (props.error_total, props.error_index) {
+                (Some(total), Some(idx)) => I18n::format(
+                    locale,
+                    "board-review",
+                    "errorOrdinal",
+                    &[
+                        ("index", Param::from((idx + 1) as i64)),
+                        ("total", Param::from(total as i64)),
+                    ],
+                ),
+                (Some(total), None) => I18n::format(
+                    locale,
+                    "board-review",
+                    "errorTotal",
+                    &[("total", Param::from(total as i64))],
+                ),
+                (None, _) => "—".to_string(),
+            });
 
     let nav_row = div()
         .id("analysis-board-nav-bar")
@@ -524,11 +420,14 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                         })
                         .checked(props.bookmarked)
                         .disabled(props.bookmark_busy || props.position.is_none())
-                        .tooltip(if props.bookmarked {
-                            I18n::t(locale, "position-bookmark", "remove")
-                        } else {
-                            I18n::t(locale, "position-bookmark", "save")
-                        })
+                        .tooltip(format!(
+                            "{} (B)",
+                            if props.bookmarked {
+                                I18n::t(locale, "position-bookmark", "remove")
+                            } else {
+                                I18n::t(locale, "position-bookmark", "save")
+                            }
+                        ))
                         .on_click(move |&checked, w, cx| b_cb(checked, w, cx)),
                 )
                 .when(
@@ -599,13 +498,146 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
             .child(props.board_view),
     );
 
-    // Preview controls (Initial / Arrows / Final + Reset preview) when inspecting checker move.
-    if props.cube_decision.is_none() && effective_pos.is_some() {
+    // Bottom preview/action slot (directly beneath the board canvas so the board never jumps):
+    // Checker mode shows PreviewBoardControls; Cube mode shows the compact cube summary banner.
+    if let Some(cube) = props.cube_decision {
+        let on_back = props.callbacks.on_return_to_checker.clone();
+        let on_notes = props.callbacks.on_open_move_notes.clone();
+        let played_lbl = localize_decision(locale, &cube.decision.played);
+        let best_lbl = localize_decision(locale, &cube.decision.best);
+        let unavailable = super::state::review_unavailable(cube);
+        let headline = format!(
+            "{} #{} · {}: {}",
+            I18n::t(locale, "play", "cubeDecision"),
+            cube.decision.decision_no,
+            I18n::t(locale, "candidate", "played"),
+            played_lbl,
+        );
+        let headline = if unavailable {
+            format!(
+                "{headline} · {}",
+                I18n::t(locale, "app", "matchAnalysis.unavailable")
+            )
+        } else {
+            format!(
+                "{headline} · {}: {best_lbl}",
+                I18n::t(locale, "cube-context", "best")
+            )
+        };
+        let sev =
+            super::state::parse_severity(&cube.decision.severity).unwrap_or(MoveSeverity::None);
+        let st = SeverityStyle::resolve(sev, &p);
+
+        root = root.child(
+            div()
+                .id("analysis-cube-comparison-banner")
+                .test_support()
+                .h_flex()
+                .flex_wrap()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.accent)
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_label()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child(headline),
+                        )
+                        .child(if unavailable {
+                            div()
+                                .id("analysis-cube-banner-unavailable")
+                                .test_support()
+                                .text_micro()
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "board-review", "cubeNotEvaluated"))
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id("analysis-cube-banner-loss")
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(st.fg)
+                                .child(format!(
+                                    "Δ -{}",
+                                    format_decimal(locale, cube.decision.equity_loss, 3, 3)
+                                ))
+                                .into_any_element()
+                        }),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(
+                            ActionButton::new("cube-banner-notes")
+                                .label(I18n::t(locale, "annotation", "moveNotes"))
+                                .icon(ActionIconName::Notes)
+                                .palette(p)
+                                .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
+                        )
+                        .child(
+                            ActionButton::new("cube-banner-back")
+                                .label(I18n::t(locale, "board-review", "returnToMove"))
+                                .icon(ActionIconName::Back)
+                                .palette(p)
+                                .on_click(move |ev, w, cx| on_back(ev, w, cx)),
+                        ),
+                ),
+        );
+    } else if let Some(ActiveBoardTarget::RecordedCube { unavailable, .. }) = props.active_target {
+        let on_notes = props.callbacks.on_open_move_notes.clone();
+        root = root.child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .items_center()
+                .child(
+                    ActionButton::new("recorded-cube-notes")
+                        .label(I18n::t(locale, "annotation", "moveNotes"))
+                        .icon(ActionIconName::Notes)
+                        .palette(p)
+                        .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
+                )
+                .when(*unavailable, |el| {
+                    let message = if props.recorded_move.is_some_and(|mv| mv.kind == "cube") {
+                        I18n::t(locale, "board-review", "cubeNotEvaluated")
+                    } else {
+                        I18n::t(locale, "app", "matchAnalysis.unavailable")
+                    };
+                    el.child(
+                        div()
+                            .id("analysis-recorded-cube-unavailable")
+                            .test_support()
+                            .aria_label(message)
+                            .text_micro()
+                            .text_color(p.muted)
+                            .child(message),
+                    )
+                }),
+        );
+    } else if effective_pos.is_some() {
         let on_mode = props.callbacks.on_view_mode.clone();
         let on_reset = props.callbacks.on_reset_preview.clone();
         let mut controls =
             PreviewBoardControls::new("analysis-preview-controls", props.preview.mode)
                 .can_reset(props.preview.is_custom_preview())
+                .bracket_shortcuts(true)
                 .palette(p)
                 .on_mode(move |mode, w, cx| on_mode(mode, w, cx))
                 .on_reset(move |ev, w, cx| on_reset(ev, w, cx));
@@ -615,13 +647,87 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         root = root.child(controls);
     }
 
-    // Position ID & Match ID metadata line
+    // Position ID, Match ID, and compact Score / Away / Crawford / ScoreSituation badge strip
     if let Some((position_id, match_id)) = board_ids {
+        let ctx_opt = neondojo::cube_context::cube_context(match_id, player_idx as i32).ok();
+        let mut ctx_badges = div()
+            .id("analysis-board-score-strip")
+            .test_support()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0));
+        if let Some(ctx) = ctx_opt {
+            if let Some(away) = ctx.away {
+                ctx_badges = ctx_badges.child(
+                    div()
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(p.surface_alt)
+                        .text_micro()
+                        .tabular_nums()
+                        .text_color(p.text)
+                        .child(format!(
+                            "{}–{} ({}a/{}a)",
+                            ctx.scores[0], ctx.scores[1], away[0], away[1]
+                        )),
+                );
+                if ctx.crawford {
+                    ctx_badges = ctx_badges.child(
+                        div()
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(p.warning_bg)
+                            .text_micro()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.warning_text)
+                            .child(I18n::t(locale, "review-statistics", "crawford")),
+                    );
+                } else if ctx.post_crawford {
+                    ctx_badges = ctx_badges.child(
+                        div()
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(p.surface_alt)
+                            .text_micro()
+                            .text_color(p.muted)
+                            .child(I18n::t(locale, "cube-context", "postCrawford")),
+                    );
+                }
+            } else {
+                ctx_badges = ctx_badges.child(
+                    div()
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(p.surface_alt)
+                        .text_micro()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "app", "common.moneyGame")),
+                );
+            }
+            if let Some(sit) = ctx.score_situation {
+                ctx_badges = ctx_badges.child(
+                    div()
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(p.selected)
+                        .text_micro()
+                        .text_color(p.accent)
+                        .child(score_situation_label(locale, sit)),
+                );
+            }
+        }
         root = root.child(
             div()
                 .id("analysis-board-ids")
                 .test_support()
                 .h_flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
@@ -631,19 +737,26 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)
+                .child(ctx_badges)
                 .child(
                     div()
-                        .mono_font()
-                        .text_micro()
-                        .text_color(p.muted)
-                        .child(format!("PID: {position_id}")),
-                )
-                .child(
-                    div()
-                        .mono_font()
-                        .text_micro()
-                        .text_color(p.muted)
-                        .child(format!("MID: {match_id}")),
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .mono_font()
+                                .text_micro()
+                                .text_color(p.muted)
+                                .child(format!("PID: {position_id}")),
+                        )
+                        .child(
+                            div()
+                                .mono_font()
+                                .text_micro()
+                                .text_color(p.muted)
+                                .child(format!("MID: {match_id}")),
+                        ),
                 ),
         );
     }

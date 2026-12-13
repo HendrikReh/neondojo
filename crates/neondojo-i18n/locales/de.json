@@ -33,6 +33,7 @@
     "full": "Vollständiges Spiel",
     "start": "Rollout starten",
     "saved": "Gespeicherte Rollouts",
+    "savedCount": "Rollout ({count})",
     "queued": "Eingereiht",
     "running": "Läuft",
     "completed": "Abgeschlossen",
@@ -564,6 +565,10 @@
     "previousDecision": "Vorige Entscheidung",
     "errorOrdinal": "Fehler {index} von {total}",
     "errorTotal": "Fehler: {total}",
+    "decisionOrdinal": "Entscheidung {index} von {total}",
+    "decisionTotal": "Entscheidungen: {total}",
+    "matchErrorOrdinal": "Match-Fehler {index} von {total}",
+    "matchErrorTotal": "Match-Fehler: {total}",
     "cubeUnselected": "Keine Dopplerentscheidung ausgewählt. Mit den Schaltflächen über dem Brett gehst du sie durch.",
     "cubeNotEvaluated": "Diese Analyse enthält keine Bewertung für diese Dopplerentscheidung.",
     "returnToMove": "Zurück zum Checkerzug",
@@ -581,7 +586,7 @@
     "alreadyInDeck": "Bereits in „{name}“.",
     "compareMoves": "Zugvergleich",
     "selectMoveToCompare": "Wähle einen Checkerzug, um die Engines zu vergleichen.",
-    "noComparisonResults": "Analysiere den Zug mit GNUbg, NeonGammon oder TachiAI oder importiere XG-Bewertungen für den Zugvergleich.",
+    "noComparisonResults": "Analysiere den Zug mit GNUbg, NeonGammon, TachiAI oder PureTD oder importiere XG-Bewertungen für den Zugvergleich.",
     "sortByXgDifference": "Nach Betrag der Equity-Differenz zu XG sortieren ({engine})",
     "noCandidates": "Keine Kandidatenwerte aufgezeichnet.",
     "normalizedCubeful": "Normierte Equity mit Doppler",
@@ -594,7 +599,15 @@
     "preview": "Vorschau",
     "unknownUnit": "Einheit unbekannt",
     "mixedUnits": "Einheiten je Zeile",
-    "percentagePoints": "{value} Pp."
+    "percentagePoints": "{value} Pp.",
+    "hoverPreview": "Hover-Vorschau",
+    "hoverPreviewHint": "Zeigt Zugpfeile auf dem Brett beim Überfahren eines Kandidaten",
+    "stepShortcutHint": "Alt+↑ / Alt+↓ zum Wechseln der Kandidaten",
+    "precision3": "3 Dez.",
+    "precision6": "6 Dez.",
+    "precisionTooltip": "Zwischen 3 Dezimalstellen und voller 6-stelliger Genauigkeit wechseln",
+    "rollsDoublesSummary": "Pasche: {count} ({pct} · erw. 16,7 %)",
+    "rollsPipSummary": "Ø Pips: {avg} (erw. 8,17)"
   },
   "card-practice": {
     "start": "Treffer üben",
@@ -739,7 +752,10 @@
     "empty": "Keine Entscheidung in diesem Match erfüllt die gewählten Filter.",
     "decision": "Spiel {game} · Entscheidung {decision}",
     "inDeck": "Bereits in diesem Deck",
-    "add": "Auswahl ins Deck übernehmen"
+    "add": "Auswahl ins Deck übernehmen",
+    "hideInDeck": "Bereits im Deck ausblenden",
+    "allInDeck": "Alle vorgeschlagenen Positionen sind bereits in diesem Deck.",
+    "openOnBoard": "Auf dem Brett öffnen"
   },
   "configuration-error": {
     "duplicate_name": "Ein Profil mit diesem Namen ist bereits vorhanden.",
@@ -783,7 +799,9 @@
     "takePointMatch": "Take-Point bei diesem Stand: {value} ({table}; ohne Gammons, ohne spätere Dopplernutzung)",
     "takePointMoney": "Take-Point im Moneygame: {value} (ohne Gammons, ohne spätere Dopplernutzung)",
     "takerChance": "{player} gewinnt hier {value} der Spiele.",
-    "takePointUnavailable": "Kein Take-Point: Ein Doppel ist nicht möglich oder der Stand liegt außerhalb der Tabelle."
+    "takePointUnavailable": "Kein Take-Point: Ein Doppel ist nicht möglich oder der Stand liegt außerhalb der Tabelle.",
+    "convertedUnit": "umgerechnet",
+    "gammonValues": "Gammon-Werte · Doppelnder {doubler} · Annehmender {taker}"
   },
   "database-backup": {
     "title": "Datenbanksicherung",
@@ -1309,8 +1327,8 @@
     "pointsPlayed": "Nur der gewählte Zug hält diese Punkte: {points}.",
     "prime": "Längste Reihe benachbarter Punkte: {best} nach dem besten Zug, {played} nach dem gewählten Zug.",
     "blots": "Einzelsteine (Blots): {best} nach dem besten Zug, {played} nach dem gewählten Zug.",
-    "gammon": "Chance auf einen Gammon-Gewinn: {best} nach dem besten Zug, {played} nach dem gewählten Zug.",
-    "gammonLoss": "Risiko, einen Gammon zu verlieren: {best} nach dem besten Zug, {played} nach dem gewählten Zug.",
+    "gammon": "Chance auf einen Gammon-Gewinn (G+BG): {best} nach dem besten Zug, {played} nach dem gewählten Zug.",
+    "gammonLoss": "Risiko, einen Gammon zu verlieren (G+BG): {best} nach dem besten Zug, {played} nach dem gewählten Zug.",
     "same": "Beide Züge lassen dieselben Einzelsteine, Treffer-Würfe und Punkte. Der Unterschied liegt darin, wie sich die Stellungen in den folgenden Würfen entwickeln.",
     "note": "Gezählt aus den beiden Folgestellungen. Welcher Zug besser ist, entscheidet die Equity der Engine.",
     "glossary": "Begriffe",
@@ -2080,7 +2098,16 @@
     "filterGame": "Nach Spiel filtern",
     "allGames": "Alle Spiele dieser Analyse",
     "resetFilters": "Filter zurücksetzen",
-    "missing": "Für diesen Analyseumfang liegen noch keine bewerteten Entscheidungen vor."
+    "missing": "Für diesen Analyseumfang liegen noch keine bewerteten Entscheidungen vor.",
+    "showingOf": "{shown} von {total} angezeigt",
+    "luckNotCalculated": "Das Würfelglück dieses Matches wurde noch nicht berechnet.",
+    "calculateLuck": "Glück berechnen",
+    "calculatingLuck": "Glück wird berechnet…",
+    "netLuck": "Netto {value}",
+    "result": "Ergebnis",
+    "moves": "Züge",
+    "luckWhite": "Glück W",
+    "luckBlack": "Glück S"
   },
   "settings": {
     "title": "Einstellungen",

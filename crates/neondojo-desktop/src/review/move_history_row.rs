@@ -163,12 +163,13 @@ impl RenderOnce for MoveHistoryRow {
                     .as_ref()
                     .map(|d| format!(" · {d}"))
                     .unwrap_or_default();
+                let clean_engine = crate::review::clean_engine_label(&a.engine);
                 format!(
                     "{} · Δ {} · {} · {}{}",
                     style.label(locale),
                     format_equity(locale, a.equity_loss),
                     src_label,
-                    a.engine,
+                    clean_engine,
                     depth
                 )
             }
@@ -232,7 +233,11 @@ impl RenderOnce for MoveHistoryRow {
         let metadata_height = px(16.0);
         let assessment = match (self.assessment, severity_style) {
             (Some(a), Some(style)) => {
-                let loss_str = format_decimal(locale, a.equity_loss, 3, 3);
+                let loss_str = if a.equity_loss > 0.0005 {
+                    format!("-{}", format_decimal(locale, a.equity_loss, 3, 3))
+                } else {
+                    format_decimal(locale, 0.0, 3, 3)
+                };
                 div()
                     .h_flex()
                     .items_center()

@@ -27,6 +27,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct MoveHistoryCallbacks {
     pub on_select_filter: ActionCb<MoveHistoryFilter>,
+    pub on_select_player_filter: ActionCb<Option<i32>>,
     pub on_select_row: ActionCb<ActiveBoardTarget>,
 }
 
@@ -34,6 +35,7 @@ pub struct MoveHistoryCallbacks {
 pub(super) struct MoveHistoryInputs {
     pub active_target: Option<ActiveBoardTarget>,
     pub filter: MoveHistoryFilter,
+    pub player_filter: Option<i32>,
     pub game: Option<MatchGame>,
     pub players: [SharedString; 2],
     pub empty_status: Option<&'static str>,
@@ -56,10 +58,17 @@ impl AnalysisMoveHistoryView {
         scroll: UniformListScrollHandle,
     ) -> Self {
         let select = workspace.clone();
+        let player_ws = workspace.clone();
         let callbacks = MoveHistoryCallbacks {
             on_select_filter: Rc::new(move |filter, _, cx| {
                 let _ = workspace.update(cx, |ws, cx| {
                     ws.move_filter = filter;
+                    cx.notify();
+                });
+            }),
+            on_select_player_filter: Rc::new(move |player, _, cx| {
+                let _ = player_ws.update(cx, |ws, cx| {
+                    ws.move_player_filter = player;
                     cx.notify();
                 });
             }),
@@ -96,6 +105,7 @@ impl gpui_kit::Render for AnalysisMoveHistoryView {
             self.rows.clone(),
             self.inputs.active_target.as_ref(),
             self.inputs.filter,
+            self.inputs.player_filter,
             self.inputs.game.as_ref(),
             self.inputs.players.clone(),
             self.inputs.empty_status,
@@ -115,6 +125,7 @@ pub fn render_move_history_pane(
     rows: Rc<[InterleavedMoveRow]>,
     active_target: Option<&ActiveBoardTarget>,
     filter: MoveHistoryFilter,
+    player_filter: Option<i32>,
     current_game: Option<&MatchGame>,
     players: [SharedString; 2],
     empty_status: Option<&'static str>,
@@ -158,6 +169,43 @@ pub fn render_move_history_pane(
                 .accessibility_label(name)
         }))
         .on_change(move |&index, window, cx| on_filter(MoveHistoryFilter::ALL[index], window, cx));
+
+    let on_player = callbacks.on_select_player_filter.clone();
+    let player_choices: [(Option<i32>, &'static str, SharedString); 3] = [
+        (
+            None,
+            "all",
+            SharedString::from(I18n::t(locale, "app", "moveHistory.allShort")),
+        ),
+        (Some(0), "white", players[0].clone()),
+        (Some(1), "black", players[1].clone()),
+    ];
+    let player_bar = RadioGroup::horizontal("analysis-move-player-filter-bar")
+        .flex_none()
+        .px(px(6.0))
+        .py(px(2.0))
+        .border_b_1()
+        .border_color(p.border)
+        .selected_index(
+            player_choices
+                .iter()
+                .position(|(val, _, _)| *val == player_filter),
+        )
+        .children(player_choices.iter().map(|(_, id, label)| {
+            Radio::new(*id)
+                .xsmall()
+                .gap_x(px(4.0))
+                .py(px(1.0))
+                .label(label.clone())
+        }))
+        .on_change(move |&index, window, cx| {
+            let value = match index {
+                1 => Some(0),
+                2 => Some(1),
+                _ => None,
+            };
+            on_player(value, window, cx);
+        });
 
     let header_title = current_game
         .map(|g| {
@@ -259,7 +307,14 @@ pub fn render_move_history_pane(
                             {
                                 elem = elem.board_i32(board_arr);
                             }
-                            div().w_full().py(px(1.0)).child(elem).into_any_element()
+                            div()
+                                .w_full()
+                                .h(px(48.0))
+                                .h_flex()
+                                .items_center()
+                                .py(px(1.0))
+                                .child(elem)
+                                .into_any_element()
                         }
                         InterleavedMoveRow::CubeAction {
                             move_no,
@@ -275,7 +330,7 @@ pub fn render_move_history_pane(
                             let is_selected = row.is_selected(active_target.as_ref());
                             // The analysis holds this action without an
                             // evaluation. The row shows the dash of a move
-                            // without one; the decision above the board says
+                            // without one; the decision below the board says
                             // so in words.
                             let not_evaluated = review_id.is_some() && !*evaluated;
                             let unavailable = is_selected
@@ -297,104 +352,135 @@ pub fn render_move_history_pane(
                                 rgb(0x23272e)
                             };
 
-                            gpui_kit::base::Button::new(SharedString::from(format!(
-                                "cube-row-{ix}"
-                            )))
-                            .aria_selected(is_selected)
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .w_full()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(5.0))
-                            .bg(if is_selected {
-                                p.selected
-                            } else {
-                                p.surface_alt
-                            })
-                            .border_1()
-                            .border_color(if is_selected { p.accent } else { p.border })
-                            .cursor_pointer()
-                            .on_click(move |_ev: &ClickEvent, window, cx| {
-                                if let Some(target) = target.clone() {
-                                    select(target, window, cx);
-                                }
-                            })
-                            .child(
-                                div()
+                            div()
+                                .w_full()
+                                .h(px(48.0))
+                                .h_flex()
+                                .items_center()
+                                .py(px(1.0))
+                                .child(
+                                    gpui_kit::base::Button::new(SharedString::from(format!(
+                                        "cube-row-{ix}"
+                                    )))
+                                    .aria_selected(is_selected)
                                     .h_flex()
                                     .items_center()
+                                    .justify_between()
                                     .gap(px(6.0))
-                                    .min_w(px(0.0))
+                                    .w_full()
+                                    .h_full()
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .rounded(px(6.0))
+                                    .bg(if is_selected {
+                                        p.selected
+                                    } else {
+                                        p.surface_alt
+                                    })
+                                    .border_1()
+                                    .border_color(if is_selected { p.accent } else { p.border })
+                                    .cursor_pointer()
+                                    .on_click(move |_ev: &ClickEvent, window, cx| {
+                                        if let Some(target) = target.clone() {
+                                            select(target, window, cx);
+                                        }
+                                    })
                                     .child(
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .min_w(px(0.0))
+                                            .child(
+                                                div()
+                                                    .text_micro()
+                                                    .tabular_nums()
+                                                    .text_color(p.muted)
+                                                    .w(px(28.0))
+                                                    .flex_shrink_0()
+                                                    .child(format!("C{move_no}")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w(px(8.0))
+                                                    .h(px(8.0))
+                                                    .flex_shrink_0()
+                                                    .rounded(px(99.0))
+                                                    .bg(dot_fill)
+                                                    .border_1()
+                                                    .border_color(p.control_border),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_table()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(p.text)
+                                                    .truncate()
+                                                    .child(format!(
+                                                        "{}: {}",
+                                                        list_players[player_idx], action_label
+                                                    )),
+                                            ),
+                                    )
+                                    .child(if *evaluated {
+                                        let loss_text = equity_loss
+                                            .filter(|l| *l > 0.0005)
+                                            .map(|l| {
+                                                format!("-{}", format_decimal(locale, l, 3, 3))
+                                            })
+                                            .unwrap_or_else(|| format_decimal(locale, 0.0, 3, 3));
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap(px(4.0))
+                                            .flex_shrink_0()
+                                            .child(
+                                                div()
+                                                    .text_table()
+                                                    .tabular_nums()
+                                                    .text_color(
+                                                        sev_style
+                                                            .as_ref()
+                                                            .filter(|st| st.is_error())
+                                                            .map_or(p.muted, |st| st.fg),
+                                                    )
+                                                    .child(loss_text),
+                                            )
+                                            .when_some(
+                                                sev_style.filter(SeverityStyle::is_error),
+                                                |el, st| {
+                                                    el.child(
+                                                        div()
+                                                            .px(px(5.0))
+                                                            .py(px(1.0))
+                                                            .rounded(px(4.0))
+                                                            .border_1()
+                                                            .border_color(st.border)
+                                                            .bg(st.bg)
+                                                            .text_micro()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(st.fg)
+                                                            .child(st.label(locale)),
+                                                    )
+                                                },
+                                            )
+                                            .into_any_element()
+                                    } else {
                                         div()
                                             .text_micro()
-                                            .tabular_nums()
                                             .text_color(p.muted)
-                                            .w(px(24.0))
-                                            .child(format!("C{move_no}")),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(8.0))
-                                            .h(px(8.0))
-                                            .rounded(px(99.0))
-                                            .bg(dot_fill)
-                                            .border_1()
-                                            .border_color(p.control_border),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_label()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(p.text)
-                                            .truncate()
-                                            .child(format!(
-                                                "{}: {}",
-                                                list_players[player_idx], action_label
-                                            )),
-                                    ),
-                            )
-                            .child(if *evaluated {
-                                let loss_text = equity_loss
-                                    .filter(|l| *l > 0.0005)
-                                    .map(|l| format!("-{}", format_decimal(locale, l, 3, 3)))
-                                    .unwrap_or_else(|| "0.000".to_string());
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .when_some(sev_style, |el, st| {
-                                        el.child(
-                                            div()
-                                                .px(px(5.0))
-                                                .py(px(1.0))
-                                                .rounded(px(4.0))
-                                                .bg(st.bg)
-                                                .text_micro()
-                                                .tabular_nums()
-                                                .text_color(st.fg)
-                                                .child(loss_text.clone()),
-                                        )
-                                    })
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .text_micro()
-                                    .text_color(p.muted)
-                                    .when(not_evaluated, |el| el.child("—"))
-                                    .when(unavailable, |el| {
-                                        el.child(I18n::t(
-                                            locale,
-                                            "app",
-                                            "matchAnalysis.unavailable",
-                                        ))
-                                    })
-                                    .into_any_element()
-                            })
-                            .into_any_element()
+                                            .when(not_evaluated, |el| el.child("—"))
+                                            .when(unavailable, |el| {
+                                                el.child(I18n::t(
+                                                    locale,
+                                                    "app",
+                                                    "matchAnalysis.unavailable",
+                                                ))
+                                            })
+                                            .into_any_element()
+                                    }),
+                                )
+                                .into_any_element()
                         }
                     })
                     .collect()
@@ -451,6 +537,7 @@ pub fn render_move_history_pane(
                     )
                 }),
         )
+        .child(player_bar)
         .child(filter_bar)
         .child(list_body)
         .when_some(footer, |el, f| el.child(f))

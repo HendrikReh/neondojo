@@ -433,6 +433,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
             &HashMap::new(),
             reviews,
             MoveHistoryFilter::All,
+            None,
         )
     };
     let unrelated = build_rows(&[&cube_review]);
@@ -718,14 +719,14 @@ fn imported_and_native_comparison_retains_equities_depths_rank_paths_and_source_
     let cubeless = extract_candidates(&result, 0, Some(Gnubg));
     assert_eq!(cubeless[0].unit, "cubeless");
     assert!(
-        build_candidate_compare_rows(&pos, [&xg, &cubeless, &[]], None)[0]
+        build_candidate_compare_rows(&pos, [&xg, &cubeless, &[], &[], &[]], None)[0]
             .delta(1)
             .is_none()
     );
     result.native_checker_equity_kind = Some(NativeCheckerEquityKind::Cubeful);
     let gnu = extract_candidates(&result, 0, Some(Gnubg));
     assert_eq!(extract_candidates(&result, 0, None)[0].unit, "cubeful");
-    let rows = build_candidate_compare_rows(&pos, [&xg, &gnu, &[]], None);
+    let rows = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], None);
     assert_eq!(rows.len(), 3);
     assert!(rows[0].played);
     assert_eq!(rows[0].slots[1].unwrap().preview(), "13/11 24/18");
@@ -740,7 +741,7 @@ fn imported_and_native_comparison_retains_equities_depths_rank_paths_and_source_
         "+0.019616"
     );
     assert!(rows[2].delta(1).is_none());
-    let sorted = build_candidate_compare_rows(&pos, [&xg, &gnu, &[]], Some(Gnubg));
+    let sorted = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], Some(Gnubg));
     assert_eq!(sorted[0].display_notation, "24/16");
     assert_eq!(sorted[2].display_notation, "24/18 6/4");
 }
@@ -788,7 +789,7 @@ fn candidate_comparison_preserves_missing_values_and_incompatible_units() {
         "normalized_cubeful",
     );
     let local = [native];
-    let rows = build_candidate_compare_rows(&pos, [&xg, &local, &[]], None);
+    let rows = build_candidate_compare_rows(&pos, [&xg, &local, &[], &[], &[]], None);
     assert_eq!(rows[0].delta(1), None);
 }
 
@@ -839,7 +840,7 @@ fn compare_matrix_monotonic_eta_cube_auto_select_and_responsive_stats_work() {
     let gnubg_cands = gnubg_cands.map(|c| CheckerCandidate::native(&c, "normalized_cubeful"));
     let rows = build_candidate_compare_rows(
         &pos,
-        [&xg_cands, &gnubg_cands, &[]],
+        [&xg_cands, &gnubg_cands, &[], &[], &[]],
         Some(CompareEngineSlot::Gnubg),
     );
     assert_eq!(
@@ -2712,23 +2713,43 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                     "cubeful",
                 )],
                 vec![],
+                vec![],
+                vec![],
             ];
             ws.observed_rolls = Some(DiceStats {
                 total: 36,
+                player_totals: [18, 18],
                 rolls: vec![
                     DiceCount {
                         dice: [6, 6],
                         count: 2,
+                        player_counts: [1, 1],
                         expected_probability: 1.0 / 36.0,
                     },
                     DiceCount {
                         dice: [3, 1],
                         count: 3,
+                        player_counts: [2, 1],
                         expected_probability: 2.0 / 36.0,
                     },
                 ],
             });
             ws.select_checker_position(pos1_id, window, cx);
+            ws.catalog_items = vec![neondojo::analysis_catalog::AnalysisCatalogEntry {
+                id: "native:ng-1".into(),
+                source: "native".into(),
+                engine: "NeonGammon 5.0.0".into(),
+                depth: Some("3-ply".into()),
+                scope: "match".into(),
+                status: "completed".into(),
+                complete: true,
+                game_no: None,
+                position_id: None,
+                checker_count: 1,
+                cube_count: 0,
+                created_at: chrono::Utc::now(),
+                job: None,
+            }];
         });
 
         window.render_frame(cx);
@@ -3313,8 +3334,8 @@ fn right_arrow_advances_move_without_preview_and_switches_board_mode_during_cust
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_checker_position_id(), Some(pos2_id));
 
-        // During custom candidate preview, Right arrow must switch to After (ShowFinalBoard)
-        // instead of advancing away from pos2.
+        // During custom candidate preview, Right/Left MUST still step moves (never hijacked),
+        // while `]` / `[` / `v` control Initial / Arrows / Final board preview modes!
         entity.update(cx, |ws, cx| {
             ws.preview_candidate(
                 super::candidate_data::CandidatePreview::move_only("8/5 6/5".to_string()),
@@ -3325,10 +3346,19 @@ fn right_arrow_advances_move_without_preview_and_switches_board_mode_during_cust
         });
         window.render_frame(cx);
         assert!(entity.read(cx).preview.is_custom_preview());
-        window.press("right", cx);
+        window.press("]", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_checker_position_id(), Some(pos2_id));
         assert_eq!(entity.read(cx).preview.mode, BoardViewMode::After);
+        window.press("[", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Before);
+        window.press("v", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Arrows);
+        window.press("left", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).active_checker_position_id(), Some(pos1_id));
     })
     .unwrap();
 }
@@ -4910,4 +4940,274 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
             "error notice: {ids:?}"
         );
     }
+}
+
+#[test]
+fn five_engine_compare_includes_tachiai_and_puretd_options_and_alignment() {
+    use super::candidate_data::{
+        CheckerCandidate, build_candidate_compare_rows, comparison_options,
+    };
+    use super::state::CompareEngineSlot;
+    use neondojo::analysis_catalog::AnalysisCatalogEntry;
+
+    let match_id = Uuid::new_v4();
+    let pos = sample_position(match_id, 1, 1);
+    let make_entry = |id: &str, source: &str, engine: &str| AnalysisCatalogEntry {
+        id: id.into(),
+        source: source.into(),
+        engine: engine.into(),
+        depth: Some("2-ply".into()),
+        scope: "match".into(),
+        status: "completed".into(),
+        complete: true,
+        game_no: None,
+        position_id: None,
+        checker_count: 10,
+        cube_count: 2,
+        created_at: Utc::now(),
+        job: None,
+    };
+    let catalog = vec![
+        make_entry("xg-1", "imported", "eXtreme Gammon 2.19"),
+        make_entry("gnubg-1", "native", "GNU Backgammon 1.08"),
+        make_entry("ng-1", "native", "NeonGammon 5.0.0"),
+        make_entry("tachiai-1", "native", "TachiAI 0.2.0"),
+        make_entry("puretd-1", "native", "PureTD 0.1.4"),
+    ];
+    for (slot, expected_id) in [
+        (CompareEngineSlot::Xg, "xg-1"),
+        (CompareEngineSlot::Gnubg, "gnubg-1"),
+        (CompareEngineSlot::NeonGammon, "ng-1"),
+        (CompareEngineSlot::Tachiai, "tachiai-1"),
+        (CompareEngineSlot::Puretd, "puretd-1"),
+    ] {
+        let opts = comparison_options(&catalog, None, &pos, slot);
+        assert_eq!(opts.len(), 1, "expected 1 option for {slot:?}");
+        assert_eq!(opts[0].id, expected_id);
+    }
+
+    let mk = |eq: f64| {
+        [CheckerCandidate::native(
+            &Candidate {
+                rank: 1,
+                notation: "8/5 6/5".into(),
+                path: None,
+                equity: eq,
+                probabilities: vec![],
+                plies: Some(2),
+            },
+            "cubeful",
+        )]
+    };
+    let xg = mk(0.200);
+    let gnu = mk(0.195);
+    let ng = mk(0.202);
+    let tachi = mk(0.210);
+    let ptd = mk(0.180);
+    let rows = build_candidate_compare_rows(&pos, [&xg, &gnu, &ng, &tachi, &ptd], None);
+    assert_eq!(rows.len(), 1);
+    assert!((rows[0].delta(CompareEngineSlot::Tachiai as usize).unwrap() - 0.010).abs() < 1e-6);
+    assert!((rows[0].delta(CompareEngineSlot::Puretd as usize).unwrap() + 0.020).abs() < 1e-6);
+}
+
+#[test]
+fn move_history_player_filter_filters_checker_and_cube_rows() {
+    let match_id = Uuid::new_v4();
+    let mut pos_w = sample_position(match_id, 1, 1);
+    pos_w.player = 0;
+    let mut pos_b = sample_position(match_id, 1, 2);
+    pos_b.player = 1;
+    let positions = vec![pos_w.clone(), pos_b.clone()];
+    let all = build_interleaved_move_rows(
+        &positions,
+        &[],
+        &HashMap::new(),
+        &[],
+        MoveHistoryFilter::All,
+        None,
+    );
+    assert_eq!(all.len(), 2);
+    let white = build_interleaved_move_rows(
+        &positions,
+        &[],
+        &HashMap::new(),
+        &[],
+        MoveHistoryFilter::All,
+        Some(0),
+    );
+    assert_eq!(white.len(), 1);
+    let black = build_interleaved_move_rows(
+        &positions,
+        &[],
+        &HashMap::new(),
+        &[],
+        MoveHistoryFilter::All,
+        Some(1),
+    );
+    assert_eq!(black.len(), 1);
+}
+
+#[gpui_kit::test]
+async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decisions_and_paginates(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    init_headless_test_env(cx);
+
+    let (window, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .expect("open wave1 analysis test window");
+
+    let match_id = Uuid::new_v4();
+    let pos1 = sample_position(match_id, 1, 1);
+    let pos2 = sample_position(match_id, 1, 2);
+    let make_cube = |id: &str, dno: i32, played: &str| ReviewDecision {
+        imported_rollout_id: None,
+        id: id.into(),
+        position_uuid: None,
+        move_id: Some(Uuid::new_v4()),
+        review_position: Some(pos1.clone()),
+        next_checker_no: None,
+        game_no: 1,
+        decision: Decision {
+            decision_no: dno,
+            checker_no: None,
+            kind: "cube".into(),
+            player: 0,
+            played: played.into(),
+            best: "double".into(),
+            played_equity: Some(0.10),
+            best_equity: Some(0.185),
+            equity_loss: 0.085,
+            severity: "blunder".into(),
+            dice: None,
+            evaluation_status: "evaluated".into(),
+            checker_candidates: vec![],
+            cube_evaluation: None,
+        },
+        source: AssessmentSource::Native,
+        engine: "NeonGammon 5.0.0".into(),
+        depth: Some("2-ply".into()),
+        depth_plies: Some(2),
+        job_id: None,
+    };
+
+    let cube_offer = make_cube("cube-1", 1, "double");
+    let cube_take = make_cube("cube-2", 2, "take");
+
+    cx.update_window(window, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(match_id);
+            ws.match_summary = Some(MatchSummary {
+                id: match_id,
+                manual_position: false,
+                source_available: true,
+                filename: "wave1.xg".into(),
+                format: "xg".into(),
+                white: "Alice".into(),
+                black: "Bob".into(),
+                match_length: 7,
+                position_count: 2,
+                created_at: Utc::now(),
+            });
+            ws.games = vec![MatchGame {
+                cube_enabled: Some(true),
+                result: None,
+                game_no: 1,
+                position_count: 2,
+                white_score: 0,
+                black_score: 0,
+                crawford: false,
+            }];
+            ws.current_game_no = Some(1);
+            ws.positions = vec![pos1.clone(), pos2.clone()];
+            ws.cube_decisions = vec![cube_offer.clone(), cube_take.clone()];
+            ws.cube_total = Some(150);
+            ws.active_tab = AnalysisDetailTab::Cube;
+            ws.select_cube_decision("cube-1".into(), 1, None, window, cx);
+            ws.focus_handle.focus(window, cx);
+        });
+        window.render_frame(cx);
+
+        // Pre-double offer ("double") must NOT set cube_offer_pending on BoardView.
+        assert!(
+            !entity.read(cx).board_view.read(cx).cube_offer_pending(),
+            "pre-double offer should display pre-offer cube value"
+        );
+        // Cube list pagination footer renders Showing 2 of 150 + Load more button.
+        assert!(window.find("analysis-cube-list-count").visible());
+        assert!(window.find("cube-load-more-btn").visible());
+
+        // Pressing E in Cube mode steps to the next cube decision ("cube-2", played="take")
+        // instead of jumping back to Checker errors.
+        window.press("e", cx);
+        window.render_frame(cx);
+        assert!(matches!(
+            &entity.read(cx).active_target,
+            Some(ActiveBoardTarget::Cube { review_id, .. }) if review_id == "cube-2"
+        ));
+        assert!(
+            entity.read(cx).board_view.read(cx).cube_offer_pending(),
+            "take/drop response must display pending offered cube"
+        );
+
+        // Pressing Shift+E steps back to cube-1.
+        window.press("shift-e", cx);
+        window.render_frame(cx);
+        assert!(matches!(
+            &entity.read(cx).active_target,
+            Some(ActiveBoardTarget::Cube { review_id, .. }) if review_id == "cube-1"
+        ));
+
+        // Tab shortcuts 1..5 switch Analysis detail tabs cleanly.
+        window.press("3", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Statistics);
+        window.press("4", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Notes);
+        window.press("5", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Cards);
+        window.press("1", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
+
+        // Select checker position 0 and verify left/right step decisions rather than hijacking
+        // board view mode, while `v` / `[` / `]` control Before/Arrows/After.
+        entity.update(cx, |ws, cx| {
+            ws.select_checker_position(pos1.id, window, cx);
+            ws.preview.mode = BoardViewMode::Arrows;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            entity.read(cx).active_target,
+            Some(ActiveBoardTarget::Checker {
+                position_id: pos2.id
+            })
+        );
+        // Selecting a new move resets board view mode to Before; `v`/`[`/`]` cycle modes directly.
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Before);
+
+        window.press("v", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Arrows);
+        window.press("v", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::After);
+        window.press("[", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Before);
+        window.press("]", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::After);
+    })
+    .unwrap();
 }

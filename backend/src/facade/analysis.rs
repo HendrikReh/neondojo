@@ -34,6 +34,7 @@ use crate::{
     move_catalog::{self, GameDecisions, StoredMove},
     move_explanation::{self, MoveExplanation, MoveExplanationRequest},
     opening_book::{self, BookLookup},
+    player_insights::luck::{self, MatchLuckSummary},
     position_rollouts::{self, CreateRolloutRequest, RolloutTargetQuery, RolloutTargetView},
     practice,
     review_decisions::{self, ReviewDecisionPage, ReviewQuery},
@@ -262,6 +263,20 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             Ok(analysis_statistics::load_statistics(&self.state, job_id).await?)
+        })
+    }
+
+    pub fn get_match_luck(&self, match_id: Uuid) -> FacadeFuture<'_, Option<MatchLuckSummary>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            luck::load_match_luck(&self.state, match_id).await
+        })
+    }
+
+    pub fn calculate_match_luck(&self, match_id: Uuid) -> FacadeFuture<'_, MatchLuckSummary> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            luck::calculate_match_luck_service(&self.state, match_id).await
         })
     }
 

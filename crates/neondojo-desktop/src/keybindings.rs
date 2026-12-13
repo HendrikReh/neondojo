@@ -84,7 +84,15 @@ actions!(
         ToggleDiceEquity,
         RolloutChecker,
         RolloutCube,
-        // Board review (higher priority than Analysis position arrows)
+        CycleBoardViewMode,
+        AnalysisTabChecker,
+        AnalysisTabCube,
+        AnalysisTabStatistics,
+        AnalysisTabNotes,
+        AnalysisTabCards,
+        ToggleBookmark,
+        SaveNote,
+        // Board review
         ShowInitialBoard,
         ShowFinalBoard,
         // Playing
@@ -136,9 +144,10 @@ actions!(
 pub fn register_keybindings(cx: &mut App) {
     let play_ctx = Some("NeonPlay && !NeonPlaySetup && !Input && !NeonModal");
     let analysis_ctx = Some("NeonAnalysis && !Input && !NeonModal");
+    let analysis_with_input_ctx = Some("NeonAnalysis && !NeonModal");
     let players_ctx = Some("NeonPlayers && !Input && !NeonModal");
     let study_ctx = Some("NeonStudyExercise && !Input");
-    let review_ctx = Some("NeonBoardReview && !Input && !NeonModal");
+    let review_ctx = Some("NeonBoardReview && !NeonAnalysis && !Input && !NeonModal");
     let modal_ctx = Some(CTX_MODAL);
     let nav_ctx = Some(CTX_TEXT_NAV);
     let splitter_ctx = Some(CTX_SPLITTER);
@@ -170,6 +179,17 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("right", NextPosition, analysis_ctx),
         KeyBinding::new("e", NextError, analysis_ctx),
         KeyBinding::new("shift-e", PrevError, analysis_ctx),
+        KeyBinding::new("v", CycleBoardViewMode, analysis_ctx),
+        KeyBinding::new("space", CycleBoardViewMode, analysis_ctx),
+        KeyBinding::new("[", ShowInitialBoard, analysis_ctx),
+        KeyBinding::new("]", ShowFinalBoard, analysis_ctx),
+        KeyBinding::new("1", AnalysisTabChecker, analysis_ctx),
+        KeyBinding::new("2", AnalysisTabCube, analysis_ctx),
+        KeyBinding::new("3", AnalysisTabStatistics, analysis_ctx),
+        KeyBinding::new("4", AnalysisTabNotes, analysis_ctx),
+        KeyBinding::new("5", AnalysisTabCards, analysis_ctx),
+        KeyBinding::new("b", ToggleBookmark, analysis_ctx),
+        KeyBinding::new("cmd-s", SaveNote, analysis_with_input_ctx),
         // Players shortcuts (outside text inputs and modals)
         KeyBinding::new("1", PlayersTabProfile, players_ctx),
         KeyBinding::new("2", PlayersTabStats, players_ctx),
@@ -178,7 +198,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("cmd-]", PlayersNavigateForward, players_ctx),
         KeyBinding::new("cmd-r", PlayersRefresh, players_ctx),
         KeyBinding::new("r", PlayersRefresh, players_ctx),
-        // Board review overrides Left/Right while previewing a move/roll
+        // Board review (Play / Study) binds Left/Right; Analysis keeps Left/Right for Prev/Next Decision
         KeyBinding::new("left", ShowInitialBoard, review_ctx),
         KeyBinding::new("right", ShowFinalBoard, review_ctx),
         // Playing shortcuts

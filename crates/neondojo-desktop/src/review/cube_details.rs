@@ -2,6 +2,7 @@
 //! Kazaross-XG2 take-point view.
 
 use crate::i18n::current_locale;
+use crate::review::score_situation_label;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
@@ -14,12 +15,15 @@ use gpui_kit::{
     RenderOnce, SharedString, Styled, TestSupportExt, Window, base::StyledExt, div,
     prelude::FluentBuilder, px,
 };
-use neondojo::cube_context::{CubeContext, TakePointBasis, cube_context};
+use neondojo::cube_context::{CubeContext, MatchEquityConversion, TakePointBasis, cube_context};
 use neondojo_board::decode_match_context;
-use neondojo_i18n::{I18n, Param, format_equity, format_percent, localize_decision};
+use neondojo_i18n::{
+    I18n, Param, format_decimal, format_equity, format_percent, localize_decision,
+};
 use std::rc::Rc;
 
 type CalculateChancesHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type DisplayUnitHandler = Rc<dyn Fn(CubeEquityUnit, &mut Window, &mut App) + 'static>;
 
 /// Unit of cube outcome values.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -187,10 +191,13 @@ pub struct CubeDecisionDetailsView {
     /// `true` for Take / Pass response; `false` for Double / No-double offer.
     response: bool,
     players: [SharedString; 2],
+    played_action: Option<String>,
     evaluation: Option<CubeEvaluationData>,
+    display_unit: Option<CubeEquityUnit>,
     calculating_chances: bool,
     palette: Option<NeonPalette>,
     on_calculate_chances: Option<CalculateChancesHandler>,
+    on_display_unit: Option<DisplayUnitHandler>,
 }
 
 impl CubeDecisionDetailsView {
@@ -206,15 +213,36 @@ impl CubeDecisionDetailsView {
             player: player.min(1),
             response,
             players,
+            played_action: None,
             evaluation: None,
+            display_unit: None,
             calculating_chances: false,
             palette: None,
             on_calculate_chances: None,
+            on_display_unit: None,
         }
     }
 
     pub fn match_id(mut self, match_id: impl Into<String>) -> Self {
         self.match_id = Some(match_id.into());
+        self
+    }
+
+    pub fn played_action(mut self, action: impl Into<String>) -> Self {
+        self.played_action = Some(action.into());
+        self
+    }
+
+    pub fn display_unit(mut self, unit: Option<CubeEquityUnit>) -> Self {
+        self.display_unit = unit;
+        self
+    }
+
+    pub fn on_display_unit(
+        mut self,
+        handler: impl Fn(CubeEquityUnit, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_display_unit = Some(Rc::new(handler));
         self
     }
 
@@ -278,12 +306,72 @@ impl RenderOnce for CubeDecisionDetailsView {
         }
 
         if let Some(eval) = &self.evaluation {
-            let mwc = eval.unit == CubeEquityUnit::MatchWinningChance;
+            let conversion = self
+                .match_id
+                .as_deref()
+                .and_then(|mid| MatchEquityConversion::for_match_id(mid, self.player as i32));
+            let effective_unit = match (self.display_unit, conversion) {
+                (Some(unit), Some(_)) => unit,
+                _ => eval.unit,
+            };
+            let converted = effective_unit != eval.unit && conversion.is_some();
+            let mwc = effective_unit == CubeEquityUnit::MatchWinningChance;
+            let convert_val = |v: f64| -> f64 {
+                if !converted {
+                    return v;
+                }
+                let Some(conv) = conversion else {
+                    return v;
+                };
+                match effective_unit {
+                    CubeEquityUnit::MatchWinningChance => conv.emg_to_mwc(v),
+                    CubeEquityUnit::NormalizedCubeful => conv.mwc_to_emg(v),
+                }
+            };
+            let convert_loss = |native_loss: f64| -> f64 {
+                if !converted {
+                    return native_loss;
+                }
+                let Some(conv) = conversion else {
+                    return native_loss;
+                };
+                match effective_unit {
+                    CubeEquityUnit::MatchWinningChance => conv.delta_emg_to_mwc(native_loss),
+                    CubeEquityUnit::NormalizedCubeful => conv.delta_mwc_to_emg(native_loss),
+                }
+            };
             let fmt_val = |v: f64| {
+                let shown = convert_val(v);
                 if mwc {
-                    format_percent(locale, v, 2)
+                    format_percent(locale, shown, 2)
                 } else {
-                    format_equity(locale, v)
+                    format_equity(locale, shown)
+                }
+            };
+            let fmt_loss = |native_loss: f64| {
+                if native_loss <= 1e-6 {
+                    return if mwc {
+                        I18n::format(
+                            locale,
+                            "candidate",
+                            "percentagePoints",
+                            &[("value", format_decimal(locale, 0.0, 2, 2).into())],
+                        )
+                    } else {
+                        format_decimal(locale, 0.0, 3, 3)
+                    };
+                }
+                let shown = convert_loss(native_loss);
+                if mwc {
+                    let num = format!("-{}", format_decimal(locale, shown * 100.0, 2, 2));
+                    I18n::format(
+                        locale,
+                        "candidate",
+                        "percentagePoints",
+                        &[("value", num.into())],
+                    )
+                } else {
+                    format!("-{}", format_decimal(locale, shown, 3, 3))
                 }
             };
 
@@ -304,6 +392,24 @@ impl RenderOnce for CubeDecisionDetailsView {
             } else {
                 CubeOutcome::DoublePass
             };
+            let best_val = eval.value(best);
+            let played_outcome =
+                self.played_action
+                    .as_deref()
+                    .and_then(|action| match (self.response, action) {
+                        (true, "take") => Some(CubeOutcome::DoubleTake),
+                        (true, "drop" | "pass") => Some(CubeOutcome::DoublePass),
+                        (false, "no_double" | "no double") => Some(CubeOutcome::NoDouble),
+                        (false, "double") => {
+                            // Opponent chooses the lower value for the doubler between take and pass.
+                            if eval.double_take <= eval.double_pass {
+                                Some(CubeOutcome::DoubleTake)
+                            } else {
+                                Some(CubeOutcome::DoublePass)
+                            }
+                        }
+                        _ => None,
+                    });
 
             let label_for = |outcome: CubeOutcome| -> String {
                 match (self.response, outcome) {
@@ -321,14 +427,27 @@ impl RenderOnce for CubeDecisionDetailsView {
                 }
             };
 
-            let caption = format!(
-                "{} · {} · {}",
-                I18n::t(locale, "cube-context", "outcomes"),
+            let unit_caption = if converted {
+                format!(
+                    "{} ({})",
+                    I18n::t(
+                        locale,
+                        "cube-context",
+                        if mwc { "unitMwc" } else { "unitCubeful" }
+                    ),
+                    I18n::t(locale, "cube-context", "convertedUnit")
+                )
+            } else {
                 I18n::t(
                     locale,
                     "cube-context",
-                    if mwc { "unitMwc" } else { "unitCubeful" }
-                ),
+                    if mwc { "unitMwc" } else { "unitCubeful" },
+                )
+                .to_string()
+            };
+            let caption = format!(
+                "{} · {unit_caption} · {}",
+                I18n::t(locale, "cube-context", "outcomes"),
                 I18n::format(
                     locale,
                     "cube-context",
@@ -337,32 +456,75 @@ impl RenderOnce for CubeDecisionDetailsView {
                 )
             );
 
+            let unit_toggle = conversion.and_then(|_| {
+                let handler = self.on_display_unit.clone()?;
+                let h_emg = handler.clone();
+                let h_mwc = handler;
+                Some(
+                    div()
+                        .id("cube-unit-toggle")
+                        .test_support()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .child(
+                            ActionButton::new("cube-unit-emg")
+                                .label("EMG")
+                                .active(!mwc)
+                                .palette(p)
+                                .on_click(move |_, w, cx| {
+                                    h_emg(CubeEquityUnit::NormalizedCubeful, w, cx)
+                                }),
+                        )
+                        .child(
+                            ActionButton::new("cube-unit-mwc")
+                                .label("MWC")
+                                .active(mwc)
+                                .palette(p)
+                                .on_click(move |_, w, cx| {
+                                    h_mwc(CubeEquityUnit::MatchWinningChance, w, cx)
+                                }),
+                        ),
+                )
+            });
+
             let layout = table::Layout::new("cube-outcomes", cx);
             let columns = layout.columns([
                 (Fill(100.), I18n::t(locale, "board-review", "cubeOption")),
                 (Fixed(90.), I18n::t(locale, "app", "common.equity")),
+                (Fixed(76.), I18n::t(locale, "candidate", "loss")),
             ]);
             let cell = table::cells(&columns);
             let mut table = table::sized("cube-outcomes", p, columns.map(|(width, _)| width), 6.)
                 .accessibility_label(caption.clone())
-                .child(layout.text_header("headings", p, &columns));
+                .child(layout.aligned_text_header("headings", p, &columns, |i| i >= 1));
             let rows = layout.sorted(rows.iter().copied(), |outcome, col| match col {
                 0 => table::SortKey::text(label_for(*outcome)),
-                _ => table::SortKey::number(eval.value(*outcome)),
+                1 => table::SortKey::number(convert_val(eval.value(*outcome))),
+                _ => table::SortKey::number((best_val - eval.value(*outcome)).max(0.0)),
             });
             for (index, outcome) in rows.into_iter().enumerate() {
                 let is_best = outcome == best;
+                let is_played = played_outcome == Some(outcome);
+                let native_loss = (best_val - eval.value(outcome)).max(0.0);
                 table = table.child(
                     table::row(("outcome", index), index + 2, p)
                         .justify_between()
-                        .bg(if is_best { p.selected } else { p.surface })
+                        .bg(if is_best {
+                            p.selected
+                        } else if is_played {
+                            p.surface_alt
+                        } else {
+                            p.surface
+                        })
                         .child(
                             cell(1)
                                 .h_flex()
                                 .items_center()
-                                .gap(px(6.0))
+                                .flex_wrap()
+                                .gap(px(5.0))
                                 .text_table()
-                                .font_weight(if is_best {
+                                .font_weight(if is_best || is_played {
                                     FontWeight::SEMIBOLD
                                 } else {
                                     FontWeight::NORMAL
@@ -370,13 +532,35 @@ impl RenderOnce for CubeDecisionDetailsView {
                                 .text_color(p.text)
                                 .child(label_for(outcome))
                                 .when(is_best, |this| {
-                                    this.child(div().text_meta().text_color(p.accent).child(
-                                        format!("· {}", I18n::t(locale, "cube-context", "best")),
-                                    ))
+                                    this.child(
+                                        div()
+                                            .px(px(4.0))
+                                            .rounded(px(3.0))
+                                            .border_1()
+                                            .border_color(p.success_border)
+                                            .bg(p.success_bg)
+                                            .text_micro()
+                                            .text_color(p.success_text)
+                                            .child(I18n::t(locale, "cube-context", "best")),
+                                    )
+                                })
+                                .when(is_played, |this| {
+                                    this.child(
+                                        div()
+                                            .id(("cube-outcome-played", index))
+                                            .test_support()
+                                            .px(px(4.0))
+                                            .rounded(px(3.0))
+                                            .bg(p.selected)
+                                            .text_micro()
+                                            .text_color(p.accent)
+                                            .child(I18n::t(locale, "candidate", "played")),
+                                    )
                                 }),
                         )
                         .child(
                             cell(2)
+                                .text_right()
                                 .text_table()
                                 .tabular_nums()
                                 .font_weight(if is_best {
@@ -386,11 +570,32 @@ impl RenderOnce for CubeDecisionDetailsView {
                                 })
                                 .text_color(p.text)
                                 .child(fmt_val(eval.value(outcome))),
+                        )
+                        .child(
+                            cell(3)
+                                .text_right()
+                                .text_table()
+                                .tabular_nums()
+                                .text_color(if native_loss > 0.0005 {
+                                    p.danger_text
+                                } else {
+                                    p.muted
+                                })
+                                .child(fmt_loss(native_loss)),
                         ),
                 );
             }
             root = root
-                .child(div().text_meta().text_color(p.muted).child(caption))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .flex_wrap()
+                        .child(div().text_meta().text_color(p.muted).child(caption))
+                        .when_some(unit_toggle, |el, toggle| el.child(toggle)),
+                )
                 .child(table::scroll("cube-outcomes-scroll", table));
 
             if !self.response && too_good_to_double(eval, false) {
@@ -517,12 +722,72 @@ impl RenderOnce for CubeDecisionDetailsView {
 
             root = root.child(
                 div()
-                    .id("cube-take-point")
-                    .test_support()
-                    .text_meta()
-                    .tabular_nums()
-                    .text_color(p.muted)
-                    .child(take_line),
+                    .v_flex()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .id("cube-take-point")
+                            .test_support()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(take_line),
+                    )
+                    .when(
+                        ctx.gammon_values.is_some() || ctx.score_situation.is_some(),
+                        |el| {
+                            el.child(
+                                div()
+                                    .id("cube-gammon-values")
+                                    .test_support()
+                                    .h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .when_some(ctx.gammon_values, |row, gv| {
+                                        row.child(
+                                            div()
+                                                .text_micro()
+                                                .tabular_nums()
+                                                .text_color(p.muted)
+                                                .child(I18n::format(
+                                                    locale,
+                                                    "cube-context",
+                                                    "gammonValues",
+                                                    &[
+                                                        (
+                                                            "doubler",
+                                                            Param::from(format_decimal(
+                                                                locale, gv.doubler, 2, 2,
+                                                            )),
+                                                        ),
+                                                        (
+                                                            "taker",
+                                                            Param::from(format_decimal(
+                                                                locale, gv.taker, 2, 2,
+                                                            )),
+                                                        ),
+                                                    ],
+                                                )),
+                                        )
+                                    })
+                                    .when_some(ctx.score_situation, |row, sit| {
+                                        row.child(
+                                            div()
+                                                .px(px(6.0))
+                                                .py(px(1.0))
+                                                .rounded(px(4.0))
+                                                .bg(p.surface_alt)
+                                                .border_1()
+                                                .border_color(p.border)
+                                                .text_micro()
+                                                .text_color(p.text)
+                                                .child(score_situation_label(locale, sit)),
+                                        )
+                                    }),
+                            )
+                        },
+                    ),
             );
         }
 

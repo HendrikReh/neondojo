@@ -624,18 +624,35 @@ pub(crate) async fn dice_stats(
     id: Uuid,
     game: Option<i32>,
 ) -> Result<DiceStats, DomainError> {
-    library.read(move |db| {
-        crate::play::require_review_available_sqlite(db, id)?;
-        let mut sql = Sql::default();
-        let match_id = sql.bind(uuid(id));
-        sql.push(&format!("SELECT min(die1, die2), max(die1, die2), count(*) FROM positions WHERE match_uuid = {match_id}"));
-        if let Some(game) = game {
-            let var = sql.bind(game);
-            sql.push(&format!(" AND game_no = {var}"));
-        }
-        sql.push(" GROUP BY 1, 2");
-        let mut stmt = db.prepare(&sql.text)?;
-        let counts = stmt.query_map(rusqlite::params_from_iter(sql.params), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(super::dice_distribution(&counts))
-    }).await
+    library
+        .read(move |db| {
+            crate::play::require_review_available_sqlite(db, id)?;
+            let mut sql = Sql::default();
+            let match_id = sql.bind(uuid(id));
+            sql.push(&format!(
+                "SELECT min(die1, die2), max(die1, die2), count(*), \
+             sum(CASE WHEN player = 0 THEN 1 ELSE 0 END), \
+             sum(CASE WHEN player = 1 THEN 1 ELSE 0 END) \
+             FROM positions WHERE match_uuid = {match_id}"
+            ));
+            if let Some(game) = game {
+                let var = sql.bind(game);
+                sql.push(&format!(" AND game_no = {var}"));
+            }
+            sql.push(" GROUP BY 1, 2");
+            let mut stmt = db.prepare(&sql.text)?;
+            let counts = stmt
+                .query_map(rusqlite::params_from_iter(sql.params), |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(super::dice_distribution(&counts))
+        })
+        .await
 }

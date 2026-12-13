@@ -357,6 +357,84 @@ async fn running_competition_match_cannot_be_copied_into_a_rated_match() {
     library.close().await.unwrap();
 }
 
+#[tokio::test]
+async fn match_dice_reports_per_player_counts_and_get_match_luck_reads_stored_rows() {
+    use neondojo::sqlite_store::codec::Micros;
+
+    let (_dir, library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game-results-match.sgf");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+
+    // Dice stats include per-side roll counts summing to the total.
+    let dice = facade.match_dice(id, None).await.unwrap();
+    assert!(dice.total > 0);
+    assert_eq!(dice.player_totals[0] + dice.player_totals[1], dice.total);
+    let sum_per_roll: i64 = dice
+        .rolls
+        .iter()
+        .map(|r| r.player_counts[0] + r.player_counts[1])
+        .sum();
+    assert_eq!(sum_per_roll, dice.total);
+
+    // Unknown match returns NotFound; imported match initially has no stored luck.
+    assert_eq!(
+        facade
+            .get_match_luck(uuid::Uuid::new_v4())
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+    assert_eq!(facade.get_match_luck(id).await.unwrap(), None);
+
+    // Insert a stored match_luck row for the match's current source_revision & method.
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            let rev: i64 = tx.query_row(
+                "SELECT source_revision FROM matches WHERE id = ?1",
+                [Id(id)],
+                |row| row.get(0),
+            )?;
+            tx.execute(
+                "INSERT INTO match_luck (match_id, source_revision, method, engine_fingerprint,
+                    white_rolls, black_rolls, skipped_rolls, white_luck, black_luck, computed_at, games)
+                 VALUES (?1, ?2, ?3, ?4, 12, 11, 0, 0.75, -0.25, ?5, ?6)",
+                rusqlite::params![
+                    Id(id),
+                    rev,
+                    neondojo::player_insights::luck::METHOD,
+                    "test-fp",
+                    Micros(tx.now()),
+                    Json(vec![json!([1, 0.75, -0.25])]),
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let luck = facade
+        .get_match_luck(id)
+        .await
+        .unwrap()
+        .expect("stored luck");
+    assert_eq!(luck.match_id, id);
+    assert_eq!(luck.white_rolls, 12);
+    assert_eq!(luck.black_rolls, 11);
+    assert!((luck.white_luck - 0.75).abs() < 1e-9);
+    assert!((luck.black_luck + 0.25).abs() < 1e-9);
+    assert_eq!(luck.games.len(), 1);
+    assert_eq!(luck.games[0].game_no, 1);
+
+    library.close().await.unwrap();
+}
+
 #[test]
 fn source_metadata_uses_explicit_sgf_context_and_rejects_guesses() {
     let m = neondojo::databases::source_metadata(

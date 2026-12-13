@@ -171,21 +171,29 @@ pub(crate) fn cube_rule(
     ))
 }
 
-fn dice_distribution(counts: &[(i32, i32, i64)]) -> DiceStats {
-    let total = counts.iter().map(|(_, _, n)| n).sum();
+fn dice_distribution(counts: &[(i32, i32, i64, i64, i64)]) -> DiceStats {
+    let total = counts.iter().map(|(_, _, n, _, _)| n).sum();
+    let white_total = counts.iter().map(|(_, _, _, w, _)| w).sum();
+    let black_total = counts.iter().map(|(_, _, _, _, b)| b).sum();
     let mut rolls = Vec::new();
     for a in 1..=6 {
         for b in a..=6 {
+            let (count, white, black) = counts
+                .iter()
+                .find(|(x, y, _, _, _)| *x == a && *y == b)
+                .map(|(_, _, n, w, bl)| (*n, *w, *bl))
+                .unwrap_or((0, 0, 0));
             rolls.push(DiceCount {
                 dice: [a, b],
-                count: counts
-                    .iter()
-                    .find(|(x, y, _)| *x == a && *y == b)
-                    .map(|(_, _, n)| *n)
-                    .unwrap_or(0),
+                count,
+                player_counts: [white, black],
                 expected_probability: if a == b { 1.0 / 36.0 } else { 2.0 / 36.0 },
             });
         }
     }
-    DiceStats { total, rolls }
+    DiceStats {
+        total,
+        player_totals: [white_total, black_total],
+        rolls,
+    }
 }

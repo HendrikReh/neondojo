@@ -33,6 +33,7 @@
     "full": "Full game",
     "start": "Start rollout",
     "saved": "Saved rollouts",
+    "savedCount": "Rollout ({count})",
     "queued": "Queued",
     "running": "Running",
     "completed": "Completed",
@@ -564,6 +565,10 @@
     "previousDecision": "Previous decision",
     "errorOrdinal": "Error {index} of {total}",
     "errorTotal": "Errors: {total}",
+    "decisionOrdinal": "Decision {index} of {total}",
+    "decisionTotal": "Decisions: {total}",
+    "matchErrorOrdinal": "Match error {index} of {total}",
+    "matchErrorTotal": "Match errors: {total}",
     "cubeUnselected": "No cube decision selected. Use the buttons above the board to step through them.",
     "cubeNotEvaluated": "This analysis has no evaluation for this cube decision.",
     "returnToMove": "Back to the checker move",
@@ -581,7 +586,7 @@
     "alreadyInDeck": "Already in “{name}”.",
     "compareMoves": "Compare moves",
     "selectMoveToCompare": "Select a checker move to compare engines.",
-    "noComparisonResults": "Analyze the move with GNUbg, NeonGammon or TachiAI, or import XG evaluations to compare moves.",
+    "noComparisonResults": "Analyze the move with GNUbg, NeonGammon, TachiAI or PureTD, or import XG evaluations to compare moves.",
     "sortByXgDifference": "Sort {engine} by absolute equity difference to XG",
     "noCandidates": "No candidate values recorded.",
     "normalizedCubeful": "Normalized cubeful",
@@ -594,7 +599,15 @@
     "preview": "Preview",
     "unknownUnit": "Unit unknown",
     "mixedUnits": "Units per row",
-    "percentagePoints": "{value} pp"
+    "percentagePoints": "{value} pp",
+    "hoverPreview": "Hover preview",
+    "hoverPreviewHint": "Show board arrows while hovering over a candidate move",
+    "stepShortcutHint": "Alt+↑ / Alt+↓ to step candidates",
+    "precision3": "3 dec",
+    "precision6": "6 dec",
+    "precisionTooltip": "Toggle 3-decimal compact vs 6-decimal full precision",
+    "rollsDoublesSummary": "Doubles: {count} ({pct} · exp 16.7%)",
+    "rollsPipSummary": "Avg pips: {avg} (exp 8.17)"
   },
   "card-practice": {
     "start": "Practice results",
@@ -739,7 +752,10 @@
     "empty": "No decisions in this match meet the selected filters.",
     "decision": "Game {game} · Decision {decision}",
     "inDeck": "Already in this deck",
-    "add": "Add selection to deck"
+    "add": "Add selection to deck",
+    "hideInDeck": "Hide already in deck",
+    "allInDeck": "All suggested positions are already in this deck.",
+    "openOnBoard": "Open on board"
   },
   "configuration-error": {
     "duplicate_name": "A profile with this name already exists.",
@@ -783,7 +799,9 @@
     "takePointMatch": "Take point at this score: {value} ({table}; no gammons, no later cube use)",
     "takePointMoney": "Take point in money play: {value} (no gammons, no later cube use)",
     "takerChance": "{player} wins {value} of the games here.",
-    "takePointUnavailable": "No take point: a double is not possible or the score is outside the table."
+    "takePointUnavailable": "No take point: a double is not possible or the score is outside the table.",
+    "convertedUnit": "converted",
+    "gammonValues": "Gammon values · Doubler {doubler} · Taker {taker}"
   },
   "database-backup": {
     "title": "Database backup",
@@ -1309,8 +1327,8 @@
     "pointsPlayed": "Only the chosen play holds these points: {points}.",
     "prime": "Longest row of adjacent points: {best} after the best play, {played} after the chosen play.",
     "blots": "Blots left: {best} after the best play, {played} after the chosen play.",
-    "gammon": "Chance to win a gammon: {best} after the best play, {played} after the chosen play.",
-    "gammonLoss": "Risk of losing a gammon: {best} after the best play, {played} after the chosen play.",
+    "gammon": "Chance to win a gammon (G+BG): {best} after the best play, {played} after the chosen play.",
+    "gammonLoss": "Risk of losing a gammon (G+BG): {best} after the best play, {played} after the chosen play.",
     "same": "Both plays leave the same blots, shots and points. The difference lies in how the positions play out over the following rolls.",
     "note": "Counted from the two resulting boards. The engine’s equity decides which play is better.",
     "glossary": "Terms",
@@ -2080,7 +2098,16 @@
     "filterGame": "Filter by game",
     "allGames": "All games in this analysis",
     "resetFilters": "Reset filters",
-    "missing": "No evaluated decisions are available for this analysis scope yet."
+    "missing": "No evaluated decisions are available for this analysis scope yet.",
+    "showingOf": "Showing {shown} of {total}",
+    "luckNotCalculated": "Match roll luck has not been calculated yet.",
+    "calculateLuck": "Calculate luck",
+    "calculatingLuck": "Calculating luck…",
+    "netLuck": "Net {value}",
+    "result": "Result",
+    "moves": "Moves",
+    "luckWhite": "Luck W",
+    "luckBlack": "Luck B"
   },
   "settings": {
     "title": "Settings",
