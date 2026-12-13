@@ -9,6 +9,7 @@ pub mod codec;
 pub mod functions;
 pub(crate) mod lock;
 pub(crate) mod sql;
+mod timing;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
@@ -25,6 +26,7 @@ use std::{
     },
     thread::JoinHandle,
 };
+use timing::Timing;
 use tokio::sync::{Semaphore, oneshot};
 
 const BUSY_TIMEOUT_MS: u32 = 5_000;
@@ -723,6 +725,19 @@ impl Store {
         self.write_with(Priority::Foreground, f).await
     }
 
+    /// Queue import, derived-index and worker writes behind interactive edits.
+    /// Keep lease renewal, cancellation and shutdown on the foreground lane.
+    pub(crate) async fn write_background<T, E>(
+        &self,
+        f: impl FnOnce(&mut WriteTx<'_>) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<anyhow::Error> + Send + 'static,
+    {
+        self.write_with(Priority::Background, f).await
+    }
+
     /// Run `f` inside `BEGIN IMMEDIATE` on the writer thread. `Ok` commits,
     /// `Err` and a panic roll back. A write whose caller stopped waiting before
     /// the commit is rolled back or never started.
@@ -738,6 +753,13 @@ impl Store {
         T: Send + 'static,
         E: From<anyhow::Error> + Send + 'static,
     {
+        let timing = Timing::queued(
+            &f,
+            match priority {
+                Priority::Foreground => "Foreground",
+                Priority::Background => "Background",
+            },
+        );
         let (reply, response) = oneshot::channel::<Result<T, E>>();
         let job: Job = Box::new(move |db| {
             if reply.is_closed() {
@@ -745,6 +767,7 @@ impl Store {
             }
             let mut committed = false;
             let result = (|| {
+                let timing = timing.map(Timing::begin);
                 let tx = db
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(anyhow::Error::from)?;
@@ -762,6 +785,9 @@ impl Store {
                 } = write;
                 tx.commit().map_err(anyhow::Error::from)?;
                 committed = true;
+                if let Some(timing) = timing {
+                    timing.success();
+                }
                 for hook in after_commit {
                     // The commit is durable: a failing subscriber must not
                     // turn it into an error for the caller.
@@ -802,6 +828,7 @@ impl Store {
         T: Send + 'static,
         E: From<anyhow::Error> + Send + 'static,
     {
+        let timing = Timing::queued(&f, "Read");
         let closed = || anyhow!("The library is closed");
         let inner = self.current();
         let permit = inner
@@ -834,6 +861,7 @@ impl Store {
                 }
                 *slot = Some(db.get_interrupt_handle());
             }
+            let timing = timing.map(Timing::begin);
             let result = db
                 .execute_batch("BEGIN")
                 .map_err(|error| anyhow::Error::from(error).into())
@@ -841,6 +869,12 @@ impl Store {
             // From here on an interrupt would hit the next borrower.
             *lock(&interrupt) = None;
             let reusable = db.is_autocommit() || db.execute_batch("ROLLBACK").is_ok();
+            if let Some(timing) = timing
+                && result.is_ok()
+                && reusable
+            {
+                timing.success();
+            }
             if reusable && !readers.closed.load(Ordering::Acquire) {
                 lock(&readers.idle).push(db);
             }

@@ -130,6 +130,7 @@ pub(super) struct PreparedSync {
     pub(super) imported: crate::import::ImportedMatch,
     pub(super) source_moves: Vec<crate::import::sgf::SourceMove>,
     pub(super) hash: String,
+    pub(super) fingerprint: Option<Vec<u8>>,
 }
 
 impl PreparedSync {
@@ -143,7 +144,9 @@ impl PreparedSync {
             let (sgf, imported) =
                 normalize_and_replay_native(source, false, Some(&mut source_moves))?;
             let hash = format!("{:x}", Sha256::digest(sgf.as_bytes()));
+            let fingerprint = crate::library::derived::replay_fingerprint(&imported.positions);
             anyhow::Ok(Self {
+                fingerprint,
                 sgf,
                 imported,
                 source_moves,
@@ -190,44 +193,6 @@ pub(super) fn play_side(session: &PlaySession) -> Result<(Option<super::PlayMode
             Some(i16::try_from(session.human_player)?),
         )
     })
-}
-
-/// Refuse a source that rewrites a stored decision, or that removes stored
-/// decisions in append-only mode or adds decisions in rewind mode.
-pub(super) fn check_stored(
-    stored: &[crate::model::Position],
-    imported: &[crate::import::ImportedPosition],
-    mode: SyncMode,
-) -> Result<()> {
-    match mode {
-        SyncMode::AppendOnly => {
-            ensure!(
-                stored.len() <= imported.len(),
-                "Native play source removed existing decisions"
-            );
-        }
-        SyncMode::Rewind => {
-            ensure!(
-                imported.len() <= stored.len(),
-                "Native play rewind added unexpected decisions"
-            );
-        }
-    }
-    for (ordinal, (old, new)) in stored.iter().zip(imported).enumerate() {
-        ensure!(
-            old.ordinal == ordinal as i32
-                && old.game_no == new.game_no
-                && old.ply == new.ply
-                && old.player == new.player
-                && old.dice == new.dice
-                && old.board == new.board
-                && old.position_id == new.position_id
-                && old.gnubg_match_id == new.match_id
-                && old.notation == new.notation,
-            "Native play source rewrote an existing decision"
-        );
-    }
-    Ok(())
 }
 
 /// Whether a session's match was played with any assistance.

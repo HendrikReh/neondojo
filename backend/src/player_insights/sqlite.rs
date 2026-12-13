@@ -20,7 +20,7 @@ use crate::{
     configuration::ErrorThresholds,
     domain_error::DomainError,
     player_directory::sqlite::DISPLAY_NAME,
-    recurring_mistakes::MistakeKind,
+    recurring_mistakes::{MistakeKind, sqlite as decision_index},
     sqlite_store::{
         Store,
         codec::{Board, Id, Json},
@@ -164,44 +164,22 @@ fn require_player(db: &Connection, player: InsightPlayer) -> Result<(), DomainEr
         .ok_or_else(|| DomainError::from(ApiError::missing()))
 }
 
-/// The lowercase match names of the player's scope.
-fn names(db: &Connection, player: InsightPlayer) -> rusqlite::Result<Vec<String>> {
-    let (sql, id) = match player {
-        InsightPlayer::Profile(id) => (
-            "SELECT DISTINCT nd_lower(trim(a.name)) FROM player_aliases a
-             WHERE a.profile_id = ?1 ORDER BY 1",
-            id,
-        ),
-        InsightPlayer::Virtual(id) => (
-            "SELECT DISTINCT nd_lower(trim(a.name)) FROM virtual_player_members v
-             JOIN player_aliases a ON a.profile_id = v.profile_id
-             WHERE v.virtual_id = ?1 ORDER BY 1",
-            id,
-        ),
-    };
-    db.prepare(sql)?
-        .query_map([Id(id)], |row| row.get(0))?
-        .collect()
-}
-
-/// Bring the decision index of the player's matches up to date.
+/// Apply the same profile membership, eligibility, filters and last-N order
+/// before checking index fingerprints as when reading the report.
 pub(crate) async fn refresh(library: &Store, query: PlayerStatsQuery) -> Result<(), DomainError> {
-    let names = library
-        .read(move |db| -> Result<Vec<String>, DomainError> {
+    let stale = library
+        .read(move |db| -> Result<_, DomainError> {
             require_player(db, query.player)?;
-            Ok(names(db, query.player)?)
+            let sql = decision_index::report_candidates_sql(&scope_sql(&query));
+            let scope = ScopeParams::from_query(&query);
+            Ok(decision_index::stale_matches(
+                db,
+                &sql,
+                params_from_iter(scope.values()),
+            )?)
         })
         .await?;
-    if names.is_empty() {
-        return Ok(());
-    }
-    crate::recurring_mistakes::sqlite::refresh_scope(
-        library,
-        query.database_id,
-        names,
-        query.independent_only,
-    )
-    .await?;
+    decision_index::publish_stale(library, stale).await?;
     Ok(())
 }
 

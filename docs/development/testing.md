@@ -124,6 +124,65 @@ cargo test --locked -p neondojo --test library_facade
 
 The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, and backup and restore. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
+#### Scoped player statistics and live match saves
+
+Run the five regressions on temporary SQLite libraries. The benchmark flag enlarges the fixtures and prints timings and query plans. The default tests check the exact match IDs, write counts and saved records without latency thresholds.
+
+```sh
+NEONDOJO_SQLITE_BENCH=1 cargo test --locked -p neondojo --lib phase3_ -- --nocapture --test-threads=1
+```
+
+These local measurements compare the Phase 2 commit `6151b006` with Phase 3 using bundled SQLite 3.51.3 and the Rust debug profile on Apple Silicon. Each column gives the median of three runs. Each run took the median of seven samples after a warm-up. Tracing, query plans, fixture creation, engine work and UI rendering were outside the timers.
+
+| Operation | Before | After |
+|---|---:|---:|
+| Stats, last 20 of 200 matches, empty decision index | 1,165.08 ms | 138.72 ms |
+| Stats, same request with the index current | 17.51 ms | 18.70 ms |
+| Append one checker move, writer dispatch through commit | 18.71 ms | 13.51 ms |
+| Same append including replay and fingerprint preparation | 35.89 ms | 32.56 ms |
+
+The Stats timer covers `BackendFacade::get_player_stats`. The synthetic profile has 200 matches without moves or analyses to isolate the cost of checking and publishing index entries. The test clears the index outside the timer before each pair of requests. The first request indexed 20 matches instead of 200. The repeat request varied across runs and showed no consistent speedup. SQLite still ranks the player's eligible history. The candidate query used indexed lookups for profiles, match sides, matches and index entries, returning 20 rows with 22,623 VM steps and 237 full-scan steps.
+
+The live fixture appends to 963 events across 21 money games, including a double and take. A separate trace counted 964 move insert attempts and 21 game upserts before the change, then one of each. SQLite looks up games by match and counts saved moves with a covering index on match, game and move number. The writer timer includes validation and the archive transaction. The longer timer also includes SGF normalization, replay and hashing. Both exclude session state and undo serialization. Replay and validation still scale with history, and timings varied more than the statement counts.
+
+#### Writer scheduling under contention
+
+The scheduling tests hold the writer, queue prepared work, then queue one foreground edit to the default database's version. They check which writes the edit sees, verify the entire backlog completes, and exercise decision publication, cancellation, lease renewal and timing events. The default tests queue two items and make no machine-specific latency assertions.
+
+```sh
+NEONDOJO_SQLITE_BENCH=1 cargo test --locked -p neondojo --lib sqlite_store::tests::scheduling -- --nocapture --test-threads=1
+```
+
+With the benchmark flag, each run uses a fresh temporary library and queues 12 transactions before the edit. The import fixture repeats `analysis-game1.sgf` with different trailing whitespace so each source has a distinct hash. The checkpoint fixture writes 100 decision rows per game for a running match job.
+
+| Queued work | Edit before | Edit after | Speedup | All writes before | All writes after |
+|---|---:|---:|---:|---:|---:|
+| 12 prepared match imports | 108.34 ms | 4.20 ms | 25.8× | 108.35 ms | 109.12 ms |
+| 12 game checkpoints | 57.52 ms | 3.88 ms | 14.8× | 57.53 ms | 60.90 ms |
+
+These local measurements compare the Phase 1 writer priorities at `553e3a7e` with the background scheduling changes. Both runs used bundled SQLite 3.51.3, the Rust debug profile and disabled timing logs. Times are medians of seven samples after one warm-up. Both clocks start when the test releases the writer. Edit latency ends when the store returns the committed edit. Total time ends when all queued calls return. The measurements exclude fixture creation, parsing, the artificial hold and UI work.
+
+The edit observed 12 prior commits in every baseline run and zero in every updated run. The same transactions still run, and the total time was slightly higher in this sample. Actual edit latency also depends on the remaining duration of any transaction already in progress. For live diagnostics see [transaction timings](architecture.md#main-app-sqlite-store).
+
+#### Decision index, job polling and bookmark query plans
+
+The `sqlite_work_` tests run on temporary libraries. They check results and reject full-scan steps during single-match decision loading, idle worker claims and single-bookmark classification. The normal suite uses small fixtures. To print `EXPLAIN QUERY PLAN` and measure the same operations on larger fixtures, run
+
+```sh
+NEONDOJO_SQLITE_BENCH=1 cargo test --locked -p neondojo --lib sqlite_work_ -- --nocapture --test-threads=1
+```
+
+Local measurements with bundled SQLite 3.51.3 and the debug Rust profile compared the queries at `038b84d6` with the scoped lookups and cached statements. Each time is the median of seven warm store calls after one traced execution. The timer includes writer dispatch, the transaction, SQL preparation or cache lookup, Rust decoding and result checks. Fixture setup, tracing, query plans, engine work and UI rendering are excluded.
+
+| Operation and synthetic fixture | Before | After | Full-scan steps before → after |
+|---|---:|---:|---:|
+| Load the candidate and 100 selected decisions for one of 500 matches, each with 100 native and 100 imported decisions | 710.61 ms | 2.14 ms | 9,481 → 0 |
+| Recover and claim with 50,000 completed jobs and none active | 34.78 ms | 0.096 ms | 99,998 → 0 |
+| Recover and claim with 5,000 completed assessments and none active | 0.924 ms | 0.046 ms | 9,998 → 0 |
+| Classify one of 50,000 saved positions | 31.07 ms | 4.95 ms | 49,999 → 0 |
+
+The decision test runs the source queries on the writer connection to collect their counters together. It stops before SGF replay and index publication. The bookmark test saves an existing bookmark with a missing plan and rolls back a savepoint inside each sample so the next run sees the same data. The assessment worker walks the partial index of active requests, which is empty in this fixture. Timings vary with machine load and statement cache state.
+
 #### Study browser and queue query plans
 
 Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.

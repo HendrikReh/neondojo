@@ -15,7 +15,7 @@ BUNDLE_CHECK_SCRIPT = ROOT / "tools" / "check_release_bundle.sh"
 VERIFY_SCRIPT = ROOT / "tools" / "verify_local.sh"
 PURETD_FILES = (
     "cubeful_money_768_768_512_256_256.bin",
-    "cubeless_prob5_512_512_256_256.bin",
+    "cubeless_prob5_768_768_512_256_256.bin",
     "bg_bearoff_c.bin",
 )
 
@@ -234,8 +234,8 @@ class PackageMacosAppGuardTest(unittest.TestCase):
     def test_incomplete_puretd_assets_fail_without_replacing_bundle(self) -> None:
         cases = {
             "bg_bearoff_c.bin": lambda d: (d / "bg_bearoff_c.bin").unlink(),
-            "cubeless_prob5_512_512_256_256.bin": lambda d: (
-                d / "cubeless_prob5_512_512_256_256.bin"
+            "cubeless_prob5_768_768_512_256_256.bin": lambda d: (
+                d / "cubeless_prob5_768_768_512_256_256.bin"
             ).write_bytes(b""),
             "LICENSE": lambda d: (d / "LICENSE").unlink(),
         }

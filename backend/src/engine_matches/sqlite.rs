@@ -355,7 +355,7 @@ pub(super) async fn claim(
     let claimed_at = tokio::time::Instant::now();
     let lease = chrono::Duration::from_std(LEASE)?;
     let series = library
-        .write(move |tx| -> Result<Option<Series>> {
+        .write_background(move |tx| -> Result<Option<Series>> {
             let now = tx.now();
             requeue(
                 tx,
@@ -390,7 +390,7 @@ pub(super) async fn claim(
 /// Fail the series the lease `token` holds with `message`; whether it held it.
 pub(super) async fn fail(library: &Store, id: Uuid, token: Uuid, message: String) -> Result<bool> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             Ok(tx.execute(
                 "UPDATE engine_match_runs SET status = 'failed', error = ?3, lease_token = NULL,
                      lease_until = NULL
@@ -436,7 +436,7 @@ pub(super) async fn save_checkpoint(
     checkpoint: Checkpoint,
 ) -> Result<bool> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             Ok(tx.execute(
                 &format!(
                     "INSERT INTO engine_match_game_checkpoints
@@ -465,7 +465,7 @@ pub(super) async fn store_progress(
     progress: LiveProgress,
 ) -> Result<bool> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             Ok(tx.execute(
                 &format!(
                     "INSERT INTO engine_match_progress
@@ -509,7 +509,7 @@ pub(super) async fn commit_unit(
     result: UnitResult,
 ) -> Result<bool> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let updated = tx.execute(
                 &format!(
                     "UPDATE engine_match_runs SET completed_matches = ?3 + 1, attempts = 1,

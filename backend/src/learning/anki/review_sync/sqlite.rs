@@ -53,7 +53,7 @@ pub(super) async fn linked(library: &Store, id: Uuid, link: Uuid) -> ApiResult<b
 /// Count `sent` reviews towards the link `link` of the deck `id`.
 pub(super) async fn count_sent(library: &Store, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             tx.execute(
                 "UPDATE anki_auto_sync SET sent_reviews = sent_reviews + ?3
                  WHERE deck_id = ?1 AND link_id = ?2",
@@ -85,7 +85,7 @@ pub(super) async fn reconcile(
     auto_link: Option<Uuid>,
 ) -> ApiResult<(usize, Vec<OutgoingReview>)> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM decks WHERE id = ?1)",
                 [Id(deck_id)],

@@ -751,3 +751,5 @@ fn reports_the_linked_sqlite_version() {
     assert_eq!(sqlite_version(), "3.51.3");
     ensure_supported_sqlite().unwrap();
 }
+
+mod scheduling;

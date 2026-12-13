@@ -102,24 +102,27 @@ pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
 /// queued job with `token`.
 pub(super) async fn claim(library: &Store, token: Uuid) -> Result<Option<Claimed>> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = tx.now();
+            // Repeat the partial index predicate for match_assessments_queue in both worker queries.
             // An expired request may already have been billed. Retry only on
             // explicit user action.
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE match_assessments SET status = 'failed', error_code = 'interrupted',
                      lease_token = NULL, lease_until = NULL
-                 WHERE status = 'running' AND lease_until <= ?1",
-                [Micros(now)],
-            )?;
+                 WHERE status IN ('queued', 'running') AND status = 'running' AND lease_until <= ?1",
+            )?.execute([Micros(now)])?;
             Ok(tx
-                .query_row(
+                .prepare_cached(
                     "UPDATE match_assessments SET status = 'running', lease_token = ?1,
                          lease_until = ?2
-                     WHERE id = (SELECT id FROM match_assessments WHERE status = 'queued'
+                     WHERE id = (SELECT id FROM match_assessments
+                                 WHERE status IN ('queued', 'running') AND status = 'queued'
                                  ORDER BY created_at, id LIMIT 1)
                      RETURNING id, report_id, report_version, language, model,
                          provider_base_url, reasoning_effort",
+                )?
+                .query_row(
                     params![
                         Id(token),
                         Micros(now + chrono::Duration::seconds(LEASE_SECONDS.into())),
@@ -157,7 +160,7 @@ pub(super) async fn save(
 ) -> Result<bool> {
     let result = result.map(serde_json::to_value).transpose()?;
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             Ok(tx.execute(
                 "UPDATE match_assessments SET status = ?3, result = ?4, error_code = ?5,
                      lease_token = NULL, lease_until = NULL
@@ -179,6 +182,33 @@ mod tests {
             .await
             .unwrap();
         (library, folder)
+    }
+
+    #[tokio::test]
+    async fn sqlite_work_idle_assessment_claim_skips_completed_history() {
+        use crate::library::query_tests::{benchmark, check_writer_work};
+
+        let (library, _folder) = library().await;
+        let store = library.store();
+        store
+            .write(|tx| {
+                tx.execute(
+                    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < ?1)
+                 INSERT INTO match_assessments(id,report_id,report_version,language,prompt_version,
+                                               model,status,result,created_at)
+                 SELECT unhex(printf('%032x',i)),unhex(printf('%032x',i)),1,'en',1,'model',
+                        'completed','{}',i FROM n",
+                    [if benchmark() { 5_000 } else { 100 }],
+                )?;
+                anyhow::Ok(())
+            })
+            .await
+            .unwrap();
+        check_writer_work(store, "idle assessment claim", async || {
+            assert!(claim(store, Uuid::new_v4()).await.unwrap().is_none());
+        })
+        .await;
+        library.close().await.unwrap();
     }
 
     fn assessment() -> super::super::Assessment {

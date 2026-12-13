@@ -176,7 +176,7 @@ pub(in crate::learning) async fn prepare_game_plans(
     }
     let classifier = crate::game_plan::CLASSIFIER;
     let left = library
-        .write(move |tx| {
+        .write_background(move |tx| {
             for (batch, limit) in GAME_PLAN_BATCHES.into_iter().enumerate() {
                 let rows = tx
                     .prepare(

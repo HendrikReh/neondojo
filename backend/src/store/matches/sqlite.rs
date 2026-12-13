@@ -142,7 +142,7 @@ pub(crate) async fn insert_match_import(
 ) -> Result<ImportResponse> {
     let import = OwnedImport::from(prepared);
     library
-        .write(move |tx| write_import(tx, database_id, import))
+        .write_background(move |tx| write_import(tx, database_id, import))
         .await
 }
 
@@ -231,7 +231,8 @@ pub(crate) fn write_import(
         ],
     )?;
     derived::catalog_match_players(tx, id)?;
-    let positions = insert_positions(tx, id, &imported)?;
+    let positions = append_positions(tx, id, &imported, &[])?;
+    derived::store_played_record_fingerprints(tx, &[id])?;
     insert_games(tx, id, &imported.games)?;
     insert_moves(tx, id, &positions, &source_moves)?;
     insert_analyses(tx, id, &positions, &source_analysis)?;
@@ -243,11 +244,13 @@ pub(crate) fn write_import(
     })
 }
 
-/// The positions of a new match, keyed by `(game_no, ply)`.
-fn insert_positions(
+/// Keep the verified prefix's occurrence IDs, then insert only new positions.
+/// A fresh import has an empty prefix. A rewind keeps only its surviving rows.
+pub(crate) fn append_positions(
     db: &Connection,
     match_id: Uuid,
     imported: &ImportedMatch,
+    stored: &[Uuid],
 ) -> Result<HashMap<(i32, i32), Uuid>> {
     let mut statement = db.prepare_cached(
         "INSERT INTO positions (id, match_uuid, ordinal, game_no, ply, player, die1, die2, board,
@@ -255,7 +258,10 @@ fn insert_positions(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
     let mut ids = HashMap::with_capacity(imported.positions.len());
-    for (ordinal, position) in imported.positions.iter().enumerate() {
+    for (p, &id) in imported.positions.iter().zip(stored) {
+        ids.insert((p.game_no, p.ply), id);
+    }
+    for (ordinal, position) in imported.positions.iter().enumerate().skip(stored.len()) {
         let id = Uuid::new_v4();
         let board = Board::from_points(&position.board).map_err(anyhow::Error::msg)?;
         statement.execute(params![
@@ -274,7 +280,6 @@ fn insert_positions(
         ])?;
         ids.insert((position.game_no, position.ply), id);
     }
-    derived::store_played_record_fingerprints(db, &[match_id])?;
     Ok(ids)
 }
 
@@ -301,11 +306,11 @@ pub(crate) fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame])
     Ok(())
 }
 
-pub(crate) fn insert_moves(
+pub(crate) fn insert_moves<'a>(
     db: &Connection,
     match_id: Uuid,
     positions: &HashMap<(i32, i32), Uuid>,
-    moves: &[SourceMove],
+    moves: impl IntoIterator<Item = &'a SourceMove>,
 ) -> Result<()> {
     let mut statement = db.prepare_cached(
         "INSERT INTO match_moves (id, match_uuid, game_no, move_no, kind, player, notation,
@@ -373,19 +378,6 @@ fn insert_analyses(
         derived::mark_imported_analysis_rows(db, &[match_id])?;
     }
     Ok(())
-}
-
-/// The positions of a stored match, keyed by `(game_no, ply)`.
-pub(crate) fn stored_positions(
-    db: &Connection,
-    match_id: Uuid,
-) -> Result<HashMap<(i32, i32), Uuid>> {
-    Ok(db
-        .prepare("SELECT game_no, ply, id FROM positions WHERE match_uuid = ?1")?
-        .query_map([Id(match_id)], |row| {
-            Ok(((row.get(0)?, row.get(1)?), row.get::<_, Id>(2)?.0))
-        })?
-        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The columns [`position`] reads, from a `positions` row `p`.

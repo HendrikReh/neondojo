@@ -35,7 +35,7 @@ if [ "${#neongammon_models[@]}" -eq 0 ]; then
 fi
 require "neongammon/data/bearoff_1sided.db"
 require "puretd/cubeful_money_768_768_512_256_256.bin"
-require "puretd/cubeless_prob5_512_512_256_256.bin"
+require "puretd/cubeless_prob5_768_768_512_256_256.bin"
 require "puretd/bg_bearoff_c.bin"
 require "puretd/LICENSE"
 

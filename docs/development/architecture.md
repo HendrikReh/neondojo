@@ -52,6 +52,15 @@ A fresh installation creates `library.sqlite3` under the NeonDojo Application Su
 
 **Writes and reads.** One thread (`neondojo-sqlite-writer`) owns the only read-write connection. A write is a closure passed to `Store::write`: it runs inside `BEGIN IMMEDIATE`, commits when it returns `Ok`, and rolls back on an error, a panic, or a caller that stopped waiting. Because the closure already holds the write lock, it reads its preconditions itself, and the store needs neither row locks nor advisory locks. Writes wait in two lanes; foreground writes overtake queued background writes, so an edit does not wait behind import or worker commits. A read is a closure passed to `Store::read` on one of four read-only connections and sees one snapshot; a read whose caller stopped waiting is interrupted. Nothing holds a transaction across an `.await`: engine calls, parsing and file work run between closures, followed by one write that compares and commits.
 
+**Writer priority.** Use `Store::write` for interactive edits, job submissions, cancellations, lease renewals and shutdown releases. Use `Store::write_background` for match imports, worker claims and results, progress and checkpoints, Anki synchronization and derived index maintenance. The writer takes the oldest foreground entry first. Once a transaction starts it runs to completion. Sustained foreground traffic can delay background work. Keep ownership and revision checks inside the write so a cancellation or edit can safely overtake a pending update.
+
+**Transaction timings.** Set `RUST_LOG=neondojo=info,neondojo::sqlite_store::timing=debug` when starting the desktop to log store operations. Each event identifies the Rust operation, lane (`Foreground`, `Background` or `Read`) and outcome (`ok`, `error` or `panic`). The operation comes from the Rust callable's type name and can change with refactoring. The events omit SQL, argument values and error text.
+
+- `wait_us` measures submission to the start of the transaction attempt. For reads it includes waiting for a permit, blocking thread dispatch and connection setup.
+- `transaction_us` measures the transaction attempt through commit or rollback, including work inside the closure. Post-commit hooks run outside that interval. Requests dropped before starting a transaction produce no timing event.
+
+Timing is off at the normal log level. Enable it briefly when investigating contention because writing diagnostic logs can itself delay later work. See the [writer scheduling benchmarks](testing.md#writer-scheduling-under-contention).
+
 **Time and notifications.** `WriteTx::now()` supplies the transaction's timestamp. Hooks registered with `WriteTx::after_commit` run after the commit, so subscribers never see an uncommitted change.
 
 **Durability.** The writer uses WAL with 4 KiB pages, `synchronous=FULL`, `fullfsync=ON`, enforced foreign keys, `trusted_schema=OFF` and a five-second busy timeout. A separate thread (`neondojo-sqlite-checkpoint`) runs a passive checkpoint after 128 commits or about 4 MiB of new WAL. `ensure_supported_sqlite()` refuses to run on a linked SQLite older than 3.51.3.
@@ -89,6 +98,10 @@ One NeonDojo process owns an open library. The single writer serializes changes.
 Imports store the original file, canonical SGF, resolved import warnings (`import_warnings`), and normalized positions together in the SQLite library. A position records 26 signed checker counts including the bar, the player on roll, the dice, the game and move numbers, and the played move. Each library match also stores a `played_record_fingerprint` derived from its positions and updated in the same write transaction for duplicate match detection. The game catalog also records games without checker moves, with their opening score and Crawford status. On first access, older imports build the catalog from stored SGF.
 
 The **80-bit GNUbg Position ID** encodes checker counts as 14 Base64 characters. Exact board searches use its B-tree index without reparsing the original file. The separate **72-bit GNUbg Match ID** records match length, score, cube, dice and rules. A match, game and move-order index gives direct access to a late game without loading earlier games. Derived read models (`decision_index`, `decision_index_matches`, `native_analysis_revisions`, `imported_analysis_revisions`, `review_hits`, `review_hit_sets`) are included in the exported snapshot. Restore clears their rows, rebuilds analysis revisions before activation, and lets the app rebuild browse indexes as needed.
+
+Live play prepares the played-record fingerprint during SGF replay. The writer verifies the surviving checker positions in ordinal order and reuses their UUIDs. An append skips each game's contiguous sequence of saved events, including cube and resignation actions. A gap causes that game to be replayed with conflict-safe inserts. Rewinds prune the removed tail while retaining notes and analyses on surviving occurrences.
+
+Player Stats and Insights use the same match selection for decision-index refresh and reporting. Profile membership, eligibility, date, database and format filters apply before the last-N limit. Only stale matches in that selection are rebuilt. See the [SQLite regression tests and benchmarks](testing.md#scoped-player-statistics-and-live-match-saves).
 
 ## Private demo data
 

@@ -300,8 +300,9 @@ pub(crate) async fn cancel(library: &Store, id: Uuid) -> Result<Option<(bool, Jo
 /// long ago it was renewed. PostgreSQL's `least(99, NULL)` is 99, so a
 /// checker rollout without lines keeps 99.
 fn recover_expired_in(tx: &WriteTx<'_>, all: bool, owned: &[Uuid]) -> Result<Vec<Uuid>> {
+    // Repeat the partial index predicate for jobs_active_claim in both worker queries.
     let mut expired = tx
-        .prepare(
+        .prepare_cached(
             "UPDATE jobs SET
                  status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END,
                  error = CASE WHEN attempts >= 3 THEN 'Worker lease expired after 3 attempts' END,
@@ -317,8 +318,9 @@ fn recover_expired_in(tx: &WriteTx<'_>, all: bool, owned: &[Uuid]) -> Result<Vec
                      ELSE 0
                  END,
                  updated_at = ?1
-             WHERE status = 'running' AND (?2 OR (lease_until < ?1
-                 AND coalesce(lease_token NOT IN (SELECT unhex(value) FROM json_each(?3)), 1)))
+             WHERE status IN ('queued', 'running') AND status = 'running'
+                 AND (?2 OR (lease_until < ?1
+                     AND coalesce(lease_token NOT IN (SELECT unhex(value) FROM json_each(?3)), 1)))
              RETURNING id, kind, status",
         )?
         .query_map(params![Micros(tx.now()), all, Ids(owned)], |row| {
@@ -362,21 +364,19 @@ pub(crate) struct Claim {
 /// run one at a time. Ties on the creation time go by id.
 pub(crate) async fn claim(library: &Store, token: Uuid, owned: Vec<Uuid>) -> Result<Claim> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let expired = recover_expired_in(tx, false, &owned)?;
             let now = tx.now();
             let job = tx
-                .query_row(
-                    &format!(
-                        "UPDATE jobs SET status = 'running', lease_token = ?1, lease_until = ?2,
-                             attempts = attempts + 1, updated_at = ?3
-                         WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND {CLAIMABLE}
-                             ORDER BY created_at, id LIMIT 1)
-                         RETURNING {JOB}"
-                    ),
-                    params![Id(token), lease_until(now), Micros(now)],
-                    job,
-                )
+                .prepare_cached(&format!(
+                    "UPDATE jobs SET status = 'running', lease_token = ?1, lease_until = ?2,
+                         attempts = attempts + 1, updated_at = ?3
+                     WHERE id = (SELECT id FROM jobs
+                         WHERE status IN ('queued', 'running') AND status = 'queued' AND {CLAIMABLE}
+                         ORDER BY created_at, id LIMIT 1)
+                     RETURNING {JOB}"
+                ))?
+                .query_row(params![Id(token), lease_until(now), Micros(now)], job)
                 .optional()?;
             if let Some(job) = &job {
                 status_changed(tx, job.id, &job.kind)?;
@@ -453,7 +453,7 @@ pub(crate) async fn finish(
     error: Option<String>,
 ) -> Result<bool> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let kind: Option<String> = tx
                 .query_row(
                     "UPDATE jobs SET status = ?3, result = coalesce(?4, result), error = ?5,
@@ -500,7 +500,7 @@ pub(crate) async fn renew(library: &Store, id: Uuid, token: Uuid) -> Result<bool
 
 pub(crate) async fn progress(library: &Store, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = tx.now();
             let updated = tx.execute(
                 "UPDATE jobs SET progress = ?3, updated_at = ?4, lease_until = ?5

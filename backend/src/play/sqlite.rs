@@ -25,6 +25,7 @@ use crate::{
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, ffi, params};
 use serde_json::json;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// The stored session `state` with its relational library link and pause
@@ -514,6 +515,7 @@ pub(super) fn sync(
         imported,
         source_moves,
         hash,
+        fingerprint,
     } = prepared;
     let id = match target {
         ArchiveTarget::Existing(id) => id,
@@ -561,12 +563,12 @@ pub(super) fn sync(
         derived::catalog_match_players(tx, id)?;
     }
     update_mode_metadata(tx, session, id)?;
-    let (old_source, old_white, old_black): (String, String, String) = tx.query_row(
-        "SELECT sgf, white, black FROM matches WHERE id = ?1",
-        [Id(id)],
+    let (changed, old_white, old_black): (Flag, String, String) = tx.query_row(
+        "SELECT sgf <> ?2, white, black FROM matches WHERE id = ?1",
+        params![Id(id), sgf],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    let invalidated_jobs = if old_source != sgf {
+    let invalidated_jobs = if changed.0 {
         // A worker must not append checkpoints for a superseded source.
         // Preserve completed history and position analyses, fence in-flight
         // match jobs.
@@ -574,14 +576,7 @@ pub(super) fn sync(
     } else {
         Vec::new()
     };
-    let stored = tx
-        .prepare(&format!(
-            "SELECT {} FROM positions p WHERE p.match_uuid = ?1 ORDER BY p.ordinal",
-            matches_sqlite::POSITION
-        ))?
-        .query_map([Id(id)], |row| matches_sqlite::position(row, 0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    library::check_stored(&stored, &imported.positions, mode)?;
+    let stored = checked_positions(tx, id, &imported.positions, mode)?;
     let kept = imported.positions.len() as i64;
     if mode == SyncMode::Rewind && imported.positions.len() < stored.len() {
         // Delete only tail positions so surviving position UUIDs, notes and
@@ -614,30 +609,7 @@ pub(super) fn sync(
             derived::drop_review_hits(tx, &[id])?;
         }
     }
-    let mut insert = tx.prepare_cached(
-        "INSERT INTO positions (id, match_uuid, ordinal, game_no, ply, player, die1, die2, board,
-             position_id, gnubg_match_id, notation)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-         ON CONFLICT (match_uuid, ordinal) DO NOTHING",
-    )?;
-    for (ordinal, position) in imported.positions.iter().enumerate().skip(stored.len()) {
-        insert.execute(params![
-            Id(Uuid::new_v4()),
-            Id(id),
-            ordinal as i64,
-            position.game_no,
-            position.ply,
-            position.player,
-            position.dice[0],
-            position.dice[1],
-            Board::from_points(&position.board).map_err(anyhow::Error::msg)?,
-            position.position_id,
-            position.match_id,
-            position.notation,
-        ])?;
-    }
-    drop(insert);
-    derived::store_played_record_fingerprints(tx, &[id])?;
+    let positions = matches_sqlite::append_positions(tx, id, &imported, &stored)?;
     if mode == SyncMode::Rewind {
         let max_game = imported.games.iter().map(|game| game.game_no).max();
         let imported_rows: bool = tx.query_row(
@@ -657,31 +629,15 @@ pub(super) fn sync(
         }
         trim_moves(tx, id, &imported.games, &source_moves)?;
     }
-    let mut games = tx.prepare_cached(
-        "INSERT INTO match_games (id, match_uuid, game_no, position_count, white_score,
-             black_score, crawford, cube_enabled)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT (match_uuid, game_no) DO UPDATE SET
-             position_count = excluded.position_count, white_score = excluded.white_score,
-             black_score = excluded.black_score, crawford = excluded.crawford,
-             cube_enabled = excluded.cube_enabled",
-    )?;
-    for game in &imported.games {
-        games.execute(params![
-            Id(Uuid::new_v4()),
-            Id(id),
-            game.game_no,
-            game.position_count,
-            game.white_score,
-            game.black_score,
-            Flag(game.crawford),
-            game.cube_enabled.map(Flag),
-        ])?;
-    }
-    drop(games);
+    let previous = if mode == SyncMode::AppendOnly && matches!(target, ArchiveTarget::Existing(_)) {
+        saved_games(tx, id)?
+    } else {
+        HashMap::new()
+    };
+    sync_games(tx, id, &imported.games, &previous)?;
     tx.execute(
         "UPDATE matches SET sha256 = ?2, original = ?3, sgf = ?4, white = ?5, black = ?6,
-             position_count = ?7,
+             position_count = ?7, played_record_fingerprint = ?11,
              metadata_version = metadata_version + CASE WHEN result_state IS NOT ?8
                  OR white_score IS NOT ?9 OR black_score IS NOT ?10 THEN 1 ELSE 0 END,
              result_state = ?8, white_score = ?9, black_score = ?10,
@@ -698,14 +654,21 @@ pub(super) fn sync(
             result,
             session.scores[0],
             session.scores[1],
+            fingerprint,
         ],
     )?;
     if old_white != imported.players[0] || old_black != imported.players[1] {
         derived::catalog_match_players(tx, id)?;
         derived::forget_decision_index_match(tx, id)?;
     }
-    let positions = matches_sqlite::stored_positions(tx, id)?;
-    matches_sqlite::insert_moves(tx, id, &positions, &source_moves)?;
+    // Replay emits consecutive, one-based event numbers within each game.
+    let pending = source_moves
+        .chunk_by(|a, b| a.game_no == b.game_no)
+        .flat_map(|events| {
+            let skip = previous.get(&events[0].game_no).map_or(0, |old| old.prefix);
+            &events[skip.min(events.len())..]
+        });
+    matches_sqlite::insert_moves(tx, id, &positions, pending)?;
     if matches!(target, ArchiveTarget::NewIn(_)) {
         tx.execute(
             "UPDATE play_sessions SET library_match_id = ?2, library_archived = 1 WHERE id = ?1",
@@ -716,6 +679,130 @@ pub(super) fn sync(
         match_id: id,
         invalidated_jobs,
     })
+}
+
+/// Check the replay against every surviving occurrence in ordinal order.
+/// Borrow the stored text and keep only UUIDs, including the tail length
+/// needed to prune a rewind. An append must never replace a past decision.
+fn checked_positions(
+    tx: &WriteTx<'_>,
+    id: Uuid,
+    imported: &[crate::import::ImportedPosition],
+    mode: SyncMode,
+) -> Result<Vec<Uuid>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT id, ordinal, game_no, ply, player, die1, die2, board, position_id, gnubg_match_id, notation
+         FROM positions WHERE match_uuid = ?1 ORDER BY ordinal",
+    )?;
+    let mut rows = statement.query([Id(id)])?;
+    let mut ids = Vec::with_capacity(imported.len());
+    while let Some(row) = rows.next()? {
+        let ordinal = ids.len();
+        if let Some(new) = imported.get(ordinal) {
+            anyhow::ensure!(
+                row.get::<_, usize>(1)? == ordinal
+                    && row.get::<_, i32>(2)? == new.game_no
+                    && row.get::<_, i32>(3)? == new.ply
+                    && row.get::<_, i32>(4)? == new.player
+                    && [row.get::<_, i32>(5)?, row.get::<_, i32>(6)?] == new.dice
+                    && row
+                        .get::<_, Board>(7)?
+                        .0
+                        .into_iter()
+                        .map(i32::from)
+                        .eq(new.board.iter().copied())
+                    && row.get_ref(8)?.as_str()? == new.position_id
+                    && row.get_ref(9)?.as_str()? == new.match_id
+                    && row.get_ref(10)?.as_str()? == new.notation,
+                "Native play source rewrote an existing decision"
+            );
+        } else {
+            anyhow::ensure!(
+                mode == SyncMode::Rewind,
+                "Native play source removed existing decisions"
+            );
+        }
+        ids.push(row.get::<_, Id>(0)?.0);
+    }
+    anyhow::ensure!(
+        mode != SyncMode::Rewind || imported.len() <= ids.len(),
+        "Native play rewind added unexpected decisions"
+    );
+    Ok(ids)
+}
+
+struct SavedGame {
+    position_count: i32,
+    scores: [i32; 2],
+    crawford: bool,
+    cube_enabled: Option<bool>,
+    prefix: usize,
+}
+
+// Source event numbers start at one and are unique within each game.
+// If a move is missing, replay that game's catalog through the conflict-safe
+// insert. Cube and resignation events do not have a checker position.
+const SAVED_GAMES: &str =
+    "SELECT g.game_no, g.position_count, g.white_score, g.black_score, g.crawford, g.cube_enabled,
+            CASE WHEN count(e.move_no) = max(e.move_no) THEN count(e.move_no) ELSE 0 END
+     FROM match_games g LEFT JOIN match_moves e
+       ON e.match_uuid = g.match_uuid AND e.game_no = g.game_no
+     WHERE g.match_uuid = ?1 GROUP BY g.game_no";
+
+fn saved_games(tx: &WriteTx<'_>, id: Uuid) -> Result<HashMap<i32, SavedGame>> {
+    Ok(tx
+        .prepare_cached(SAVED_GAMES)?
+        .query_map([Id(id)], |row| {
+            Ok((
+                row.get(0)?,
+                SavedGame {
+                    position_count: row.get(1)?,
+                    scores: [row.get(2)?, row.get(3)?],
+                    crawford: row.get::<_, Flag>(4)?.0,
+                    cube_enabled: row.get::<_, Option<Flag>>(5)?.map(|f| f.0),
+                    prefix: row.get(6)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn sync_games(
+    tx: &WriteTx<'_>,
+    id: Uuid,
+    imported: &[crate::model::MatchGame],
+    previous: &HashMap<i32, SavedGame>,
+) -> Result<()> {
+    let mut games = tx.prepare_cached(
+        "INSERT INTO match_games (id, match_uuid, game_no, position_count, white_score,
+             black_score, crawford, cube_enabled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (match_uuid, game_no) DO UPDATE SET
+             position_count = excluded.position_count, white_score = excluded.white_score,
+             black_score = excluded.black_score, crawford = excluded.crawford,
+             cube_enabled = excluded.cube_enabled",
+    )?;
+    for game in imported {
+        if let Some(old) = previous.get(&game.game_no)
+            && old.position_count == game.position_count
+            && old.scores == [game.white_score, game.black_score]
+            && old.crawford == game.crawford
+            && old.cube_enabled == game.cube_enabled
+        {
+            continue;
+        }
+        games.execute(params![
+            Id(Uuid::new_v4()),
+            Id(id),
+            game.game_no,
+            game.position_count,
+            game.white_score,
+            game.black_score,
+            Flag(game.crawford),
+            game.cube_enabled.map(Flag),
+        ])?;
+    }
+    Ok(())
 }
 
 fn trim_moves(
@@ -738,3 +825,6 @@ fn trim_moves(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod append_tests;

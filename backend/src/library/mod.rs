@@ -31,6 +31,8 @@ mod positions_tests;
 #[cfg(test)]
 mod practice_report_storage_tests;
 #[cfg(test)]
+pub(crate) mod query_tests;
+#[cfg(test)]
 mod study_storage_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
