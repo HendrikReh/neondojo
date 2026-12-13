@@ -40,17 +40,8 @@ page 1. Match, saved position and flashcard selections can span pages.
 In Positions, moving to another page previews its first result as soon as the
 page loads. Checkbox selections carry across pages.
 
-The match database keeps its action icons visible above the results. They
-start disabled and become available for the current selection. Opening,
-editing, and resuming apply to one match. Resume requires a paused or unfinished
-play session. Batch actions are available when the selected matches support them.
-**Filters**, **Notes**, **Position ID** and **Duplicates** toggle the expandable
-search panels above the table. **Duplicates** groups matches with the same
-played record in the selected database (or across **All databases**), separates
-**Identical files** from **Same moves**, and offers **Select copies** to select
-every copy except the oldest match in each listed group (up to 100 matches) for
-the toolbar batch actions. A warning icon next to PR marks matches that carry
-saved import notes.
+The match database uses a resizable grouped left sidebar (**All databases**, **Smart collections**, **Collections**, and **System**, with `analyzed/total` cues and **Analyze N unanalyzed…** in the database header; persisted in `ui-state.json` and resettable via **View → Reset Pane Widths**). Selection batch actions dock cleanly at the bottom of the match list when rows are checked so table rows never shift. Opening, editing, and resuming apply to one match; **Resume** requires a paused or unfinished play session, and **Engine Duels** selections disable **Copy** and **Move** while keeping **Delete** available. Both **White** and **Black** cells link directly to exact profiles in **Player database**, while double-click, `#id`, or **Enter** opens the match in **Analysis**.
+**Filters**, **Notes**, **Position ID**, and **Duplicates** toggle the expandable search panels above the table alongside one-click quick pills (**Not analysed**, **With warnings**, **PR ≥ 8.0**), an **Unapplied changes** cue, and **Save filter…** for **Smart collections**. **Duplicates** groups matches with the same played record in the selected database (or across **All databases**), separates **Identical files** from **Same moves**, displays each copy's analysis status, PR, tags, comment, and import warnings, and offers **Select copies** (keeps oldest) and **Select unanalyzed copies** (keeps the best analyzed and annotated copy in each group, up to 100 matches). A warning icon next to PR marks matches with saved import notes, and a clickable **Study report** badge opens saved learning reviews. Toggle the resizable right-hand **Match inspector** from the toolbar or with **I** to inspect metadata, tags, full comment, PR profile, net luck, game-by-game scores, and import warnings alongside the table.
 
 The player database uses a resizable sidebar on the left (220–380 px, default
 260 px, persisted in `ui-state.json`) and the selected profile on the right.
@@ -99,65 +90,78 @@ dialogs that return focus to their trigger; the member and name dialogs focus
 their field.
 
 Other workspaces link directly into **Player database**: click either player
-name in the **Analysis** header, a player in the **Black** column of **Match
+name in the **Analysis** header, either **White** or **Black** in **Match
 database**, either player name in the **Positions → All analyzed decisions**
-preview, or **Open player profile** in **Study → My recurring mistakes**.
+preview, **Players → Insights** in **Study → Overview**, or **Open player
+profile** in **Study → My recurring mistakes**.
 
 ## Positions
 
-**Saved positions** and **All analyzed decisions** switch the Positions
-workspace between the bookmarked collection and a search over every analyzed
-decision of one player. They stay visible while **Similar positions** is open
-and close it. The decision search keeps its filters above a result
-table with a board preview on the right. **Practice results** opens the
-recurring-mistakes practice dialog with the errors of the current page.
+**Saved positions** (`1`), **All analyzed decisions** (`2`), and **Similar
+positions** (`3`) switch the Positions workspace between the bookmarked
+collection, a search over analyzed decisions, and nearest-board search, with
+**New position** (`N`) in the workspace header bar. All three sub-views share a
+draggable right-hand preview divider persisted in `ui-state.json` (resettable
+via double-click, **Enter**, or **View → Reset Pane Widths**).
 
 In **Saved positions**, the header checkbox selects the current page and the
 selection actions appear in the toolbar above the table, so the rows keep
 their place. The remove icon of a row shows for the hovered, focused or
 previewed row and keeps its 44 px target. Removing positions or deleting a
 saved search offers **Undo**. **More filters** groups its fields by match,
-position, analysis, and tags and comments. Missing values show as a dash.
+position (with a **Raw score** / **Away score** toggle), analysis, and tags and
+comments. Missing values show as a dash.
 
-The page title carries the result count. **Saved searches** is one field in
-the search row: choosing a search loads it, and the three-dot button beside it
-holds save, delete and reload. The preview has no heading of its own, grows
-with the window and shows equity loss, decks, tags and notes below the board;
-only the source details stay collapsed. Deck choice and Anki export belong to
-Study; after adding positions to a deck, **Study this deck** appears beside
-the transfer outcome.
+The page title carries the result count. **Saved searches** appears in the
+search row once at least one saved search exists: choosing a search loads it,
+and the three-dot button beside it holds save, delete and reload. The preview
+has no heading of its own, scales with the divider, and shows equity loss,
+decks, tags, inline **Edit position tags**, and notes (with localized
+**Match** / **Game** / **Position** scopes) below the board; only the source
+details stay collapsed. Deck choice and Anki export belong to Study; after
+adding positions to a deck, **Study this deck** appears beside the transfer
+outcome.
 
-**All analyzed decisions** uses the same filter card and keeps its filters,
-results and chosen row while the saved positions are open. When **My player
-profile** fills in the player, the first visit searches at once; a player chosen
-by hand waits for **Search decisions**, which it names as the next step. The
-preview of every decision offers **Add to deck**, and **Add page to deck** in the
-toolbar adds the whole page. A row is selected
-with a click or the arrow keys; Enter or a double-click opens the decision in
-Analysis (checker decisions in **Checker**, cube decisions in **Cube**). The
-**Loss** heading reverses the order.
+**All analyzed decisions** keeps its filters, results, and chosen row across
+sub-view switches and accepts lossless 12-field filter presets from
+**Players → Insights → Explore in Positions** and **Study → My recurring
+mistakes → Explore in Positions**. When **My player profile** fills in the
+player, the first visit searches at once; you can also search **All players**
+or pick a player by hand and press **Enter** or click **Search decisions**.
+**More filters** adds **Theme** (including **Bearoff**), **Coach's note**,
+**Score situation**, **Cube stage**, **Period**, **Crawford**, and **Only
+matches played without learning aids**, and named filter sets save under
+**Saved searches**. Select rows with checkboxes or **Space** for **Practice
+selected (N)** and **Add selected (N)**, or use **Practice results** and **Add
+page to deck**. The preview provides interactive **Showing best** / **Showing
+played** board arrows, theme/coach's-note pills, **Find similar positions**,
+and **Edit position**. Step rows with **j**/**k** or arrow keys; **Enter** or a
+double-click opens the decision in Analysis (checker decisions in **Checker**,
+cube decisions in **Cube**).
+
+**Similar positions** can be launched from **Find similar positions** or opened
+directly with **Paste Position ID** / **Search by ID**; its preview switches
+between **Match** and **Target** boards and offers **Save position** (**B**)
+and **Add to deck**.
 
 ## Keyboard shortcuts in practice and review
 
 Buttons that have a shortcut show it as a keycap badge (↵ for Enter, Esc,
-⇧E for Shift+E), name it in their tooltip, for example `Undo step (Z)`,
+⇧E for Shift+E), name it in their tooltip, for example `Undo step (Z)`.
 In the narrow Playing panel the
 badge sits on the button's top corner so labels keep one line; icon-only
-buttons keep the key in the tooltip only. **N**, **D**,
-**T** and **P** choose a cube action, **Enter** checks an answer and then
-continues, **A** shows the answer, **1**–**4** rate a flashcard, and **E** /
-**Shift+E** move to the next or previous error (or decision, without an error
-filter) in Analysis. In **Playing**, **Enter** rolls, confirms a complete turn
-or passes, also after a Coach or Tutor warning, and continues Training and
-Tutor feedback, **D** doubles, **H** requests a hint, **Z** undoes a checker step,
-and **Escape** returns from a reviewed move to the game. In **Player database**,
-outside text fields and modals, **1**, **2**, and **3** switch to **Profile**,
-**Stats**, and **Insights**, **⌘[** and **⌘]** step Back and Forward through
-recently selected profiles, and **R** or **⌘R** refreshes the workspace.
+buttons keep the key in the tooltip only.
+
+- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** step to the next or previous error match-wide in **Checker** or decision in **Cube**, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step candidate rows, **1**–**5** switch **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
+- **Study & Practice:** **N**, **D**, **T**, and **P** choose a cube action, **Z** undoes a checker step, **Enter** checks an answer and continues, **A** shows the answer, **Space** toggles your move vs. best play in Mistake Practice, and **1**–**4** rate a flashcard. In **Flashcards & Anki**, **j** / **k** or **↑** / **↓** move through rows and **R** / **⌘R** refreshes.
+- **Positions** (outside text inputs and modals): **1**, **2**, and **3** switch **Saved positions**, **All analyzed decisions**, and **Similar positions**, **j** / **k** / **↑** / **↓** / **Home** / **End** navigate rows, **Space** toggles row selection, **Enter** or double-click opens in **Analysis**, **R** / **⌘R** refreshes, **N** opens **New position**, and **B** toggles **Save position**. Inside the **Position editor**, **1**/**W**, **2**/**B**, and **3**/**X** pick White, Black, or Remove tools, and **⌘Z** / **⌘⇧Z** undo/redo edits.
+- **Match database** (outside text inputs and modals): **j** / **k** or **↓** / **↑** move row focus, **Space** toggles row selection, **Enter** or double-click opens the focused match, **⌘A** selects the current page, **R** / **⌘R** refreshes, **I** toggles **Match inspector**, and **Esc** closes open search panels or clears the selection.
+- **Playing:** **Enter** rolls, confirms a complete turn or passes (also after a Coach or Tutor warning, and continues Training and Tutor feedback), **D** doubles, **H** requests a hint, **Z** undoes a checker step, and **Escape** returns from a reviewed move to the game.
+- **Player database** (outside text inputs and modals): **1**, **2**, and **3** switch **Profile**, **Stats**, and **Insights**, **⌘[** and **⌘]** step Back and Forward through recently selected profiles, and **R** or **⌘R** refreshes the workspace.
 
 The shortcuts are declared on the button
 (`crates/neondojo-desktop/src/ui/action_button.rs`). Only visible, enabled buttons
-respond. Shortcuts are ignored in text fields, and **Enter** is left to a
+respond. Shortcuts are ignored in text fields (except **⌘S** in **Analysis**), and **Enter** is left to a
 focused button, link, tab or row. An open dialog confines them to its own
 buttons.
 
@@ -168,39 +172,48 @@ History**, the hits in **Similar positions**, the rivals of a player in
 reaches each row, **Enter** or **Space** opens or selects it, and the focused
 row shows an accent border.
 
-**Edit → Find…** (⌘F) focuses the search field in **Study**, **Positions**,
-**Match database** and **Player database**. In Home, **Playing**, **Analysis**
-and **Extras** the menu item is disabled and the command palette does not offer
-it. **View → Reset Pane Widths** restores the default pane widths in
-**Analysis** and **Study** and is disabled elsewhere.
+**Edit → Find…** (⌘F) focuses the search field in **Study**, **Positions**
+(keeping **Similar positions** on its own sub-view), **Match database**, and
+**Player database**. In Home, **Playing**, **Analysis**, and **Extras** the
+menu item is disabled and the command palette does not offer it. **View → Reset
+Pane Widths** restores the default pane widths in **Analysis**, **Study**,
+**Positions**, and **Match database** and is disabled elsewhere (in **Player
+database**, reset the sidebar divider directly with Enter or double-click).
 
 The **Analysis** menu and **Edit → GNUbg position ID** are enabled only while
 **Analysis** shows a match; on the Analysis welcome screen and in every other
 view they are disabled. **Profile → Show changes…** is enabled only while the
 active profile has unsaved changes.
 
-Left and Right have separate handlers. In Analysis, outside controls and tab
-lists, they step to the previous or next position of the game. While a
-candidate or dice-grid preview is selected in Analysis, or a move from the
-history is reviewed in Playing, they show the **Initial** and **Final** board
-instead.
+Left and Right have separate handlers. In **Analysis**, outside controls and
+text inputs, **←** and **→** always step to the previous or next position of
+the game (even while a candidate or dice-grid preview is active; use **V** /
+**Space** to cycle **Initial** / **Arrows** / **Final** or **[** / **]** for
+**Initial** / **Final**). In **Playing** and **Study** board reviews, **←** and
+**→** show the **Initial** and **Final** board.
 
 ## Match analysis
 
-**Checker** places the position analysis beside the board. Its analysis views
+**Checker** places the position analysis beside the board (with a score/away/Crawford/score-situation strip and inline cube-action banner above the board). Its analysis views
 are **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls**.
 **Game rolls** loads the selected game's recorded roll frequencies on demand
-when opened, so switching games paints the board without waiting for observed
-rolls; failed requests offer **Try again**. Move history defaults to
-**All moves**. Filter by **All errors** or by a specific grade without changing
+when opened, splitting White and Black counts with an expected-frequency tick,
+doubles rate, and average pips; failed requests offer **Try again**. Move history defaults to
+**All moves** with uniform row spacing and an **All | White | Black** player
+filter. Filter by **All errors** or by a specific grade without changing
 the board selection. Unrated moves remain visible under **All moves**.
-**Previous error** and **Next error** sit above the board whenever the
-displayed analysis has matching checker errors.
-**Cube** reviews cube decisions on the board and opens on the next matching
+**Previous error** and **Next error** (**Shift+E** / **E**) step across the
+entire match in **Checker** (`Match error i of N`) and across matching
+decisions in **Cube**.
+**Cube** reviews cube decisions on the board (with a compact two-row filter
+bar, `Showing X of Y` + **Load more** pagination, **Played** badges, `Loss (Δ)`,
+**EMG** / **MWC** toggle in match play, **Doubler** / **Taker gammon values**,
+and **Score situation**) and opens on the next matching
 decision from the board position when none is selected. Native match and
-game statistics are available in **Statistics**. Matches imported with
+game statistics — including match **Luck** KPIs and per-game **Result**,
+**Moves**, **Luck W**, **Luck B**, and color-coded **PR** — are available in **Statistics**. Matches imported with
 irregularities show their **Import notes** count in the analysis header and
-list the read-only **Import notes** above the match or game comment in **Notes**.
+list the read-only **Import notes** above the match or game comment in **Notes** (saved via **⌘S**).
 **Displayed analysis** in the header chooses one saved result for checker and
 cube review, move marks, statistics and new learning cards. The list starts
 with engine and evaluation depth, followed by scope and date. The selected
@@ -208,14 +221,20 @@ entry's details include origin and coverage.
 The choice persists per match and is independent of calculation preferences.
 Missing results remain explicitly unavailable. Older results are paginated;
 **Load more analyses** includes them in the same selector. The **Candidate moves**
-table shows rank, equity, outcome probabilities, and evaluation depth for
-imported and local analyses. Imported XG checker moves are ranked by descending
+table places a single-row action bar (**EMG** / **MWC** toggle in match play,
+**Hover preview**, clickable **Rollout (N)** badge, quick flashcard add, and
+**Recalculate position**) above rank, equity, signed loss with severity pills,
+inline win/loss proportion bar, outcome probabilities, and evaluation depth for
+imported and local analyses, plus inline **Theme** and **Coach's note** badges
+in **What the plays do differently**. Imported XG checker moves are ranked by descending
 equity and show the original depth on every row. Older game and match results may
 only show the played and best moves. Recalculate the game or match to save its
 candidates.
-Open **Compare moves** beside **Candidate moves** to see eXtreme Gammon, GNU Backgammon,
-and NeonGammon for the current position. The table aligns moves by their ending
-boards and shows rank, equity, and actual depth per candidate. The XG column
+Open **Compare moves** beside **Candidate moves** to see **eXtreme Gammon**, **GNU Backgammon**,
+**NeonGammon**, **TachiAI**, and **PureTD** for the current position across
+dynamic engine columns. The table aligns moves by their ending
+boards and shows rank, equity (default **3 dec** with a **3 dec** / **6 dec**
+toggle and 6-decimal tooltip), and actual depth per candidate. The XG column
 shows the rank by equity when the saved values are comparable. Choose a
 different saved analysis in a column when available. The comparison starts with the deepest loaded result per engine and prefers the
 latest result at that depth. The local columns show their equity minus XG
@@ -224,8 +243,8 @@ local rank with the XG rank by equity. A dash indicates a missing value. Select
 **|Δ|** in a local engine’s Equity column to sort by the largest absolute
 differences to XG, with missing differences at the bottom. Select the active
 sort button again to restore the original order.
-Select a move row or activate its move button to show the route on the board
-in **Arrows** view. Up and Down move the preview to the adjacent row.
+Select a move row, enable **Hover preview**, or press **Alt+↑** / **Alt+↓** to show the route on the board
+in **Arrows** view.
 Select a cell in an engine column to preview that engine's move. Each engine's
 rank button also works with Enter or Space.
 Use **Delete analysis** beside the selector to permanently remove the chosen
@@ -239,22 +258,19 @@ Opening **Dice equity** displays the saved calculation or starts a missing one.
 and **Analyze entire match …**, which opens the whole-match analysis dialog for
 the open match; a completed run opens its **Statistics**.
 
-**Analyze game** in the Analysis header always starts the selected game. Its
+**Analyze game** in the Analysis header always starts the selected game (rendered as a secondary action when the match is already completely analyzed). Its
 options show the engine, depth and estimated time. In the **Match database**,
-select matches with the checkboxes and use **Analyze selected matches …** in
-the toolbar above the list. **Open match**, **Resume match** and **Edit match
+select matches with the checkboxes (or **Space** / **⌘A**) and use **Analyze selected matches …** in
+the docked bottom selection bar (or **Analyze N unanalyzed…** in the database header). **Open match**, **Resume match** and **Edit match
 details** are disabled for multiple selected matches. For a single match, the
-analysis dialog shows the engine, depth and estimated time. When the analysis
-finishes with the dialog open, NeonDojo opens **Statistics** for the whole match and
-selects the completed analysis. If you close the dialog during the
+analysis dialog shows the engine, depth, estimated time, and an **Open match when finished** vs **Run in background** option. When **Open match when finished** completes with the dialog open, NeonDojo opens **Statistics** for the whole match and
+selects the completed analysis. If you run in the background or close the dialog during the
 run, the analysis continues in the background. Open the dialog again and
 choose **Show results** to view a saved analysis.
 For multiple matches, the dialog uses the same engine and depth for each
 available match and adds their jobs to the background queue. It reports
 rejected submissions and allows you to retry them from the dialog.
-**Bulk analysis** above the match list shows how many accepted jobs for the
-selected database have completed and counts failed jobs separately, including
-after the dialog closes. **All databases** shows the combined progress.
+**Bulk analysis** in the toolbar opens the **Bulk analysis queue** popover showing per-job progress, error details, **Cancel job**, **Cancel all**, and **Retry** across restarts. **All databases** shows the combined progress.
 The match list refreshes as tracked analyses complete.
 The **Analysis** column shows queued and running whole-match jobs before the
 first game result is saved. Any previous match PR remains visible during a rerun.
@@ -295,7 +311,8 @@ board and move history grow. The move history filter stays visible while the
 rows scroll. **Statistics** places the player summaries side by side when
 their pane is wide enough. The comment field in **Notes** grows with the
 available height. On wide screens, **Study cards** gives deck controls more
-room and enlarges the board previews in the suggestions list. The board scales
+room, enlarges the board previews in the suggestions list, and offers **Open on
+board** and **Hide already in deck**. The board scales
 to the available height above the move navigation and position ID in every
 analysis tab. The default width grows
 with the window and leaves room for the analysis pane. A saved manual width
@@ -343,7 +360,9 @@ the live position.
 
 ## Study areas
 
-**Reports → Open report** opens a saved point match in a dedicated view.
+**Reports** filters saved reviews by **All**, **Point matches**, **Money**, and
+**Assessed**, badges evaluated point matches with **AI assessed**, and explains
+`—` PR values in a tooltip. **Reports → Open report** opens a saved point match in a dedicated view.
 **AI assessment** and **Decisions and attempts** use the same underlined
 navigation. Left/Right switches tabs, Home/End selects the first/last tab,
 and Escape returns to the archive. Focus returns to the report opener.
@@ -360,13 +379,17 @@ mistakes, and Practice history. Left/Right wrap between all five tabs. Home
 selects Overview and End selects Practice history. Opening a deck from another
 workspace still selects Flashcards & Anki.
 
-Overview counts each due card once across its decks and can start the oldest due
-card directly. When no cards are due, it recommends the selected player's
-eligible mistake group with the highest equity loss per 100 decisions, if
-available. Recommendations require at least 30 evaluable decisions and errors
-in at least two matches. The existing practice dialog opens from the
-recommendation or the group table and returns focus to the button on close. Overview also shows the next scheduled
-card when the due list is empty.
+Overview counts each due card once across its decks, shows a compact FSRS
+strip (**Reviewed today**, **7-day retention**, **Streak**, and **Upcoming
+reviews (7 days)**) alongside inline **New cards per day**, **Recent reports**,
+**Recent practice**, **Practice top leak**, and **Players → Insights**, and can
+start the oldest due card directly. When no cards are due, it recommends the
+selected player's eligible mistake group with the highest equity loss per 100
+decisions, if available. Recommendations require at least 30 evaluable
+decisions and errors in at least two matches. The existing practice dialog
+opens from the recommendation or the group table and returns focus to the
+button on close. Overview also shows the next scheduled card when the due list
+is empty.
 
 In Flashcards & Anki, **Manage decks** opens a list searchable by deck name.
 **Deck actions → Import deck package** accepts several `.apkg`, `.colpkg` or
@@ -414,39 +437,61 @@ its memberships, or choose **Without a deck** to find unassigned cards. **Find d
 shows shared deck memberships and duplicate records, with confirmation before
 removing a membership or deleting a copy.
 
-In Flashcards & Anki, Study now opens the next due card. Checker cards accept a
+In Flashcards & Anki, each deck shows `{today} today / {total}` counts, and the
+scannable five-column table displays decoded position summaries (with game plan
+and FSRS stability), color-coded due status (**New**, **Due**, **In
+<interval>**), **Reviews**, and merged card + source **Tags** (sortable by
+column header, navigable with **j**/**k** or **↑**/**↓**, refreshable with
+**R** / **⌘R**). The preview displays the match/away/cube context strip, decks,
+merged tags, comment excerpt, **Review card**, and **Open in Analysis**.
+**Study now** opens the next due card with the decoded match/away/cube context
+header. Checker cards accept a
 complete turn on the board, with **Z** to undo a step before submission. Cube cards use separate
 offer and response choices and show the offered cube on response cards. Check
-the answer to see your choice, the best answer and the analysis source, or use
+the answer to see your choice, the best answer, a subtle **Suggested rating**
+hint, inline **Edit tags**, **Open in Analysis**, and the analysis source, or use
 Show answer for self-assessment. A checked answer reopens at the review step
 after a reload. The four FSRS buttons schedule the next review.
 
-**Practice results** starts a shuffled round from the applied card filters.
+**Practice (20)** / **Practice results** starts a shuffled round from the applied card filters.
 After an answer, **Mark for review** adds that card to the optional second
 pass alongside incorrect answers. **Resume practice** reopens the latest
 round. Practice rounds leave FSRS reviews and due dates untouched.
 
 **Transfer practice and saved topics**, folded between the search and the
 results, holds both tools. **Saved topics** restores applied card filters
-and their deck scope. Edit
+and their deck or **Without a deck** scope. Edit
 **Card tags** from selected rows or after revealing a solution. Use the
 transfer panel for baseline and follow-up sessions. Select one card for pip
 count practice, or a cube card for score variants. The timed preview uses
 the current search and has separate question and answer durations.
 
-My recurring mistakes requires a player selection and offers database, game-plan
-and minimum-loss filters. Players in the selected database remain selectable
-before their matches are analyzed. The view reports when the current filters
-yield no evaluable decisions. The table shows the number of evaluable decisions,
-error rate, and equity loss per 100 decisions where the error type has a defined
-denominator. Smaller samples are labeled and remain available for practice.
-Practice opens a modal from the selected group. Missed-double rounds can include
+My recurring mistakes requires a player selection and offers database,
+game-plan, **Theme** (including **Bearoff**), **Score situation**, and
+minimum-loss filters, plus a **By impact** / **By loss rate** toggle. Players in
+the selected database remain selectable before their matches are analyzed. The
+view reports when the current filters yield no evaluable decisions. The table
+shows **Decisions**, error rate, **Total normalized equity loss**, earlier →
+recent trend, and equity loss per 100 decisions, with per-row **Explore in
+Positions** and **Add to deck** actions; smaller samples (`n < 30`) dim with a
+tooltip and remain available for practice. Selecting a row opens the sticky
+right-hand **Group Inspector** (docked on windows ≥ 1,120 px, stacked below on
+narrower views) showing `#1`–`#20` decisions on a live board with match context,
+**Showing best** / **Showing played**, **Practice**, **Add to deck**, and
+**Explore in Positions**.
+Practice opens a modal from the selected group with full keyboard shortcuts
+(**Enter**, **A**, **Z**, **N**/**D**/**T**/**P**, **Space**), inline move
+explanations, **Add to deck**, **Open in Analysis**, and a **Session summary**
+screen at round end. Missed-double rounds can include
 correct rolls. Wrong-take rounds can include correct takes, and wrong-pass rounds
 can include correct passes. These rounds use saved examples from the selected
 player, database, and game plan and present them in shuffled order.
 Play a checker move on the original board or choose a cube action and check it.
 The evaluation and the original decision are shown together. Reveal is also
 available. Next hides the solution again.
+**Practice history** pairs a segmented chart switcher (**Mistakes**, **Practice
+similar positions**, **Transfer practice**) with player/group filters, hover
+tooltips, **Practice again**, and a 6-column Transfer table.
 Drag the vertical divider between the board and the controls panel to resize the
 board proportionally within the window's width and height limits; the centered
 dialog scales with the board and shares its saved width with Study card reviews,
@@ -581,7 +626,8 @@ Changing position requests missing results while this tab is visible.
 Running jobs keep their captured depth and configuration.
 The grid starts on the roll shown on the board and outlines it. Selecting a
 cell previews that roll's best play on the board with its dice; **Reset
-preview** and the left and right arrow keys work as for candidate previews.
+preview**, **V** / **Space**, and **[** / **]** work as for candidate previews
+while **←** / **→** continue stepping positions.
 After a submission or engine failure, selecting **Dice equity** again retries
 once. Use **Analysis options → Recalculate dice equity …** to choose a different
 depth explicitly. **Delete dice equity** removes the displayed finished

@@ -10,9 +10,9 @@
 
 ![Study overview with the next step, due flashcards and recurring mistakes](images/study-overview.webp)
 
-- **Next step:** Recommends what to do right now. **Review due cards** opens the deck holding the oldest due card. If no cards are due, **Practice mistake group** opens your costliest recurring mistake group (with at least 30 evaluable decisions across at least 2 matches).
-- **Due flashcards:** Shows today's due reviews and new cards separately. **New cards per day** (0–1,000, default 10) caps daily new native cards; set to `0` to pause new cards while keeping due reviews active.
-- **My recurring mistakes:** Preselects **My player profile** (from Settings) and shows up to three recurring mistake groups. Click **Open mistake overview** for the full table.
+- **Next step:** Recommends what to do right now. **Review due cards** opens the deck holding the oldest due card. If no cards are due, **Practice mistake group** (or **Practice top leak** in the hero bar) opens your costliest recurring mistake group (with at least 30 evaluable decisions across at least 2 matches).
+- **Due flashcards & FSRS forecast:** Shows today's due reviews and new cards separately, plus a compact retention strip with **Reviewed today**, **7-day retention**, **Streak**, and **Upcoming reviews (7 days)**. **New cards per day** (0–1,000, default 10) caps daily new native cards inline; set to `0` to pause new cards while keeping due reviews active.
+- **My recurring mistakes & recent activity:** Preselects **My player profile** (from Settings), shows up to three recurring mistake groups with links to **Open mistake overview** and **Players → Insights**, and surfaces **Recent reports** and **Recent practice** right on Overview.
 
 Details: [Study overview](../reference/study.md#study)
 
@@ -24,15 +24,15 @@ Details: [Study overview](../reference/study.md#study)
 
 ### Organizing and searching cards
 
-- **Decks:** Choose a deck, **All flashcards**, or **Without a deck**. Open **Deck actions → Manage decks** to create, rename, or delete decks.
-- **Search & filters:** Filter by text, player on roll, topic tags (`cube::take-point` matches subtopics), game plan, card type, or review status (**New**, **Due**, **Reviewed**). Select up to 200 cards for bulk **Add to deck**, **Move cards**, **Remove from this deck**, or **Delete permanently**.
+- **Decks:** Choose a deck (showing `{today} today / {total}` counts), **All flashcards**, or **Without a deck**. Open **Deck actions → Manage decks** to create, rename, or delete decks.
+- **Scannable table, filters & preview:** Filter by text, player on roll, topic tags (`cube::take-point` matches subtopics), or **Filters** (card type, game plan, review status: **New**, **Due**, **Reviewed**), pressing **Enter** to apply. Columns show the decoded position summary (with game plan and FSRS stability), color-coded due status (**New**, **Due**, **In <interval>**), **Reviews**, and merged **Tags** (card tags plus source tags); click headers to sort, step rows with **j**/**k** or **↑**/**↓**, and refresh with **R** / **⌘R**. The resizable preview shows match/away/cube context, decks, merged tags, comment excerpt, **Review card**, and **Open in Analysis**. Select up to 200 cards for bulk **Add to deck**, **Move cards**, **Remove from this deck**, or **Delete permanently**.
 - **Study now:** Starts FSRS review for the selected deck (or the recommended deck when viewing All flashcards).
-- **Practice results:** Runs a shuffled extra round of 10 or 20 cards matching your current filters without affecting FSRS schedules. **Retry errors and marked cards** repeats misses; **Resume practice** reopens the latest round.
+- **Practice (20) / Practice results:** Runs a shuffled extra round of 10 or 20 cards matching your current filters without affecting FSRS schedules. **Retry errors and marked cards** repeats misses; **Resume practice** reopens the latest round.
 - **Extra study tools:**
   - **Timed preview** steps through 10 or 20 cards with separate question and answer timers.
   - **Pip count practice** quizzes both sides' pip counts on the previewed card.
   - **Cube score variants** tests a cube card at money play and two match scores.
-  - Expand **Transfer practice and saved topics** to store named filter sets (**Saved topics**) or run **Transfer practice** (baseline and follow-up rounds of unseen positions 7–14 days later).
+  - Expand **Transfer practice and saved topics** to store named filter sets (**Saved topics**, restoring both deck scope and filters) or run **Transfer practice** (baseline and follow-up rounds of unseen positions 7–14 days later).
 - **Find duplicates:** Locates shared cards or separately stored copies of identical decisions so you can consolidate them.
 
 ### Exporting, importing, and syncing with Anki
@@ -48,14 +48,14 @@ NeonDojo reads and writes Anki packages natively in Rust — no Python setup req
 
 ![A flashcard asking "What move would you play?" on the board](images/study-card.webp)
 
-1. Read the match length (or money/Jacoby status), score, player on roll, and cube context.
+1. Read the match/away/cube context header above the board (match length or money/Jacoby/Beaver rules, away scores, Crawford status, player on roll, cube value/owner, and dice).
 2. Answer on the board or with the keyboard:
    - **Checker card:** Play the full legal move on the board (**Z** or **Undo step** reverses a step).
    - **Cube card:** Choose **No double** (**N**), **Double** (**D**), **Take** (**T**), or **Pass** (**P**).
 3. Click **Check move** / **Check answer** (**Enter**) to grade your play, or **Show answer** (**A**) for self-assessment.
    - A legal answer with an equity loss below your configured **Error** threshold in **Settings → Analysis** (`0.020` by default) counts as **playable**; losses at or above that threshold count as an error.
-   - After checking a checker card, toggle **Best decision** and **Your answer** to compare both moves on the board.
-4. Rate how well you recalled it: **Again** (**1**), **Hard** (**2**), **Good** (**3**), or **Easy** (**4**). Native cards use FSRS at 90% target retention.
+   - After checking a checker card, toggle **Best decision** and **Your answer** to compare both moves on the board, use **Edit tags** inline, or click **Open in Analysis**.
+4. Rate how well you recalled it: **Again** (**1**), **Hard** (**2**), **Good** (**3**), or **Easy** (**4**) — a subtle **Suggested rating based on your answer** hint guides you without overriding your choice. Native cards use FSRS at 90% target retention.
 
 ```mermaid
 stateDiagram-v2
@@ -89,6 +89,7 @@ Details: [Flashcards and Anki](../reference/study.md#flashcards-and-anki)
 
 A **learning review** archives your decisions from **Playing**. Money games generate a review automatically after each game; for point matches, create one via **Learning review** in the move history or **Create AI assessment** when the match finishes.
 
+- **Filter & badges:** Filter the archive by **All**, **Point matches**, **Money**, or **Assessed**. Matches with a saved AI assessment show an **AI assessed** badge; hovering `—` in the PR column explains why assisted or unrated matches have no PR.
 - **Decisions and attempts:** Lists first attempts, retries, and corrections. Click any row (or press **Enter**/**Space**) to inspect the archived board with **Initial**, **Arrows**, and **Final** views.
 - **AI assessment** *(optional, point matches only)*: Summarizes your match across ten topics, highlights up to three key decisions linked to their boards, and suggests practice tasks. Configure OpenAI (default `gpt-6.2-sol` with selectable reasoning effort) or a compatible Chat Completions endpoint in **Settings → AI provider**. Requests omit personal names, free-text notes, and raw SGF.
 - Use **Left**/**Right** to switch report tabs, **⌘F** to search within a report, and **Escape** to return to the archive.
@@ -101,17 +102,19 @@ Details: [Reports](../reference/study.md#reports) · [AI assessment](../referenc
 
 ![My recurring mistakes grouped by game plan and mistake type with a Practice button per group](images/study-mistakes.webp)
 
-Choose a **Player**, and optionally filter by **Database**, **Game plan**, and **Minimum equity loss** (defaults to the **Blunder** threshold in Settings, `0.080`). NeonDojo groups errors by game plan and mistake type:
+Choose a **Player**, and optionally filter by **Database**, **Game plan**, **Theme** (including **Bearoff**), **Score situation**, and **Minimum equity loss** (defaults to the **Blunder** threshold in Settings, `0.080`). Switch between **By impact** and **By loss rate** ranking. NeonDojo groups errors by game plan and mistake type:
 
 | Column | Meaning |
 | --- | --- |
 | **Game plan** | *Opening*, *Pure race*, *Racing (contact)*, *Attacking / blitz*, *Priming*, or *Anchoring*. |
 | **Mistake type** | *Checker play*, *Missed double*, *Premature double*, *Wrong take*, *Wrong pass*, or unclassified cube errors. |
-| **Evaluable decisions / Error rate** | How often the situation occurred and how often it crossed the loss cutoff (small samples under 30 decisions are marked). |
+| **Decisions / Error rate** | Evaluable decisions (`N`) and how often they crossed the loss cutoff (small samples under 30 decisions are dimmed with a caution tooltip). |
+| **Total normalized equity loss** | Cumulative equity lost across all matching errors in the group. |
 | **Earlier → recent** | Error rate in the older half of matches compared with the newer half. |
 | **Equity loss per 100 decisions** | Long-run cost of the mistake group — your best indicator of what to drill first. |
 
-- Click **Practice** on any group to drill up to 20 saved examples (largest losses first). Missed-double, wrong-take, and wrong-pass rounds mix in correct decisions so you cannot guess the answer from the topic.
+- **Sticky Group Inspector:** Click any row to inspect its `#1`–`#20` largest errors in the right-hand inspector (stacked below on narrower windows) with a live board, match/away/cube context, **Showing best** / **Showing played** toggle, **Practice**, **Add to deck**, and **Explore in Positions**. Each row also offers direct **Explore in Positions** and **Add to deck** actions.
+- **Mistake practice:** Click **Practice** on any group to drill up to 20 saved examples (largest losses first) using full keyboard controls (**Enter** check/continue, **A** reveal, **Z** undo step, **N**/**D**/**T**/**P** cube actions, **Space** toggle your move / best play). Missed-double, wrong-take, and wrong-pass rounds mix in correct decisions so you cannot guess the answer from the topic. Feedback includes **What the plays do differently**, **Add to deck**, and **Open in Analysis**; finishing displays a **Session summary** comparing **Practice avg loss** against **Original avg loss** with one-click **Add missed positions to deck**.
 - Tick **Only matches played without learning aids** to restrict statistics and drills to imported matches and Competition games played without hints.
 
 > **Advanced:** Prioritize groups with the highest *equity loss per 100 decisions* across at least two matches. A frequent medium error costs more over time than a single rare blunder.
@@ -126,7 +129,7 @@ Details: [My recurring mistakes](../reference/study.md#my-recurring-mistakes)
 
 ![Practice history with checked answers per day, player, game plan and error type](images/study-history.webp)
 
-**Practice history** logs checked answers from recurring-mistake drills and [All analyzed decisions](library.md#all-analyzed-decisions) grouped by local calendar day, player, game plan, and error type (showing count, exact matches, and mean equity loss). Rounds from **Similar positions** practice appear in their own section with a rolling-average chart.
+**Practice history** logs checked answers from recurring-mistake drills, [All analyzed decisions](library.md#all-analyzed-decisions), **Similar positions**, and **Transfer practice**. Use the segmented chart switcher (**Mistakes**, **Practice similar positions**, **Transfer practice**) to inspect trend charts with hover tooltips, filter mistake sessions by player or group, click **Practice again** on any row to re-drill that group, and review Transfer rounds in their 6-column table.
 
 ---
 

@@ -35,9 +35,10 @@ Drop one or more match files or a folder onto the panel, press **⌘O** to pick 
 
 ### Navigating and resizing
 
-- **Stepping through moves:** Use the arrows above the board, or press **Left**/**Right** when no control has focus. Press **E** / **Shift+E** to jump to the next or previous error in the active review.
-- **Move history filters:** Filter by **All moves**, **All errors**, or a single severity grade without losing your board selection. A zero loss displays as `0.000`; a dash (`—`) means no evaluation is available. Hover any row for player name, grade, engine, and depth.
-- **Game plan:** Shown below the board, classifying each side's structure (*Opening*, *Pure race*, *Racing (contact)*, *Attacking / blitz*, *Priming*, or *Anchoring*).
+- **Stepping through moves and errors:** Use the arrows above the board, or press **←** / **→** unconditionally (even while previewing a candidate) to step to the previous or next position. Press **E** / **Shift+E** to jump to the next or previous error across the match in **Checker** (`Match error i of N`) or across matching decisions in **Cube**.
+- **Board & workspace shortcuts:** Press **V** or **Space** to cycle **Initial**, **Arrows**, and **Final** views (**[** and **]** jump directly to **Initial** and **Final**), **1**–**5** to switch between **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**, **B** to toggle **Save position**, and **⌘S** to save a note draft.
+- **Move history filters:** Combine severity filters (**All moves**, **All errors**, or a single severity grade) with the **All | White | Black** player filter without losing your board selection. A zero loss displays as `0.000`; a dash (`—`) means no evaluation is available. Hover any row for player name, grade, engine, and depth.
+- **Context & game plan:** The strip above the board shows match score, away scores, Crawford status, and score situation without shifting the board layout; **Game plan** below the board classifies each side's structure (*Opening*, *Pure race*, *Racing (contact)*, *Attacking / blitz*, *Priming*, or *Anchoring*).
 - **Resizing the board:** Drag the vertical divider beside the board (or focus it and use **Left**/**Right**, with **Shift** for larger steps, or **Home**/**End** for limits). Double-click the divider, press **Enter** on it, or choose **View → Reset Pane Widths** to restore the default width. Each Analysis tab remembers its own width.
 
 Details: [Analysis workspace](../reference/analysis.md#analysis-workspace)
@@ -52,12 +53,12 @@ The **Checker** tab places move history on the left, the board in the center, an
 
 ![Candidate moves table with equity, loss and win, gammon and backgammon chances](images/analysis-candidates.webp)
 
-- The header names the **engine**, **search depth** (for example *3-ply cubeful*), **equity unit**, and **player perspective**.
+- The single-row action bar above the table shows the **engine**, **search depth** (for example *3-ply cubeful*), **equity unit**, and **player perspective**, alongside **EMG** / **MWC** unit switching in match play, **Hover preview**, **Rollout (N)** (when saved rollouts exist) / **Roll out selected moves**, quick flashcard save, and **Recalculate position**.
 - **Best** marks the engine's top play; **Played** marks the recorded move.
-- **Equity** is the expected value of each play; **Loss** is the difference from the best play.
-- **Wins** and **Losses** show total, gammon, and backgammon probabilities (total includes gammons and backgammons; gammon excludes backgammons).
-- Click a candidate row (or use **Up**/**Down** and **Enter**) to preview it on the board. **Left** shows *Initial* and **Right** shows *Final*; **Reset preview** returns to the recorded move.
-- **What the plays do differently** compares the best play and chosen play by counted board facts (hits, opponent shots and their pip cost, points held, primes, buried checkers, stacks, blots, and gammon chances). **Terms** explains equity, equity loss, PR, and ply.
+- **Equity** is the expected value of each play; **Loss** is the signed difference from the best play with a severity pill.
+- **Wins** and **Losses** show an inline win/loss proportion bar alongside total, gammon, and backgammon probabilities (total includes gammons and backgammons; gammon excludes backgammons).
+- Click a candidate row, enable **Hover preview**, or press **Alt+↑** / **Alt+↓** to preview plays on the board. Press **V** / **Space** to cycle **Initial**, **Arrows**, and **Final** (**[** / **]** jump to **Initial** / **Final**); **Reset preview** returns to the recorded move.
+- **What the plays do differently** tags the error with inline **Theme** and **Coach's note** badges and compares the best play and chosen play by counted board facts (hits, opponent shots and their pip cost, points held, primes, buried checkers, stacks, blots, and gammon `(G+BG)` chances). **Terms** explains equity, equity loss, PR, and ply.
 - **Add to “[deck]”** saves the current checker decision as a flashcard while you keep inspecting alternatives.
 
 > **Novice:** You don't need to read every column at first. Compare your move's **Loss** against the grade colors, switch to **Arrows**, and read **What the plays do differently**.
@@ -83,7 +84,7 @@ Details: [Imported analysis and opening books](../reference/analysis.md#imported
 
 **Compare moves** aligns saved evaluations from **eXtreme Gammon**, **GNU Backgammon**, **NeonGammon**, **TachiAI**, and **PureTD** on the same position. Plays that reach the same resulting board share one row.
 
-- Each engine column shows rank, equity, and actual search depth; a dash means that analysis omitted the move.
+- Each engine column shows rank, equity (default **3 dec** with full 6-decimal tooltip; switch **3 dec** / **6 dec** in the toolbar), and actual search depth; a dash means that analysis omitted the move.
 - Use a column header menu to pick a different saved analysis for that engine.
 - Click **|Δ|** in a local engine column to sort by the largest absolute equity difference from XG. Up/down arrows beside the rank show whether the local engine ranks the move higher (↑) or lower (↓) than XG.
 - Click any engine cell to preview that engine's move route on the board.
@@ -121,7 +122,7 @@ Details: [Position rollouts](../reference/analysis.md#position-rollouts)
 
 ### Game rolls
 
-Choose **Game rolls** to inspect the actual observed dice frequencies in the current game, or **Match rolls** for totals across the match. These are recorded roll counts, not equity evaluations.
+Choose **Game rolls** to inspect the actual observed dice frequencies in the current game, or **Match rolls** for totals across the match. Both views split White and Black roll counts per roll alongside an expected-frequency tick, a **Doubles** summary (`exp 16.7%`), and **Avg pips** (`exp 8.17`). These are recorded roll counts, not equity evaluations.
 
 ![Game rolls shows the distribution of rolls in the selected game](images/analysis-rolls.webp)
 
@@ -174,9 +175,10 @@ The **Statistics** tab summarizes the displayed analysis for each player:
 - Rated **decisions** (split into checker and cube)
 - **Normalized equity loss**
 - **Native PR** (requires a complete native GNUbg analysis; partial analyses, such as a TachiAI or PureTD run that leaves a dead-cube double unevaluated, show **Partial coverage** with no PR)
-- **Error breakdown** by grade (**Total / Checker / Cube**)
+- **Match luck** KPIs per player (click **Calculate luck** if luck has not been calculated for the match yet)
+- **Error breakdown** by grade (**Total / Checker / Cube**) and a per-game breakdown with **Result**, **Moves**, **Luck W**, **Luck B**, and color-coded **PR**
 
-Click any error count to jump straight to those decisions in **Checker** or **Cube** (clicking inside a game row scopes to that game). Use **Compare saved analyses** to place any two saved analyses side by side without changing **Displayed analysis**.
+Click any error count to jump straight to those decisions in **Checker** (jumping to the first matching game) or **Cube** (clicking inside a game row scopes to that game). Use **Compare saved analyses** to place any two saved analyses side by side without changing **Displayed analysis**.
 
 > **Pro:** GNUbg counts decisions differently from XG, so compare PR values only within the same source.
 
@@ -188,14 +190,14 @@ Details: [Checker and cube error statistics](../reference/analysis.md#checker-an
 
 ![Cube tab reviewing a doubling decision with the cube evaluation on the right](images/analysis-cube.webp)
 
-The **Cube** tab focuses exclusively on doubling decisions (missed doubles, doubles, takes, and passes). Step through matching decisions with **Next error** (**E**) and **Previous error** (**Shift+E**). Filter by player, severity, game (or **All games in this analysis**), and **Inaccuracies only**; click **Reset filters** to restore defaults.
+The **Cube** tab focuses exclusively on doubling decisions (missed doubles, doubles, takes, and passes). Step through matching decisions with **Next error** (**E**) and **Previous error** (**Shift+E**). Filter by player, severity, game (or **All games in this analysis**), and **Inaccuracies only** in the compact two-row filter bar; click **Reset filters** to restore defaults. Long lists paginate with `Showing X of Y` and **Load more**.
 
 Each decision displays:
 
-- **Played** and **Best** actions, equity loss, and analysis source (or **Not evaluated** if the engine left a dead-cube double unevaluated)
-- **Cube context** in plain language: match length or money rules, away scores, Crawford status, cube value, and owner or pending offer
-- **Cube outcomes** (*No double*, *Double / take*, *Double / pass*, or *Take* / *Pass*) with unit, perspective, and labels such as *Too good to double*
-- **Take point**: 25% in money play, or derived from the Kazaross-XG2 match equity table in match play (up to 25-away)
+- **Played** and **Best** actions, equity loss (`Loss (Δ)`), and analysis source (or **Not evaluated** if the engine left a dead-cube double unevaluated)
+- **Cube context** in plain language: match length or money rules, away scores, Crawford status, match **score situation** (*Money game*, *DMP*, *Gammon-Go*, *Gammon-Save*, *Trailing*, *Even*, or *Leading*), cube value, and owner or pending offer
+- **Cube outcomes** (*No double*, *Double / take*, *Double / pass*, or *Take* / *Pass*) with **Played** badges, an **EMG** / **MWC** unit toggle in match play, perspective, and labels such as *Too good to double*
+- **Take point & gammon values**: 25% take point in money play, or Kazaross-XG2 take point plus **Doubler** and **Taker gammon values** in match play (up to 25-away)
 - **Cubeless winning chances** (or **Calculate winning chances** for older analyses that didn't store them)
 - **Cube details** for imported decisions, and **Back to the checker move** to return to the related checker play
 
@@ -209,7 +211,7 @@ Details: [Cube context, take point and move explanations](../reference/analysis.
 
 ![Notes tab with Match, Game and Position scopes, tags and a comment field](images/analysis-notes.webp)
 
-Select **Match**, **Game**, or **Position** to attach tags (up to 30 per note, 64 characters each) and comments (up to 20,000 characters). Press **Enter** or **Add tag** after each tag, and click **Save notes** to commit.
+Select **Match**, **Game**, or **Position** to attach tags (up to 30 per note, 64 characters each, using the unified tag input and filter cloud) and comments (up to 20,000 characters). Press **Enter** or **Add tag** after each tag, and click **Save notes** or press **⌘S** to commit.
 
 - Drafts survive tab switches; quitting, closing the window, switching libraries, or restoring a backup with unsaved notes prompts to **Save**, **Don't Save**, or **Cancel**.
 - **Cube and move notes** opens game notes and recorded actions (doubles, takes, passes, accepted resignations) with the board immediately before each action.
@@ -228,7 +230,7 @@ Turn analyzed positions directly into spaced-repetition flashcards:
 
 1. Select an existing deck or click **Create deck**.
 2. Click **Add current position** to save the selected decision, or **Add match errors** to collect errors across the game/match.
-3. Click **Suggest positions** to preview up to 10 decisions from the match — up to 3 from mistake groups that recur for that player in other matches, plus the largest losses — and pick which ones to add.
+3. Click **Suggest positions** to preview up to 10 decisions from the match — up to 3 from mistake groups that recur for that player in other matches, plus the largest losses — toggle **Hide already in deck** to skip duplicates, click **Open on board** to inspect any suggestion in context, and pick which ones to add.
 4. Optionally add hierarchical **Topic tags** using `::` (for example `cube::take-point`).
 
 A card is identified by its board, full match context, and question type. Adding the same decision to another deck reuses the card and preserves its FSRS review history.
