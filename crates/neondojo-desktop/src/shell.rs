@@ -488,7 +488,7 @@ impl WorkspaceEntities {
         self.meta = [None; 7];
     }
 
-    fn set_visible(&mut self, id: WorkspaceId, visible: bool, cx: &mut App) {
+    fn set_visible(&mut self, id: WorkspaceId, visible: bool, window: &mut Window, cx: &mut App) {
         if let Some(meta) = &mut self.meta[id.index()] {
             if visible && !meta.active {
                 meta.visit_count += 1;
@@ -503,7 +503,7 @@ impl WorkspaceEntities {
             }
             WorkspaceId::Analysis => {
                 if let Some(ws) = &self.analysis {
-                    ws.update(cx, |w, cx| w.set_visible(visible, cx));
+                    ws.update(cx, |w, cx| w.set_visible(visible, window, cx));
                 }
             }
             WorkspaceId::Study => {
@@ -1083,7 +1083,7 @@ impl AppShell {
         }
         if self.view == AppView::Workspace(WorkspaceId::Positions) {
             self.workspaces
-                .set_visible(WorkspaceId::Positions, true, cx);
+                .set_visible(WorkspaceId::Positions, true, window, cx);
         }
         if let Some(category) = self.pending_settings_category.take() {
             self.open_settings_modal_at(category, window, cx);
@@ -1963,9 +1963,9 @@ impl AppShell {
     }
 
     /// Navigates to the Home landing screen while preserving all mounted workspaces.
-    pub fn go_home(&mut self, cx: &mut Context<Self>) {
+    pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let AppView::Workspace(prev) = self.view {
-            self.workspaces.set_visible(prev, false, cx);
+            self.workspaces.set_visible(prev, false, window, cx);
         }
         self.open_popover = None;
         self.view = AppView::Home;
@@ -1981,7 +1981,7 @@ impl AppShell {
         let prev_workspace_had_focus = self
             .active_workspace_focus_handle(cx)
             .is_some_and(|handle| handle.contains_focused(window, cx));
-        self.go_home(cx);
+        self.go_home(window, cx);
         self.sync_window_title(window, cx);
         if prev_workspace_had_focus && !window.has_active_dialog(cx) {
             window.focus(&self.focus_handle, cx);
@@ -2058,11 +2058,11 @@ impl AppShell {
                 cx.notify();
                 return;
             }
-            self.workspaces.set_visible(prev, false, cx);
+            self.workspaces.set_visible(prev, false, window, cx);
         }
 
         self.ensure_workspace(target, window, cx);
-        self.workspaces.set_visible(target, true, cx);
+        self.workspaces.set_visible(target, true, window, cx);
 
         self.open_popover = None;
         self.view = AppView::Workspace(target);
@@ -5469,7 +5469,7 @@ mod tests {
                     ws.current_game_no = Some(1);
                     ws.open_welcome_drop(cx);
                 });
-                shell.go_home(cx);
+                shell.go_home(window, cx);
                 shell.open_command_palette(window, cx);
             });
             window.render_frame(cx);
@@ -5562,7 +5562,7 @@ mod tests {
                 shell.update(cx, |shell, cx| {
                     match view {
                         Some(id) => shell.select_workspace(id, window, cx),
-                        None => shell.go_home(cx),
+                        None => shell.go_home(window, cx),
                     }
                     shell.set_profile_summary(
                         ProfileHeaderSummary {

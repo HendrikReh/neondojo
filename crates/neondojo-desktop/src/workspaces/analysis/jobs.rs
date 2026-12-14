@@ -428,7 +428,9 @@ impl MatchAnalysisJobEntity {
             };
             let _ = this.update(cx, |state, cx| {
                 for run in runs {
-                    if matches!(run.job.status.as_str(), "queued" | "running") {
+                    if matches!(run.job.status.as_str(), "queued" | "running")
+                        && !state.active_match_jobs.contains_key(&run.job.id)
+                    {
                         let job = run.job;
                         state.track_match_job(match_id, job, cx);
                     }
