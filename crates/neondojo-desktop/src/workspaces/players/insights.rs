@@ -123,13 +123,15 @@ pub struct PlayerInsightsView {
     compare_insights: Option<PlayerInsights>,
     compare_loading: bool,
     // Sticky Error Inspector state
-    focus: InsightFocus,
+    pub(super) focus: InsightFocus,
     hits: Vec<DecisionHitRow>,
     hits_loading: bool,
     selected_hit_index: usize,
     show_best_arrow: bool,
     board: Entity<BoardView>,
     // Background tasks
+    pub(super) report_query: Option<neondojo::player_insights::PlayerStatsQuery>,
+    comparison_query: Option<neondojo::player_insights::PlayerStatsQuery>,
     _load_task: Option<Task<()>>,
     _compare_task: Option<Task<()>>,
     _compare_name_task: Option<Task<()>>,
@@ -188,6 +190,8 @@ impl PlayerInsightsView {
             selected_hit_index: 0,
             show_best_arrow: false,
             board,
+            comparison_query: None,
+            report_query: None,
             _load_task: None,
             _compare_task: None,
             _compare_name_task: None,
@@ -197,6 +201,24 @@ impl PlayerInsightsView {
         view.load(cx);
         view.load_directory_compare_choices(cx);
         view
+    }
+
+    pub(super) fn exportable(&self) -> Option<&PlayerInsights> {
+        if self.loading
+            || self.compare_loading
+            || self.error.is_some()
+            || (self.compare.is_some() && self.comparison_export().is_none())
+        {
+            return None;
+        }
+        self.insights.as_ref()
+    }
+
+    pub(super) fn comparison_export(
+        &self,
+    ) -> Option<(neondojo::player_insights::PlayerStatsQuery, &PlayerInsights)> {
+        self.compare.as_ref()?;
+        Some((self.comparison_query?, self.compare_insights.as_ref()?))
     }
 
     pub fn player(&self) -> InsightPlayer {
@@ -423,6 +445,7 @@ impl PlayerInsightsView {
                 view.loading = false;
                 match result {
                     Ok(insights) => {
+                        view.report_query = Some(query);
                         view.insights = Some(insights);
                         view.load_hits(cx);
                     }
@@ -462,6 +485,7 @@ impl PlayerInsightsView {
                 return;
             };
             let _ = this.update(cx, |view, cx| {
+                view.comparison_query = result.as_ref().ok().map(|_| query);
                 view.compare_loading = false;
                 match result {
                     Ok(insights) => view.compare_insights = Some(insights),

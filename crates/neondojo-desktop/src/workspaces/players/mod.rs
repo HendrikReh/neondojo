@@ -19,6 +19,8 @@
 //!     and sticky right-hand error inspector.
 
 pub mod dialogs;
+mod directory;
+mod export;
 mod insight_charts;
 mod insight_common;
 mod insights;
@@ -213,7 +215,6 @@ const RECENT_PROFILES: usize = 12;
 /// Master-detail Players workspace.
 pub struct PlayersWorkspace {
     visible: bool,
-    initialized: bool,
     dirty: bool,
     focus_handle: FocusHandle,
     // Sidebar resize state
@@ -238,7 +239,18 @@ pub struct PlayersWorkspace {
     list_focus: FocusHandle,
     list_scroll: ScrollHandle,
     // Back / Forward navigation history
-    history: Vec<PlayerSelection>,
+    history: Vec<directory::Visit>,
+    restore_focus: Option<neondojo::player_insights::InsightFocus>,
+    restore_offset: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    directory: crate::local_state::DirectoryPrefs,
+    entries: std::collections::HashMap<Uuid, neondojo::player_directory::DirectoryEntry>,
+    open_first: bool,
+    matches_dirty: bool,
+    exporting: bool,
+    _report_observer: Option<Subscription>,
+    search_delay: Option<Task<()>>,
+    shortcuts_task: Option<Task<()>>,
+    _selection_task: Option<Task<()>>,
     history_index: Option<usize>,
     // Selected detail state
     selection: Option<PlayerSelection>,
@@ -261,6 +273,7 @@ pub struct PlayersWorkspace {
     matches_loading: bool,
     // In-place actions & banners
     analyzing_unrated: bool,
+    profile_targets: Option<Vec<Uuid>>,
     pending_bulk_analysis: Option<Vec<Uuid>>,
     setting_my_profile: bool,
     removing_member: Option<Uuid>,
@@ -285,8 +298,7 @@ impl PlayersWorkspace {
 
         let sub = cx.subscribe(&search_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.players_page = 1;
-                this.load_players(cx);
+                this.search_changed(cx);
             }
         });
 
@@ -326,7 +338,6 @@ impl PlayersWorkspace {
         );
         let mut ws = Self {
             visible: true,
-            initialized: false,
             dirty: false,
             focus_handle: cx.focus_handle(),
             sidebar_width,
@@ -348,6 +359,20 @@ impl PlayersWorkspace {
             list_focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             history: Vec::new(),
+            restore_focus: None,
+            restore_offset: None,
+            directory: cx
+                .try_global::<LocalUiState>()
+                .map(|s| s.player_directory.clone())
+                .unwrap_or_default(),
+            entries: Default::default(),
+            open_first: false,
+            matches_dirty: false,
+            exporting: false,
+            _report_observer: None,
+            search_delay: None,
+            shortcuts_task: None,
+            _selection_task: None,
             history_index: None,
             selection: None,
             details: None,
@@ -367,6 +392,7 @@ impl PlayersWorkspace {
             matches: Vec::new(),
             matches_loading: false,
             analyzing_unrated: false,
+            profile_targets: None,
             pending_bulk_analysis: None,
             setting_my_profile: false,
             removing_member: None,
@@ -539,9 +565,7 @@ impl PlayersWorkspace {
             && idx > 0
         {
             let next_idx = idx - 1;
-            self.history_index = Some(next_idx);
-            let target = self.history[next_idx];
-            self.apply_selection(target, cx);
+            self.revisit(next_idx, cx);
         }
     }
 
@@ -551,9 +575,7 @@ impl PlayersWorkspace {
             && idx + 1 < self.history.len()
         {
             let next_idx = idx + 1;
-            self.history_index = Some(next_idx);
-            let target = self.history[next_idx];
-            self.apply_selection(target, cx);
+            self.revisit(next_idx, cx);
         }
     }
 
@@ -573,7 +595,7 @@ impl PlayersWorkspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.players.is_empty() {
+        if self.players_loading || self.players.is_empty() {
             return;
         }
         let current_pos = match self.selection {
@@ -596,7 +618,11 @@ impl PlayersWorkspace {
             && let Some(hit) = self.players.get(next)
         {
             let pid = hit.profile.id;
-            self.select_entry(PlayerSelection::Real(pid), cx);
+            let selection = PlayerSelection::Real(pid);
+            if self.selection != Some(selection) {
+                self.push_visit(selection, cx);
+                self.switch_to(selection, None, event.keystroke.key != "enter", cx);
+            }
             self.list_scroll.scroll_to_item(next);
             cx.stop_propagation();
         }
@@ -640,26 +666,34 @@ impl PlayersWorkspace {
                     Ok(list) => {
                         ws.virtuals = list.items;
                         ws.sync_tab_views(cx);
-                        if !ws.initialized {
-                            ws.initialized = true;
-                            if ws.selection.is_none()
-                                && let Some(initial) = choose_initial_selection(&ws.virtuals)
-                            {
-                                ws.select_entry(initial, cx);
-                                return;
-                            }
-                        }
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
                     }
                 }
+                ws.select_initial_if_ready(cx);
                 cx.notify();
             });
         }));
     }
 
+    // Either list can finish first. Wait for the preferred virtual profile
+    // before falling back to the first real player on the current page.
+    fn select_initial_if_ready(&mut self, cx: &mut Context<Self>) {
+        if self.selection.is_some() || self.virtuals_loading {
+            return;
+        }
+        if let Some(initial) = choose_initial_selection(&self.virtuals) {
+            self.select_entry(initial, cx);
+        } else if !self.players_loading
+            && let Some(first) = self.players.first()
+        {
+            self.select_entry(PlayerSelection::Real(first.profile.id), cx);
+        }
+    }
+
     fn load_players(&mut self, cx: &mut Context<Self>) {
+        self.search_delay = None;
         let q_raw = self.search_input.read(cx).value().trim().to_string();
         let query = PlayerQuery {
             q: (!q_raw.is_empty()).then_some(q_raw),
@@ -688,17 +722,16 @@ impl PlayersWorkspace {
             };
             let _ = this.update(cx, |ws, cx| {
                 ws.players_loading = false;
+                let requested_first = std::mem::take(&mut ws.open_first);
                 match res {
                     Ok(page) => {
                         ws.players_total = page.total.unwrap_or(page.items.len() as i64);
                         ws.players = page.items;
-                        if ws.selection.is_none()
-                            && !ws.virtuals_loading
-                            && let Some(first) = ws.players.first()
-                        {
+                        ws.load_shortcuts(cx);
+                        if requested_first && let Some(first) = ws.players.first() {
                             ws.select_entry(PlayerSelection::Real(first.profile.id), cx);
-                            return;
                         }
+                        ws.select_initial_if_ready(cx);
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
@@ -710,43 +743,27 @@ impl PlayersWorkspace {
     }
 
     pub fn select_entry(&mut self, selection: PlayerSelection, cx: &mut Context<Self>) {
-        let should_push = self
-            .history_index
-            .and_then(|idx| self.history.get(idx).copied())
-            != Some(selection);
-        if should_push {
-            if let Some(idx) = self.history_index {
-                self.history.truncate(idx + 1);
-            }
-            self.history.push(selection);
-            self.history_index = Some(self.history.len() - 1);
+        if self.selection == Some(selection) {
+            return;
         }
-        self.apply_selection(selection, cx);
-    }
-
-    fn apply_selection(&mut self, selection: PlayerSelection, cx: &mut Context<Self>) {
-        if self.selection != Some(selection) {
-            self.detail_scroll.set_offset(Default::default());
-            self.details = None;
-            self.matches.clear();
-            self.matches_total = 0;
-            self.cancel_luck_task(cx);
-        }
-        self.selection = Some(selection);
-        self.selected_database_id = None;
-        self.matches_page = 1;
-        self.status_notice = None;
-        self.conflict_message = None;
-        self.load_selected_details(cx);
-        self.load_selected_matches(cx);
-        self.sync_tab_views(cx);
-        cx.notify();
+        self.push_visit(selection, cx);
+        self.switch_to(selection, None, false, cx);
     }
 
     /// Shows one detail sub-tab, creating its view for the selected player and persisting the tab.
     pub fn set_detail_tab(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
         if self.detail_tab != tab {
+            self._analyze_unrated_task = None;
+            self.analyzing_unrated = false;
+            self.pending_bulk_analysis = None;
             self.detail_tab = tab;
+            if tab == DetailTab::Profile && self.details.is_some() {
+                self.load_profile_targets(false, cx);
+            }
+            self.restore_offset = None;
+            if tab == DetailTab::Profile && self.matches_dirty {
+                self.load_selected_matches(cx);
+            }
             self.detail_scroll.set_offset(Default::default());
             self.persist_players_prefs(cx);
             self.sync_tab_views(cx);
@@ -805,6 +822,7 @@ impl PlayersWorkspace {
     }
 
     fn reset_tab_views(&mut self) {
+        self._report_observer = None;
         self.stats_view = None;
         self.insights_view = None;
     }
@@ -880,6 +898,9 @@ impl PlayersWorkspace {
                     PlayerInsightsView::new(player, player_name, filter, databases, choices, cx)
                 });
                 let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
+                if let Some(focus) = self.restore_focus.take() {
+                    view.update(cx, |v, _| v.focus = focus);
+                }
                 self.insights_view = Some((view, sub));
             }
             _ => {}
@@ -897,6 +918,30 @@ impl PlayersWorkspace {
                 }
             });
         }
+        // The header owns Export and the scroll handle. Wake it when the
+        // visible report finishes or its comparison changes.
+        let mut ready = self.export_ready(cx);
+        self._report_observer = match self.detail_tab {
+            DetailTab::Profile => None,
+            DetailTab::Stats => self.stats_view.as_ref().map(|(v, _)| {
+                cx.observe(v, move |ws, _, cx| {
+                    let next = ws.export_ready(cx);
+                    if next != ready {
+                        ready = next;
+                        cx.notify();
+                    }
+                })
+            }),
+            DetailTab::Insights => self.insights_view.as_ref().map(|(v, _)| {
+                cx.observe(v, move |ws, _, cx| {
+                    let next = ws.export_ready(cx);
+                    if next != ready {
+                        ready = next;
+                        cx.notify();
+                    }
+                })
+            }),
+        };
     }
 
     fn cancel_luck_task(&mut self, cx: &mut Context<Self>) {
@@ -1018,6 +1063,9 @@ impl PlayersWorkspace {
             }
             PlayerDetailEvent::Workspace(event) => cx.emit((**event).clone()),
             PlayerDetailEvent::FilterChanged(filter) => {
+                self.pending_bulk_analysis = None;
+                self._analyze_unrated_task = None;
+                self.analyzing_unrated = false;
                 self.insight_filter = *filter;
                 self.persist_players_prefs(cx);
                 self.cancel_luck_task(cx);
@@ -1140,6 +1188,12 @@ impl PlayersWorkspace {
             .map(|point| point.match_id)
             .collect::<std::collections::HashSet<_>>()
             .len();
+        self.profile_targets = None;
+        self._analyze_unrated_task = None;
+        self.analyzing_unrated = false;
+        if self.detail_tab == DetailTab::Profile {
+            self.load_profile_targets(false, cx);
+        }
         let choice = details.compare_choice();
         self.recent_profiles
             .retain(|other| other.player != choice.player);
@@ -1159,12 +1213,7 @@ impl PlayersWorkspace {
         }
     }
 
-    fn load_selected_matches(&mut self, cx: &mut Context<Self>) {
-        let Some(selection) = self.selection else {
-            self.matches.clear();
-            self.matches_total = 0;
-            return;
-        };
+    fn match_query(&self, selection: PlayerSelection, cx: &App) -> LibraryQuery {
         let (sort, descending) = table::Layout::new(MATCHES_TABLE_ID, cx)
             .sort()
             .unwrap_or((0, true));
@@ -1191,6 +1240,22 @@ impl PlayersWorkspace {
             PlayerSelection::Virtual(id) => query.virtual_player_id = Some(id),
         }
 
+        query
+    }
+
+    fn load_selected_matches(&mut self, cx: &mut Context<Self>) {
+        self.matches_dirty = self.detail_tab != DetailTab::Profile;
+        if self.matches_dirty {
+            self._matches_task = None;
+            self.matches_loading = false;
+            return;
+        }
+        let Some(selection) = self.selection else {
+            self.matches.clear();
+            self.matches_total = 0;
+            return;
+        };
+        let query = self.match_query(selection, cx);
         let locale = current_locale(cx);
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
             facade.search_matches(query).await
@@ -1225,6 +1290,19 @@ impl PlayersWorkspace {
     }
 
     fn start_analyze_unrated(&mut self, cx: &mut Context<Self>) {
+        if self.detail_tab == DetailTab::Profile
+            && let Some(ids) = &self.profile_targets
+        {
+            if !ids.is_empty() {
+                self.pending_bulk_analysis = Some(ids.clone());
+                cx.notify();
+            }
+            return;
+        }
+        self.load_profile_targets(true, cx);
+    }
+
+    fn load_profile_targets(&mut self, open: bool, cx: &mut Context<Self>) {
         let Some(selection) = self.selection else {
             return;
         };
@@ -1243,8 +1321,11 @@ impl PlayersWorkspace {
         };
 
         self.analyzing_unrated = true;
-        self.status_notice = None;
-        self.error_message = None;
+        self.profile_targets = None;
+        if open {
+            self.status_notice = None;
+            self.error_message = None;
+        }
         cx.notify();
 
         self._analyze_unrated_task = Some(cx.spawn(async move |this, cx| {
@@ -1257,7 +1338,11 @@ impl PlayersWorkspace {
             };
             let _ = this.update(cx, |ws, cx| {
                 ws.analyzing_unrated = false;
+                if ws.selection != Some(selection) {
+                    return;
+                }
                 match res {
+                    Ok(ids) if !open => ws.profile_targets = Some(ids),
                     Ok(match_ids) if match_ids.is_empty() => {
                         ws.status_notice =
                             Some(I18n::t(locale, "player-directory", "nothingToAnalyze").into());
@@ -1371,17 +1456,7 @@ impl PlayersWorkspace {
     // Callbacks invoked by child modals on successful mutations
     pub(crate) fn on_player_updated(&mut self, details: PlayerDetails, cx: &mut Context<Self>) {
         let sel = PlayerSelection::Real(details.profile.id);
-        let should_push = self
-            .history_index
-            .and_then(|idx| self.history.get(idx).copied())
-            != Some(sel);
-        if should_push {
-            if let Some(idx) = self.history_index {
-                self.history.truncate(idx + 1);
-            }
-            self.history.push(sel);
-            self.history_index = Some(self.history.len() - 1);
-        }
+        self.push_visit(sel, cx);
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Real(details);
         self.reset_tab_views();
@@ -1393,7 +1468,17 @@ impl PlayersWorkspace {
         cx.notify();
     }
 
-    pub(crate) fn on_player_merged(&mut self, details: PlayerDetails, cx: &mut Context<Self>) {
+    pub(crate) fn on_player_merged(
+        &mut self,
+        source_id: Uuid,
+        details: PlayerDetails,
+        cx: &mut Context<Self>,
+    ) {
+        self.forget_profile(
+            PlayerSelection::Real(source_id),
+            Some(details.profile.id),
+            cx,
+        );
         let locale = current_locale(cx);
         self.status_notice = Some(I18n::t(locale, "player-directory", "merged").into());
         self.on_player_updated(details, cx);
@@ -1426,6 +1511,10 @@ impl PlayersWorkspace {
             )
             .into(),
         );
+        self.profile_targets = None;
+        if self.detail_tab == DetailTab::Profile {
+            self.load_profile_targets(false, cx);
+        }
         cx.emit(WorkspaceEvent::AnalysisJobChanged {
             match_id: None,
             active_jobs: accepted_count,
@@ -1439,17 +1528,7 @@ impl PlayersWorkspace {
         cx: &mut Context<Self>,
     ) {
         let sel = PlayerSelection::Virtual(details.profile.id);
-        let should_push = self
-            .history_index
-            .and_then(|idx| self.history.get(idx).copied())
-            != Some(sel);
-        if should_push {
-            if let Some(idx) = self.history_index {
-                self.history.truncate(idx + 1);
-            }
-            self.history.push(sel);
-            self.history_index = Some(self.history.len() - 1);
-        }
+        self.push_visit(sel, cx);
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Virtual(details);
         self.reset_tab_views();
@@ -1464,19 +1543,16 @@ impl PlayersWorkspace {
 
     pub(crate) fn on_virtual_profile_deleted(&mut self, deleted_id: Uuid, cx: &mut Context<Self>) {
         if self.selection == Some(PlayerSelection::Virtual(deleted_id)) {
+            self._details_task = None;
+            self._matches_task = None;
+            self._selection_task = None;
             self.selection = None;
             self.details = None;
             self.reset_tab_views();
             self.matches.clear();
         }
         self.virtuals.retain(|v| v.id != deleted_id);
-        self.history
-            .retain(|entry| *entry != PlayerSelection::Virtual(deleted_id));
-        if self.history.is_empty() {
-            self.history_index = None;
-        } else if let Some(idx) = self.history_index {
-            self.history_index = Some(idx.min(self.history.len() - 1));
-        }
+        self.forget_profile(PlayerSelection::Virtual(deleted_id), None, cx);
         if self.selection.is_none()
             && let Some(next) = choose_initial_selection(&self.virtuals)
         {
@@ -1492,7 +1568,8 @@ impl PlayersWorkspace {
         &self,
         p: NeonPalette,
         locale: Locale,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         if self.virtuals.is_empty() {
             return None;
@@ -1501,7 +1578,12 @@ impl PlayersWorkspace {
         let create_ent = entity.clone();
 
         let mut cards = div().h_flex().items_center().gap(px(8.0)).flex_wrap();
-        for vp in &self.virtuals {
+        let primary = choose_initial_selection(&self.virtuals);
+        for vp in self
+            .virtuals
+            .iter()
+            .filter(|v| Some(PlayerSelection::Virtual(v.id)) == primary)
+        {
             let id = vp.id;
             let selected = self.selection == Some(PlayerSelection::Virtual(id));
             let ent = entity.clone();
@@ -1530,6 +1612,8 @@ impl PlayersWorkspace {
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
+                        .max_w(px(180.))
+                        .truncate()
                         .child(vp.name.clone()),
                 )
                 .when(vp.is_me, |this| {
@@ -1596,7 +1680,25 @@ impl PlayersWorkspace {
                                 .text_color(p.muted)
                                 .child(I18n::t(locale, "virtual-player", "title")),
                         )
-                        .child(cards),
+                        .child(cards)
+                        .when(self.virtuals.len() > 1, |row| {
+                            let choices = self
+                                .virtuals
+                                .iter()
+                                .map(|v| CompareChoice {
+                                    player: insight_player(PlayerSelection::Virtual(v.id)),
+                                    name: v.name.clone().into(),
+                                })
+                                .collect();
+                            row.child(div().w(px(215.)).child(self.profile_picker(
+                                "virtual-overflow",
+                                "moreVirtual",
+                                choices,
+                                locale,
+                                window,
+                                cx,
+                            )))
+                        }),
                 )
                 .child(
                     ActionButton::new("virtual-profile-create-btn")
@@ -1615,10 +1717,12 @@ impl PlayersWorkspace {
         &self,
         p: NeonPalette,
         locale: Locale,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity().clone();
         let create_ent = entity.clone();
+        let shortcuts = self.shortcuts(locale, window, cx);
         let last_page = (self.players_total.max(0) as usize)
             .div_ceil(self.players_page_size)
             .max(1);
@@ -1687,23 +1791,14 @@ impl PlayersWorkspace {
                 let hover_bg = if selected { p.selected } else { p.surface_alt };
                 let ent = entity.clone();
                 let sub_meta = if let Some(alias) = &hit.matching_alias {
-                    Some(format!(
-                        "{}: {} ({})",
-                        I18n::t(locale, "player-directory", "matchedAlias"),
-                        alias.name,
-                        alias_platform_label(locale, &alias.platform)
-                    ))
+                    Some(directory::alias_description(alias, locale))
                 } else if !hit.name_platforms.is_empty() {
-                    Some(
-                        hit.name_platforms
-                            .iter()
-                            .map(|platform| alias_platform_label(locale, platform))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    )
+                    Some(directory::platforms(&hit.name_platforms, locale))
                 } else {
                     None
                 };
+                let compact = self.directory.compact;
+                let entry = self.entries.get(&pid);
 
                 rows = rows.child(
                     gpui_kit::base::Button::new(SharedString::from(format!("player-row-{pid}")))
@@ -1713,7 +1808,7 @@ impl PlayersWorkspace {
                         .v_flex()
                         .gap(px(2.0))
                         .px(px(10.0))
-                        .py(px(6.0))
+                        .py(px(if compact { 2. } else { 6. }))
                         .border_b_1()
                         .border_l_2()
                         .border_color(if selected {
@@ -1726,6 +1821,9 @@ impl PlayersWorkspace {
                         .cursor_pointer()
                         .on_click(move |_, window, cx| {
                             ent.update(cx, |ws, cx| {
+                                if ws.players_loading {
+                                    return;
+                                }
                                 ws.list_focus.focus(window, cx);
                                 ws.select_entry(PlayerSelection::Real(pid), cx);
                             });
@@ -1793,15 +1891,35 @@ impl PlayersWorkspace {
                                 .text_meta()
                                 .tabular_nums()
                                 .text_color(p.muted)
-                                .child(I18n::format(
-                                    locale,
-                                    "player-directory",
-                                    "counts",
-                                    &[
-                                        ("matches", Param::from(hit.profile.match_count)),
-                                        ("games", Param::from(hit.profile.game_count)),
-                                    ],
-                                )),
+                                .when(compact, |row| {
+                                    row.child(format_int(locale, hit.profile.match_count))
+                                        .when_some(entry.and_then(|e| e.profile_pr), |row, pr| {
+                                            row.child(format!(
+                                                "{} {}",
+                                                I18n::t(locale, "player-directory", "manualRating"),
+                                                format_pr(locale, pr)
+                                            ))
+                                        })
+                                        .when_some(
+                                            entry.and_then(|e| e.last_active),
+                                            |row, date| {
+                                                row.child(crate::i18n::format_match_date_medium(
+                                                    locale, date,
+                                                ))
+                                            },
+                                        )
+                                })
+                                .when(!compact, |row| {
+                                    row.child(I18n::format(
+                                        locale,
+                                        "player-directory",
+                                        "counts",
+                                        &[
+                                            ("matches", Param::from(hit.profile.match_count)),
+                                            ("games", Param::from(hit.profile.game_count)),
+                                        ],
+                                    ))
+                                }),
                         )
                         .when_some(sub_meta, |this, meta| {
                             this.child(
@@ -1865,6 +1983,19 @@ impl PlayersWorkspace {
                                     ),
                             )
                             .child(
+                                ActionButton::new("players-compact")
+                                    .icon(ActionIconName::Settings)
+                                    .ghost()
+                                    .dense_nav()
+                                    .active(self.directory.compact)
+                                    .tooltip(I18n::t(locale, "player-directory", "compactRows"))
+                                    .palette(p)
+                                    .on_click(cx.listener(|ws, _, _, cx| {
+                                        ws.directory.compact = !ws.directory.compact;
+                                        ws.save_directory(cx);
+                                    })),
+                            )
+                            .child(
                                 ActionButton::new("players-sidebar-new-virtual")
                                     .icon(ActionIconName::Add)
                                     .label(I18n::t(locale, "player-directory", "newVirtualShort"))
@@ -1879,7 +2010,12 @@ impl PlayersWorkspace {
                                     }),
                             ),
                     )
-                    .child(Input::new(&self.search_input))
+                    .children(shortcuts)
+                    .child(
+                        div()
+                            .capture_key_down(cx.listener(Self::search_key))
+                            .child(Input::new(&self.search_input)),
+                    )
                     .child(
                         div()
                             .h_flex()
@@ -2004,6 +2140,7 @@ impl PlayersWorkspace {
             StatusBanner::new("players-error-banner", BannerKind::Error, msg).palette(p)
         });
         let Some(details) = &self.details else {
+            let name = self.selection.and_then(|s| self.known_name_for(s));
             let msg = if self.details_loading {
                 I18n::t(locale, "player-directory", "loading")
             } else {
@@ -2015,6 +2152,11 @@ impl PlayersWorkspace {
                 .p(px(24.0))
                 .text_body()
                 .text_color(p.muted)
+                .v_flex()
+                .gap(px(8.))
+                .when_some(name, |pane, name| {
+                    pane.child(div().text_panel().text_color(p.text).child(name))
+                })
                 .when(error_banner.is_none(), |this| this.child(msg))
                 .children(error_banner)
                 .into_any_element();
@@ -2063,17 +2205,34 @@ impl PlayersWorkspace {
                 refresh_ent.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
             });
 
+        let pinned = self.directory.favorites.contains(&profile_id);
+        let pin = ActionButton::new("players-favorite")
+            .icon(ActionIconName::Bookmark)
+            .ghost()
+            .dense_nav()
+            .active(pinned)
+            .tooltip(I18n::t(
+                locale,
+                "player-directory",
+                if pinned { "unpinProfile" } else { "pinProfile" },
+            ))
+            .palette(p)
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                if pinned {
+                    ws.directory.favorites.retain(|id| *id != profile_id);
+                } else {
+                    ws.directory.favorites.push(profile_id);
+                }
+                ws.save_directory(cx);
+            }));
         let header_actions = match details {
             SelectedDetails::Real(d) => {
-                let edit_det = d.clone();
-                let merge_det = d.clone();
                 let ent_edit = entity.clone();
                 let ent_merge = entity.clone();
                 let can_add_to_vp =
                     d.profile.virtual_profile.is_none() && !self.virtuals.is_empty();
                 let pid = d.profile.id;
                 let pname = d.profile.display_name.clone();
-                let vps = self.virtuals.clone();
                 let ent_add_vp = entity.clone();
 
                 div()
@@ -2081,6 +2240,8 @@ impl PlayersWorkspace {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
+                    .child(self.export_button(p, locale, cx))
+                    .child(pin)
                     .child(refresh_btn)
                     .when(can_add_to_vp, |row| {
                         row.child(
@@ -2092,7 +2253,7 @@ impl PlayersWorkspace {
                                     open_add_to_virtual_profile_dialog(
                                         pid,
                                         pname.clone(),
-                                        vps.clone(),
+                                        ent_add_vp.read(cx).virtuals.clone(),
                                         ent_add_vp.clone(),
                                         window,
                                         cx,
@@ -2106,12 +2267,15 @@ impl PlayersWorkspace {
                             .label(I18n::t(locale, "player-directory", "editShort"))
                             .palette(p)
                             .on_click(move |_, window, cx| {
-                                open_edit_player_dialog(
-                                    edit_det.clone(),
-                                    ent_edit.clone(),
-                                    window,
-                                    cx,
-                                );
+                                let Some(SelectedDetails::Real(edit_det)) =
+                                    ent_edit.read(cx).details.clone()
+                                else {
+                                    return;
+                                };
+                                if edit_det.profile.id != profile_id {
+                                    return;
+                                }
+                                open_edit_player_dialog(edit_det, ent_edit.clone(), window, cx);
                             }),
                     )
                     .child(
@@ -2120,20 +2284,20 @@ impl PlayersWorkspace {
                             .label(I18n::t(locale, "player-directory", "mergeShort"))
                             .palette(p)
                             .on_click(move |_, window, cx| {
-                                open_merge_player_dialog(
-                                    merge_det.clone(),
-                                    ent_merge.clone(),
-                                    window,
-                                    cx,
-                                );
+                                let Some(SelectedDetails::Real(merge_det)) =
+                                    ent_merge.read(cx).details.clone()
+                                else {
+                                    return;
+                                };
+                                if merge_det.profile.id != profile_id {
+                                    return;
+                                }
+                                open_merge_player_dialog(merge_det, ent_merge.clone(), window, cx);
                             }),
                     )
                     .into_any_element()
             }
             SelectedDetails::Virtual(v) => {
-                let add_det = v.clone();
-                let ren_det = v.clone();
-                let del_det = v.clone();
                 let vp_id = v.profile.id;
                 let show_set_me = !v.profile.is_me;
                 let ent_me = entity.clone();
@@ -2145,6 +2309,8 @@ impl PlayersWorkspace {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
+                    .child(self.export_button(p, locale, cx))
+                    .child(pin)
                     .child(refresh_btn)
                     .when(show_set_me, |row| {
                         row.child(
@@ -2164,8 +2330,16 @@ impl PlayersWorkspace {
                             .label(I18n::t(locale, "virtual-player", "addMember"))
                             .palette(p)
                             .on_click(move |_, window, cx| {
+                                let Some(SelectedDetails::Virtual(add_det)) =
+                                    ent_add.read(cx).details.clone()
+                                else {
+                                    return;
+                                };
+                                if add_det.profile.id != profile_id {
+                                    return;
+                                }
                                 open_add_virtual_member_dialog(
-                                    add_det.clone(),
+                                    add_det,
                                     ent_add.clone(),
                                     window,
                                     cx,
@@ -2178,6 +2352,14 @@ impl PlayersWorkspace {
                             .label(I18n::t(locale, "virtual-player", "rename"))
                             .palette(p)
                             .on_click(move |_, window, cx| {
+                                let Some(SelectedDetails::Virtual(ren_det)) =
+                                    ent_ren.read(cx).details.clone()
+                                else {
+                                    return;
+                                };
+                                if ren_det.profile.id != profile_id {
+                                    return;
+                                }
                                 open_rename_virtual_profile_dialog(
                                     &ren_det,
                                     ent_ren.clone(),
@@ -2193,6 +2375,14 @@ impl PlayersWorkspace {
                             .danger()
                             .palette(p)
                             .on_click(move |_, window, cx| {
+                                let Some(SelectedDetails::Virtual(del_det)) =
+                                    ent_del.read(cx).details.clone()
+                                else {
+                                    return;
+                                };
+                                if del_det.profile.id != profile_id {
+                                    return;
+                                }
                                 open_delete_virtual_profile_dialog(
                                     &del_det,
                                     ent_del.clone(),
@@ -2362,7 +2552,21 @@ impl PlayersWorkspace {
                     .child(header_actions),
             )
             // Row 2: TextNavBar
-            .child(tab_bar);
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(tab_bar)
+                    .when(
+                        self.detail_tab != DetailTab::Profile
+                            && (!ratings.is_empty()
+                                || self.insight_filter.rating_profile.is_some()),
+                        |row| row.child(self.analysis_picker(ratings, locale, window, cx)),
+                    ),
+            );
 
         // Banners (shown below sticky header)
         let reload_ent = entity.clone();
@@ -2593,83 +2797,61 @@ impl PlayersWorkspace {
                     )
                     .child(identity_section);
 
-                // Count each rated match once across analysis profiles and both sides.
-                let unrated_remaining = (rateable_count - self.rated_matches as i64).max(0);
+                // The count and modal share exactly the same eligible IDs.
+                let unrated_remaining = self
+                    .profile_targets
+                    .as_ref()
+                    .map_or(0, |ids| ids.len() as i64);
                 let analyze_ent = entity.clone();
 
-                let pr_card = |label: SharedString, value: Option<f64>, series_color: Hsla| {
+                let cell = |width: f32, label: String, color: Hsla| {
                     div()
-                        .v_flex()
-                        .flex_1()
-                        .gap(px(2.0))
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(p.border)
-                        .bg(p.surface_alt)
-                        .min_w(px(120.0))
-                        .child(div().text_meta().text_color(p.muted).child(label))
-                        .child(
-                            div()
-                                .text_subject()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .tabular_nums()
-                                .text_color(if value.is_some() {
-                                    series_color
-                                } else {
-                                    p.muted
-                                })
-                                .child(
-                                    value
-                                        .map(|v| format_pr(locale, v))
-                                        .unwrap_or_else(|| "—".to_string()),
-                                ),
-                        )
+                        .w(px(width))
+                        .flex_none()
+                        .text_right()
+                        .tabular_nums()
+                        .text_color(color)
+                        .child(label)
                 };
-
-                let checker_col = checker_series_color(p);
-                let cube_col = cube_series_color(p);
+                let row = || div().h_flex().gap(px(8.)).items_center().text_label();
+                let t = |key| I18n::t(locale, "player-directory", key).to_string();
+                let profile_header = row()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(p.muted)
+                            .child(t("analysisProfile")),
+                    )
+                    .child(cell(148., t("matchCoverage"), p.muted))
+                    .child(cell(65., t("prTrendTotal"), p.muted))
+                    .child(cell(90., t("prTrendChecker"), p.muted))
+                    .child(cell(60., t("prTrendCube"), p.muted));
+                let pr = |value: Option<f64>| {
+                    value
+                        .map(|v| format_pr(locale, v))
+                        .unwrap_or_else(|| "—".to_string())
+                };
                 let profile_rows = ratings.iter().map(|rating| {
-                    div()
-                        .v_flex()
-                        .gap(px(4.0))
+                    row()
                         .child(
                             div()
-                                .text_label()
+                                .flex_1()
+                                .min_w_0()
                                 .text_color(p.text)
                                 .child(rating.profile.clone()),
                         )
-                        .child(div().text_meta().text_color(p.muted).child(I18n::format(
-                            locale,
-                            "player-directory",
-                            "coverage",
-                            &[
-                                ("rated", Param::from(rating.match_count)),
-                                ("total", Param::from(rateable_count)),
-                            ],
-                        )))
-                        .child(
-                            div()
-                                .h_flex()
-                                .flex_wrap()
-                                .gap(px(8.0))
-                                .child(pr_card(
-                                    I18n::t(locale, "player-directory", "prTrendTotal").into(),
-                                    Some(rating.value),
-                                    p.accent,
-                                ))
-                                .child(pr_card(
-                                    I18n::t(locale, "player-directory", "prTrendChecker").into(),
-                                    rating.checker_value,
-                                    checker_col,
-                                ))
-                                .child(pr_card(
-                                    I18n::t(locale, "player-directory", "prTrendCube").into(),
-                                    rating.cube_value,
-                                    cube_col,
-                                )),
-                        )
+                        .child(cell(
+                            148.,
+                            format!(
+                                "{} / {}",
+                                format_int(locale, rating.match_count),
+                                format_int(locale, rateable_count)
+                            ),
+                            p.muted,
+                        ))
+                        .child(cell(65., format_pr(locale, rating.value), p.accent))
+                        .child(cell(90., pr(rating.checker_value), checker_series_color(p)))
+                        .child(cell(60., pr(rating.cube_value), cube_series_color(p)))
                 });
 
                 let pr_section = div()
@@ -2693,6 +2875,19 @@ impl PlayersWorkspace {
                                 "player-directory",
                                 "pr",
                             )))
+                            .when(!ratings.is_empty(), |row| {
+                                row.child(div().text_meta().text_color(p.muted).child(
+                                    I18n::format(
+                                        locale,
+                                        "player-directory",
+                                        "coverage",
+                                        &[
+                                            ("rated", Param::from(self.rated_matches as i64)),
+                                            ("total", Param::from(rateable_count)),
+                                        ],
+                                    ),
+                                ))
+                            })
                             .when(unrated_remaining > 0, |this| {
                                 this.child(
                                     ActionButton::new("player-analyze-unrated-btn")
@@ -2700,8 +2895,13 @@ impl PlayersWorkspace {
                                         .label(I18n::format(
                                             locale,
                                             "player-directory",
-                                            "analyzeRest",
+                                            "analyzeProfile",
                                             &[("count", Param::from(unrated_remaining))],
+                                        ))
+                                        .tooltip(I18n::t(
+                                            locale,
+                                            "player-directory",
+                                            "analyzeProfileHint",
                                         ))
                                         .disabled(self.analyzing_unrated)
                                         .palette(p)
@@ -2729,6 +2929,7 @@ impl PlayersWorkspace {
                                 ],
                             )))
                     })
+                    .when(!ratings.is_empty(), |card| card.child(profile_header))
                     .children(profile_rows);
 
                 // Database-filtered & paginated Match List
@@ -2782,11 +2983,24 @@ impl PlayersWorkspace {
                                 "player-directory",
                                 "matches",
                             )))
+                            .child(
+                                ActionButton::new("player-more-columns")
+                                    .icon(ActionIconName::Settings)
+                                    .ghost()
+                                    .active(self.directory.match_details)
+                                    .label(I18n::t(locale, "player-directory", "detailedHistory"))
+                                    .palette(p)
+                                    .on_click(cx.listener(|ws, _, _, cx| {
+                                        ws.directory.match_details = !ws.directory.match_details;
+                                        ws.save_directory(cx);
+                                    })),
+                            )
                             .child(db_bar),
                     );
 
                 let layout = table::Layout::new(MATCHES_TABLE_ID, cx);
-                let columns = layout.columns([
+                let expanded = self.directory.match_details;
+                let mut columns = vec![
                     (Fixed(96.), I18n::t(locale, "player-directory", "date")),
                     (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
                     (
@@ -2795,13 +3009,31 @@ impl PlayersWorkspace {
                     ),
                     (Fixed(80.), I18n::t(locale, "library", "result")),
                     (Fixed(64.), I18n::t(locale, "player-directory", "prColumn")),
-                    (Fixed(90.), I18n::t(locale, "library", "actions")),
-                ]);
+                ];
+                if expanded {
+                    columns.extend([
+                        (Fixed(75.), I18n::t(locale, "player-directory", "oppPr")),
+                        (Fixed(65.), I18n::t(locale, "player-directory", "prDiff")),
+                        (
+                            Fixed(150.),
+                            I18n::t(locale, "player-directory", "eventName"),
+                        ),
+                        (
+                            Fixed(175.),
+                            I18n::t(locale, "player-directory", "sourceProfile"),
+                        ),
+                    ]);
+                }
+                columns.push((Fixed(90.), I18n::t(locale, "library", "actions")));
+                for (i, (width, _)) in columns.iter_mut().enumerate() {
+                    *width = layout.width(i, *width);
+                }
+
                 let cell = table::cells(&columns);
                 let mut match_table = table::sized(
                     "player-matches-table",
                     p,
-                    columns.map(|(width, _)| width),
+                    columns.iter().map(|(width, _)| *width),
                     6.,
                 )
                 .accessibility_label(I18n::t(locale, "player-directory", "matches"))
@@ -2892,6 +3124,7 @@ impl PlayersWorkspace {
                             PlayerMatchOutcome::Loss => p.danger_text,
                             _ => p.text,
                         };
+                        let delta = export::difference(m, &view);
                         let opp_cell = if !view.both_sides {
                             gpui_kit::base::Button::new(SharedString::from(format!(
                                 "match-opp-{mid}"
@@ -2966,8 +3199,35 @@ impl PlayersWorkspace {
                                                 .unwrap_or_else(|| "—".to_string()),
                                         ),
                                 )
+                                .when(expanded, |row| {
+                                    row.child(
+                                        cell(6)
+                                            .text_right()
+                                            .tabular_nums()
+                                            .child(pr(view.opponent_pr)),
+                                    )
+                                    .child(
+                                        cell(7).text_right().tabular_nums().child(
+                                            delta
+                                                .map(|d| {
+                                                    format!(
+                                                        "{}{}",
+                                                        if d > 0. { "+" } else { "" },
+                                                        format_decimal(locale, d, 2, 2)
+                                                    )
+                                                })
+                                                .unwrap_or_else(|| "—".into()),
+                                        ),
+                                    )
+                                    .child(
+                                        cell(8).truncate().child(
+                                            m.tournament.clone().unwrap_or_else(|| "—".into()),
+                                        ),
+                                    )
+                                    .child(cell(9).truncate().child(export::source(m, locale)))
+                                })
                                 .child(
-                                    cell(6).h_flex().justify_end().child(
+                                    cell(columns.len()).h_flex().justify_end().child(
                                         ActionButton::new(SharedString::from(format!(
                                             "player-open-match-{mid}"
                                         )))
@@ -3129,7 +3389,7 @@ fn render_profile_metadata(
                                 row.child(fact("birthYear", year.to_string()))
                             })
                             .when_some(pr, |row, pr| {
-                                row.child(fact("profilePr", format_decimal(locale, pr, 0, 3)))
+                                row.child(fact("manualRating", format_decimal(locale, pr, 0, 3)))
                             }),
                     )
                 },
@@ -3183,6 +3443,22 @@ impl Focusable for PlayersWorkspace {
 
 impl Render for PlayersWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.details.is_some() && self.restore_offset.is_some() {
+            let ready = match self.detail_tab {
+                DetailTab::Profile => !self.matches_loading,
+                DetailTab::Stats => self
+                    .stats_view
+                    .as_ref()
+                    .is_some_and(|(v, _)| v.read(cx).exportable().is_some()),
+                DetailTab::Insights => self
+                    .insights_view
+                    .as_ref()
+                    .is_some_and(|(v, _)| v.read(cx).exportable().is_some()),
+            };
+            if ready && let Some(offset) = self.restore_offset.take() {
+                self.detail_scroll.set_offset(offset);
+            }
+        }
         if let Some(match_ids) = self.pending_bulk_analysis.take() {
             let parent = cx.entity().clone();
             window.defer(cx, move |window, cx| {
@@ -3237,15 +3513,16 @@ impl Render for PlayersWorkspace {
             .min_h(px(0.0))
             .bg(p.bg)
             .text_color(p.text)
-            .when_some(self.render_virtual_strip(p, locale, cx), |this, strip| {
-                this.child(strip)
-            })
+            .when_some(
+                self.render_virtual_strip(p, locale, window, cx),
+                |this, strip| this.child(strip),
+            )
             .child(
                 div()
                     .h_flex()
                     .flex_1()
                     .min_h(px(0.0))
-                    .child(self.render_master_list(p, locale, cx))
+                    .child(self.render_master_list(p, locale, window, cx))
                     .child(self.render_sidebar_splitter(p, locale, cx))
                     .child(self.render_detail_pane(p, locale, window, cx)),
             )
@@ -3453,6 +3730,23 @@ mod tests {
                 assert!(ws.stats_view.is_none());
             });
             window.render_frame(cx);
+            window.click("players-favorite", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                cx.global::<LocalUiState>().player_directory.favorites,
+                vec![pid]
+            );
+            window.click("players-compact", cx);
+            window.render_frame(cx);
+            assert!(cx.global::<LocalUiState>().player_directory.compact);
+            window.click("players-favorite", cx);
+            window.render_frame(cx);
+            assert!(
+                cx.global::<LocalUiState>()
+                    .player_directory
+                    .favorites
+                    .is_empty()
+            );
             // Sticky header & Profile-only identity card are visible.
             assert!(window.find("players-sticky-header").visible());
             assert!(window.find("player-profile-identity-card").visible());
@@ -3472,6 +3766,13 @@ mod tests {
                         .visible()
                 );
             }
+            workspace.update(cx, |ws, cx| {
+                ws.profile_targets = Some(vec![m1, m2]);
+                ws.start_analyze_unrated(cx);
+                assert_eq!(ws.pending_bulk_analysis.take(), Some(vec![m1, m2]));
+                ws.profile_targets = None;
+            });
+
             // Switching to Stats keeps sticky header and hides Profile identity card.
             assert!(window.find("player-detail-tab-profile").visible());
             window.click("player-detail-tab-stats", cx);
@@ -3662,7 +3963,7 @@ mod tests {
             rating_history: Vec::new(),
         };
 
-        let matches = (1..=13)
+        let mut matches = (1..=13)
             .rev()
             .map(|index| DatabaseMatch {
                 occurrence: None,
@@ -3712,6 +4013,20 @@ mod tests {
                 version: 1,
             })
             .collect::<Vec<_>>();
+        let sample = &mut matches[0];
+        let delta = |m: &DatabaseMatch| export::difference(m, &resolve_match_perspective(m));
+        assert_eq!(delta(sample), None);
+        sample.pr_profile = Some("gnubg-2ply".into());
+        assert!((delta(sample).unwrap() + 1.5).abs() < 1e-10);
+        sample.player_sides = Some(vec![1]);
+        assert!((delta(sample).unwrap() - 1.5).abs() < 1e-10);
+        sample.black_pr_override = Some(5.4);
+        assert_eq!(delta(sample), None);
+        sample.black_pr_override = None;
+        sample.player_sides = Some(vec![0, 1]);
+        assert_eq!(delta(sample), None);
+        sample.player_sides = Some(vec![0]);
+        sample.pr_profile = None;
         let opp_id = Uuid::from_u128(13);
         let opp_match = matches
             .iter()
@@ -3772,6 +4087,59 @@ mod tests {
             assert_eq!(workspace.read(cx).detail_scroll.offset().y, px(0.));
         })
         .expect("update players window for opponent switch");
+    }
+
+    #[gpui_kit::test]
+    fn initial_selection_handles_both_reply_orders_and_search_keys(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| PlayersWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let first = Uuid::new_v4();
+            let second = Uuid::new_v4();
+            workspace.update(cx, |ws, cx| {
+                for players_first in [true, false] {
+                    ws.selection = None;
+                    ws.virtuals_loading = players_first;
+                    ws.players.clear();
+                    let hit = PlayerSearchHit {
+                        profile: make_real_details(first, "First").profile,
+                        matching_alias: None,
+                        name_platforms: vec![],
+                    };
+                    if players_first {
+                        ws.players.push(hit.clone());
+                    }
+                    ws.select_initial_if_ready(cx);
+                    assert_eq!(ws.selection, None);
+                    ws.virtuals_loading = false;
+                    ws.players = vec![hit];
+                    ws.select_initial_if_ready(cx);
+                    assert_eq!(ws.selection, Some(PlayerSelection::Real(first)));
+                }
+            });
+            for key in ["down", "enter"] {
+                workspace.update(cx, |ws, cx| {
+                    ws.select_entry(PlayerSelection::Real(second), cx);
+                    ws.focus_search(window, cx);
+                });
+                window.render_frame(cx);
+                window.press(key, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    workspace.read(cx).selection,
+                    Some(PlayerSelection::Real(first))
+                );
+            }
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -3840,6 +4208,16 @@ mod tests {
             assert!(workspace.read(cx).can_go_back());
             assert!(!workspace.read(cx).can_go_forward());
 
+            let database_id = Uuid::new_v4();
+            workspace.update(cx, |ws, cx| {
+                ws.set_detail_tab(DetailTab::Profile, cx);
+                ws.selected_database_id = Some(database_id);
+                ws.matches_page = 3;
+                ws.insight_filter.last_n_matches = Some(25);
+                ws.select_entry(PlayerSelection::Real(p1), cx);
+                assert_eq!(ws.matches_page, 3);
+                assert_eq!(ws.selected_database_id, Some(database_id));
+            });
             // Pressing Down again moves to players[1] (Beta).
             window.press("down", cx);
             window.render_frame(cx);
@@ -3855,6 +4233,9 @@ mod tests {
                 Some(PlayerSelection::Real(p1))
             );
             assert!(workspace.read(cx).can_go_forward());
+            assert_eq!(workspace.read(cx).matches_page, 3);
+            assert_eq!(workspace.read(cx).selected_database_id, Some(database_id));
+            assert_eq!(workspace.read(cx).detail_tab, DetailTab::Profile);
 
             workspace.update(cx, |ws, cx| ws.navigate_back(window, cx));
             assert_eq!(
@@ -3862,12 +4243,17 @@ mod tests {
                 Some(PlayerSelection::Virtual(vp_id))
             );
             assert!(!workspace.read(cx).can_go_back());
+            assert_eq!(workspace.read(cx).detail_tab, DetailTab::Stats);
+            assert!(workspace.read(cx).matches_dirty);
+            assert_eq!(workspace.read(cx).insight_filter.last_n_matches, None);
 
             workspace.update(cx, |ws, cx| ws.navigate_forward(window, cx));
             assert_eq!(
                 workspace.read(cx).current_selection(),
                 Some(PlayerSelection::Real(p1))
             );
+
+            assert_eq!(workspace.read(cx).insight_filter.last_n_matches, Some(25));
 
             // Changing detail tab & sidebar width persists to LocalUiState.
             workspace.update(cx, |ws, cx| {

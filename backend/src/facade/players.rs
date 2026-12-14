@@ -19,6 +19,72 @@ impl BackendFacade {
         })
     }
 
+    /// Visit every row in the selected player's match table, ignoring pagination.
+    pub fn visit_player_matches(
+        &self,
+        query: crate::databases::LibraryQuery,
+        visit: impl FnMut(
+            crate::databases::DatabaseMatch,
+        ) -> Result<(), crate::domain_error::DomainError>
+        + Send
+        + 'static,
+    ) -> FacadeFuture<'_, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(crate::databases::visit_player_matches(self.state.library(), query, visit).await?)
+        })
+    }
+
+    /// Resolve visible and pinned IDs in one library snapshot, omitting removed profiles.
+    pub fn player_directory_entries(
+        &self,
+        ids: Vec<Uuid>,
+    ) -> FacadeFuture<'_, Vec<player_directory::DirectoryEntry>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            self.state
+                .library()
+                .read(move |db| player_directory::sqlite::directory_entries(db, &ids))
+                .await
+        })
+    }
+
+    pub fn preview_player_merge(
+        &self,
+        target: Uuid,
+        source: Uuid,
+    ) -> FacadeFuture<'_, player_directory::PlayerMergePreview> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            self.state
+                .library()
+                .read(move |db| player_directory::sqlite::merge_preview(db, target, source))
+                .await
+        })
+    }
+
+    /// Recheck both identities, membership and counts before writing.
+    pub fn confirm_player_merge(
+        &self,
+        preview: player_directory::PlayerMergePreview,
+    ) -> FacadeFuture<'_, PlayerDetails> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            let input = PlayerMerge {
+                source_id: preview.source.profile.id,
+                version: preview.target.profile.version,
+                source_version: preview.source.profile.version,
+            };
+            player_directory::sqlite::merge(
+                self.state.library(),
+                preview.target.profile.id,
+                input,
+                Some(preview),
+            )
+            .await
+        })
+    }
+
     pub fn get_player_summary(&self, id: Uuid) -> FacadeFuture<'_, PlayerDetails> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;

@@ -17,7 +17,7 @@ use crate::{
     domain_error::DomainError,
     sqlite_store::{
         Store,
-        codec::{Id, Json},
+        codec::{Id, Ids, Json},
     },
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -164,8 +164,63 @@ pub(super) async fn list(
         .await
 }
 
-/// A profile with its aliases and ratings.
-pub(super) fn details(db: &Connection, id: Uuid) -> Result<PlayerDetails, DomainError> {
+pub(crate) fn directory_entries(
+    db: &Connection,
+    ids: &[Uuid],
+) -> Result<Vec<super::DirectoryEntry>, DomainError> {
+    let sql = format!(
+        "SELECT p.id, {DISPLAY_NAME}, p.profile_pr,
+                (SELECT max(coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch')))
+                 FROM player_aliases a JOIN match_players mp ON mp.alias_id = a.id
+                 JOIN matches m ON m.id = mp.match_id WHERE a.profile_id = p.id),
+                (SELECT json_group_array(DISTINCT a.platform ORDER BY a.platform)
+                 FROM player_aliases a WHERE a.profile_id = p.id)
+         FROM json_each(?1) i CROSS JOIN player_profiles p ON p.id = unhex(i.value)
+         WHERE {LISTED} ORDER BY i.key"
+    );
+    let entries = db
+        .prepare(&sql)?
+        .query_map([Ids(ids)], |row| {
+            Ok(super::DirectoryEntry {
+                id: row.get::<_, Id>(0)?.0,
+                name: row.get(1)?,
+                profile_pr: row.get(2)?,
+                last_active: row.get(3)?,
+                platforms: row.get::<_, Json<Vec<String>>>(4)?.0,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(entries)
+}
+
+pub(crate) fn merge_preview(
+    db: &Connection,
+    target: Uuid,
+    source: Uuid,
+) -> Result<super::PlayerMergePreview, DomainError> {
+    if target == source {
+        return Err(DomainError::invalid("Choose a different player"));
+    }
+    let distinct_matches = db.query_row(
+        "SELECT count(DISTINCT mp.match_id) FROM player_aliases a
+         JOIN match_players mp ON mp.alias_id = a.id WHERE a.profile_id IN (?1, ?2)",
+        params![Id(target), Id(source)],
+        |row| row.get(0),
+    )?;
+    let target = identity(db, target)?;
+    let source = identity(db, source)?;
+    let combined_tags = crate::annotations::normalize_tag_list(
+        target.tags.iter().chain(&source.tags).cloned().collect(),
+    )?;
+    Ok(super::PlayerMergePreview {
+        target,
+        source,
+        distinct_matches,
+        combined_tags,
+    })
+}
+
+fn identity(db: &Connection, id: Uuid) -> Result<super::MergeProfile, DomainError> {
     let (profile, birth_year, profile_pr, comment, tags) = db
         .query_row(
             &format!(
@@ -199,6 +254,26 @@ pub(super) fn details(db: &Connection, id: Uuid) -> Result<PlayerDetails, Domain
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    Ok(super::MergeProfile {
+        profile,
+        birth_year,
+        profile_pr,
+        comment,
+        tags,
+        aliases,
+    })
+}
+
+/// A profile with its aliases and ratings.
+pub(super) fn details(db: &Connection, id: Uuid) -> Result<PlayerDetails, DomainError> {
+    let super::MergeProfile {
+        profile,
+        birth_year,
+        profile_pr,
+        comment,
+        tags,
+        aliases,
+    } = identity(db, id)?;
     let rateable_match_count = db.query_row(
         "SELECT count(DISTINCT s.match_id) FROM player_match_sides s
          WHERE s.profile_id = ?1 AND s.rated",
@@ -230,6 +305,13 @@ fn rated_job(job: &str) -> String {
     )
 }
 
+// The index on (job_id, player, id) streams losses in the original order.
+// Keep this subquery ordered so PR splits remain bit-for-bit reproducible.
+const CHECKER_LOSS: &str = "(SELECT nd_checker_loss(equity_loss) FROM (
+             SELECT a.equity_loss FROM move_analyses a
+             WHERE a.job_id = c.job_id AND a.player = p.side AND a.kind = 'checker'
+             ORDER BY a.id))";
+
 /// Ratings of a real profile, or of a virtual profile when `virtual_profile`:
 /// for every rated side, the latest such analysis of each rating profile.
 pub(super) fn ratings(
@@ -250,33 +332,24 @@ pub(super) fn ratings(
                  AND newer.result ->> '$.performance_rating.profile'
                      = j.result ->> '$.performance_rating.profile'
                  AND (newer.created_at, newer.id) > (j.created_at, j.id)))
-         SELECT c.match_uuid, p.side, c.result, c.played, c.job_id
+         SELECT c.match_uuid, p.side, c.result, c.played, {CHECKER_LOSS}
          FROM candidates c JOIN participants p ON p.match_id = c.match_uuid
          ORDER BY c.match_uuid",
         rated_job("j"),
         rated_job("newer"),
     );
-    // Null when the job saved no checker decisions for this player. Added in
-    // id order, as PostgreSQL adds them, so both give the same bits.
-    let mut losses = db.prepare(
-        "SELECT equity_loss FROM move_analyses
-         WHERE job_id = ?1 AND kind = 'checker' AND player = ?2 ORDER BY id",
-    )?;
     let mut statement = db.prepare(&sql)?;
     let mut rows = statement.query([Id(id)])?;
     let mut ratings = RatingHistory::default();
     while let Some(row) = rows.next()? {
-        let (match_id, side) = (row.get::<_, Id>(0)?.0, row.get::<_, i16>(1)?);
         let result = row.get::<_, Json<serde_json::Value>>(2)?.0;
-        let date = row.get(3)?;
-        let checker_loss = losses
-            .query_map(params![row.get::<_, Id>(4)?, side], |row| {
-                row.get::<_, f64>(0)
-            })?
-            .try_fold(None, |sum: Option<f64>, loss| {
-                Ok::<_, rusqlite::Error>(Some(sum.unwrap_or(0.0) + loss?))
-            })?;
-        ratings.add(match_id, side, &result, date, checker_loss);
+        ratings.add(
+            row.get::<_, Id>(0)?.0,
+            row.get(1)?,
+            &result,
+            row.get(3)?,
+            row.get(4)?,
+        );
     }
     Ok(ratings.finish())
 }
@@ -329,10 +402,11 @@ fn exists(db: &Connection, id: Uuid) -> rusqlite::Result<bool> {
     )
 }
 
-pub(super) async fn merge(
+pub(crate) async fn merge(
     library: &Store,
     id: Uuid,
     body: PlayerMerge,
+    preview: Option<super::PlayerMergePreview>,
 ) -> Result<PlayerDetails, DomainError> {
     library
         .write(move |tx| {
@@ -344,6 +418,13 @@ pub(super) async fn merge(
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if !found.contains(&(id, body.version))
                 || !found.contains(&(body.source_id, body.source_version))
+            {
+                return Err(stale().into());
+            }
+            // Imports and virtual membership changes need not change profile
+            // versions. Validate what the dialog showed inside the same write.
+            if let Some(expected) = preview
+                && merge_preview(tx, id, body.source_id)? != expected
             {
                 return Err(stale().into());
             }
@@ -417,4 +498,26 @@ pub(super) async fn add_alias(
             details(tx, id)
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn checker_losses_preserve_id_order_missing_and_side() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        crate::library::functions::register(&db)?;
+        db.execute_batch("CREATE TABLE move_analyses(job_id INTEGER,player INTEGER,kind TEXT,id INTEGER,equity_loss REAL);
+            CREATE INDEX move_analyses_player ON move_analyses(job_id,player,id);
+            INSERT INTO move_analyses VALUES(1,0,'checker',3,1e-16),(1,0,'checker',2,1e-16),(1,0,'checker',1,1.0),
+                (1,0,'cube',4,0.2),(1,1,'checker',5,0.0),(2,1,'cube',6,0.1);")?;
+        let sql = format!(
+            "SELECT {CHECKER_LOSS} FROM (SELECT ?1 AS job_id) c CROSS JOIN (SELECT ?2 AS side) p"
+        );
+        let loss = |job, side| db.query_row(&sql, [job, side], |row| row.get::<_, Option<f64>>(0));
+        assert_eq!(loss(1, 0)?, Some(1.0));
+        assert_eq!(loss(1, 1)?, Some(0.0));
+        assert_eq!(loss(2, 1)?, None);
+        Ok(())
+    }
 }

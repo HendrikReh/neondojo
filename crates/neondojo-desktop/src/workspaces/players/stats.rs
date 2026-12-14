@@ -172,6 +172,7 @@ pub struct PlayerStatsView {
     luck: LuckState,
     luck_error: Option<SharedString>,
     _load_task: Option<Task<()>>,
+    pub(super) report_query: Option<neondojo::player_insights::PlayerStatsQuery>,
     _luck_task: Option<Task<()>>,
     _luck_patch_task: Option<Task<()>>,
 }
@@ -211,12 +212,20 @@ impl PlayerStatsView {
             luck: LuckState::Idle,
             luck_error: None,
             _load_task: None,
+            report_query: None,
             _luck_task: None,
             _luck_patch_task: None,
         };
         view.rebuild_trend(cx);
         view.load(cx);
         view
+    }
+
+    pub(super) fn exportable(&self) -> Option<&PlayerStats> {
+        if self.loading || self.error.is_some() {
+            return None;
+        }
+        self.stats.as_ref()
     }
 
     pub fn player(&self) -> InsightPlayer {
@@ -342,6 +351,11 @@ impl PlayerStatsView {
     fn rebuild_trend(&mut self, cx: &mut Context<Self>) {
         let points = self.filtered_history();
         let mut profiles = rating_histories_by_profile(&points);
+        if let Some(selected) = self.filter.rating_profile {
+            profiles.retain(|(label, _)| {
+                neondojo::player_insights::rating_profile_id(label) == selected
+            });
+        }
         // Order profiles descending by rated-match count so the largest is first and default.
         profiles.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
 
@@ -392,6 +406,7 @@ impl PlayerStatsView {
                 view.loading = false;
                 match result {
                     Ok(stats) => {
+                        view.report_query = Some(query);
                         let pending = stats.luck.pending > 0;
                         view.stats = Some(stats);
                         if view.active && pending && view.luck == LuckState::Idle {

@@ -63,6 +63,9 @@ pub enum MatchFormatFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PlayerStatsQuery {
     pub player: InsightPlayer,
+    /// Exact profile of the displayed, complete native analysis. Absent for all sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_profile: Option<Uuid>,
     /// First played date counted; `None` counts every match. A match without
     /// a played date counts on the date it was imported.
     pub since: Option<NaiveDate>,
@@ -80,11 +83,22 @@ pub struct PlayerStatsQuery {
     pub last_n_matches: Option<usize>,
 }
 
+/// Compact, stable identity for the full rating label (including the engine
+/// version, depth and cube rules). The same label can occur in many jobs.
+pub fn rating_profile_id(label: &str) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(label.as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    Uuid::from_bytes(bytes)
+}
+
 impl PlayerStatsQuery {
     /// All-time query for one player with default filters.
     pub fn new(player: InsightPlayer) -> Self {
         Self {
             player,
+            rating_profile: None,
             since: None,
             independent_only: false,
             database_id: None,

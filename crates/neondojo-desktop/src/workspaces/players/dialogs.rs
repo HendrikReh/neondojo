@@ -41,9 +41,9 @@ use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::learning::{AddDecisionsResult, DecisionAddStatus, Deck};
 use neondojo::player_directory::{
-    PLAYER_ALIAS_PLATFORMS, PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite,
-    PlayerProfileWrite, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
-    VirtualPlayerDetails, VirtualPlayerProfile, countries, country_for_code,
+    PLAYER_ALIAS_PLATFORMS, PlayerAliasWrite, PlayerDetails, PlayerNameWrite, PlayerProfileWrite,
+    PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection, VirtualPlayerDetails,
+    VirtualPlayerProfile, countries, country_for_code,
 };
 use neondojo::recurring_mistakes::MistakeReference;
 use neondojo::settings::EngineInfo;
@@ -820,6 +820,8 @@ struct PlayerMergeDialogView {
     search_input: Entity<InputState>,
     candidates: Vec<PlayerSearchHit>,
     selected_source: Option<PlayerSearchHit>,
+    preview: Option<neondojo::player_directory::PlayerMergePreview>,
+    preview_task: Option<Task<()>>,
     loading: bool,
     conflict: Option<SharedString>,
     error: Option<SharedString>,
@@ -855,6 +857,8 @@ impl PlayerMergeDialogView {
             search_input,
             candidates: Vec::new(),
             selected_source: None,
+            preview: None,
+            preview_task: None,
             loading: false,
             conflict: None,
             error: None,
@@ -868,7 +872,56 @@ impl PlayerMergeDialogView {
         dlg
     }
 
+    fn preview_merge(&mut self, hit: PlayerSearchHit, cx: &mut Context<Self>) {
+        if self.busy.is_busy_cx(cx) || self.loading {
+            return;
+        }
+        let target = self.target.profile.id;
+        let source = hit.profile.id;
+        let locale = current_locale(cx);
+        self.selected_source = Some(hit);
+        self.preview = None;
+        self.error = None;
+        self.conflict = None;
+        let Some(read) = spawn_facade_read(cx, move |facade| async move {
+            facade.preview_player_merge(target, source).await
+        }) else {
+            return;
+        };
+        self.preview_task = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |dlg, cx| {
+                if dlg.selected_source.as_ref().map(|s| s.profile.id) != Some(source) {
+                    return;
+                }
+                dlg.preview_task = None;
+                match result {
+                    Ok(Ok(preview))
+                        if preview.target.profile.version == dlg.target.profile.version
+                            && dlg.selected_source.as_ref().is_some_and(|s| {
+                                s.profile.version == preview.source.profile.version
+                            }) =>
+                    {
+                        dlg.preview = Some(preview);
+                    }
+                    Ok(Ok(_)) => {
+                        dlg.conflict =
+                            Some(I18n::t(locale, "player-directory", "mergeChanged").into())
+                    }
+                    Ok(Err(err)) => dlg.error = Some(format_domain_error(locale, &err).into()),
+                    Err(err) => dlg.error = Some(err.to_string().into()),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn search_candidates(&mut self, cx: &mut Context<Self>) {
+        self.preview_task = None;
+        self.preview = None;
+        self.selected_source = None;
+        self.error = None;
         let q_raw = self.search_input.read(cx).value().trim().to_string();
         let query = PlayerQuery {
             q: (!q_raw.is_empty()).then_some(q_raw),
@@ -900,14 +953,6 @@ impl PlayerMergeDialogView {
                 match res {
                     Ok(page) => {
                         dlg.candidates = page.items;
-                        if let Some(sel) = &dlg.selected_source
-                            && let Some(refreshed) = dlg
-                                .candidates
-                                .iter()
-                                .find(|c| c.profile.id == sel.profile.id)
-                        {
-                            dlg.selected_source = Some(refreshed.clone());
-                        }
                     }
                     Err(err) => {
                         dlg.error = Some(format_domain_error(locale, &err).into());
@@ -919,25 +964,24 @@ impl PlayerMergeDialogView {
     }
 
     fn can_merge(&self, cx: &App) -> bool {
-        !self.busy.is_busy_cx(cx) && self.selected_source.is_some()
+        !self.busy.is_busy_cx(cx)
+            && !self.loading
+            && self.preview.is_some()
+            && self.conflict.is_none()
     }
 
     fn execute_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = self.selected_source.clone() else {
-            return;
-        };
-        if self.busy.is_busy_cx(cx) {
+        if !self.can_merge(cx) {
             return;
         }
-        let target_id = self.target.profile.id;
-        let input = PlayerMerge {
-            source_id: source.profile.id,
-            source_version: source.profile.version,
-            version: self.target.profile.version,
+        let Some(preview) = &self.preview else {
+            return;
         };
+        let source_id = preview.source.profile.id;
+        let preview = preview.clone();
         let locale = current_locale(cx);
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
-            facade.merge_players(target_id, input).await
+            facade.confirm_player_merge(preview).await
         }) else {
             return;
         };
@@ -953,7 +997,7 @@ impl PlayerMergeDialogView {
                 dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(merged)) => {
-                        parent.update(cx, |ws, cx| ws.on_player_merged(merged, cx));
+                        parent.update(cx, |ws, cx| ws.on_player_merged(source_id, merged, cx));
                         window.close_dialog(cx);
                     }
                     Ok(Err(err)) => {
@@ -1070,8 +1114,7 @@ impl Render for PlayerMergeDialogView {
                     .on_click(move |_, _, cx| {
                         let chosen = hit_clone.clone();
                         ent.update(cx, |dlg, cx| {
-                            dlg.selected_source = Some(chosen);
-                            cx.notify();
+                            dlg.preview_merge(chosen, cx);
                         });
                     })
                     .child(
@@ -1082,7 +1125,14 @@ impl Render for PlayerMergeDialogView {
                             .text_label()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text)
-                            .child(hit.profile.display_name.clone()),
+                            .v_flex()
+                            .child(hit.profile.display_name.clone())
+                            .when_some(
+                                super::directory::hit_context(hit, locale),
+                                |row, context| {
+                                    row.child(div().text_meta().text_color(p.muted).child(context))
+                                },
+                            ),
                     )
                     .child(
                         div()
@@ -1203,6 +1253,23 @@ impl Render for PlayerMergeDialogView {
                             }),
                     ),
             )
+            .when(self.preview_task.is_some(), |body| {
+                body.child(div().text_meta().text_color(p.muted).child(I18n::t(
+                    locale,
+                    "player-directory",
+                    "loading",
+                )))
+            })
+            .when_some(self.preview.as_ref(), |body, preview| {
+                body.child(super::directory::render_merge_preview(preview, locale, p))
+            })
+            .when(self.preview.is_none(), |body| {
+                body.child(div().text_meta().text_color(p.muted).child(I18n::t(
+                    locale,
+                    "player-directory",
+                    "mergeAlternative",
+                )))
+            })
             .child(
                 div()
                     .h_flex()

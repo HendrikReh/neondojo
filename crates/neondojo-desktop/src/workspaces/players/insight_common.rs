@@ -272,6 +272,7 @@ pub(super) fn cube_series_color(p: NeonPalette) -> Hsla {
 /// The filters both Stats and Insights share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct StatsFilter {
+    pub rating_profile: Option<Uuid>,
     pub period: Option<StatsPeriod>,
     pub independent_only: bool,
     pub database_id: Option<Uuid>,
@@ -288,6 +289,7 @@ impl StatsFilter {
     pub fn query(self, player: InsightPlayer) -> PlayerStatsQuery {
         PlayerStatsQuery {
             player,
+            rating_profile: self.rating_profile,
             since: self.since(),
             independent_only: self.independent_only,
             database_id: self.database_id,
@@ -303,6 +305,7 @@ impl StatsFilter {
             _ => MatchFormatFilter::All,
         };
         Self {
+            rating_profile: prefs.rating_profile,
             period: StatsPeriod::from_pref_str(&prefs.period),
             independent_only: prefs.independent_only,
             database_id: prefs
@@ -315,6 +318,7 @@ impl StatsFilter {
     }
 
     pub fn write_to_prefs(self, prefs: &mut PlayersUiPrefs) {
+        prefs.rating_profile = self.rating_profile;
         prefs.period = self
             .period
             .map_or("all", StatsPeriod::as_pref_str)
@@ -887,6 +891,7 @@ mod tests {
     fn stats_filter_roundtrips_query_and_prefs() {
         let db_id = Uuid::new_v4();
         let filter = StatsFilter {
+            rating_profile: Some(Uuid::new_v4()),
             period: Some(StatsPeriod::Quarter),
             independent_only: true,
             database_id: Some(db_id),
@@ -894,6 +899,7 @@ mod tests {
             last_n_matches: Some(25),
         };
         let query = filter.query(InsightPlayer::Profile(Uuid::new_v4()));
+        assert_eq!(query.rating_profile, filter.rating_profile);
         assert!(query.independent_only);
         assert_eq!(query.database_id, Some(db_id));
         assert_eq!(query.format, MatchFormatFilter::MatchPlay);

@@ -1,9 +1,9 @@
 //! Custom GPUI `canvas()` Rating Trend chart.
 //!
 //! Draws:
-//! - Decision-weighted 10-match rolling total PR solid curve (`palette.accent`)
-//! - Long-dashed 10-match rolling checker PR mean (neutral cyan series color)
-//! - Short-dashed 10-match rolling cube PR mean (neutral indigo series color)
+//! - Decision-weighted adjustable rolling total PR solid curve (`palette.accent`)
+//! - Long-dashed adjustable rolling checker PR mean (neutral cyan series color)
+//! - Short-dashed adjustable rolling cube PR mean (neutral indigo series color)
 //! - Per-match PR scatter markers, gridlines, 11px Y-axis tick labels, and active crosshair
 //! - Interactive hover (`on_mouse_move` + `on_hover` exit clear), click (`on_mouse_down` ->
 //!   [`RatingTrendEvent::OpenMatch`]), keyboard (`Left` / `Right` / `Home` / `End` / `Enter` /
@@ -38,6 +38,7 @@ use uuid::Uuid;
 
 /// Rolling window size in matches for the rating trend average.
 pub const RATING_WINDOW: usize = 10;
+const WINDOWS: [usize; 4] = [5, RATING_WINDOW, 25, 50];
 
 /// Events emitted by [`PlayerRatingTrendView`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,6 +295,7 @@ pub struct PlayerRatingTrendView {
     id: SharedString,
     profiles: Vec<(String, Vec<PlayerRatingPoint>)>,
     active_profile_idx: usize,
+    rolling_window: usize,
     profile_label: String,
     points: Vec<PlayerRatingPoint>,
     averages: Vec<f64>,
@@ -340,6 +342,7 @@ impl PlayerRatingTrendView {
             match_contexts: HashMap::new(),
             selected_index: None,
             hovered_index: None,
+            rolling_window: RATING_WINDOW,
             focus_handle: cx.focus_handle(),
             last_bounds: Arc::new(Mutex::new(None)),
         };
@@ -406,11 +409,11 @@ impl PlayerRatingTrendView {
             self.profile_label.clear();
             self.points.clear();
         }
-        self.averages = rolling_ratings(&self.points, RATING_WINDOW);
+        self.averages = rolling_ratings(&self.points, self.rolling_window);
         let checker_raw: Vec<Option<f64>> = self.points.iter().map(|p| p.checker_value).collect();
         let cube_raw: Vec<Option<f64>> = self.points.iter().map(|p| p.cube_value).collect();
-        self.checker_averages = rolling_mean(&checker_raw, RATING_WINDOW);
-        self.cube_averages = rolling_mean(&cube_raw, RATING_WINDOW);
+        self.checker_averages = rolling_mean(&checker_raw, self.rolling_window);
+        self.cube_averages = rolling_mean(&cube_raw, self.rolling_window);
         self.y_max = TrendChartGeometry::compute_y_max(
             &self.points,
             &self.averages,
@@ -727,10 +730,24 @@ impl Render for PlayerRatingTrendView {
             locale,
             "player-directory",
             "prTrendHint",
-            &[("count", Param::from(RATING_WINDOW as i64))],
+            &[("count", Param::from(self.rolling_window as i64))],
         )
         .into();
 
+        let owner = entity.downgrade();
+        let smoothing = RadioGroup::horizontal(SharedString::from(format!("{}-window", self.id)))
+            .flex_none()
+            .selected_index(WINDOWS.iter().position(|&n| n == self.rolling_window))
+            .children(WINDOWS.map(|n| n.to_string()))
+            .on_change(move |&index, _, cx| {
+                if let Some(&size) = WINDOWS.get(index) {
+                    let _ = owner.update(cx, |chart, cx| {
+                        chart.rolling_window = size;
+                        chart.recompute_active_series();
+                        cx.notify();
+                    });
+                }
+            });
         let profile_selector = (self.profiles.len() > 1).then(|| {
             let sel_ent = entity.downgrade();
             RadioGroup::horizontal(SharedString::from(format!("{}-profile-selector", self.id)))
@@ -791,6 +808,18 @@ impl Render for PlayerRatingTrendView {
                             .when_some(profile_selector, |this, sel| this.child(sel))
                             .child(
                                 div()
+                                    .h_flex()
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .child(div().text_meta().text_color(p.muted).child(I18n::t(
+                                        locale,
+                                        "player-directory",
+                                        "rollingWindow",
+                                    )))
+                                    .child(smoothing),
+                            )
+                            .child(
+                                div()
                                     .id(SharedString::from(format!("{}-hint", self.id)))
                                     .text_meta()
                                     .text_color(p.muted)
@@ -801,7 +830,7 @@ impl Render for PlayerRatingTrendView {
                                         locale,
                                         "player-directory",
                                         "prTrendHint",
-                                        &[("count", Param::from(RATING_WINDOW as i64))],
+                                        &[("count", Param::from(self.rolling_window as i64))],
                                     )),
                             ),
                     )
@@ -1004,7 +1033,7 @@ fn paint_rating_trend_canvas(
         3.5,
     );
 
-    // Solid decision-weighted 10-match rolling total PR curve
+    // Solid decision-weighted adjustable rolling total PR curve
     if s.averages.len() >= 2 {
         let local_pts: Vec<(f32, f32)> = s
             .averages
@@ -1267,6 +1296,9 @@ mod tests {
             window.render_frame(cx);
             assert!(window.find("test-trend").visible());
             assert!(window.find("test-trend-tooltip").visible());
+            window.within("test-trend-window").click(2usize, cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).rolling_window, 25);
             assert_eq!(view.read(cx).selected_profile(), "2-ply");
 
             view.update(cx, |chart, cx| {

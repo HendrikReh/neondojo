@@ -190,9 +190,47 @@ fn is_empty_xg_analysis(data: &Value) -> bool {
         && zero(raw("equity_loss"))
 }
 
+/// Accumulate in move ID order using the same f64 additions as RatingHistory.
+/// SQLite sum() can round differently. No checker rows must yield NULL.
+struct CheckerLoss;
+
+impl rusqlite::functions::Aggregate<f64, Option<f64>> for CheckerLoss {
+    fn init(&self, _: &mut rusqlite::functions::Context<'_>) -> rusqlite::Result<f64> {
+        Ok(0.)
+    }
+    fn step(
+        &self,
+        ctx: &mut rusqlite::functions::Context<'_>,
+        total: &mut f64,
+    ) -> rusqlite::Result<()> {
+        *total += ctx.get::<f64>(0)?;
+        Ok(())
+    }
+    fn finalize(
+        &self,
+        _: &mut rusqlite::functions::Context<'_>,
+        total: Option<f64>,
+    ) -> rusqlite::Result<Option<f64>> {
+        Ok(total)
+    }
+}
+
 /// Register every function the main library schema uses on `db`.
 pub fn register(db: &Connection) -> rusqlite::Result<()> {
     store_functions::register(db)?;
+    db.create_scalar_function("nd_rating_profile", 1, SCHEMA_FUNCTION, |ctx| {
+        Ok(ctx.get::<Option<String>>(0)?.map(|s| {
+            crate::player_insights::rating_profile_id(&s)
+                .into_bytes()
+                .to_vec()
+        }))
+    })?;
+    db.create_aggregate_function(
+        "nd_checker_loss",
+        1,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+        CheckerLoss,
+    )?;
     db.create_scalar_function("nd_annotation_tag", 1, SCHEMA_FUNCTION, |context| {
         let tag = context.get::<Option<String>>(0)?;
         Ok(tag.as_deref().map(crate::annotations::tag_spelling))

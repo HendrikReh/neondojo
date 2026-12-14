@@ -41,6 +41,10 @@ const PLAYED: &str =
 fn scope_sql(query: &PlayerStatsQuery) -> String {
     let virtual_profile = matches!(query.player, InsightPlayer::Virtual(_));
     let sides = crate::player_scope::sqlite::sides(virtual_profile, query.independent_only);
+    let profile_clause = query
+        .rating_profile
+        .map(crate::databases::rating_profile_clause)
+        .unwrap_or_default();
     let format_clause = match query.format {
         MatchFormatFilter::All => "AND (?4 IS NULL OR 1 = 1)",
         MatchFormatFilter::MatchPlay => "AND m.match_length > 0 AND ?4 IS NULL",
@@ -69,7 +73,7 @@ fn scope_sql(query: &PlayerStatsQuery) -> String {
                      AS opponent_name,
                  CASE x.side WHEN 0 THEN m.black ELSE m.white END AS opponent_text
              FROM scoped_sides x JOIN matches m ON m.id = x.id
-             WHERE NOT m.collection_only
+             WHERE NOT m.collection_only {profile_clause}
                AND (?2 IS NULL OR {PLAYED} >= ?2)
                AND (?3 IS NULL OR m.database_id = ?3)
                {format_clause}

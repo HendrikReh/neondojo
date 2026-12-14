@@ -361,6 +361,62 @@ async fn scoped_library(n: i32) -> (OnLibrary, Uuid) {
     (app, profile)
 }
 
+#[tokio::test]
+async fn selected_rating_profile_precedes_recent_limit() -> Result<()> {
+    let (app, profile) = scoped_library(3).await;
+    let label = crate::match_analysis::performance_rating_profile("Example", 2);
+    let key = crate::player_insights::rating_profile_id(&label);
+    let job = Uuid::new_v4();
+    app.store()
+        .write(move |tx| -> Result<()> {
+            tx.execute(
+                "UPDATE matches SET played_on='2025-01-01' WHERE match_no=1",
+                [],
+            )?;
+            let result = serde_json::json!({
+                "engine": "Example", "plies": 2, "total_games": 1, "completed_games": 1,
+                "total_moves": 1, "analyzed_moves": 1,
+                "players": [{"unavailable": 0}, {"unavailable": 0}],
+                "performance_rating": {
+                    "method": "gnubg_emg_500_v1", "games": 1, "profile": label,
+                    "players": [{"player": 0, "value": 3.0}, {"player": 1, "value": 4.0}]
+                }
+            });
+            tx.execute(
+                "INSERT INTO jobs(id,match_uuid,kind,plies,status,created_at,updated_at,engine_config,
+                     engine_snapshot,source_revision,completed_games,total_games,game_no,result)
+                 SELECT ?1,id,'match',2,'completed',0,0,'','{}',source_revision,1,1,NULL,?2
+                 FROM matches WHERE match_no=1",
+                rusqlite::params![Id(job), result.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO match_analysis_games(job_id,game_no,summary)
+                 VALUES (?1,1,json_object('completed_games',1,'total_games',1))",
+                [Id(job)],
+            )?;
+            let selected: Id = tx.query_row(
+                "SELECT job_id FROM effective_analysis_selections s
+                 JOIN matches m ON m.id=s.match_id WHERE m.match_no=1",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(selected.0, job);
+            Ok(())
+        })
+        .await?;
+    let mut query = PlayerStatsQuery::new(InsightPlayer::Profile(profile));
+    query.last_n_matches = Some(1);
+    query.rating_profile = Some(key);
+    assert_eq!(app.facade.get_player_stats(query).await?.record.matches, 1);
+    assert_eq!(indexed_matches(&app).await, [1]);
+    query.rating_profile = Some(crate::player_insights::rating_profile_id(
+        &crate::match_analysis::performance_rating_profile("Example", 3),
+    ));
+    assert_eq!(app.facade.get_player_stats(query).await?.record.matches, 0);
+    app.close().await;
+    Ok(())
+}
+
 async fn indexed_matches(app: &OnLibrary) -> Vec<i32> {
     app.store()
         .read(|db| -> ApiResult<_> {
@@ -464,6 +520,7 @@ async fn phase3_virtual_insights_apply_filters_before_the_limit() {
         database_id: Some(database),
         format: MatchFormatFilter::ExactLength(7),
         last_n_matches: Some(0),
+        ..PlayerStatsQuery::new(InsightPlayer::Virtual(group))
     };
     let empty = app.facade.get_player_insights(request).await.unwrap();
     assert_eq!(empty.matches, 0);
