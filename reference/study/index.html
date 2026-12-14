@@ -1602,8 +1602,7 @@
 
 <h1 id="study">Study</h1>
 <p>To get started, <a href="../../user-guide/analysis/#study-cards">make one card</a> and
-<a href="../../user-guide/study/#studying-a-card">answer it</a>. <strong>Study</strong> is <strong>Lernen</strong>
-in the German interface.</p>
+<a href="../../user-guide/study/#studying-a-card">answer it</a>.</p>
 <table>
 <thead>
 <tr>
@@ -1722,7 +1721,7 @@ in the German interface.</p>
 </ul>
 <h4 id="anki-compatible-export-and-ankiconnect-sync">Anki-compatible export and AnkiConnect sync</h4>
 <ul>
-<li><strong>Anki-compatible copy (<code>.apkg</code>):</strong> Writes a self-contained <code>.apkg</code> in Rust with stable note GUIDs, SVG diagrams, localized labels (including German cube labels), answers, tags, and comments — no external dependencies. <strong>Import NeonDojo Anki deck</strong> imports structured NeonDojo <code>.apkg</code> packages back (collection ≤ 32 MiB decompressed). To validate an exported <code>.apkg</code> against Anki Desktop, see <a href="../../testing/#verifying-exported-anki-apkg-packages">Verifying exported Anki packages</a>.</li>
+<li><strong>Anki-compatible copy (<code>.apkg</code>):</strong> Writes a self-contained <code>.apkg</code> in Rust with stable note GUIDs, SVG diagrams, localized labels for checker and cube decisions, answers, tags, and comments — no external dependencies. <strong>Import NeonDojo Anki deck</strong> imports structured NeonDojo <code>.apkg</code> packages back (collection ≤ 32 MiB decompressed). To validate an exported <code>.apkg</code> against Anki Desktop, see <a href="../../testing/#verifying-exported-anki-apkg-packages">Verifying exported Anki packages</a>.</li>
 <li><strong>AnkiConnect live sync (<code>127.0.0.1:8765</code>):</strong> With Anki Desktop open and AnkiConnect installed (set <code>NEONDOJO_ANKI_CONNECT_KEY</code> if an API key is configured):</li>
 <li><strong>Send to Anki</strong> imports a native NeonDojo deck into Anki using stable GUIDs.</li>
 <li><strong>Sync Anki reviews</strong> exchanges missing rated reviews bidirectionally by decision identity (even if moved in Anki). Until NeonDojo rates a card itself, each sync replays its Anki review history through FSRS so the first NeonDojo rating continues seamlessly from Anki's memory state; once NeonDojo rates it, each app keeps its own due dates.</li>
