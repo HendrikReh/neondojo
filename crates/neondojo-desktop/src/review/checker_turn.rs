@@ -292,10 +292,17 @@ impl InteractiveCheckerTurn {
         let Some(&first) = choices.get(&source) else {
             return Vec::new();
         };
+        self.preview_steps(first)
+            .into_iter()
+            .map(|s| (s.from, s.to))
+            .collect()
+    }
+
+    fn preview_steps(&self, first: CheckerStepWithDie) -> Vec<CheckerStepWithDie> {
         let dice = self.dice();
         let mut sim_prefix = self.steps.clone();
         sim_prefix.push(first);
-        let mut chain = vec![(first.from, first.to)];
+        let mut chain = vec![first];
         let mut current = first.to;
 
         while (1..=24).contains(&current) {
@@ -309,7 +316,7 @@ impl InteractiveCheckerTurn {
             let Some(&next_step) = next_choices.get(&current) else {
                 break;
             };
-            chain.push((next_step.from, next_step.to));
+            chain.push(next_step);
             sim_prefix.push(next_step);
             current = next_step.to;
         }
@@ -330,10 +337,16 @@ impl InteractiveCheckerTurn {
         } else {
             BTreeMap::new()
         };
-        let checker_move_chains: BTreeMap<_, _> = choices
-            .keys()
-            .map(|&src| (src, self.preview_chain_for(src)))
-            .collect();
+        let mut checker_move_chains = BTreeMap::new();
+        let mut checker_dice = BTreeMap::new();
+        for (&source, &first) in &choices {
+            let chain = self.preview_steps(first);
+            checker_move_chains.insert(
+                source,
+                chain.iter().map(|step| (step.from, step.to)).collect(),
+            );
+            checker_dice.insert(source, chain.iter().map(|step| step.die).collect());
+        }
         let checker_moves: BTreeMap<_, _> = choices
             .into_iter()
             .map(|(src, step)| (src, step.to))
@@ -342,6 +355,7 @@ impl InteractiveCheckerTurn {
         BoardInteractionState {
             checker_moves,
             checker_move_chains,
+            checker_dice,
             hovered_source,
             dice: Some(BoardDiceInteraction {
                 can_swap: self.can_swap(interactive),
@@ -491,6 +505,9 @@ mod tests {
 
         let mut white = turn_for(&white_board, 0, [6, 4]);
         let mut black = turn_for(&black_board, 1, [6, 4]);
+
+        assert_eq!(white.interaction_state(true).checker_dice[&3], vec![6]);
+        assert_eq!(black.interaction_state(true).checker_dice[&22], vec![6]);
 
         // First click on White's 3 uses preferred die 6 (bear-off to -1)
         let w1 = white.click_point(3).expect("white bear-off with 6");

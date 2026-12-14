@@ -427,6 +427,10 @@ pub struct LocalUiState {
     pub move_preview_arrow_opacity: i32,
     #[serde(default = "default_true")]
     pub play_sounds: bool,
+    #[serde(default)]
+    pub play_options: crate::workspaces::play::PlayOptions,
+    #[serde(default)]
+    pub play_marks: HashSet<(Uuid, i32, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_selection: Option<WorkspaceSelection>,
     #[serde(default)]
@@ -496,6 +500,8 @@ impl Default for LocalUiState {
             move_preview_arrow_color: default_move_preview_arrow_color(),
             move_preview_arrow_opacity: default_move_preview_arrow_opacity(),
             play_sounds: true,
+            play_options: Default::default(),
+            play_marks: Default::default(),
             workspace_selection: None,
             analysis_board_widths: AnalysisBoardWidths::default(),
             library: LibraryUiPrefs::default(),

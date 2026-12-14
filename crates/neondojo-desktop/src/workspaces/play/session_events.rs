@@ -55,6 +55,17 @@ impl PlayWorkspace {
         cx: &mut Context<Self>,
     ) {
         let session = accepted.session.as_ref();
+        self.replay_index = None;
+        self.original_turn = None;
+        if accepted.from_load {
+            self.rows.invalidate();
+        }
+        if accepted.action == Some(PlayActionKind::TakeBack) {
+            self.marks.retain(|(id, game, index)| {
+                *id != session.id || (*game <= session.game_no && *index < session.history.len())
+            });
+            self.save_marks(cx);
+        }
         self.setup_open = false;
         self.resign_open = false;
         self.forfeit_open = false;
@@ -107,6 +118,11 @@ impl PlayWorkspace {
             self.threshold_saved_indicator = true;
         }
 
+        self.review.advance(
+            accepted.previous.as_deref(),
+            session,
+            !accepted.from_load && accepted.action != Some(PlayActionKind::TakeBack),
+        );
         let review_reset = self.review.reset();
         if review_reset
             || should_autofocus_history(
@@ -152,7 +168,21 @@ impl PlayWorkspace {
                 let frames = action_frames(prev, session, act);
                 if !frames.is_empty() {
                     self.animation_entity.update(cx, |anim, cx| {
-                        anim.enqueue(frames, Some(window), cx);
+                        let bot = frames.iter().any(|frame| match frame {
+                            PlayFrame::Checker(_) => true,
+                            PlayFrame::Dice(d) => {
+                                !d.opening
+                                    && !session.is_human_vs_human()
+                                    && i32::from(d.player) != session.human_player
+                            }
+                        });
+                        anim.play_transition(
+                            frames,
+                            self.options.bot.millis(true),
+                            bot,
+                            window,
+                            cx,
+                        );
                     });
                 }
             }
@@ -163,7 +193,15 @@ impl PlayWorkspace {
 
         self.sync_preview_board(cx);
         self.push_stage_snapshot(cx);
-        self.maybe_auto_advance(window, cx);
+        if accepted.action.is_some()
+            && self.visible
+            && pending_coach.is_some()
+            && !self.options.coaching.includes(session)
+        {
+            self.continue_pending_decision(window, cx);
+        } else {
+            self.maybe_auto_advance(window, cx);
+        }
         cx.notify();
     }
 
@@ -173,7 +211,14 @@ impl PlayWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event == PlayAnimationEvent::Settled {
+        if event == PlayAnimationEvent::Started {
+            self.match_header_status
+                .update(cx, |view, cx| view.sync_time(self.options.clock, false, cx));
+        } else {
+            if self.visible && !self.setup_open && !self.is_ui_busy(cx) {
+                self.board_stage
+                    .update(cx, |stage, cx| stage.play_queued_source(window, cx));
+            }
             self.push_stage_snapshot(cx);
             self.maybe_auto_advance(window, cx);
             cx.notify();
@@ -200,6 +245,9 @@ impl PlayWorkspace {
                 self.dispatch_action(PlayActionKind::Pass, None, None, None, window, cx);
             }
             PlayStageEvent::ContinueDecision => self.continue_pending_decision(window, cx),
+            PlayStageEvent::RetryDecision => {
+                self.request_feedback(FeedbackOperation::Retry, window, cx)
+            }
             PlayStageEvent::OpenCoachDetails => {
                 self.coach_details_open = true;
                 self.sync_preview_board(cx);

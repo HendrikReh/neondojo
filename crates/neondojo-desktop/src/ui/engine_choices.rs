@@ -14,9 +14,9 @@ use neondojo_i18n::{I18n, Locale, format_ply};
 use neondojo_rules::options::engine_depths;
 use std::rc::Rc;
 
-fn engine_choice_group(
+fn engine_choice_group<R: Into<Radio>>(
     id: &'static str,
-    choices: Vec<(String, bool)>,
+    choices: Vec<(R, bool)>,
     selected: Option<usize>,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
@@ -30,7 +30,7 @@ fn engine_choice_group(
         .flex_none()
         .selected_index(selected);
     for (index, (label, available)) in choices.into_iter().enumerate() {
-        let mut radio = Radio::new(index).label(label).disabled(!available);
+        let mut radio = label.into().disabled(!available);
         if let Some(position) = enabled.iter().position(|&i| i == index) {
             let enabled = enabled.clone();
             let select = on_change.clone();
@@ -279,11 +279,11 @@ impl PlyStrength {
     }
 }
 
-pub(crate) fn strength_radios<T: Copy + 'static>(
+pub(crate) fn strength_radios<T: Copy + 'static, R: Into<Radio>>(
     id: &'static str,
     strengths: Vec<T>,
     selected: Option<usize>,
-    label: impl Fn(T) -> String,
+    label: impl Fn(T) -> R,
     on_change: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
     engine_choice_group(

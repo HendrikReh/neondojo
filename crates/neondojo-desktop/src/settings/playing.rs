@@ -101,6 +101,7 @@ pub fn render_playing_section(
     let length_row = match_length_radios(
         "settings-play-length-group",
         &[0, 3, 5, 7, 9, 11],
+        &[],
         Some(draft.saved_config.play.match_length),
         Some(play.match_length),
         locale,

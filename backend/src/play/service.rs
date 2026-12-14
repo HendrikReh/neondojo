@@ -609,9 +609,12 @@ pub(super) async fn perform_action(
         let alternatives = if let Some(pending) = &working.pending_decision {
             pending.alternatives.clone()
         } else {
-            analyze_decision(&working, &previous.gnubg_path)
+            let start = std::time::Instant::now();
+            let alternatives = analyze_decision(&working, &previous.gnubg_path)
                 .await
-                .map_err(native_error)?
+                .map_err(native_error)?;
+            tracing::debug!(elapsed_ms=start.elapsed().as_millis() as u64, engine=%working.engine_snapshots.analysis.engine_id,"Play decision analysis");
+            alternatives
         };
         stage_choice(&mut working, action, request.move_index, alternatives)?;
         if should_pause_for_feedback(&working, &request.action) {
@@ -674,6 +677,7 @@ pub(super) async fn perform_action(
         } else {
             Some((previous.sgf.as_str(), previous.native_id.as_str()))
         };
+        let start = std::time::Instant::now();
         let (snapshot, sgf) = native(
             &working,
             &previous.gnubg_path,
@@ -685,6 +689,10 @@ pub(super) async fn perform_action(
         )
         .await
         .map_err(native_error)?;
+        tracing::debug!(
+            elapsed_ms = start.elapsed().as_millis() as u64,
+            "Play native turn"
+        );
         if snapshot.resignation_declined {
             return Err(DomainError::invalid(
                 "The bot declined this resignation. Choose a higher level or continue playing; the saved game is unchanged",
@@ -705,7 +713,8 @@ pub(super) async fn perform_action(
     if let Some(checkpoint) = checkpoint {
         push_take_back_checkpoint(&session, &mut undo_stack, checkpoint);
     }
-    persist_session_with_report(
+    let start = std::time::Instant::now();
+    let result = persist_session_with_report(
         state,
         &session,
         &undo_stack,
@@ -715,7 +724,12 @@ pub(super) async fn perform_action(
         true,
         completed_report.as_ref(),
     )
-    .await
+    .await;
+    tracing::debug!(
+        elapsed_ms = start.elapsed().as_millis() as u64,
+        "Play persistence"
+    );
+    result
 }
 
 pub(super) fn validate_take_back(

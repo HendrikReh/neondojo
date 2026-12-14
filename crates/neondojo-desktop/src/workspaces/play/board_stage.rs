@@ -52,6 +52,7 @@ pub enum PlayStageEvent {
     Confirm(usize),
     Pass,
     ContinueDecision,
+    RetryDecision,
     OpenCoachDetails,
     RequestHint,
     Undo,
@@ -62,6 +63,8 @@ pub enum PlayStageEvent {
 /// only when session, review, mode, theme, or interruption state changes.
 #[derive(Clone)]
 pub struct PlayStageSnapshot {
+    pub options: super::PlayOptions,
+    pub exploring: bool,
     pub session: Option<Rc<PlaySession>>,
     pub idle_human: u8,
     pub idle_direction: BearoffDirection,
@@ -94,6 +97,8 @@ pub struct PlayStageSnapshot {
 impl Default for PlayStageSnapshot {
     fn default() -> Self {
         Self {
+            options: Default::default(),
+            exploring: false,
             session: None,
             idle_human: 0,
             idle_direction: BearoffDirection::Right,
@@ -189,6 +194,7 @@ pub struct PlayBoardStage {
     turn: Entity<PlayTurnEntity>,
     snapshot: PlayStageSnapshot,
     hovered_source: Option<i32>,
+    queued_source: Option<i32>,
     last_turn_context: (Vec<u8>, Vec<(i32, i32)>),
     last_forwarded_batch_seq: u64,
     last_anim_stage_key: AnimationStageKey,
@@ -286,6 +292,7 @@ impl PlayBoardStage {
             turn,
             snapshot: PlayStageSnapshot::default(),
             hovered_source: None,
+            queued_source: None,
             last_turn_context: initial_turn_context,
             last_forwarded_batch_seq: initial_seq,
             last_anim_stage_key: initial_key,
@@ -314,10 +321,17 @@ impl PlayBoardStage {
 
     /// Updates stage props from `PlayWorkspace` on session/mode/review changes.
     pub fn update_snapshot(&mut self, snapshot: PlayStageSnapshot, cx: &mut Context<Self>) {
+        self.queued_source = None;
         self.snapshot = snapshot;
         self.hovered_source = None;
         self.sync_board_view(cx);
         cx.notify();
+    }
+
+    pub(super) fn play_queued_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(source) = self.queued_source.take() {
+            self.handle_board_event(BoardEvent::PointClicked(source), window, cx);
+        }
     }
 
     fn handle_board_event(
@@ -338,12 +352,19 @@ impl PlayBoardStage {
 
         match event {
             BoardEvent::SourceHovered(pt) => {
-                if self.hovered_source != pt {
-                    self.hovered_source = pt;
-                    self.sync_board_view(cx);
-                }
+                // BoardView already updated its hovered source. Its cached chains, dice usage
+                // and legal moves are unchanged until the prefix or die order changes.
+                self.hovered_source = pt;
             }
             BoardEvent::PointClicked(pt) => {
+                if self.snapshot.can_move
+                    && !self.snapshot.busy
+                    && self.animation.read(cx).local_checker_flight()
+                    && self.turn.read(cx).checker().choices().contains_key(&pt)
+                {
+                    self.queued_source.get_or_insert(pt);
+                    return;
+                }
                 if !self.snapshot.can_move || ui_busy {
                     return;
                 }
@@ -400,7 +421,9 @@ impl PlayBoardStage {
                     .turn
                     .read(cx)
                     .completed_move_index(self.snapshot.can_move);
-                if let Some(move_index) = completed {
+                if let Some(move_index) = completed
+                    && !self.snapshot.exploring
+                {
                     cx.emit(PlayStageEvent::Confirm(move_index));
                     return;
                 }
@@ -475,7 +498,9 @@ impl PlayBoardStage {
             checker.step_pairs()
         };
         let draft_dice = checker.dice();
-        let can_move = self.snapshot.can_move && !animating && !self.snapshot.busy;
+        let can_move = self.snapshot.can_move
+            && (!animating || anim_ref.local_checker_flight())
+            && !self.snapshot.busy;
         let completed = turn_ref.completed_move_index(self.snapshot.can_move);
 
         let base_board = board_array(&session.position.board);
@@ -558,8 +583,10 @@ impl PlayBoardStage {
             None
         } else {
             let mut interaction = checker.interaction_state_at(can_move, self.hovered_source);
+            interaction.highlight_sources = self.snapshot.options.highlights && !fb.competition;
+            interaction.label_steps = !fb.competition;
             let dice = interaction.dice.get_or_insert_default();
-            dice.can_confirm = can_confirm;
+            dice.can_confirm = can_confirm && !self.snapshot.exploring;
             dice.can_roll = self.snapshot.roll_ready && !session.manual_dice && prev_roll.is_some();
             dice.can_pass = self.snapshot.can_pass || self.snapshot.can_continue_coach_pass;
             if matches!(session.phase, PlayPhase::Move) && session.is_human_turn() {
@@ -604,9 +631,13 @@ impl PlayBoardStage {
         let show_pips = !fb.competition
             || matches!(session.phase, PlayPhase::MatchOver)
             || is_money_game_finished(Some(session));
+        let displayed = match (&preview, view_mode) {
+            (Some(MovePreview::Ok { board, .. }), BoardViewMode::After) => board,
+            _ => &position.board,
+        };
         let counts = SideCounts {
-            pips: pip_counts(&position.board),
-            off: borne_off_counts(&position.board),
+            pips: pip_counts(displayed),
+            off: borne_off_counts(displayed),
             show_pips,
         };
         let theme_cfg = self.snapshot.theme_config.clone();
@@ -701,31 +732,6 @@ impl PlayBoardStage {
         let missing_paths = turn.missing_checker_paths(self.snapshot.can_move);
         let active_u8 = u8::try_from(session.position.player).unwrap_or(0).min(1);
         let notation = turn.notation_summary(locale, active_u8);
-        let active_name = if active_u8 == 0 {
-            self.snapshot.white_name.as_str()
-        } else {
-            self.snapshot.black_name.as_str()
-        };
-
-        let heading = if manual_opening {
-            I18n::t(locale, "play", "opening_roll").to_string()
-        } else if before_roll && !session.is_human_turn() {
-            I18n::format(
-                locale,
-                "play",
-                "manualBotRoll",
-                &[("player", Param::from(active_name))],
-            )
-        } else if session.is_human_vs_human() {
-            active_name.to_string()
-        } else if before_roll {
-            I18n::t(locale, "play", "yourTurn").to_string()
-        } else if forced_pass {
-            I18n::t(locale, "play", "pass").to_string()
-        } else {
-            I18n::t(locale, "play", "move").to_string()
-        };
-
         let can_confirm = self.snapshot.can_move && !ui_busy && completed_idx.is_some();
         let only_move = (self.snapshot.can_move
             && !before_roll
@@ -781,7 +787,7 @@ impl PlayBoardStage {
                 .label(I18n::t(locale, "play", "confirm"))
                 .shortcut("Enter")
                 .primary()
-                .disabled(!can_confirm)
+                .disabled(!can_confirm || self.snapshot.exploring)
                 .palette(p)
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     if let Some(idx) = move_idx {
@@ -791,7 +797,8 @@ impl PlayBoardStage {
         };
 
         let show_double = before_roll && session.is_human_turn() && fb.routine_roll.is_none();
-        let show_hint = !manual_opening
+        let show_hint = !self.snapshot.exploring
+            && !manual_opening
             && session.is_human_turn()
             && !fb.competition
             && fb.routine_roll.is_none()
@@ -810,7 +817,18 @@ impl PlayBoardStage {
             if forced_pass {
                 Some(I18n::t(locale, "play", "passReady").to_string())
             } else if completed_idx.is_some() {
-                Some(I18n::t(locale, "play", "ready").to_string())
+                Some(
+                    I18n::t(
+                        locale,
+                        "play",
+                        if self.snapshot.exploring {
+                            "restore"
+                        } else {
+                            "ready"
+                        },
+                    )
+                    .to_string(),
+                )
             } else if let Some(mv) = only_move {
                 Some(I18n::format(
                     locale,
@@ -819,7 +837,50 @@ impl PlayBoardStage {
                     &[("move", Param::from(mv))],
                 ))
             } else {
-                Some(I18n::t(locale, "play", "select").to_string())
+                let checker = turn.checker();
+                let dice = checker.dice();
+                checker.turns().first().and_then(|path| {
+                    let remaining = path.steps.len().saturating_sub(steps_len);
+                    let die = dice
+                        .iter()
+                        .find(|die| !checker.steps().iter().any(|step| step.die == **die))
+                        .or(dice.first())?;
+                    let priority = if remaining == 1 {
+                        checker
+                            .turns()
+                            .iter()
+                            .find(|t| {
+                                crate::review::checker_turn::turn_matches_prefix(t, checker.steps())
+                            })
+                            .and_then(|t| t.dice.get(steps_len))
+                            .copied()
+                            .unwrap_or(i32::from(*die))
+                    } else {
+                        i32::from(*die)
+                    };
+                    let mut text = I18n::format(
+                        locale,
+                        "play",
+                        "nextDie",
+                        &[
+                            ("die", Param::from(priority)),
+                            ("count", Param::from(remaining as i32)),
+                        ],
+                    );
+                    if dice.len() == 2 && dice[0] == dice[1] {
+                        text.push_str("  ");
+                        for i in 0..4 {
+                            text.push(if i < steps_len {
+                                '●'
+                            } else if i < path.steps.len() {
+                                '○'
+                            } else {
+                                '×'
+                            });
+                        }
+                    }
+                    Some(text)
+                })
             }
         } else {
             None
@@ -858,20 +919,29 @@ impl PlayBoardStage {
                 .test_support()
                 .v_flex()
                 .w_full()
-                .gap(px(6.0))
+                .gap(px(5.0))
                 .px(px(12.0))
-                .py(px(8.0))
+                .py(px(6.0))
                 .rounded(px(8.0))
                 .border_1()
                 .border_color(p.border)
                 .bg(p.surface)
+                .when_some(help_text, |this, text| {
+                    this.child(
+                        div()
+                            .id("play-turn-guidance")
+                            .test_support()
+                            .text_label()
+                            .text_color(if equal_opening { p.danger_text } else { p.text })
+                            .child(text),
+                    )
+                })
                 .child(
                     div()
                         .v_flex()
-                        .gap(px(8.0))
-                        .child(div().text_panel().text_color(p.text).child(heading))
+                        .gap(px(5.0))
                         .when_some(manual_picker, |this, picker| this.child(picker))
-                        .child(main_btn)
+                        .when(!self.snapshot.exploring, |el| el.child(main_btn))
                         .when(show_double, |this| {
                             this.child(
                                 ActionButton::new("play-action-double")
@@ -971,18 +1041,6 @@ impl PlayBoardStage {
                             ),
                     )
                 })
-                .when_some(help_text, |this, text| {
-                    this.child(
-                        div()
-                            .text_meta()
-                            .text_color(if equal_opening {
-                                p.danger_text
-                            } else {
-                                p.muted
-                            })
-                            .child(text),
-                    )
-                })
                 .into_any_element(),
         )
     }
@@ -1010,8 +1068,7 @@ impl PlayBoardStage {
     }
 
     /// Renders one player's card: checker color, name, pip and borne-off
-    /// counts, and for the bot its engine and strength. The scores are on the
-    /// scoreboard between the cards.
+    /// counts and engine strength. Compact and Focus put scores beside names.
     fn render_player_card(
         &self,
         session: &PlaySession,
@@ -1019,6 +1076,7 @@ impl PlayBoardStage {
         p: NeonPalette,
         locale: Locale,
         sprite: Option<Arc<RenderImage>>,
+        compact_score: Option<&MatchScore>,
     ) -> AnyElement {
         let is_human = player == usize::try_from(session.human_player).unwrap_or(0).min(1);
         let name = self.player_name(player);
@@ -1034,7 +1092,17 @@ impl PlayBoardStage {
         });
         let engine_line =
             (!session.is_human_vs_human() && !is_human).then(|| bot_engine_label(locale, session));
-        let active_card = session.is_human_vs_human()
+        let score_line = compact_score.map(|score| {
+            let points = format_int(locale, score.scores[player].into());
+            match score.away(player) {
+                Some(away) => format!(
+                    "{points} · {}",
+                    super::scoreboard::away_caption(locale, away)
+                ),
+                None => points,
+            }
+        });
+        let active_card = !self.snapshot.review.is_active(Some(session))
             && !self.snapshot.paused
             && matches!(
                 session.phase,
@@ -1046,11 +1114,16 @@ impl PlayBoardStage {
         } else {
             "play-player-card-opponent"
         };
-        let summary = [Some(name.clone()), counts_line.clone(), engine_line.clone()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ");
+        let summary = [
+            Some(name.clone()),
+            score_line.clone(),
+            counts_line.clone(),
+            engine_line.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
 
         div()
             .id(id)
@@ -1059,9 +1132,9 @@ impl PlayBoardStage {
             .v_flex()
             .w_full()
             .flex_shrink_0()
-            .gap(px(6.0))
+            .gap(px(2.0))
             .px(px(12.0))
-            .py(px(10.0))
+            .py(px(6.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(if active_card {
@@ -1106,7 +1179,18 @@ impl PlayBoardStage {
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.text)
                             .child(name),
-                    ),
+                    )
+                    .when_some(score_line, |v, line| {
+                        v.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_label()
+                                .tabular_nums()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .child(line),
+                        )
+                    }),
             )
             .when_some(counts_line, |this, line| {
                 this.child(
@@ -1117,6 +1201,24 @@ impl PlayBoardStage {
                         .child(line),
                 )
             })
+            .when_some(
+                self.side_counts.filter(|c| c.show_pips && is_human),
+                |v, c| {
+                    let diff = c.pips[1 - player] - c.pips[player];
+                    v.child(div().text_meta().text_color(p.accent).child(I18n::format(
+                        locale,
+                        "play",
+                        if diff > 0 {
+                            "ahead"
+                        } else if diff < 0 {
+                            "behind"
+                        } else {
+                            "levelPips"
+                        },
+                        &[("count", Param::from(diff.abs()))],
+                    )))
+                },
+            )
             .when_some(engine_line, |this, line| {
                 this.child(div().text_meta().text_color(p.muted).child(line))
             })
@@ -1135,6 +1237,7 @@ impl PlayBoardStage {
         }
         let decision = play_feedback_state(Some(session)).pending?;
         let weak_continue = cx.entity().downgrade();
+        let weak_retry = cx.entity().downgrade();
         let weak_details = cx.entity().downgrade();
         Some(render_coach_panel(
             session,
@@ -1146,6 +1249,9 @@ impl PlayBoardStage {
                 let _ = weak_continue.update(cx, |_, cx| {
                     cx.emit(PlayStageEvent::ContinueDecision);
                 });
+            }),
+            Rc::new(move |_window, cx| {
+                let _ = weak_retry.update(cx, |_, cx| cx.emit(PlayStageEvent::RetryDecision));
             }),
             Rc::new(move |_window, cx| {
                 let _ = weak_details.update(cx, |_, cx| {
@@ -1167,32 +1273,86 @@ impl PlayBoardStage {
             let board = self.board_view.read(cx);
             (board.checker_sprites(), board.fit_insets())
         };
-        let opponent_card =
-            self.render_player_card(session, 1 - human, p, locale, sprites[1 - human].clone());
-        let human_card = self.render_player_card(session, human, p, locale, sprites[human].clone());
+        let score = MatchScore::from_session(session);
+        let compact_score =
+            (self.snapshot.options.layout != super::Layout::Classic).then_some(&score);
+        let card = |player: usize| {
+            self.render_player_card(
+                session,
+                player,
+                p,
+                locale,
+                sprites[player].clone(),
+                compact_score,
+            )
+        };
+        let opponent_card = card(1 - human);
+        let human_card = card(human);
         let scoreboard_player = |player: usize| ScoreboardPlayer {
             name: self.player_name(player),
             sprite: sprites[player].clone(),
             checker_color: self.checker_color(player),
         };
-        let scoreboard = render_scoreboard(
-            &MatchScore::from_session(session),
-            human,
-            [scoreboard_player(0), scoreboard_player(1)],
-            locale,
-            p,
-        );
-        let actions = self
-            .render_coach_feedback(session, p, cx)
-            .or_else(|| self.render_turn_toolbar(p, cx));
+        let scoreboard = || {
+            render_scoreboard(
+                &score,
+                human,
+                [scoreboard_player(0), scoreboard_player(1)],
+                locale,
+                p,
+            )
+        };
+        let actions = if self.animation.read(cx).opponent_animation() {
+            Some(
+                ActionButton::new("play-skip")
+                    .label(I18n::t(locale, "play", "skipAnimation"))
+                    .shortcut("S")
+                    .palette(p)
+                    .on_click(cx.listener(|stage, _: &ClickEvent, _, cx| {
+                        if stage.animation.read(cx).opponent_animation() {
+                            stage.animation.update(cx, |anim, cx| anim.cancel(cx));
+                        }
+                    }))
+                    .into_any_element(),
+            )
+        } else {
+            self.render_coach_feedback(session, p, cx)
+                .or_else(|| self.render_turn_toolbar(p, cx))
+        };
         let match_info = div()
             .id("play-match-info")
             .test_support()
             .v_flex()
             .w_full()
             .flex_shrink_0()
-            .gap(px(8.0))
-            .child(scoreboard)
+            .gap(px(4.0))
+            .when(compact_score.is_none(), |v| v.child(scoreboard()))
+            .when_some(compact_score, |v, score| {
+                let mut summary = format!(
+                    "{} {} · {}",
+                    I18n::t(locale, "play", "game"),
+                    score.game_no,
+                    if score.length == 0 {
+                        I18n::t(locale, "app", "common.moneyGame").to_string()
+                    } else {
+                        I18n::format(
+                            locale,
+                            "play-resign",
+                            "target",
+                            &[("points", Param::from(score.length))],
+                        )
+                    }
+                );
+                if let Some(key) = match score.crawford {
+                    super::scoreboard::CrawfordStage::Crawford => Some("crawford"),
+                    super::scoreboard::CrawfordStage::PostCrawford => Some("postCrawford"),
+                    _ => None,
+                } {
+                    summary.push_str(" · ");
+                    summary.push_str(I18n::t(locale, "cube-context", key));
+                }
+                v.child(div().text_label().text_color(p.text).child(summary))
+            })
             .when_some(self.status_view.clone(), |this, status| {
                 this.child(div().px(px(12.0)).child(status))
             });
@@ -1229,7 +1389,7 @@ impl PlayBoardStage {
                                 .w_full()
                                 .flex_shrink_0()
                                 .my_auto()
-                                .gap(px(8.0))
+                                .gap(px(4.0))
                                 .child(match_info)
                                 .when_some(actions, |this, actions| this.child(actions)),
                         ),

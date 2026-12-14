@@ -97,6 +97,7 @@ enum InFlight {
         _observer: Task<()>,
     },
     Mutation {
+        action: Option<PlayActionKind>,
         _observer: Task<()>,
     },
     /// Synchronous test lock used by unit tests to verify single-flight rejection.
@@ -160,6 +161,13 @@ impl PlaySessionEntity {
 
     pub fn is_busy(&self) -> bool {
         self.in_flight.is_busy()
+    }
+
+    pub(super) fn pending_action(&self) -> Option<PlayActionKind> {
+        match self.in_flight {
+            InFlight::Mutation { action, .. } => action,
+            _ => None,
+        }
     }
 
     pub fn is_locked(&self) -> bool {
@@ -425,6 +433,7 @@ impl PlaySessionEntity {
             });
         });
         self.in_flight = InFlight::Mutation {
+            action: Some(PlayActionKind::Resume),
             _observer: observer,
         };
         cx.notify();
@@ -657,6 +666,7 @@ impl PlaySessionEntity {
         });
 
         self.in_flight = InFlight::Mutation {
+            action,
             _observer: observer,
         };
         cx.notify();
@@ -851,7 +861,7 @@ mod tests {
                     ent.observe_mutation_task(None, false, false, panicking, window, cx);
                     assert!(ent.is_busy() && ent.is_mutation_in_flight());
                     match std::mem::replace(&mut ent.in_flight, InFlight::TestMutationLock) {
-                        InFlight::Mutation { _observer } => _observer,
+                        InFlight::Mutation { _observer, .. } => _observer,
                         _ => unreachable!("expected InFlight::Mutation"),
                     }
                 })

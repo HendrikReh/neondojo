@@ -80,7 +80,7 @@ const CHECKER_SIZE: f32 = 16.0;
 const CAPTION_HEIGHT: f32 = 16.0;
 
 /// Text under a score tile: the points still needed, or that the match is won.
-fn away_caption(locale: Locale, away: i32) -> String {
+pub(super) fn away_caption(locale: Locale, away: i32) -> String {
     if away == 0 {
         I18n::t(locale, "play", "scoreboardWon").to_string()
     } else {

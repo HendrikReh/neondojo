@@ -44,13 +44,13 @@ Details: [NeonGammon difficulty presets](../reference/playing.md#neongammon-diff
 | **Coach** *(default)* | Compact feedback with equity differences and move-history severity colors. | Everyday practice. |
 | **Tutor** | Warns **before** you commit a checker or cube decision at or above the warning threshold. | Novices, and anyone drilling a specific weakness. |
 
-Each new match captures the **Error** threshold from **Settings → Analysis** (`0.020` by default). Coach uses it for checker moves and missed doubles; your own doubles, takes, and passes always receive Coach feedback. Tutor uses it as the starting **Tutor warning threshold**, which you can adjust live beside **Play mode** in the match bar. You can also switch modes mid-match without losing your position or unconfirmed steps.
+Each new match captures the **Error** threshold from **Settings → Analysis** (`0.020` by default). Coach uses it for checker moves and missed doubles; by default your own doubles, takes and passes receive Coach feedback. Tutor uses it as the starting **Tutor warning threshold**, which you can adjust live beside **Play mode** in the match bar. You can also switch modes mid-match without losing your position or unconfirmed steps.
 
 ```mermaid
 flowchart TD
   D["You choose a move<br/>or a cube action"] --> Q{"Equity loss at or above<br/>the threshold?"}
   Q -- "No" --> OK["Played immediately<br/>and rated in the move history"]
-  Q -- "Yes, Coach" --> C["Feedback appears beside the board.<br/>Click your dice again or press Enter to play it,<br/>or open Details and choose Try again."]
+  Q -- "Yes, Coach" --> C["Feedback appears beside the board.<br/>Click your dice again or press Enter to play it,<br/>or choose Try again to change it."]
   Q -- "Yes, Tutor" --> T["Warning dialog:<br/>Try again · Show solution · Play anyway"]
   T --> K["Your first attempt is kept<br/>for the learning review"]
   C --> K
@@ -68,10 +68,18 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 
 ![A match in progress in Coach mode with the match bar, move history, board and action panel](images/playing-match.webp)
 
-- **Match bar (top):** **Play mode**, **Sounds** mute toggle, **Resign game**, **Pause match**, and the **⋯** menu (**Forfeit match**, **New match**, **Paused Matches**). Hover over the bot engine badge to inspect its version, playing strength, and bear-off direction.
-- **Move history (left):** Recorded moves with notation, dice, and severity colors. Click any past move to inspect it (**Initial**, **Arrows**, **Final**) — an accent frame and **Return to game** show that you are viewing history. **Download SGF** exports the match at any time. **Collapse move history** (beside the move count) shrinks the panel to a slim rail with the move count so the board gets more room; **Expand move history** brings it back at the newest move. NeonDojo remembers your choice.
+- **Match bar (top):** Choose **Play mode**, **Moves**, **Layout**, **Game sounds** and **Pause match**. The **⋯** menu includes practice controls, resignation, forfeiting and **New match**. Switching an unassisted bot match out of Competition prompts you before it loses rating eligibility.
+- **Move history (left):** Recorded moves with notation, dice, and severity colors. Click any past move to inspect it (**Initial**, **Arrows**, **Final**) — an accent frame and **Return to game** show that you are viewing history. **Download SGF** exports the match at any time. **Collapse move history** (beside the move count) shrinks the panel to a slim rail with the count and latest move; **Expand move history** brings it back at the newest move. NeonDojo remembers your choice.
 - **Board (center):** Your checkers sit at the bottom. Hover a checker to preview its legal steps as curved arrows (color and opacity are configurable in **Settings → Board**).
-- **Info & action column (right):** Fixed width beside the board so the board never resizes mid-game. The opponent's card sits at the top and yours at the bottom (showing checker color, name, pip count, and borne-off count; pip counts hide in Competition). Between them, the scoreboard shows your score on the left and the opponent's on the right, with the match length in the middle (**Match to**). Under each score, **needs** tells how many points that player still lacks to win the match. The game number and a **Crawford game** or **Post-Crawford** badge appear underneath. In a money game the middle reads **Money game** and the tiles count points won. Turn controls (**Roll dice**, **Confirm turn**, **Pass**, **Double**, **Hint**, **Undo step**) or Coach feedback sit centered between the cards.
+- **Info & action column (right):** Fixed width beside the board so the board never resizes mid-game. The opponent's card sits at the top and yours at the bottom (showing checker color, name, pip count, and borne-off count; pip counts hide in Competition). In Classic, the scoreboard between the cards shows your score on the left and the opponent's on the right, with the match length in the middle (**Match to**). Under each score, **needs** tells how many points that player still lacks to win the match. The game number and a **Crawford game** or **Post-Crawford** badge appear underneath. In a money game the middle reads **Money game** and the tiles count points won. Turn controls (**Roll dice**, **Confirm turn**, **Pass**, **Double**, **Hint**, **Undo step**) or Coach feedback sit centered between the cards.
+
+### Set up your view
+
+**Layout** starts on **Classic**. Click once for **Compact** scores on the player cards, twice for **Focus** without history, and again to restore Classic.
+
+Use **Moves** to change your checker speed and **⋯ → Bot moves** for your opponent. You can click the next legal checker while the current one is moving. Press **S** to skip playback.
+
+The optional **Practice clock** gives each local player a reserve and a delay per turn. If the reserve runs out, an overtime warning appears and you keep playing. The clock never changes the score. See [presets and pause behavior](../reference/playing.md#layout-and-practice-controls).
 
 ### Moving checkers
 
@@ -81,6 +89,13 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 4. Click **Confirm turn**, press **Enter**, or click the dice pair to finish the turn. If you have no legal move, click **Pass** or press **Enter**.
 5. **Keyboard-only play:** Tab to **Choose a checker move**, press **Return**, pick each step with the arrow keys and **Return**, then confirm the turn.
 
+### Practise and review
+
+- In learning modes, numbered arrows show the die used at each step. An asterisk marks a hit. Turn on **Legal sources** in **⋯** to highlight playable checkers.
+- Try **⋯ → Explore** to play out a different move. Press **Escape** to restore your original draft. Use **Replay last turn** to watch the previous checker play.
+- In Coach, press **Enter** to continue, **R** to try again or **E** to explain. Use **⋯ → Coach** to focus interruptions on checker moves, cube decisions or races.
+- Press **M** to mark a turn for later. Cycle the history filter to **Marked**, select a turn, then use **Up** and **Down** to review. Press **Escape** to return to play.
+
 ### The doubling cube
 
 - Click the cube, or click **Double** (**D**), before rolling when doubling is legal (an eligible cube lifts on hover). When doubling is unavailable, **Double** stays visible and explains why (Crawford, opponent ownership, or dead cube).
@@ -89,7 +104,7 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 ### Hints, resigning, pausing, and forfeiting
 
 - **Hint (H):** Opens a movable dialog with ranked suggestions and a read-only preview board (**Initial**, **Arrows**, **Final**). Unavailable in Competition mode; requesting a hint marks the match as using learning aids.
-- **Resign game:** Offer a **Single game**, **Gammon**, or **Backgammon** resignation before rolling or while moving. The dialog previews the points awarded and resulting score; the bot engine decides whether to accept.
+- **⋯ → Resign game** lets you offer a **Single game**, **Gammon**, or **Backgammon** resignation before rolling or while moving. The dialog previews the points awarded and resulting score; the bot engine decides whether to accept.
 - **Pause match:** Saves the last confirmed checkpoint and moves the match to **Match database → Paused Matches** so you can resume later.
 - **Forfeit match** *(in the **⋯** menu)*: Concedes an unfinished point match after confirmation.
 
@@ -97,6 +112,7 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 
 - A result dialog shows the winner, points won, and the calculation (for example, *Gammon (2) × Cube 2 = 4 points*).
 - In a **money session**, each completed game automatically saves a learning review under [Study → Reports](study.md#reports). Choose **Next game**, **Pause match**, or **End session**.
+- Open **Learning review** for the three largest evaluated losses and your marked turns. **Open in Analysis** takes you to the recorded play for further analysis. Use [Study cards → Add current position](analysis.md#study-cards) after analyzing it. Choose **Rematch** to play again with the same settings or swap colors.
 - Every bot match is automatically archived in **Match database → Bot Matches**, where you can analyze, tag, export, or copy it like any imported match.
 
 > **Pro:** The bot's playing strength is independent of the analysis depth used for feedback. Learning reviews compute a *first-attempt PR* from your original choices at the positions actually reached; this requires GNUbg as the analysis engine because it uses GNUbg's decision statistics.

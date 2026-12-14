@@ -42,6 +42,8 @@ pub(crate) struct AnimationStageKey {
 /// Isolated GPUI entity owning `BoardAnimationState` and `PlayAudioEngine`.
 pub struct PlayAnimationEntity {
     state: BoardAnimationState,
+    human_ms: u64,
+    opponent: bool,
     audio: PlayAudioEngine,
     visible: bool,
     pending_roll: Option<PlayActionKind>,
@@ -75,6 +77,8 @@ impl PlayAnimationEntity {
     fn with_audio(audio: PlayAudioEngine) -> Self {
         Self {
             state: BoardAnimationState::default(),
+            human_ms: 325,
+            opponent: false,
             audio,
             visible: true,
             pending_roll: None,
@@ -165,6 +169,31 @@ impl PlayAnimationEntity {
         self.tick_count
     }
 
+    pub(super) fn set_human_speed(&mut self, ms: u64) {
+        self.human_ms = ms;
+    }
+
+    pub(super) fn opponent_animation(&self) -> bool {
+        self.opponent && self.is_animating() && self.pending_roll.is_none()
+    }
+
+    pub(super) fn local_checker_flight(&self) -> bool {
+        !self.opponent && matches!(self.current_visual, Some(ActiveVisual::Checker { .. }))
+    }
+
+    pub(super) fn play_transition(
+        &mut self,
+        frames: Vec<PlayFrame>,
+        ms: u64,
+        opponent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.opponent = opponent;
+        self.state.set_checker_duration(ms);
+        self.start_batch(frames, Some(window), cx);
+    }
+
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.state.set_reduced_motion(reduced);
     }
@@ -234,6 +263,24 @@ impl PlayAnimationEntity {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        self.opponent = false;
+        self.state.set_checker_duration(self.human_ms);
+        self.start_batch(frames, window, cx);
+    }
+
+    fn start_batch(
+        &mut self,
+        frames: Vec<PlayFrame>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(target_os = "macos")]
+        if !cfg!(test) {
+            self.set_reduced_motion(
+                objc2_app_kit::NSWorkspace::sharedWorkspace()
+                    .accessibilityDisplayShouldReduceMotion(),
+            );
+        }
         if frames.is_empty() || !self.visible {
             return;
         }

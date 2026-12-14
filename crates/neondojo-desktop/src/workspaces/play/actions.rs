@@ -29,6 +29,7 @@ impl PlayWorkspace {
                 self.session_entity.update(cx, |s, cx| {
                     s.review_session(window, cx);
                 });
+                self.push_stage_snapshot(cx);
             }
             return;
         }
@@ -81,7 +82,11 @@ impl PlayWorkspace {
         let Some(session) = self.session_entity.read(cx).snapshot() else {
             return;
         };
-        if session.paused || self.is_ui_busy(cx) || self.review.is_active(Some(&session)) {
+        if self.original_turn.is_some()
+            || session.paused
+            || self.is_ui_busy(cx)
+            || self.review.is_active(Some(&session))
+        {
             return;
         }
         let show_pending_roll = !session.manual_dice
@@ -255,11 +260,26 @@ impl PlayWorkspace {
         let Some(session) = self.session_entity.read(cx).snapshot() else {
             return;
         };
-        if session.paused || self.is_ui_busy(cx) || self.review.is_active(Some(&session)) {
+        if self.original_turn.is_some()
+            || session.paused
+            || self.is_ui_busy(cx)
+            || self.review.is_active(Some(&session))
+        {
             return;
         }
         if matches!(operation, FeedbackOperation::Hint) {
-            if session.play_mode == PlayMode::Competition {
+            let fb = play_feedback_state(Some(&session));
+            if fb.competition
+                || fb.awaiting
+                || fb.routine_roll.is_some()
+                || !session.is_human_turn()
+                || !match session.phase {
+                    PlayPhase::Roll => session.can_double,
+                    PlayPhase::Move => !self.turn_entity.read(cx).forced_pass(true),
+                    PlayPhase::DoubleResponse => true,
+                    _ => false,
+                }
+            {
                 return;
             }
             self.hint_open = true;
@@ -282,9 +302,50 @@ impl PlayWorkspace {
         if self.is_ui_busy(cx) {
             return;
         }
+        let Some(s) = self.session(cx) else { return };
+        if mode == s.play_mode {
+            return;
+        }
+        if !s.is_human_vs_human() && s.play_mode == PlayMode::Competition && !s.learning_used {
+            let identity = (s.id, s.version);
+            let locale = current_locale(cx);
+            let t = |key| I18n::t(locale, "play", key);
+            let choice = window.prompt(
+                gpui_kit::PromptLevel::Warning,
+                t("leaveCompetition"),
+                Some(t("ratingWarning")),
+                &[
+                    gpui_kit::PromptButton::new(t("switchMode")),
+                    gpui_kit::PromptButton::cancel(t("stay")),
+                ],
+                cx,
+            );
+            cx.spawn_in(window, async move |this, cx| {
+                if choice.await == Ok(0) {
+                    let _ = this.update_in(cx, |ws, window, cx| {
+                        if ws.visible
+                            && !ws.setup_open
+                            && !ws.is_ui_busy(cx)
+                            && ws
+                                .session(cx)
+                                .is_some_and(|s| (s.id, s.version) == identity)
+                        {
+                            ws.apply_mode(mode, window, cx);
+                        }
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+        self.apply_mode(mode, window, cx);
+    }
+
+    fn apply_mode(&mut self, mode: PlayMode, window: &mut Window, cx: &mut Context<Self>) {
         self.session_entity.update(cx, |s, cx| {
             s.change_mode(mode, None, window, cx);
         });
+        self.push_stage_snapshot(cx);
         cx.notify();
     }
 
@@ -319,6 +380,7 @@ impl PlayWorkspace {
         self.threshold_saving = self.session_entity.update(cx, |s, cx| {
             s.change_mode(PlayMode::Tutor, Some(value), window, cx)
         });
+        self.push_stage_snapshot(cx);
         cx.notify();
     }
 
@@ -374,6 +436,7 @@ impl PlayWorkspace {
         if has_draft {
             self.session_entity.update(cx, |s, cx| s.clear_error(cx));
             self.pause_warning_open = true;
+            self.push_stage_snapshot(cx);
             cx.notify();
         } else {
             self.pause_match(window, cx);
@@ -388,6 +451,7 @@ impl PlayWorkspace {
         self.session_entity.update(cx, |s, cx| {
             s.perform_action(PlayActionKind::Pause, None, None, None, None, window, cx);
         });
+        self.push_stage_snapshot(cx);
         cx.notify();
     }
 
