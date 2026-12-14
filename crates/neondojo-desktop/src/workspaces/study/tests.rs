@@ -3391,6 +3391,63 @@ fn engine_display_name_maps_puretd_and_tachiai_cleanly() {
 }
 
 #[gpui_kit::test]
+fn flashcards_table_keeps_long_tags_inside_their_row(cx: &mut gpui_kit::TestAppContext) {
+    use neondojo::learning::{CardBrowseContext, CardBrowseItem, CardPage};
+
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let card = study_card_question("checker");
+        let row_id = gpui_kit::SharedString::from(format!("card-row-{}", card.id));
+        let browse = CardBrowseContext {
+            tags: (1..=5)
+                .map(|n| format!("x2a::bestmovedistinct::candidate-{n}"))
+                .collect(),
+            ..Default::default()
+        };
+        study.update(cx, |ws, cx| {
+            ws.select_tab(StudyTab::Flashcards, window, cx);
+            ws.flashcards.update(cx, |cards, cx| {
+                cards.set_page(CardPage {
+                    items: vec![CardBrowseItem { card, browse }],
+                    next_cursor: None,
+                    total: 1,
+                });
+                cx.notify();
+            });
+            cx.notify();
+        });
+        for width in [130, 64] {
+            cx.global_mut::<LocalUiState>()
+                .tables
+                .entry("study-card-browser-table".into())
+                .or_default()
+                .widths
+                .insert("4".into(), width);
+            window.render_frame(cx);
+            let row = window.find(row_id.clone()).bounds();
+            let tags = window
+                .within(row_id.clone())
+                .find(("cell", 5usize))
+                .bounds();
+            assert_eq!(tags.size.width, px(width as f32));
+            assert!(tags.size.height > px(0.));
+            assert!(
+                tags.top() > row.top() && tags.bottom() < row.bottom(),
+                "tags {tags:?} must clear both edges of {row:?}"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn flashcards_table_and_preview_render_merged_user_card_tags_and_match_context(
     cx: &mut gpui_kit::TestAppContext,
 ) {

@@ -1713,10 +1713,16 @@ pub fn render_flashcards_browser(
                             DueBadgeTone::DueNow => (palette.warning_text, palette.warning_bg),
                             DueBadgeTone::Upcoming => (palette.muted, palette.surface_alt),
                         };
-                        let mut tags_cell =
-                            div().h_flex().flex_wrap().gap(px(3.0)).overflow_hidden();
-                        for tag in all_tags.iter().take(3) {
-                            tags_cell = tags_cell.child(
+                        // Only two lines fit the fixed row. Keep the count outside the wrap.
+                        const MAX_VISIBLE_TAGS: usize = 2;
+                        let mut chips = div()
+                            .h_flex()
+                            .min_w_0()
+                            .flex_wrap()
+                            .gap(px(3.0))
+                            .overflow_hidden();
+                        for tag in all_tags.iter().take(MAX_VISIBLE_TAGS) {
+                            chips = chips.child(
                                 div()
                                     .text_micro()
                                     .truncate()
@@ -1730,12 +1736,14 @@ pub fn render_flashcards_browser(
                                     .child(tag.clone()),
                             );
                         }
-                        if all_tags.len() > 3 {
+                        let mut tags_cell = cell(5).h_flex().gap(px(3.0)).child(chips);
+                        if all_tags.len() > MAX_VISIBLE_TAGS {
                             tags_cell = tags_cell.child(
                                 div()
+                                    .flex_shrink_0()
                                     .text_micro()
                                     .text_color(palette.muted)
-                                    .child(format!("+{}", all_tags.len() - 3)),
+                                    .child(format!("+{}", all_tags.len() - MAX_VISIBLE_TAGS)),
                             );
                         }
 
@@ -1813,7 +1821,7 @@ pub fn render_flashcards_browser(
                                 .text_color(palette.muted)
                                 .child(format_int(locale, i64::from(row.reviews))),
                         )
-                        .child(cell(5).when(!all_tags.is_empty(), |this| this.child(tags_cell)))
+                        .child(tags_cell)
                     })
                     .collect()
             })
