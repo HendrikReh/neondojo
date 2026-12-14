@@ -1,4 +1,4 @@
-"""Verify the revision chosen by the handbook publisher using a local Git remote."""
+"""Verify handbook source selection and publication using local Git remotes."""
 import os
 from pathlib import Path
 import subprocess
@@ -54,6 +54,123 @@ class PublishSourceTests(unittest.TestCase):
                 output = subprocess.check_output([SCRIPT, "--dry-run", *args], cwd=publisher,
                     env={**os.environ, "NEONDOJO_DOCS_PYTHON": "/usr/bin/true"}, text=True)
                 self.assertIn(f"at {expected})", output)
+
+
+class PublishPagesTests(unittest.TestCase):
+    """Use a real gh-pages branch and count both automatic and manual triggers."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.remote = self.root / "pages.git"
+        self.log = self.root / "events"
+        tools = self.root / "bin"
+        tools.mkdir()
+        self.env = {
+            **os.environ,
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+            "NEONDOJO_DOCS_PYTHON": "/usr/bin/true",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_CONFIG_COUNT": "4",
+            "GIT_CONFIG_KEY_0": f"url.{self.remote.as_uri()}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/HendrikReh/neondojo.git",
+            "GIT_CONFIG_KEY_1": "user.name", "GIT_CONFIG_VALUE_1": "Test",
+            "GIT_CONFIG_KEY_2": "user.email", "GIT_CONFIG_VALUE_2": "test@example.com",
+            "GIT_CONFIG_KEY_3": "commit.gpgsign", "GIT_CONFIG_VALUE_3": "false",
+            "REMOTE": str(self.remote), "EVENTS": str(self.log),
+            "SOURCE": "legacy:gh-pages:/", "RESULT": "success",
+        }
+        self.git("init", "-q", "-b", "main")
+        index = self.root / "target/docs-site/index.html"
+        index.parent.mkdir(parents=True)
+        index.write_text("handbook")
+        self.git("add", "-f", index)
+        self.git("commit", "-qm", "source")
+        self.git("init", "-q", "--bare", "-b", "gh-pages", self.remote)
+        self.git("push", "-q", self.remote, "HEAD:gh-pages")
+
+        def executable(path, script):
+            path.write_text("#!/bin/bash\nset -eu\n" + script)
+            path.chmod(0o755)
+
+        executable(self.remote / "hooks/post-receive", 'echo push >> "$EVENTS"\n')
+        executable(tools / "sleep", "exit 0\n")
+        executable(tools / "curl", 'echo http >> "$EVENTS"\necho "HTTP/2 200"\n')
+        executable(tools / "gh", r"""
+repo=repos/HendrikReh/neondojo
+sha=$(git --git-dir="$REMOTE" rev-parse refs/heads/gh-pages)
+case "$*" in
+    "api $repo/pages --jq "*) echo "$SOURCE" ;;
+    "api $repo/deployments?environment=github-pages&sha=$sha --jq "*)
+        if ! grep -q '^lookup$' "$EVENTS"; then echo lookup >> "$EVENTS"; exit 0; fi
+        if [[ -n "${DUPLICATE:-}" ]]; then echo 43; fi
+        echo 42 ;;
+    "api $repo/deployments/43/statuses?per_page=1 --jq "*) echo failure ;;
+    "api $repo/deployments/42/statuses?per_page=1 --jq "*)
+        if ! grep -q '^waiting$' "$EVENTS"; then echo waiting >> "$EVENTS"; echo in_progress
+        else echo "$RESULT" >> "$EVENTS"; echo "$RESULT"; fi ;;
+    "api -X POST $repo/pages/builds"*) echo manual >> "$EVENTS" ;;
+    *) echo "Unexpected GitHub request: $*" >&2; exit 1 ;;
+esac
+""")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, env=self.env, text=True).strip()
+
+    def publish(self, **overrides):
+        return subprocess.run([SCRIPT, "--ref", "HEAD"], cwd=self.root,
+                              env={**self.env, **overrides}, capture_output=True,
+                              text=True, timeout=20)
+
+    def test_only_the_push_triggers_publication_and_http_waits_for_success(self):
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(),
+                         ["push", "lookup", "waiting", "success", "http"])
+        self.assertEqual(self.git("--git-dir", self.remote, "rev-parse", "gh-pages^"),
+                         self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.git("--git-dir", self.remote, "ls-tree", "--name-only", "gh-pages"),
+                         ".nojekyll\nindex.html")
+        self.assertEqual(self.git("--git-dir", self.remote, "show", "gh-pages:index.html"),
+                         "handbook")
+
+    def test_timeout_never_requests_another_build(self):
+        result = self.publish(RESULT="queued")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Timed out", result.stderr)
+        events = self.log.read_text().splitlines()
+        self.assertEqual(events.count("push"), 1)
+        self.assertNotIn("manual", events)
+        self.assertNotIn("http", events)
+
+    def test_wrong_pages_source_stops_before_changing_the_branch(self):
+        result = self.publish(SOURCE="workflow::")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_deployment_failure_is_reported_without_a_second_trigger(self):
+        result = self.publish(RESULT="failure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines(), ["push", "lookup", "waiting", "failure"])
+        self.assertIn("failure", result.stderr)
+
+    def test_failed_duplicate_does_not_mask_an_existing_success_for_the_same_commit(self):
+        first = self.publish()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        again = self.publish(DUPLICATE="1")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(self.log.read_text().splitlines().count("push"), 1)
+
+    def test_identical_publication_does_not_trigger_a_second_deployment(self):
+        first = self.publish()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        again = self.publish()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        triggers = [line for line in self.log.read_text().splitlines() if line in ("push", "manual")]
+        self.assertEqual(triggers, ["push"])
+        self.assertIn("Skipping push", again.stdout)
+        self.assertNotIn("Published", again.stdout)
 
 
 class PublishZipTests(unittest.TestCase):

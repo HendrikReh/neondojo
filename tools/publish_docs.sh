@@ -63,15 +63,7 @@ if ! "$docs_python" -c 'from importlib.metadata import version; assert version("
 fi
 
 tmp="$(mktemp -d)"
-actions_were_disabled=0
-cleanup() {
-  if [ "$actions_were_disabled" = 1 ]; then
-    gh api -X PUT "repos/$repo/actions/permissions" -F enabled=false >/dev/null 2>&1 \
-      || echo "Warning: could not re-disable GitHub Actions on $repo" >&2
-  fi
-  rm -rf "$tmp"
-}
-trap cleanup EXIT
+trap 'rm -rf "$tmp"' EXIT
 
 build_and_check() {
   local target_ref="$1"
@@ -133,57 +125,58 @@ if [ "$dry_run" = 1 ]; then
   exit 0
 fi
 
-# Commit the static site as a clean orphan snapshot and push to gh-pages.
+# A push to the configured Pages source is the only deployment trigger.
+# Changing the source or requesting another build can publish the same revision twice.
+pages_state="$(gh api "repos/$repo/pages" --jq '[.build_type, .source.branch, .source.path] | join(":")')"
+if [ "$pages_state" != "legacy:gh-pages:/" ]; then
+  echo "Expected GitHub Pages to publish from gh-pages / (root). Check Settings > Pages before publishing." >&2
+  exit 1
+fi
+
 site_dir="$tmp/src/target/docs-site"
 touch "$site_dir/.nojekyll"
+git clone -q --depth=1 --no-checkout --branch gh-pages "https://github.com/$repo.git" "$tmp/pages"
 (
-  cd "$site_dir"
-  git init -q -b gh-pages
+  cd "$tmp/pages"
+  export GIT_WORK_TREE="$site_dir"
   git add -A
-  git commit -q -m "Publish NeonDojo handbook from $ref ($short)"
-  git push --force "https://github.com/$repo.git" gh-pages:refs/heads/gh-pages
+  if git diff --cached --quiet; then
+    echo "Handbook is unchanged on gh-pages. Skipping push."
+  else
+    git commit -q -m "Publish NeonDojo handbook from $ref ($short)"
+    git push origin HEAD:refs/heads/gh-pages
+  fi
 )
 
-# Temporarily enable GitHub Actions if disabled, ensure Pages uses gh-pages,
-# trigger pages-build-deployment, and restore Actions on exit.
-was_enabled="$(gh api "repos/$repo/actions/permissions" --jq '.enabled')"
-if [ "$was_enabled" = "false" ]; then
-  printf '==> Temporarily enabling GitHub Actions on %s\n' "$repo"
-  gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true >/dev/null
-  actions_were_disabled=1
-fi
+# Deployments exist even with Actions disabled. Old snapshots can have two
+# deployments, so a failed manual rebuild must not mask a successful push.
+wait_for_pages() {
+  local snapshot="$1" ids="" id state waiting
+  printf '==> Waiting for GitHub Pages deployment of %s\n' "$snapshot"
+  for _ in {1..60}; do
+    if [ -z "$ids" ]; then
+      ids="$(gh api "repos/$repo/deployments?environment=github-pages&sha=$snapshot" --jq '.[].id')"
+    fi
+    waiting=0
+    for id in $ids; do
+      state="$(gh api "repos/$repo/deployments/$id/statuses?per_page=1" --jq '.[0].state // empty')"
+      case "$state" in
+        success) return 0 ;;
+        ""|queued|pending|in_progress) waiting=1 ;;
+      esac
+    done
+    if [ -n "$ids" ] && [ "$waiting" = 0 ]; then
+      echo "No successful GitHub Pages deployment for $snapshot. Deployment $id ended with status $state." >&2
+      return 1
+    fi
+    sleep 5
+  done
+  echo "Timed out waiting for GitHub Pages to deploy $snapshot." >&2
+  return 1
+}
 
-pages_state="$(gh api "repos/$repo/pages" --jq '[.build_type, (.source.branch // ""), (.source.path // "")] | join(":")')"
-if [ "$pages_state" != "legacy:gh-pages:/" ]; then
-  gh api -X PUT "repos/$repo/pages" --input - >/dev/null <<'EOF'
-{"build_type":"legacy","source":{"branch":"gh-pages","path":"/"}}
-EOF
-fi
-
-before_id="$(gh run list --repo "$repo" --branch gh-pages --limit 1 --json databaseId --jq '.[0].databaseId // 0')"
-printf '==> Triggering GitHub Pages deployment from gh-pages\n'
-gh api -X POST "repos/$repo/pages/builds" >/dev/null
-
-run_id=""
-for _ in $(seq 1 30); do
-  cand="$(gh run list --repo "$repo" --branch gh-pages --limit 1 --json databaseId --jq '.[0].databaseId // 0')"
-  if [ -n "$cand" ] && [ "$cand" != "$before_id" ]; then
-    run_id="$cand"
-    break
-  fi
-  sleep 2
-done
-[ -n "$run_id" ] || { echo "Timed out waiting for pages-build-deployment run to appear." >&2; exit 1; }
-
-printf '==> Watching pages-build-deployment run %s\n' "$run_id"
-gh run watch "$run_id" --repo "$repo" --exit-status
-
-# Restore Actions before the final HTTP check so any curl error cannot skip cleanup.
-if [ "$actions_were_disabled" = 1 ]; then
-  gh api -X PUT "repos/$repo/actions/permissions" -F enabled=false >/dev/null
-  actions_were_disabled=0
-fi
+wait_for_pages "$(git -C "$tmp/pages" rev-parse HEAD)"
 
 printf '==> Verifying %s\n' "$pages_url"
 curl -fsSLI "$pages_url" | grep -iE '^(HTTP/|last-modified:)'
-echo "Published NeonDojo handbook ($short) to $pages_url"
+echo "Verified NeonDojo handbook ($short) at $pages_url"
