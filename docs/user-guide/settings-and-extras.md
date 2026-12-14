@@ -142,8 +142,9 @@ pending, choose **Apply**, **Discard draft** or **Keep editing**.
 
 #### General
 
-Choose **English** or **Deutsch**. Under **Player name**, enter the name you
-want to see in new games. Use the same spelling to find your bot matches later.
+Set **Language** to **English** to match the screenshots. Under **Player name**,
+enter the name you want to see in new games. Use the same spelling to find
+your bot matches later.
 
 [![Alex is the name for new games. The selected virtual profile below includes the Alex account from NeonDojo](images/settings-general.webp)](images/settings-general.webp)
 

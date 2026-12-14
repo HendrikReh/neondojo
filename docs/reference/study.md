@@ -1,8 +1,7 @@
 # Study
 
 To get started, [make one card](../user-guide/analysis.md#study-cards) and
-[answer it](../user-guide/study.md#studying-a-card). **Study** is **Lernen**
-in the German interface.
+[answer it](../user-guide/study.md#studying-a-card).
 
 | Your goal | What to use |
 | --- | --- |
@@ -117,7 +116,7 @@ NeonDojo reads Anki packages natively in Rust (no Python required), supporting l
 
 #### Anki-compatible export and AnkiConnect sync
 
-- **Anki-compatible copy (`.apkg`):** Writes a self-contained `.apkg` in Rust with stable note GUIDs, SVG diagrams, localized labels (including German cube labels), answers, tags, and comments — no external dependencies. **Import NeonDojo Anki deck** imports structured NeonDojo `.apkg` packages back (collection ≤ 32 MiB decompressed). To validate an exported `.apkg` against Anki Desktop, see [Verifying exported Anki packages](../testing/README.md#verifying-exported-anki-apkg-packages).
+- **Anki-compatible copy (`.apkg`):** Writes a self-contained `.apkg` in Rust with stable note GUIDs, SVG diagrams, localized labels for checker and cube decisions, answers, tags, and comments — no external dependencies. **Import NeonDojo Anki deck** imports structured NeonDojo `.apkg` packages back (collection ≤ 32 MiB decompressed). To validate an exported `.apkg` against Anki Desktop, see [Verifying exported Anki packages](../testing/README.md#verifying-exported-anki-apkg-packages).
 - **AnkiConnect live sync (`127.0.0.1:8765`):** With Anki Desktop open and AnkiConnect installed (set `NEONDOJO_ANKI_CONNECT_KEY` if an API key is configured):
   - **Send to Anki** imports a native NeonDojo deck into Anki using stable GUIDs.
   - **Sync Anki reviews** exchanges missing rated reviews bidirectionally by decision identity (even if moved in Anki). Until NeonDojo rates a card itself, each sync replays its Anki review history through FSRS so the first NeonDojo rating continues seamlessly from Anki's memory state; once NeonDojo rates it, each app keeps its own due dates.

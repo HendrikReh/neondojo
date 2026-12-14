@@ -19,7 +19,7 @@ explains why the same search can have different depth labels.
 Open **Settings** (**⌘,**) to access eight categories: **General**, **Appearance**, **Analysis**, **Playing**, **Board**, **Engines**, **AI provider**, and **Profiles**. Navigate categories with **Up**/**Down** and **Home**/**End**.
 
 - **Apply** saves the draft while keeping the current category open; **Close** or **Escape** returns to the workspace (prompting **Apply**, **Discard draft**, or **Keep editing** if changes remain unsaved).
-- **General** sets the interface language (**English** or **Deutsch**, default **English**) and **Player name** for new games in the active configuration profile. **My player profile** selects the virtual player profile used for personal study and match history across all configuration profiles in the library. [Virtual player profiles](library.md#virtual-player-profiles)
+- **General** sets the interface language (English by default) and **Player name** for new games in the active configuration profile. **My player profile** selects the virtual player profile used for personal study and match history across all configuration profiles in the library. [Virtual player profiles](library.md#virtual-player-profiles)
 - **Analysis** configures the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, the four **Error thresholds**, opening books (**Manage opening books**), and a direct link to **Benchmark**.
 - **Playing** configures the default **Engine for future games**, playing strength, default match length (**Money game** or 3, 5, 7, 9, 11 points), checker color, default play mode (**Competition**, **Training**, **Coach**, **Tutor**), **Open training analysis automatically**, **Game sounds**, and **Bear-off direction** (**Left** or **Right**).
 
@@ -165,8 +165,7 @@ NeonDojo ships with eleven built-in boards: **Forest**, **Walnut**, **Slate**, *
 ### Interface appearance and language
 
 - **Appearance:** Under **Settings → Appearance**, pick **Graphite**, **Club**, **Paper**, **Ocean**, or **Leonie** in **Light**, **Dark**, or **System** mode with a live preview.
-- **Language:** Switch between **English** and **Deutsch** under **Settings → General**. Applying a change updates menus, dialogs, status messages, error texts, and locale-aware number/date formats while preserving stored analyses, player names, filenames, and GNUbg move notation. Untranslated backend details show a localized German summary sentence followed by the original English detail.
-- **German terminology standard:** The German UI uses one consistent term per concept: **Doppler** (*Dopplerentscheidung*, *Equity mit Doppler*, *Dopplerbesitz*, *Mit Doppler* / *Ohne Doppler*), **Checker** and **Checkerzug**, **3-Ply**, **annehmen** / **passen**, and **Moneygame** / **Rennen** / **Auswürfeln** (*Dopplerwürfel* is reserved for cube artwork). Automated i18n tests guard key parity, placeholders, ICU plurals (`crates/neondojo-i18n/src/icu.rs`), and German terminology.
+- **Language** is under **Settings → General**. Select **English** to follow the screenshots. NeonDojo also supports German. Applying a change updates menus, dialogs, status messages, errors, numbers and dates. Saved analyses, player names, filenames and GNUbg move notation stay unchanged. When a technical message is available only in English, the app can show a translated summary followed by the original detail.
 
 ### Action icons and tooltips
 

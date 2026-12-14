@@ -130,10 +130,11 @@ step through the current sort order.
 
 **Pin A** and **Pin B** each keep a temporary board. **Explore** opens those
 boards so you can choose dice and play on. One pin is enough. Use two when
-you want to change just one thing and see what happens. In German look for
-**Fixieren A**, **Fixieren B** and **Varianten**. The letters are labels.
-You decide what goes in each slot. In [Playing](playing.md#practise-and-review),
-Explore lets you try another way to use the current roll.
+you want to change just one thing and see what happens. You decide which
+move goes in A and which goes in B.
+
+In [Playing](playing.md#practise-and-review), **Explore** lets you try
+another way to use the current roll.
 
 #### Pin A, Pin B and Explore
 
@@ -210,13 +211,6 @@ These experiments leave the match, its saved evaluations, performance rating
 and flashcards unchanged. Keep your conclusion in [Notes](#notes) or save a
 [separate position](library.md#build-a-position-without-a-match) for later.
 [Score presets and engine behavior](../reference/analysis.md#exploring-alternatives)
-
-**Using the German interface?** Start in **Analyse → Checkerzug →
-Zugkandidaten**. Choose **Pfeile**, then **Gespielt → Fixieren A** and
-**Bester → Fixieren B**. In **Varianten**, use **Nächsten Wurf wählen**
-and **Wurf bewerten** on each board. **Alle 21 Würfe** compares the
-full range of rolls. **Zur Analyse** takes you back. **Fixierungen löschen**
-discards both lines.
 
 ### Dice equity
 

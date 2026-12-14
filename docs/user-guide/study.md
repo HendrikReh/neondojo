@@ -1,8 +1,8 @@
 # 3. Study & Flashcards
 
 Can you find the move again without the arrows? Try one question, explain
-your answer and decide when you want to see it again. In German, open
-**Lernen**. You can use every exercise here with NeonDojo cards alone.
+your answer and decide when you want to see it again. You can use
+every exercise here with NeonDojo cards alone.
 
 | What you want to do | Where to start | Effect on the next review |
 | --- | --- | --- |

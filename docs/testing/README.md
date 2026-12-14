@@ -81,7 +81,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 ### 8. Localization and layout
 
-- [ ] Switch language to **Deutsch** in **Settings → General** and verify menus, dialogs, and terminology (**Doppler**, **Dopplerentscheidung**, **Checker**, **Checkerzug**, **3-Ply**, **Mit Doppler** / **Ohne Doppler**).
+- [ ] Switch **Settings → General → Language** to German and check menus, dialogs and checker, cube and depth labels against the [German catalog](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-i18n/locales/de.json). Return to English before capturing handbook screenshots.
 - [ ] Select a checker row in **Positions → All analyzed decisions** at both target resolutions. Confirm the preview changes and you can immediately switch workspaces.
 - [ ] Check a flashcard where the configured engine and saved analysis disagree. Compare the grade, arrows and explanation, then reopen the pending review.
 - [ ] Confirm a dead cube blocks rollout from both the panel and menu. Switch to a completed local analysis and save an evaluated standalone cube from **Study cards** without refreshing manually.
@@ -135,4 +135,4 @@ For full automated Anki fidelity checks (source fields, templates, CSS, presets,
 | Full release verification & ZIP packaging | `tools/verify_local.sh --release` | [Release packaging](../development/testing.md#release-packaging-and-publication) |
 | Python helper & docs-checker unit tests | `python3 -m unittest discover -s tools -p 'test_*.py'` | [Verification](../development/testing.md#verification) |
 | Build & validate Zensical handbook + all guide screenshots | `local-data/docs-venv/bin/zensical build --clean --strict && local-data/docs-venv/bin/python tools/check_docs_site.py` | [Documentation site](../development/testing.md#documentation-site) |
-| Recapturing User Guide `.webp` screenshots | Capture from packaged app (**Ocean**, **Dark**, **Pelagic**) and run `check_docs_site.py` | [User guide screenshots](../development/testing.md#user-guide-screenshots) |
+| Recapturing User Guide `.webp` screenshots | Capture from packaged app (**English**, **Ocean**, **Dark**, **Pelagic**) and run `check_docs_site.py` | [User guide screenshots](../development/testing.md#user-guide-screenshots) |

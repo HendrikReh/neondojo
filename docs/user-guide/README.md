@@ -84,27 +84,27 @@ candidates without a recording.
 
 [![The workspace tabs on the left and Help, the active profile and Settings on the right](images/header.webp)](images/header.webp)
 
-This guide uses English labels. **Analysis → Checker** means open Analysis,
-then select its Checker tab. You can change languages under **Settings →
-General**. The pictures use **Ocean** in **Dark** mode with the **Pelagic**
+To match the screenshots, choose **English** under **Settings → General →
+Language**. **Analysis → Checker** means open Analysis, then select its
+Checker tab. The pictures use **Ocean** in **Dark** mode with the **Pelagic**
 board. A different theme keeps the same controls.
 Click any screenshot to view it at full size. Use your browser’s Back button
 to return to the instructions.
 
 ### Workspace map
 
-| English | Deutsch | What you can do there |
+| Control | Shortcut | What you can do there |
 | --- | --- | --- |
-| **Playing** · ⌘1 | Spielen | Play a game and ask for help with a turn. |
-| **Analysis** · ⌘2 | Analyse | Find a mistake and compare two ways to play. |
-| **Study** · ⌘3 | Lernen | Answer saved questions and review your progress. |
-| **Positions** · ⌘4 | Positionen | Return to a board, set one up or find others like it. |
-| **Match database** · ⌘5 | Matchdatenbank | Find a recording, resume a match or import a folder. |
-| **Player database** · ⌘6 | Spielerdatenbank | Bring your accounts together and track results. |
-| **Extras** · ⌘7 | Extras | Back up the library or measure engine speed. |
-| **Help** | Hilfe | Open this guide or the separate NeonGammon manual. |
-| **Profile** | Profil | Switch saved settings. |
-| **Settings** · ⌘, | Einstellungen | Change the language, board, sounds or engines. |
+| **Playing** | ⌘1 | Play a game and ask for help with a turn. |
+| **Analysis** | ⌘2 | Find a mistake and compare two ways to play. |
+| **Study** | ⌘3 | Answer saved questions and review your progress. |
+| **Positions** | ⌘4 | Return to a board, set one up or find others like it. |
+| **Match database** | ⌘5 | Find a recording, resume a match or import a folder. |
+| **Player database** | ⌘6 | Bring your accounts together and track results. |
+| **Extras** | ⌘7 | Back up the library or measure engine speed. |
+| **Help** | — | Open this guide or the separate NeonGammon manual. |
+| **Profile** | — | Switch saved settings. |
+| **Settings** | ⌘, | Change the language, board, sounds or engines. |
 
 ### Quick navigation tips
 

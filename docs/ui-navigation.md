@@ -371,8 +371,7 @@ The assessment can continue while you switch views. Select a decision
 reference to open its original position next to the report and continue
 with the same board controls used for learning review.
 
-The Study workspace carries a translated name outside English: Lernen,
-Estudio, Étude, Nauka and Studio.
+The **Study** tab uses the interface language selected in **Settings → General**.
 
 Study opens on Overview, followed by Flashcards & Anki, Reports, My recurring
 mistakes, and Practice history. Left/Right wrap between all five tabs. Home
