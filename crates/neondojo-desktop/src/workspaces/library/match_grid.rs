@@ -953,9 +953,6 @@ impl TableDelegate for MatchGrid {
                     library_row_key(item)
                 )))
                 .aria_label(label.clone())
-                .when(item.import_warning_count > 0, |el| {
-                    el.child(action_icon(ActionIconName::Warning, 12., p.warning_text))
-                })
                 .test_support()
                 .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
                 .child(
@@ -969,6 +966,9 @@ impl TableDelegate for MatchGrid {
                         })
                         .child(label),
                 )
+                .when(item.import_warning_count > 0, |el| {
+                    el.child(action_icon(ActionIconName::Warning, 12., p.warning_text))
+                })
                 .when(item.study_report_id.is_some(), |el| {
                     el.child(
                         gpui_kit::base::Button::new(SharedString::from(format!(
