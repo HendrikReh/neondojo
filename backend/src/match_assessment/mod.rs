@@ -122,11 +122,23 @@ pub enum Failure {
 pub struct AssessmentState {
     pub availability: Availability,
     pub abbreviated_match: bool,
-    pub job: Option<AssessmentJob>,
+    pub prompts: Vec<AssessmentChoice>,
+    pub jobs: Vec<AssessmentJob>,
+}
+
+/// The picker only needs names. Resolve the instructions on the backend at submission.
+#[derive(Debug, Serialize)]
+pub struct AssessmentChoice {
+    pub id: Uuid,
+    pub name: String,
+    pub is_default: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct AssessmentJob {
+    /// Jobs from libraries predating prompt selection use the nil ID and no name.
+    pub prompt_id: Uuid,
+    pub prompt_name: Option<String>,
     pub status: AssessmentStatus,
     pub model: String,
     /// The OpenAI effort recorded when the job was queued; none for compatible providers.
@@ -136,6 +148,8 @@ pub struct AssessmentJob {
 }
 
 struct JobRow {
+    prompt_id: Uuid,
+    prompt_name: Option<String>,
     status: String,
     model: String,
     reasoning_effort: Option<ReasoningEffort>,
@@ -146,6 +160,8 @@ struct JobRow {
 impl From<JobRow> for AssessmentJob {
     fn from(row: JobRow) -> Self {
         Self {
+            prompt_id: row.prompt_id,
+            prompt_name: row.prompt_name,
             status: match row.status.as_str() {
                 "queued" => AssessmentStatus::Queued,
                 "running" => AssessmentStatus::Running,
@@ -200,6 +216,7 @@ pub(crate) async fn start_assessment_service(
     id: Uuid,
     language: ConfigurationLocale,
     report_version: i64,
+    prompt_id: Uuid,
 ) -> Result<AssessmentState, DomainError> {
     let (session, _) = crate::study::report_checkpoint(state, id).await?;
     if session.version != report_version {
@@ -208,9 +225,9 @@ pub(crate) async fn start_assessment_service(
     let language = crate::configuration::validation::enum_string(&language);
     let existing = load(state, id, &session, &language).await?;
     if existing
-        .job
-        .as_ref()
-        .is_some_and(|job| !matches!(job.status, AssessmentStatus::Failed))
+        .jobs
+        .iter()
+        .any(|job| job.prompt_id == prompt_id && !matches!(job.status, AssessmentStatus::Failed))
     {
         return Ok(existing);
     }
@@ -233,8 +250,8 @@ pub(crate) async fn start_assessment_service(
     let prompts = state.assessment_prompts();
     let prompt = prompts
         .as_deref()
-        .and_then(AssessmentPrompts::active)
-        .ok_or_else(|| DomainError::unavailable("Assessment prompt is not configured"))?;
+        .and_then(|library| library.entries.iter().find(|prompt| prompt.id == prompt_id))
+        .ok_or_else(|| DomainError::conflict("Assessment prompt is no longer available"))?;
     let provider = state.assessment_provider();
     if !provider.configured() {
         return Err(DomainError::unavailable("AI provider is not configured"));
@@ -246,6 +263,8 @@ pub(crate) async fn start_assessment_service(
                 report_id: id,
                 report_version: session.version,
                 language: language.clone(),
+                prompt_id,
+                prompt_name: prompt.name.trim().to_owned(),
                 prompt: prompt.text.clone(),
                 model: provider.model().to_owned(),
                 base_url: provider.base_url().to_owned(),
@@ -265,17 +284,26 @@ async fn load(
     session: &PlaySession,
     language: &str,
 ) -> ApiResult<AssessmentState> {
-    let job = { sqlite::job(state.library(), id, session, language).await? };
+    let jobs = sqlite::jobs(state.library(), id, session.version, language).await?;
+    let mut prompts = Vec::new();
+    if let Some(library) = state.assessment_prompts() {
+        for (index, entry) in library.entries.iter().enumerate() {
+            prompts.push(AssessmentChoice {
+                id: entry.id,
+                name: entry.name.trim().to_owned(),
+                is_default: index == library.selected,
+            });
+        }
+        prompts.sort_by_key(|choice| !choice.is_default);
+    }
     Ok(AssessmentState {
         availability: availability(
-            state.assessment_provider().configured()
-                && state
-                    .assessment_prompts()
-                    .is_some_and(|library| library.active().is_some()),
+            state.assessment_provider().configured() && !prompts.is_empty(),
             session,
         ),
         abbreviated_match: session.match_forfeited,
-        job,
+        prompts,
+        jobs,
     })
 }
 

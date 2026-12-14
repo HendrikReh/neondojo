@@ -2,12 +2,42 @@
 //! seed a new library and can be restored explicitly in Settings.
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use uuid::Uuid;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "StoredPrompt")]
 pub struct AssessmentPrompt {
+    pub id: Uuid,
     pub name: String,
     pub text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredPrompt {
+    id: Option<Uuid>,
+    name: String,
+    text: String,
+}
+
+impl From<StoredPrompt> for AssessmentPrompt {
+    fn from(entry: StoredPrompt) -> Self {
+        // Old prompt files and first-run defaults need repeatable IDs even
+        // before the next Apply. After that, renames keep the persisted ID.
+        let id = entry.id.unwrap_or_else(|| {
+            let mut bytes = [0; 16];
+            blake3::Hasher::new_derive_key("NeonDojo assessment prompt")
+                .update(entry.name.trim().to_lowercase().as_bytes())
+                .finalize_xof()
+                .fill(&mut bytes);
+            Uuid::from_bytes(bytes)
+        });
+        Self {
+            id,
+            name: entry.name,
+            text: entry.text,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,9 +57,13 @@ impl Default for AssessmentPrompts {
                 ("Practice plan", include_str!("practice_plan.txt")),
             ]
             .into_iter()
-            .map(|(name, text)| AssessmentPrompt {
-                name: name.into(),
-                text: text.into(),
+            .map(|(name, text)| {
+                StoredPrompt {
+                    id: None,
+                    name: name.into(),
+                    text: text.into(),
+                }
+                .into()
             })
             .collect(),
         }
@@ -48,10 +82,13 @@ impl AssessmentPrompts {
     /// settings file, by contrast, starts with the editable examples.
     pub fn valid(&self) -> bool {
         let mut names = HashSet::new();
+        let mut ids = HashSet::new();
         self.selected < self.entries.len().max(1)
             && self.entries.iter().all(|entry| {
                 let name = entry.name.trim();
-                !name.is_empty()
+                !entry.id.is_nil()
+                    && ids.insert(entry.id)
+                    && !name.is_empty()
                     && entry.name.chars().count() <= Self::MAX_NAME_CHARS
                     && !entry.name.chars().any(char::is_control)
                     && names.insert(name.to_lowercase())

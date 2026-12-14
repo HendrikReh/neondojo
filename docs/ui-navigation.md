@@ -367,9 +367,11 @@ the live position.
 navigation. Left/Right switches tabs, Home/End selects the first/last tab,
 and Escape returns to the archive. Focus returns to the report opener.
 The match-end action in **Playing** opens **AI assessment** directly.
-The assessment can continue while you switch views. Select a decision
-reference to open its original position next to the report and continue
-with the same board controls used for learning review.
+**Create AI assessment** opens the [prompt menu](user-guide/study.md#choosing-an-ai-assessment).
+Choosing a prompt starts one request. The buttons beside the menu switch
+between saved results and show the progress of other requests, which continue
+while you switch views. Select a decision reference to open its original
+position next to the report and use the same board controls as in learning review.
 
 The **Study** tab uses the interface language selected in **Settings → General**.
 

@@ -1919,6 +1919,28 @@ async fn prompt_editor_keeps_drafts_and_applies_the_selected_entry_without_a_key
 }
 
 #[test]
+fn old_prompt_files_get_stable_ids_and_renames_keep_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assessment-prompts.json");
+    std::fs::write(&path, r#"{"selected":0,"entries":[{"name":"Match coach","text":"Original"},{"name":"My coach","text":"Custom"}]}"#).unwrap();
+    let mut prompts = provider::load_prompts(&path).unwrap();
+    assert!(prompts == provider::load_prompts(&path).unwrap());
+    assert_eq!(
+        prompts.entries[0].id,
+        provider::load_prompts(&dir.path().join("missing"))
+            .unwrap()
+            .entries[0]
+            .id
+    );
+    let id = prompts.entries[1].id;
+    prompts.entries[1].name = "Renamed".into();
+    provider::write_local_file(&path, &prompts).unwrap();
+    assert_eq!(provider::load_prompts(&path).unwrap().entries[1].id, id);
+    prompts.entries[0].id = id;
+    assert!(!prompts.valid());
+}
+
+#[test]
 fn prompt_file_distinguishes_first_run_empty_and_invalid_libraries() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("assessment-prompts.json");

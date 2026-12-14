@@ -837,6 +837,10 @@ impl StudyWorkspace {
         };
         self.initialized_backend = true;
         self.start_push_subscriptions(facade, cx);
+        // Restoring the Reports tab on startup skips select_tab.
+        if self.active_tab == StudyTab::Reports {
+            self.load_reports(false, cx);
+        }
         self.load_overview(cx);
         self.load_decks_and_cards(cx);
         self.load_databases(cx);

@@ -1286,3 +1286,42 @@ async fn upgrading_v18_pins_only_pending_assessment_instructions() -> Result<()>
     }).await?;
     upgraded.close().await
 }
+
+#[tokio::test]
+async fn upgrading_v19_keeps_assessments_and_pending_instructions_without_guessing_names()
+-> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+    static V19: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(19).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let old = Store::open(fixture.path.clone(), &V19).await?;
+    old.write(|tx| -> Result<()> {
+        tx.execute_batch(
+            "INSERT INTO match_assessments
+             (id,report_id,report_version,language,prompt_version,model,status,result,created_at,prompt_text)
+             VALUES(zeroblob(16),zeroblob(16),1,'en',1,'model','completed','{}',1,NULL),
+                   (randomblob(16),zeroblob(16),1,'de',1,'model','queued',NULL,2,'Custom prompt')",
+        )?;
+        Ok(())
+    }).await?;
+    old.close().await?;
+    let upgraded = open(fixture.path.clone()).await?;
+    upgraded.write(|tx| -> Result<()> {
+        tx.execute_batch(
+            "INSERT INTO match_assessments
+             (id,report_id,report_version,language,prompt_version,model,status,created_at,prompt_id,prompt_name,prompt_text)
+             VALUES(randomblob(16),zeroblob(16),1,'en',1,'model','queued',3,randomblob(16),'New','New prompt')",
+        )?;
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM match_assessments
+             WHERE prompt_id = zeroblob(16) AND prompt_name IS NULL
+               AND ((status = 'completed' AND result = '{}' AND id = zeroblob(16))
+                 OR (status = 'queued' AND prompt_text = 'Custom prompt'))",
+            [], |r| r.get(0))?;
+        assert_eq!(count, 2);
+        Ok(())
+    }).await?;
+    upgraded.close().await
+}

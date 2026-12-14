@@ -68,6 +68,8 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 ### 6. Study, flashcards, and Anki
 
+- [ ] With a test provider and a disposable point-match report, open **Create AI assessment** and dismiss it. Confirm no request was sent. Run each starter prompt once, reopen the report and switch between all three results without sending another request.
+- [ ] Edit a used prompt in **Settings → AI provider**. Confirm its saved assessment remains available under its original name. Choose **Duplicate**, edit the copy, apply the changes and verify that the copy can run independently.
 - [ ] Create a deck in **Analysis → Study cards**, add a checker and cube decision, and review due cards in **Study → Flashcards & Anki** (check that losses below the configured **Error** threshold `0.020` grade as playable, and losses ≥ `0.020` grade as errors).
 - [ ] Export a deck as `.ndeck` (with progress) and reimport into a second disposable library; confirm cards, media, and FSRS schedules survive.
 - [ ] Export an **Anki-compatible copy** (`.apkg`) and verify it with the Anki package verifier below.

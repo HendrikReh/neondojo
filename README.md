@@ -94,6 +94,8 @@ Eleven built-in boards (**Forest**, **Walnut**, **Slate**, **Moonstone**, **Viri
 
 ### Optional AI assessments
 
+In a point-match [report](docs/user-guide/study.md#reports), **Create AI assessment** opens a prompt menu. Choosing **Quick review**, **Match coach** or **Practice plan** submits one request. You can run all three on the same report and reopen each saved result by name. Use **Duplicate** in **Settings → AI provider → Assessment prompt** to try a variation.
+
 Configure OpenAI (default `gpt-6.2-sol`, configurable reasoning effort) or any HTTPS Chat Completions endpoint in **Settings → AI provider** (credentials are saved with `0600` permissions in `~/Library/Application Support/NeonDojo/assessment-provider.json`). Environment fallback via `~/Library/Application Support/NeonDojo/.env` or process environment variables is also supported ([AI assessment](docs/reference/study.md#ai-assessment)).
 
 ### Supported desktop resolutions

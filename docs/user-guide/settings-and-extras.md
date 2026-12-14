@@ -212,10 +212,11 @@ before changing paths or computing resources.
 
 You can read reports and practice locally without setting this up. For an
 optional assessment, read [what gets sent](../reference/study.md#ai-assessment)
-first. Enter your provider details in **Connection** and choose **Quick
-review** for a short response. **Assessment prompt** contains the instructions
-sent with your data. Keep passwords and private notes out of them. The prompt
-selection is shared across libraries on this Mac. [Provider setup](../reference/settings.md#ai-provider)
+first. Enter your [provider details](../reference/settings.md#ai-provider)
+in **Connection**. Under **Assessment prompt**, edit the instructions and
+choose the default for all libraries on this Mac. Keep passwords and private
+notes out of your prompts. In a report, [choose a prompt](study.md#choosing-an-ai-assessment)
+each time you use **Create AI assessment**.
 
 #### Profiles
 

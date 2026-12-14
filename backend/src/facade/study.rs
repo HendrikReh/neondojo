@@ -86,6 +86,7 @@ impl BackendFacade {
         report_id: Uuid,
         language: ConfigurationLocale,
         report_version: i64,
+        prompt_id: Uuid,
     ) -> FacadeFuture<'_, AssessmentState> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
@@ -94,6 +95,7 @@ impl BackendFacade {
                 report_id,
                 language,
                 report_version,
+                prompt_id,
             )
             .await
         })

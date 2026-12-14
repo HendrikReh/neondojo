@@ -25,16 +25,16 @@ Open **Settings** (**⌘,**) to access eight categories: **General**, **Appearan
 
 ### AI provider
 
-Under **Settings → AI provider → Connection**, save your endpoint, model, reasoning effort and key. **Assessment prompt** shows the prompt currently active on this Mac. The selection and library are shared across settings profiles and match libraries, even when you use a key from the environment.
+Under **Settings → AI provider → Connection**, save your endpoint, model, reasoning effort and key. **Assessment prompt** manages your prompt library and the default shown first in **Create AI assessment**. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.
 
 1. Choose **Match coach** for the original detailed assessment, **Quick review** for a short debrief, or **Practice plan** for drills. Type in the picker to search by name.
 2. Edit the selected name and text directly, choose **Duplicate** to keep the original, or choose **New** to start with a blank prompt. Each name must be unique (up to 80 characters). The instructions can span multiple lines (up to 16,000 characters).
-3. Use **Apply** to save all edits and make the displayed prompt active. Switching tabs keeps the draft. Closing Settings lets you discard it.
+3. Use **Apply** to save all edits and make the displayed prompt the default. Switching tabs keeps the draft. Closing Settings lets you discard it.
 4. **Delete…** asks for confirmation. Deleting the last prompt disables new assessments after you apply the change. **Restore missing examples** adds missing starter texts and keeps your edited versions.
 
 NeonDojo sends your instructions to the provider with the [assessment data](study.md#ai-assessment). Keep private details and credentials out of the text. Duplicate an example to keep the report requirements while changing the coaching style. The app supplies the JSON format and checks the ten topics, decision references and exercise counts.
 
-The prompt library is stored in `~/Library/Application Support/NeonDojo/assessment-prompts.json`, separately from the API key. Removing the saved key leaves the prompts in place. Each queued job keeps its own copy of the selected text in the match library until it completes or fails. Changing the prompt leaves saved assessments available and does not send another request. Retrying a failed assessment uses the current selection.
+The prompt library is stored in `~/Library/Application Support/NeonDojo/assessment-prompts.json`, separately from the API key. Removing the saved key leaves the prompts in place. Each queued job keeps its own copy of the selected text in the match library until it completes or fails. The assessment keeps its original prompt name. Editing, renaming or deleting a prompt leaves saved assessments available. Use **Duplicate** to try different instructions on an already assessed report. Retrying a failed prompt uses its latest saved instructions.
 
 ### Window size
 

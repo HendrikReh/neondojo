@@ -28,6 +28,7 @@ use neondojo::{
     match_assessment::{AssessmentPrompt, AssessmentPrompts},
 };
 use neondojo_i18n::{I18n, Param, format_uint};
+use uuid::Uuid;
 
 #[derive(Clone, Default)]
 pub(super) struct PromptDraft {
@@ -174,11 +175,13 @@ impl SettingsDialogView {
         };
         let prompt = if duplicate && let Some(active) = library.active() {
             AssessmentPrompt {
+                id: Uuid::new_v4(),
                 name: available_name(library, &active.name),
                 text: active.text.clone(),
             }
         } else {
             AssessmentPrompt {
+                id: Uuid::new_v4(),
                 name: String::new(),
                 text: String::new(),
             }
@@ -234,6 +237,9 @@ impl SettingsDialogView {
             .get_or_insert_with(AssessmentPrompts::default);
         for mut example in AssessmentPrompts::default().entries {
             if !library.entries.iter().any(|item| item.text == example.text) {
+                if library.entries.iter().any(|entry| entry.id == example.id) {
+                    example.id = Uuid::new_v4();
+                }
                 example.name = available_name(library, &example.name);
                 library.entries.push(example);
             }

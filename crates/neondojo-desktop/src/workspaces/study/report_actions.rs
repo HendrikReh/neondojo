@@ -172,10 +172,7 @@ impl StudyWorkspace {
         let read = TokioBridge::read(cx, move || async move {
             let session = facade.get_study_report(report_id).await?;
             let assessment = if session.match_length > 0 {
-                facade
-                    .get_match_assessment(report_id, cfg_locale)
-                    .await
-                    .ok()
+                Some(facade.get_match_assessment(report_id, cfg_locale).await)
             } else {
                 None
             };
@@ -199,7 +196,14 @@ impl StudyWorkspace {
                         {
                             let mut reports = ws.reports.as_mut(cx);
                             reports.open_session = Some(session);
-                            reports.assessment = assessment;
+                            match assessment {
+                                Some(Ok(state)) => reports.set_assessments(state),
+                                Some(Err(error)) => {
+                                    reports.assessment_error =
+                                        Some(crate::i18n::format_domain_error(locale, &error))
+                                }
+                                None => {}
+                            }
                         }
                     }
                     Err(err) => {
@@ -240,7 +244,7 @@ impl StudyWorkspace {
                 }
                 ws.reports.as_mut(cx).assessment_loading = false;
                 match res {
-                    Ok(state) => ws.reports.as_mut(cx).assessment = Some(state),
+                    Ok(state) => ws.reports.as_mut(cx).set_assessments(state),
                     Err(err) => ws.reports.as_mut(cx).assessment_error = Some(err),
                 }
                 cx.notify();
@@ -248,7 +252,11 @@ impl StudyWorkspace {
         }));
     }
 
-    pub(super) fn start_assessment_for_open_report(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_assessment_for_open_report(
+        &mut self,
+        prompt_id: Uuid,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(report_id), Some(version)) = (
             self.reports.read(cx).open_report_id,
             self.reports
@@ -264,6 +272,8 @@ impl StudyWorkspace {
         };
         let locale = current_locale(cx);
         let cfg_locale = locale_to_config_locale(locale);
+        self.reports.as_mut(cx).select_assessment(prompt_id);
+        self.report_find_current = 0;
         self.reports.as_mut(cx).assessment_loading = true;
         self.reports.as_mut(cx).assessment_error = None;
         self.assessment_gen = self.assessment_gen.wrapping_add(1);
@@ -272,7 +282,7 @@ impl StudyWorkspace {
 
         let task = TokioBridge::write(cx, move || async move {
             facade
-                .start_match_assessment(report_id, cfg_locale, version)
+                .start_match_assessment(report_id, cfg_locale, version, prompt_id)
                 .await
         });
         self.assessment_task = Some(cx.spawn(async move |this, cx| {
@@ -284,7 +294,7 @@ impl StudyWorkspace {
                 }
                 ws.reports.as_mut(cx).assessment_loading = false;
                 match res {
-                    Ok(state) => ws.reports.as_mut(cx).assessment = Some(state),
+                    Ok(state) => ws.reports.as_mut(cx).set_assessments(state),
                     Err(err) => ws.reports.as_mut(cx).assessment_error = Some(err),
                 }
                 cx.notify();

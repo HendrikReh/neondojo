@@ -207,10 +207,29 @@ when it ends. For an imported file, use [Analysis](analysis.md) instead.
 [Read a sample report](reading-results.md#reading-a-learning-report) to see
 what **Pass → Take**, first-attempt loss and the retry count mean.
 
-**Optional AI assessment.** For a point-match report you can request a written
-summary, linked decisions and suggested exercises. Read [what leaves your Mac](settings-and-extras.md#ai-provider)
-before using **Create AI assessment**. You can reopen a saved assessment in
-**Assessed** without requesting another one.
+### Choosing an AI assessment
+
+Open a point-match report with at least one evaluated decision of your own.
+Select **AI assessment**. Before you start, check
+[what leaves your Mac](settings-and-extras.md#ai-provider).
+
+1. Click **Create AI assessment** to see your prompts. Opening the menu sends
+   nothing. The default from Settings appears first.
+2. Choose **Quick review** for a short debrief, **Match coach** for detailed
+   feedback or **Practice plan** for drills. Each choice sends one request
+   to your provider. You can choose another prompt while the first runs.
+3. Click a prompt name beside the button to see its progress or read its
+   result. A prompt marked **Saved** in the menu already has a result.
+4. To return later, go to **Study → Reports → Assessed** and choose
+   **Open report**. Reading a saved result sends no new request. Older
+   results without a prompt name appear as **Earlier assessment**.
+
+NeonDojo keeps one result per prompt for each report version and interface
+language. Editing or renaming a prompt leaves its saved result unchanged.
+To try a variation on the same report, go to
+[**Settings → AI provider → Assessment prompt**](../reference/settings.md#ai-provider),
+choose **Duplicate**, edit the copy and click **Apply**. Then choose the copy
+from **Create AI assessment**.
 
 ## Exporting, importing, and syncing with Anki
 

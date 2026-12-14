@@ -1359,7 +1359,19 @@ impl Render for StudyTabView {
                     }),
                     on_start_assessment: Rc::new({
                         let ws = ws_entity.clone();
-                        move |_, cx| ws.update(cx, |w, cx| w.start_assessment_for_open_report(cx))
+                        move |id, _, cx| {
+                            ws.update(cx, |w, cx| w.start_assessment_for_open_report(id, cx))
+                        }
+                    }),
+                    on_select_assessment: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |id, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.reports.as_mut(cx).select_assessment(id);
+                                w.report_find_current = 0;
+                                cx.notify();
+                            })
+                        }
                     }),
                     on_retry_assessment: Rc::new({
                         let ws = ws_entity.clone();

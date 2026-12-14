@@ -1,5 +1,6 @@
 mod anki_schedule;
 mod annotation_tags;
+mod assessments;
 mod checker_turns;
 mod engine_installation;
 mod game_plan_rules;

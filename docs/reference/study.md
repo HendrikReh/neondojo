@@ -40,12 +40,14 @@ Each completed learning review is stored in the SQLite library as an immutable s
 
 Optional point-match coaching report covering an overall summary, ten backgammon topics (including observed hit-vs-nonhit comparisons, backgame anchor candidates, and 3-ply opening coverage), up to three key decisions linked to their archived boards, and practice tasks.
 
-- **Starting & persistence:** Triggered explicitly via **Create AI assessment** at match end or inside **Study → Reports → Open report → AI assessment**. Stored per report version and interface language; reopening reads from the library. Transient database outages keep unsubmitted jobs queued and retry saving completed billed results for up to 2 minutes.
+- **Create an assessment.** After a point match, open **Learning review** and choose **Open report**, or go to **Study → Reports → Open report → AI assessment**. The report needs at least one evaluated decision by the human player. Click **Create AI assessment** and choose a prompt to submit one request. You can queue other prompts while the first runs.
+- **Review results.** Select a prompt name beside **Create AI assessment** to switch between results and check progress. Each prompt has one result per report version and interface language. The menu marks saved and pending prompts and prevents duplicate requests. For a failed request, select that prompt again in the menu to retry.
+- **Older assessments.** Results saved before NeonDojo recorded prompt names appear as **Earlier assessment**. They remain readable alongside new results.
 - **Configuration (`Settings → AI provider → Connection`):**
   - **OpenAI (default):** Uses the Responses API with default model `gpt-6.2-sol` and configurable **Reasoning effort** (`low`, `medium`, `high` [default], `xhigh`, `max`). Requests time out after 10 minutes.
   - **Compatible providers:** Enter any HTTPS Chat Completions base URL (e.g. `https://provider.example/v1`) and model ID (reasoning effort is omitted).
   - **Credential storage:** Saved in plaintext with owner-only permissions (`0600`) at `~/Library/Application Support/NeonDojo/assessment-provider.json` (excluded from database backups). **Remove saved key** reverts to environment fallback (`OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` in `~/Library/Application Support/NeonDojo/.env` or process environment).
-- **[Assessment prompt](settings.md#ai-provider)** lets you select, write and edit coaching instructions for future requests. **Apply** saves the active selection across profiles and libraries on this Mac.
+- **[Assessment prompt](settings.md#ai-provider)** lets you select, write and edit coaching instructions for future requests. **Apply** sets the default across profiles and libraries on this Mac. Choosing a prompt in a report leaves that default unchanged.
 - **Privacy** · The provider receives your prompt and the game and decision data needed for the report. NeonDojo excludes player names, free-text notes and raw SGF from the match data. Diagnostic logs omit API keys, prompts, match data and response text.
 
 ---

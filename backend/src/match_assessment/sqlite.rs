@@ -7,7 +7,6 @@
 
 use super::{AssessmentJob, JobRow};
 use super::{Claimed, LEASE_SECONDS, PROMPT_VERSION, ReasoningEffort};
-use crate::play::PlaySession;
 use crate::sqlite_store::{
     Store,
     codec::{Id, Json, Micros},
@@ -16,40 +15,39 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
 
-/// The job assessing `session`, the report `id` at its version, in
-/// `language`.
-pub(super) async fn job(
+/// Read all saved and pending assessments, including prompts no longer in Settings.
+pub(super) async fn jobs(
     library: &Store,
     id: Uuid,
-    session: &PlaySession,
+    version: i64,
     language: &str,
-) -> Result<Option<AssessmentJob>> {
-    let version = session.version;
+) -> Result<Vec<AssessmentJob>> {
     let language = language.to_owned();
     library
         .read(move |db| {
-            Ok(db
-                .query_row(
-                    "SELECT status, model, reasoning_effort, error_code, result
-                     FROM match_assessments
-                     WHERE report_id = ?1 AND report_version = ?2 AND language = ?3
-                       AND prompt_version = ?4",
-                    params![Id(id), version, language, PROMPT_VERSION],
-                    |row| {
-                        Ok(JobRow {
-                            status: row.get(0)?,
-                            model: row.get(1)?,
-                            reasoning_effort: row
-                                .get::<_, Option<String>>(2)?
-                                .as_deref()
-                                .and_then(ReasoningEffort::parse),
-                            error_code: row.get(3)?,
-                            result: row.get::<_, Option<Json<_>>>(4)?.map(|result| result.0),
-                        })
-                    },
-                )
-                .optional()?
-                .map(Into::into))
+            let mut query = db.prepare(
+                "SELECT prompt_id, prompt_name, status, model, reasoning_effort, error_code, result
+                 FROM match_assessments
+                 WHERE report_id = ?1 AND report_version = ?2 AND language = ?3
+                   AND prompt_version = ?4
+                 ORDER BY created_at DESC, id DESC",
+            )?;
+            let rows =
+                query.query_map(params![Id(id), version, language, PROMPT_VERSION], |row| {
+                    Ok(AssessmentJob::from(JobRow {
+                        prompt_id: row.get::<_, Id>(0)?.0,
+                        prompt_name: row.get(1)?,
+                        status: row.get(2)?,
+                        model: row.get(3)?,
+                        reasoning_effort: row
+                            .get::<_, Option<String>>(4)?
+                            .as_deref()
+                            .and_then(ReasoningEffort::parse),
+                        error_code: row.get(5)?,
+                        result: row.get::<_, Option<Json<_>>>(6)?.map(|result| result.0),
+                    }))
+                })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
         .await
 }
@@ -61,6 +59,8 @@ pub(super) struct Request {
     pub(super) language: String,
     pub(super) model: String,
     pub(super) base_url: String,
+    pub(super) prompt_id: Uuid,
+    pub(super) prompt_name: String,
     pub(super) prompt: String,
     pub(super) reasoning_effort: Option<ReasoningEffort>,
 }
@@ -74,13 +74,13 @@ pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
             tx.execute(
                 "INSERT INTO match_assessments
                     (id, report_id, report_version, language, prompt_version, model,
-                     provider_base_url, reasoning_effort, status, created_at, prompt_text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9, ?10)
-                 ON CONFLICT (report_id, report_version, language, prompt_version) DO UPDATE
+                     provider_base_url, reasoning_effort, status, created_at, prompt_id, prompt_name, prompt_text)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9, ?10, ?11, ?12)
+                 ON CONFLICT (report_id, report_version, language, prompt_version, prompt_id) DO UPDATE
                     SET status = 'queued', error_code = NULL, model = excluded.model,
                         provider_base_url = excluded.provider_base_url,
                         reasoning_effort = excluded.reasoning_effort,
-                        prompt_text = excluded.prompt_text,
+                        prompt_name = excluded.prompt_name, prompt_text = excluded.prompt_text,
                         created_at = excluded.created_at
                  WHERE match_assessments.status = 'failed'",
                 params![
@@ -93,6 +93,8 @@ pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
                     request.base_url,
                     request.reasoning_effort.map(ReasoningEffort::as_str),
                     Micros(now),
+                    Id(request.prompt_id),
+                    request.prompt_name,
                     request.prompt,
                 ],
             )?;
@@ -232,6 +234,8 @@ mod tests {
             report_version: 1,
             language: "en".into(),
             model: "test-model".into(),
+            prompt_id: Uuid::from_u128(1),
+            prompt_name: "Test".into(),
             prompt: "Original instructions".into(),
             base_url: "https://example.invalid/v1".into(),
             reasoning_effort: None,
@@ -351,11 +355,12 @@ mod tests {
             Ok(())
         }).await.unwrap();
         let facade = &library.facade;
-        let start = || facade.start_match_assessment(report, En, 1);
         let mut prompts = AssessmentPrompts {
             selected: 1,
             ..Default::default()
         };
+        let prompt_id = prompts.entries[1].id;
+        let start = || facade.start_match_assessment(report, En, 1, prompt_id);
         prompts.entries[1].text = "Original instructions".into();
         facade.state().set_assessment_prompts(Some(prompts.clone()));
         start().await.unwrap();
@@ -394,7 +399,8 @@ mod tests {
             }));
         let saved = start().await.unwrap();
         assert!(matches!(saved.availability, Availability::NotConfigured));
-        assert_eq!(saved.job.unwrap().result.unwrap().summary, "Saved");
+        assert_eq!(saved.jobs.len(), 1);
+        assert_eq!(saved.jobs[0].result.as_ref().unwrap().summary, "Saved");
         assert!(claim(store, token).await.unwrap().is_none());
         let cleared = store
             .read(|db| -> Result<bool> {

@@ -1,0 +1,37 @@
+{
+  "id": "00000000-0000-0000-0000-000000000057",
+  "version": 1,
+  "paused": false,
+  "engine_snapshots": {
+    "rules": {"engine_id": "gnubg", "gnubg_path": "gnubg"},
+    "bot": {"engine_id": "gnubg", "gnubg_path": "gnubg"},
+    "analysis": {"engine_id": "gnubg", "gnubg_path": "gnubg"}
+  },
+  "learning_used": false, "game_learning_used": false,
+  "money_session_ended": false, "match_forfeited": false,
+  "play_mode": "competition", "tutor_threshold": 0.04,
+  "error_thresholds": {"questionable": 0.005, "error": 0.02, "blunder": 0.08, "large_blunder": 0.12},
+  "training_auto_analysis": false, "analysis_plies": 1, "decisions": [],
+  "human_player": 0, "human_name": "Test", "match_length": 5, "bearoff_direction": "right",
+  "engine": {"id": "gnubg", "version": "test", "plies": 1},
+  "position": {
+    "id": "00000000-0000-0000-0000-000000000058",
+    "match_uuid": "00000000-0000-0000-0000-000000000057",
+    "ordinal": 0, "game_no": 1, "ply": 0, "player": 0, "dice": [],
+    "board": [0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0],
+    "position_id": "4HPwATDgc/ABMA", "gnubg_match_id": "MAAAAAAAAAAA", "notation": ""
+  },
+  "phase": "match_over", "can_double": false, "legal_moves": [], "history": [],
+  "scores": [5, 0], "game_no": 1, "winner": 0,
+  "review": {
+    "analysis_plies": 1, "assisted": false, "first_attempt_loss": 0.0, "final_choice_loss": 0.0,
+    "first_attempt_count": 1, "retry_count": 0, "first_attempt_rating_decisions": 0,
+    "first_attempt_rating_method": "test", "first_attempt_rating_profile": "test",
+    "independent_first_attempt_count": 1, "assisted_first_attempt_count": 0,
+    "games": [{"engine": "test", "game_no": 1, "decisions": [{
+      "decision_no": 1, "player": 0, "kind": "checker", "played": "8/5 6/5", "best": "8/5 6/5",
+      "played_equity": 0.1, "best_equity": 0.1, "equity_loss": 0.0,
+      "severity": "none", "dice": [3, 1], "evaluation_status": "evaluated"
+    }]}]
+  }
+}

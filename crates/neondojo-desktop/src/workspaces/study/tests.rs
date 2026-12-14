@@ -8,8 +8,8 @@ use neondojo::learning::{
 };
 use neondojo::match_analysis::{AnalyzedGame, Decision};
 use neondojo::match_assessment::{
-    Assessment, AssessmentJob, AssessmentState, AssessmentStatus, Availability, KeyDecision, Topic,
-    TopicName, Training,
+    Assessment, AssessmentChoice, AssessmentJob, AssessmentState, AssessmentStatus, Availability,
+    KeyDecision, Topic, TopicName, Training,
 };
 use neondojo::model::Position;
 use neondojo::play::{PlayEngine, PlayMode, PlayPhase, PlayReview, PlaySession};
@@ -2077,36 +2077,66 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
                 winner: Some(0),
                 opening: None,
             });
-            ws.reports.as_mut(cx).assessment = Some(AssessmentState {
+            ws.reports.as_mut(cx).set_assessments(AssessmentState {
                 availability: Availability::Ready,
                 abbreviated_match: false,
-                job: Some(AssessmentJob {
-                    status: AssessmentStatus::Completed,
-                    model: "gpt-5".into(),
-                    reasoning_effort: None,
-                    error: None,
-                    result: Some(Assessment {
-                        summary: "Solid race, missed key opening point.".into(),
-                        next_match_focus: "Prioritize 5-point anchor and inner points.".into(),
-                        topics: vec![Topic {
-                            topic: TopicName::Opening,
-                            observation: "Missed making the 5-point on 3-1.".into(),
-                            evidence_refs: vec!["2:14".into()],
-                        }],
-                        key_decisions: vec![KeyDecision {
-                            evidence_ref: "2:14".into(),
-                            explanation: "8/5 6/5 dominates 13/10 24/23.".into(),
-                            next_question: "Which point builds the strongest prime?".into(),
-                        }],
-                        training: vec![Training {
-                            focus: "Opening 3-1".into(),
-                            exercise: "Drill opening replies".into(),
-                            success_criterion: "0 blunders".into(),
-                            evidence_refs: vec!["2:14".into()],
-                        }],
-                        limitations: vec!["Single match sample".into()],
-                    }),
-                }),
+                prompts: vec![
+                    AssessmentChoice {
+                        id: Uuid::from_u128(1),
+                        name: "Match coach".into(),
+                        is_default: true,
+                    },
+                    AssessmentChoice {
+                        id: Uuid::from_u128(2),
+                        name: "Quick review".into(),
+                        is_default: false,
+                    },
+                    AssessmentChoice {
+                        id: Uuid::from_u128(3),
+                        name: "Practice plan".into(),
+                        is_default: false,
+                    },
+                ],
+                jobs: vec![
+                    AssessmentJob {
+                        prompt_id: Uuid::from_u128(1),
+                        prompt_name: Some("Match coach".into()),
+                        status: AssessmentStatus::Completed,
+                        model: "gpt-5".into(),
+                        reasoning_effort: None,
+                        error: None,
+                        result: Some(Assessment {
+                            summary: "Solid race, missed key opening point.".into(),
+                            next_match_focus: "Prioritize 5-point anchor and inner points.".into(),
+                            topics: vec![Topic {
+                                topic: TopicName::Opening,
+                                observation: "Missed making the 5-point on 3-1.".into(),
+                                evidence_refs: vec!["2:14".into()],
+                            }],
+                            key_decisions: vec![KeyDecision {
+                                evidence_ref: "2:14".into(),
+                                explanation: "8/5 6/5 dominates 13/10 24/23.".into(),
+                                next_question: "Which point builds the strongest prime?".into(),
+                            }],
+                            training: vec![Training {
+                                focus: "Opening 3-1".into(),
+                                exercise: "Drill opening replies".into(),
+                                success_criterion: "0 blunders".into(),
+                                evidence_refs: vec!["2:14".into()],
+                            }],
+                            limitations: vec!["Single match sample".into()],
+                        }),
+                    },
+                    AssessmentJob {
+                        prompt_id: Uuid::from_u128(2),
+                        prompt_name: Some("Quick review".into()),
+                        status: AssessmentStatus::Running,
+                        model: "test".into(),
+                        reasoning_effort: None,
+                        error: None,
+                        result: None,
+                    },
+                ],
             });
             cx.notify();
         });
@@ -2118,6 +2148,36 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
         assert!(window.find("assessment-key-decisions").visible());
         assert!(window.find("assessment-training").visible());
         assert!(window.find("assessment-limitations").visible());
+
+        // The menu remains available with one saved and another running. Opening
+        // or dismissing it leaves the current result alone.
+        window.click("assessment-create-btn", cx);
+        window.render_frame(cx);
+        assert!(window.find("popup-menu").visible());
+        for label in [
+            "Match coach · Saved",
+            "Quick review · Running",
+            "Practice plan",
+        ] {
+            assert!(window.within("popup-menu").find_by_label(label).visible());
+        }
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.find("assessment-summary").visible());
+        window.click("assessment-view-00000000-0000-0000-0000-000000000002", cx);
+        window.render_frame(cx);
+        assert!(window.find("assessment-active-status").visible());
+        assert!(window.try_find("assessment-summary").is_none());
+        study.update(cx, |ws, cx| {
+            let mut reports = ws.reports.as_mut(cx);
+            let mut update = reports.assessment.take().unwrap();
+            update.jobs[0].prompt_name = Some("Other result".into());
+            reports.set_assessments(update);
+            assert_eq!(reports.selected_prompt_id, Some(Uuid::from_u128(2)));
+        });
+        window.click("assessment-view-00000000-0000-0000-0000-000000000001", cx);
+        window.render_frame(cx);
+        assert!(window.find("assessment-summary").visible());
 
         // Find must stay in the archived assessment, including matches in later sections.
         study.update(cx, |ws, cx| {
@@ -3099,7 +3159,9 @@ async fn cancelled_study_tasks_release_their_controls(cx: &mut gpui_kit::TestApp
     cx.update(|cx| cx.background_executor().allow_parking());
     let (window, study) = cx.update(|cx| {
         gpui_kit::init(cx);
-        configure_app(LocalUiState::default(), false, cx);
+        let mut local = LocalUiState::default();
+        local.study.active_tab = Some(StudyTab::Reports.id().into());
+        configure_app(local, false, cx);
         TokioBridge::init(cx).unwrap();
         let facade = crate::app_context::closed_test_facade(cx);
         cx.set_global(TestStudyBackend(facade));
@@ -3114,7 +3176,10 @@ async fn cancelled_study_tasks_release_their_controls(cx: &mut gpui_kit::TestApp
             study.update(cx, |ws, cx| {
                 ws.load_overview(cx);
                 ws.load_cards_only(cx);
-                ws.load_reports(false, cx);
+                assert!(
+                    ws.reports_load_task.is_some(),
+                    "restored Reports must load on startup"
+                );
                 ws.open_report_by_id(Uuid::new_v4(), cx);
                 ws.load_assessment_for_open_report(cx);
                 ws.save_new_cards_per_day(10, window, cx);

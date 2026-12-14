@@ -26,11 +26,20 @@ use crate::ui::table::{
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
     App, ClickEvent, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt,
-    component::tooltip::Tooltip, div, prelude::FluentBuilder, px, uniform_list,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    base::StyledExt,
+    component::{
+        Disableable,
+        button::{Button, ButtonVariants},
+        menu::{DropdownMenu, PopupMenuItem},
+        tooltip::Tooltip,
+    },
+    div,
+    prelude::FluentBuilder,
+    px, uniform_list,
 };
 use neondojo::match_assessment::{
-    AssessmentState, AssessmentStatus, Availability, Failure, ReasoningEffort,
+    AssessmentJob, AssessmentState, AssessmentStatus, Availability, Failure, ReasoningEffort,
 };
 use neondojo::play::PlaySession;
 use neondojo::study::StudyReportSummary;
@@ -203,6 +212,7 @@ pub struct StudyReportsState {
 
     // AI Assessment state (pushed via subscribe_assessment_updates)
     pub assessment: Option<AssessmentState>,
+    pub selected_prompt_id: Option<Uuid>,
     pub assessment_loading: bool,
     pub assessment_error: Option<String>,
     pub selected_ref_key: Option<String>,
@@ -235,6 +245,7 @@ impl StudyReportsState {
             open_error: None,
             detail_tab: ReportDetailTab::Assessment,
             assessment: None,
+            selected_prompt_id: None,
             assessment_loading: false,
             assessment_error: None,
             selected_ref_key: None,
@@ -255,6 +266,7 @@ impl StudyReportsState {
         self.open_loading = false;
         self.open_error = None;
         self.assessment = None;
+        self.selected_prompt_id = None;
         self.assessment_loading = false;
         self.assessment_error = None;
         self.selected_ref_key = None;
@@ -263,6 +275,29 @@ impl StudyReportsState {
         self.positions_error = None;
         self.selected_decision_index = None;
         self.expanded_attempt_key = None;
+    }
+
+    pub(super) fn select_assessment(&mut self, prompt_id: Uuid) {
+        if self.selected_prompt_id != Some(prompt_id) {
+            self.selected_prompt_id = Some(prompt_id);
+            self.selected_ref_key = None;
+            self.selected_decision_index = None;
+        }
+    }
+
+    pub(super) fn set_assessments(&mut self, state: AssessmentState) {
+        // A worker update for another prompt must not interrupt the current reading.
+        let job = selected_job(&state, self.selected_prompt_id);
+        self.selected_prompt_id = job.map(|job| job.prompt_id);
+        if state.jobs.iter().any(|job| job.result.is_some())
+            && let Some(report) = self
+                .reports
+                .iter_mut()
+                .find(|r| Some(r.id) == self.open_report_id)
+        {
+            report.has_assessment = true;
+        }
+        self.assessment = Some(state);
     }
 
     /// Selects an evidence reference chip (`"game:decision"` or `"game.decision"`) and syncs board preview.
@@ -352,7 +387,8 @@ pub struct ReportsCallbacks {
     pub on_open_report: UiCallback<Uuid>,
     pub on_close_report: UiAction,
     pub on_select_detail_tab: UiCallback<ReportDetailTab>,
-    pub on_start_assessment: UiAction,
+    pub on_start_assessment: UiCallback<Uuid>,
+    pub on_select_assessment: UiCallback<Uuid>,
     pub on_retry_assessment: UiAction,
     pub on_select_ref: UiCallback<String>,
     pub on_clear_ref: UiAction,
@@ -1041,6 +1077,97 @@ fn render_open_report(
     }
 }
 
+fn selected_job(assessment: &AssessmentState, selected: Option<Uuid>) -> Option<&AssessmentJob> {
+    assessment
+        .jobs
+        .iter()
+        .find(|job| Some(job.prompt_id) == selected)
+        .or_else(|| assessment.jobs.first())
+}
+
+fn assessment_controls(
+    state: &StudyReportsState,
+    assessment: &AssessmentState,
+    palette: NeonPalette,
+    cb: &ReportsCallbacks,
+    cx: &App,
+) -> impl IntoElement {
+    let locale = current_locale(cx);
+    let t = |key| I18n::t(locale, "match-assessment", key);
+    let selected = selected_job(assessment, state.selected_prompt_id);
+    let mut row = div().h_flex().flex_wrap().items_center().gap(px(8.));
+    if matches!(assessment.availability, Availability::Ready) {
+        let start = cb.on_start_assessment.clone();
+        let choices: Vec<_> = assessment
+            .prompts
+            .iter()
+            .map(|prompt| {
+                let job = assessment
+                    .jobs
+                    .iter()
+                    .find(|job| job.prompt_id == prompt.id);
+                let mut label = prompt.name.clone();
+                let suffix = match job.map(|j| &j.status) {
+                    Some(AssessmentStatus::Completed) => Some(t("savedLabel")),
+                    Some(AssessmentStatus::Queued) => Some(t("queuedLabel")),
+                    Some(AssessmentStatus::Running) => Some(t("runningLabel")),
+                    Some(AssessmentStatus::Failed) => Some(I18n::t(locale, "study", "retry")),
+                    None if prompt.is_default => Some(t("defaultLabel")),
+                    None => None,
+                };
+                if let Some(suffix) = suffix {
+                    label.push_str(" · ");
+                    label.push_str(suffix);
+                }
+                let disabled = job.is_some_and(|j| !matches!(j.status, AssessmentStatus::Failed));
+                (prompt.id, label, disabled)
+            })
+            .collect();
+        row = row.child(
+            Button::new("assessment-create-btn")
+                .primary()
+                .min_h(px(32.))
+                .label(t("create"))
+                .dropdown_caret(true)
+                .disabled(state.assessment_loading)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (id, label, disabled) in &choices {
+                        let start = start.clone();
+                        let id = *id;
+                        menu = menu.item(
+                            PopupMenuItem::new(label.clone())
+                                .disabled(*disabled)
+                                .on_click(move |_, window, cx| start(id, window, cx)),
+                        );
+                    }
+                    menu.min_w(px(200.)).scrollable(true)
+                }),
+        );
+    }
+    for job in &assessment.jobs {
+        let id = job.prompt_id;
+        let name = job.prompt_name.as_deref().unwrap_or_else(|| t("earlier"));
+        let label = match job.status {
+            AssessmentStatus::Completed => name.to_owned(),
+            AssessmentStatus::Queued => format!("{name} · {}", t("queuedLabel")),
+            AssessmentStatus::Running => format!("{name} · {}", t("runningLabel")),
+            AssessmentStatus::Failed => format!("{name} · {}", t("failedLabel")),
+        };
+        let select = cb.on_select_assessment.clone();
+        row = row.child(
+            div().max_w_full().child(
+                ActionButton::new(SharedString::from(format!("assessment-view-{id}")))
+                    .label(label)
+                    .wrap_label()
+                    .active(selected.is_some_and(|j| j.prompt_id == id))
+                    .palette(palette)
+                    .on_click(move |_, window, cx| select(id, window, cx)),
+            ),
+        );
+    }
+    row
+}
+
 /// Renders structured JSON AI Match Assessment (`MatchAssessmentPanel`) — NEVER Markdown!
 fn render_match_assessment_panel(
     state: &StudyReportsState,
@@ -1088,15 +1215,18 @@ fn render_match_assessment_panel(
             "match-assessment",
             "loading",
         )));
-    } else if let Some(asmt_state) = &state.assessment {
-        let active_job = asmt_state.job.as_ref().is_some_and(|j| {
+    }
+    if let Some(asmt_state) = &state.assessment {
+        left = left.child(assessment_controls(state, asmt_state, palette, &cb, cx));
+        let job = selected_job(asmt_state, state.selected_prompt_id);
+        let active_job = job.is_some_and(|j| {
             matches!(
                 j.status,
                 AssessmentStatus::Queued | AssessmentStatus::Running
             )
         });
         if active_job {
-            let status_key = match asmt_state.job.as_ref().map(|j| &j.status) {
+            let status_key = match job.map(|j| &j.status) {
                 Some(AssessmentStatus::Queued) => "queued",
                 _ => "running",
             };
@@ -1108,9 +1238,8 @@ fn render_match_assessment_panel(
                 )
                 .palette(palette),
             );
-        } else if let Some(output) = asmt_state.job.as_ref().and_then(|j| j.result.as_ref()) {
+        } else if let Some(output) = job.and_then(|j| j.result.as_ref()) {
             // ── Structured JSON Sections (NOT Markdown) ─────────────────────
-            let job = asmt_state.job.as_ref();
             let basis = assessment_basis_line(
                 locale,
                 job.map(|j| j.model.as_str()).unwrap_or(""),
@@ -1411,9 +1540,7 @@ fn render_match_assessment_panel(
             }
         } else {
             // Idle / failed / unavailable state
-            if let Some(fail) = asmt_state
-                .job
-                .as_ref()
+            if let Some(fail) = job
                 .filter(|j| matches!(j.status, AssessmentStatus::Failed))
                 .and_then(|j| j.error.as_ref())
             {
@@ -1434,17 +1561,7 @@ fn render_match_assessment_panel(
                 );
             }
             match asmt_state.availability {
-                Availability::Ready => {
-                    let on_start = cb.on_start_assessment.clone();
-                    left = left.child(
-                        ActionButton::new("assessment-create-btn")
-                            .icon(ActionIconName::Analysis)
-                            .label(I18n::t(locale, "match-assessment", "create"))
-                            .primary()
-                            .palette(palette)
-                            .on_click(move |_, window, cx| on_start(window, cx)),
-                    );
-                }
+                Availability::Ready => {}
                 Availability::MissingAnalysis => {
                     left = left.child(div().text_body().text_color(palette.muted).child(I18n::t(
                         locale,
