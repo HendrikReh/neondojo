@@ -321,7 +321,9 @@ impl RenderOnce for MoveHistoryRow {
             .gap(px(10.0))
             .w_full()
             .px(px(10.0))
-            .py(px(6.0))
+            // Compact Analysis rows must fit the uniform list's padded slot.
+            .when(!self.show_player_name, |row| row.h_full())
+            .when(self.show_player_name, |row| row.py(px(6.0)))
             .rounded(px(6.0))
             .border_1()
             .border_color(if self.selected { p.accent } else { p.border })

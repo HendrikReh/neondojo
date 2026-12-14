@@ -1323,6 +1323,43 @@ fn open_analysis_with_position(
 }
 
 #[gpui_kit::test]
+fn move_history_keeps_the_selected_checker_row_clear_of_its_neighbors(cx: &mut TestAppContext) {
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.update_window(window, |_, window, cx| {
+        let [before, current, after] = workspace.update(cx, |ws, cx| {
+            let match_id = ws.match_id.unwrap();
+            let positions = [3, 4, 5].map(|ply| sample_position(match_id, 1, ply));
+            let ids = positions.each_ref().map(|pos| pos.id);
+            ws.positions = positions.into();
+            ws.assessments.insert(
+                ids[1],
+                super::MoveAssessmentSnapshot {
+                    severity: MoveSeverity::Bad,
+                    equity_loss: 0.035,
+                    best_move: None,
+                    imported: true,
+                    engine: "XG".into(),
+                    depth: None,
+                },
+            );
+            ws.select_checker_position(ids[1], window, cx);
+            ids
+        });
+        window.render_frame(cx);
+        let selected = window.find(format!("move-row-{current}"));
+        assert_eq!(selected.selected(), Some(true));
+        let bounds = selected.bounds();
+        let previous = window.find(format!("move-row-{before}")).bounds();
+        let next = window.find(format!("move-row-{after}")).bounds();
+        assert!(
+            previous.bottom() < bounds.top() && bounds.bottom() < next.top(),
+            "selected row {bounds:?} needs space between {previous:?} and {next:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn board_splitter_commits_on_release_over_the_handle(cx: &mut TestAppContext) {
     use gpui_kit::{point, px, size};
 
