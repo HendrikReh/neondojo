@@ -530,3 +530,137 @@ async fn temporary_lines_analyze_one_or_all_rolls_without_saving_a_job() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn player_report_keeps_the_same_side_and_window_in_positions() {
+    use neondojo::player_insights::{
+        InsightFocus, InsightPlayer, MatchFormatFilter, PlayerStatsQuery,
+    };
+    use neondojo::recurring_mistakes::{CubeStage, DecisionSearchQuery};
+
+    let (_dir, library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let db = facade
+        .create_database(DatabaseWrite {
+            name: "Second".into(),
+            description: String::new(),
+            version: None,
+        })
+        .await
+        .unwrap();
+    let second = facade
+        .import_match_path(&path, Some(db.id))
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let profiles = library
+        .store()
+        .read(move |db| -> anyhow::Result<Vec<Uuid>> {
+            let mut statement = db.prepare(
+                "SELECT a.profile_id FROM match_players mp
+                 JOIN player_aliases a ON a.id = mp.alias_id
+                 WHERE mp.match_id = ?1 ORDER BY mp.side",
+            )?;
+            let profiles = statement
+                .query_map([Id(id)], |row| Ok(row.get::<_, Id>(0)?.0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(profiles)
+        })
+        .await
+        .unwrap();
+    let selection = PlayerStatsQuery {
+        last_n_matches: Some(1),
+        opponent: Some(profiles[1]),
+        format: MatchFormatFilter::MatchPlay,
+        ..PlayerStatsQuery::new(InsightPlayer::Profile(profiles[0]))
+    };
+    let future = PlayerStatsQuery {
+        added_after: Some(i64::MAX),
+        ..selection
+    };
+    assert!(
+        facade
+            .get_player_stats(future)
+            .await
+            .unwrap()
+            .selection
+            .is_empty()
+    );
+    let recent = facade.get_player_stats(selection).await.unwrap();
+    let prior = facade
+        .get_player_stats(PlayerStatsQuery {
+            previous_window: true,
+            ..selection
+        })
+        .await
+        .unwrap();
+    assert_eq!(recent.selection.len(), 1);
+    assert_eq!(prior.selection.len(), 1);
+    assert_ne!(recent.selection[0].id, prior.selection[0].id);
+    let query = PlayerStatsQuery {
+        database_id: Some(db.id),
+        ..selection
+    };
+    let stats = facade.get_player_stats(query).await.unwrap();
+    assert_eq!(stats.selection[0].id, second);
+    assert_eq!(facade.get_player_luck(query).await.unwrap(), stats.luck);
+    let report = facade.get_player_insights(query).await.unwrap();
+    assert_eq!(stats.unrated, report.unrated);
+    let situation = report
+        .score_situations
+        .iter()
+        .max_by_key(|s| s.own.decisions)
+        .unwrap()
+        .situation;
+    for (focus, score_situation, cube_stage) in [
+        (InsightFocus::All, None, None),
+        (InsightFocus::Score(situation), Some(situation), None),
+        (
+            InsightFocus::Stage(CubeStage::InitialDouble),
+            None,
+            Some(CubeStage::InitialDouble),
+        ),
+    ] {
+        let hits = facade
+            .list_player_insight_decisions(query, focus, 20)
+            .await
+            .unwrap();
+        let page = facade
+            .search_decisions(DecisionSearchQuery {
+                report: Some(query),
+                min_loss: Some(0.),
+                score_situation,
+                cube_stage,
+                limit: Some(20),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), hits.len());
+        assert!(!hits.is_empty());
+        for (row, hit) in page.items.iter().zip(hits) {
+            assert_eq!(row["reference"], hit["reference"]);
+            assert_eq!(row["position"]["match_uuid"], json!(second));
+            assert!(row["equity_loss"].as_f64().unwrap() > 0.);
+        }
+    }
+    let empty = facade
+        .search_decisions(DecisionSearchQuery {
+            report: Some(PlayerStatsQuery {
+                format: MatchFormatFilter::Money,
+                ..query
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(empty.total, 0);
+    library.close().await.unwrap();
+}
