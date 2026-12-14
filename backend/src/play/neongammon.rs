@@ -461,6 +461,7 @@ mod tests {
     async fn full_strength_uses_pinned_checker_depth_and_two_ply_cube() {
         use crate::backgammon::ids::{match_id, position_id};
 
+        let workers = crate::engines::hold_workers().await;
         let mut profile = NeonGammonEngine::probe(2, 2).await.unwrap();
         let opening = [
             0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0,
@@ -503,6 +504,7 @@ mod tests {
                 .unwrap();
             assert!(cube.should_double && cube.should_take);
         }
+        workers.release().await;
     }
 
     #[tokio::test]
@@ -510,6 +512,7 @@ mod tests {
     async fn bot_cube_decision_equals_the_full_cube_evaluation() {
         use crate::backgammon::ids::{match_id, position_id};
 
+        let workers = crate::engines::hold_workers().await;
         let mut profile = NeonGammonEngine::probe(2, 2).await.unwrap();
         // The 5-away/4-away contact position of the Full Strength test.
         let cube_board = [
@@ -545,11 +548,13 @@ mod tests {
                 full_us[2], decision_us[2]
             );
         }
+        workers.release().await;
     }
 
     #[tokio::test]
     #[ignore = "requires locked NeonGammon and GNUbg with embedded Python; no database"]
     async fn neongammon_executes_reference_checker_turns_using_gnubg_rules() {
+        let workers = crate::engines::hold_workers().await;
         let bot = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
         let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
         let turns: Vec<serde_json::Value> =
@@ -568,6 +573,7 @@ mod tests {
             .await
             .unwrap();
         }
+        workers.release().await;
     }
 }
 
@@ -581,6 +587,7 @@ mod reuse_tests {
     #[tokio::test]
     #[ignore = "requires GNUbg Python and the NeonGammon assets"]
     async fn neongammon_reference_uses_one_rules_process_per_turn() {
+        let workers = crate::engines::hold_workers().await;
         let bot = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let binary =
@@ -617,5 +624,6 @@ mod reuse_tests {
             turns.len(),
             "Each NeonGammon checker turn must retain one GNUbg process for inspection and execution"
         );
+        workers.release().await;
     }
 }

@@ -44,7 +44,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(400);
 const MAX_BATCH_ROWS: usize = 64;
 
 /// Where the assets are: the override, the app bundle, then a checkout's
-/// extracted NeonGammon assets above the source tree.
+/// extracted NeonGammon assets in debug builds and unit tests only.
 pub(crate) fn assets_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(ASSETS_ENV) {
         return Some(PathBuf::from(dir));
@@ -57,6 +57,10 @@ pub(crate) fn assets_dir() -> Option<PathBuf> {
             .join(BUNDLED_ASSETS);
         resources.is_dir().then_some(resources)
     });
+    // A missing bundle must also fail on the Mac that built it.
+    if !cfg!(any(debug_assertions, test)) {
+        return bundled;
+    }
     bundled.or_else(|| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()

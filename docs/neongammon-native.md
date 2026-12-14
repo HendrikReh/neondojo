@@ -30,7 +30,7 @@ NeonGammon uses the networks and the bearoff database of the NeonGammon 5.0.0 wh
 
 1. The directory in `NEONDOJO_NEONGAMMON_ASSETS`, laid out like the wheel's `_assets` folder.
 2. `NeonDojo.app/Contents/Resources/neongammon`, next to the app's executable.
-3. `local-data/neongammon-5.0.0/assets` in the checkout the backend was built from or a parent directory, for development builds. A worktree under `target/worktrees/` therefore finds the main checkout's extracted assets.
+3. `local-data/neongammon-5.0.0/assets` in the checkout or a parent directory for debug builds and unit tests only. A packaged app with no override requires the bundled files.
 
 The files are loaded once per process and verified against the SHA-256 digests NeonGammon 5.0.0 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
 

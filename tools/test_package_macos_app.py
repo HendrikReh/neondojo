@@ -335,6 +335,19 @@ class PackageMacosAppGuardTest(unittest.TestCase):
 
             self.assertNotEqual(check(tmp / "missing.app").returncode, 0)
 
+    def test_release_probe_requires_one_executed_test(self) -> None:
+        script = VERIFY_SCRIPT.read_text(encoding="utf-8")
+        start = script.index("require_one_probe() {")
+        guard = script[start:script.index("\n}", start) + 2]
+        for passed, ignored in [(1, 0), (0, 0), (0, 1), (2, 0)]:
+            with self.subTest(passed=passed, ignored=ignored):
+                result = subprocess.run(
+                    ["bash", "-c", guard + "\nrequire_one_probe"],
+                    input=f"test result: ok. {passed} passed; 0 failed; {ignored} ignored; 0 measured\n",
+                    text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, (passed, ignored) == (1, 0))
+
     def test_release_archive_runs_the_bundle_check(self) -> None:
         archive = VERIFY_SCRIPT.read_text(encoding="utf-8")
         archive = archive[archive.index("archive_release() (") :]
@@ -344,6 +357,8 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             archive.index("ditto -c -k"),
         )
         self.assertIn('shasum -a 256 -c "$root/tools/puretd/assets.sha256"', archive)
+        self.assertIn("engine_installation::release_without_bundled_assets_reports_both_engines_unavailable", archive)
+        self.assertEqual(archive.count("| require_one_probe"), 2)
         self.assertIn('NEONDOJO_PURETD_HOME="$resources/puretd"', archive)
         self.assertIn('NEONDOJO_NEONGAMMON_ASSETS="$resources/neongammon"', archive)
         self.assertLess(

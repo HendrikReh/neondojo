@@ -217,6 +217,19 @@ check_documentation() {
   "$docs_python" tools/check_docs_site.py
 }
 
+# Cargo exits successfully even when an exact filter selects no tests.
+require_one_probe() {
+  awk '
+    { print }
+    /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ }
+    END {
+      if (passed != 1) {
+        print "Expected one passing release engine probe" > "/dev/stderr"
+        exit 1
+      }
+    }'
+}
+
 archive_release() (
   local standard="$CARGO_TARGET_DIR/NeonDojo.app"
   local version short output scratch
@@ -231,11 +244,15 @@ archive_release() (
   "$root/tools/check_release_bundle.sh" "$standard"
   local resources="$standard/Contents/Resources"
   (cd "$resources/puretd" && shasum -a 256 -c "$root/tools/puretd/assets.sha256")
+  # The release backend must not discover the build checkout without a bundle.
+  env -u NEONDOJO_PURETD_HOME -u NEONDOJO_NEONGAMMON_ASSETS -u NEONGAMMON_MODELS_DIR \
+    cargo test --locked --release -p neondojo --test library_facade -- \
+    engine_installation::release_without_bundled_assets_reports_both_engines_unavailable --exact --ignored --test-threads=1 | require_one_probe
   # Open the packaged files in a fresh process. The NeonGammon loader
   # verifies every expected network and the bearoff database by digest.
   env NEONDOJO_PURETD_HOME="$resources/puretd" NEONDOJO_NEONGAMMON_ASSETS="$resources/neongammon" \
     cargo test --locked --release -p neondojo --test library_facade -- \
-    engine_installation::bundled_engines_report_release_versions --exact --ignored --test-threads=1
+    engine_installation::bundled_engines_report_release_versions --exact --ignored --test-threads=1 | require_one_probe
   lipo -verify_arch arm64 "$standard/Contents/MacOS/neondojo-desktop"
   test "$("$standard/Contents/MacOS/neondojo-desktop" --sqlite-version)" = 3.51.3
   ditto -c -k --sequesterRsrc --keepParent "$standard" "$scratch/NeonDojo-$version-$short-arm64.zip"

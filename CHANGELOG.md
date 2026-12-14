@@ -6,6 +6,27 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-14
+
+### Added
+
+- **AI assessments.** Choose **Quick review**, **Match coach** or **Practice plan** for the same point-match report. Save one assessment per prompt, report version and language. Switch between saved results without sending another request. Edit, rename or duplicate prompts in **Settings → AI provider**. All profiles on this Mac share the prompt library. [AI assessment](docs/reference/study.md#ai-assessment)
+- **Player database.** Pin favorites, revisit recent profiles, preview merges and compare your PR with your opponent’s. Filter Stats and Insights by analysis profile, choose a rolling average of 5, 10, 25 or 50 rated points, and export the sorted match list or displayed report to CSV. [Player database](docs/reference/library.md#player-database)
+- **Analysis.** The loss timeline lists each checker or cube decision in match order. Filter it by player independently of move history. Click a row to open the position. Candidate tooltips explain EMG and match-winning chance with examples.
+
+### Changed
+
+- **Library schema v20.** Opening a v2.10.1 library writes a `NeonDojo-before-v18-to-v20-….neondojo-sqlite` snapshot beside the library before upgrading it. Queued assessments retain their instructions. Results without prompt names appear as **Earlier assessment**. To return to v2.10.1, open a separate copy of the snapshot. Older versions cannot open the upgraded library. [Database backup](docs/reference/extras.md#database-backup)
+- **PureTD 0.1.6** batches match evaluations on Apple Silicon. Both 5L-Wide networks and the bearoff table are unchanged from 0.1.5. Existing profiles still require matching files. Restart a job if it reports changed weights. [PureTD](docs/reference/settings.md#puretd)
+- **Handbook.** Start with a [playable opening 3–1](docs/user-guide/README.md#your-first-decision), follow the illustrated workflows and work through [examples of ratings, equity and uncertainty](docs/user-guide/reading-results.md). Publishing an unchanged handbook no longer triggers another deployment.
+
+### Fixed
+
+- **Analysis** refreshes saved engine comparisons and active jobs when you return to a match. Board drags release correctly and the selected move keeps its full outline. The match list shows import warnings after analysis status.
+- **Player reports** apply the selected analysis profile before grouping trend points, keep the same figures in CSV exports and preserve manual PRs in merge previews. Returning to a profile restores its match range and scroll position.
+- **Study** keeps forecast bars clear of review counts and flashcard tags inside their row. Assessment submissions survive refreshes and the report archive reflects saved results.
+- **Packaged engines.** If the NeonGammon directory is missing, a release build reports it unavailable even on the build Mac. The verified NeonGammon 5.0.0 source and models are unchanged.
+
 ## [2.10.1] - 2026-12-14
 
 ### Fixed

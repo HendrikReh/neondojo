@@ -1,6 +1,6 @@
 [package]
 name = "neondojo"
-version = "2.10.1"
+version = "2.11.0"
 edition = "2024"
 # The SQLite facade integration tests share one binary.
 autotests = false
@@ -20,9 +20,9 @@ fsrs = { version = "=6.6.2", default-features = false }
 neondojo-rules = { path = "../crates/neondojo-rules" }
 neondojo-tachiai = { path = "../crates/neondojo-tachiai" }
 neongammon-engine = { path = "../crates/neongammon-engine" }
-puretd-nn = { version = "=0.1.5", path = "../../puretd/rust/puretd-nn" }
-puretd-search = { version = "=0.1.5", path = "../../puretd/rust/puretd-search" }
-puretd-sys = { version = "=0.1.5", path = "../../puretd/rust/puretd-sys" }
+puretd-nn = { version = "=0.1.6", path = "../../puretd/rust/puretd-nn" }
+puretd-search = { version = "=0.1.6", path = "../../puretd/rust/puretd-search" }
+puretd-sys = { version = "=0.1.6", path = "../../puretd/rust/puretd-sys" }
 unicase = "2"
 rusqlite = { version = "=0.39.0", features = ["bundled", "backup", "functions", "fallible_uint", "collation"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

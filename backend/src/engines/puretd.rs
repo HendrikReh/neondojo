@@ -56,7 +56,7 @@ const PROB5_MODEL_FILE: &str = "cubeless_prob5_768_768_512_256_256.bin";
 const BEAROFF_FILE: &str = "bg_bearoff_c.bin";
 
 /// PureTD package version pinned in the workspace lockfile and recorded in new snapshots.
-pub(crate) const ENGINE_VERSION: &str = "0.1.5";
+pub(crate) const ENGINE_VERSION: &str = "0.1.6";
 const DEFAULT_CACHE_MB: usize = 32;
 const MAX_AWAY: i32 = 25;
 
@@ -230,12 +230,12 @@ fn search_err(err: SearchError) -> anyhow::Error {
 }
 
 fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
-    // 0.1.5 keeps 0.1.4's search and evaluation code. Older profiles
+    // 0.1.6 batches match evaluations with the same weights. Older profiles
     // still require the same network and bearoff fingerprint below.
     ensure!(
         matches!(
             snapshot.engine_version.as_str(),
-            ENGINE_VERSION | "0.1.4" | "0.1.2" | "0.1.0"
+            ENGINE_VERSION | "0.1.5" | "0.1.4" | "0.1.2" | "0.1.0"
         ),
         "This PureTD profile was saved by engine version {}, not {}",
         snapshot.engine_version,
@@ -2093,13 +2093,13 @@ mod tests {
             return;
         };
         let snapshot = PureTdSnapshot::probe(2).await.unwrap();
-        assert_eq!(snapshot.name(), "PureTD (0.1.5)");
+        assert_eq!(snapshot.name(), "PureTD (0.1.6)");
         assert_eq!(
             PureTdSnapshot::installed().await.unwrap().1,
             snapshot.name()
         );
 
-        for version in ["0.1.0", "0.1.2", "0.1.4"] {
+        for version in ["0.1.0", "0.1.2", "0.1.4", "0.1.5"] {
             let mut legacy = snapshot.clone();
             legacy.engine_version = version.into();
             assert!(Arc::ptr_eq(
@@ -2108,7 +2108,7 @@ mod tests {
             ));
         }
         let mut stale = snapshot.clone();
-        stale.engine_version = "0.1.4".into();
+        stale.engine_version = "0.1.5".into();
         stale.weights_fingerprint = "0".repeat(64);
         assert!(load(&stale).err().unwrap().to_string().contains("changed"));
 
@@ -2117,7 +2117,7 @@ mod tests {
         assert!(load(&unknown).is_err());
 
         let engine = PureTdEngine::new(snapshot);
-        assert_eq!(engine.verify().await.unwrap(), "PureTD (0.1.5)");
+        assert_eq!(engine.verify().await.unwrap(), "PureTD (0.1.6)");
 
         // Opening 3-1 in money play at 1..=4 ply: best move is 8/5 6/5.
         // At 4-ply (PureTD Analysis3PlyCube), checker plays cap at 3-ply (native 2-ply).
@@ -2153,8 +2153,11 @@ mod tests {
         }
 
         let match_mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [3, 1]);
-        let match_a = engine.analyze(&pid, &match_mid, 2, None).await.unwrap();
-        assert_eq!(match_a.candidates[0].notation, "8/5 6/5");
+        for plies in [2, 3, 4] {
+            let match_a = engine.analyze(&pid, &match_mid, plies, None).await.unwrap();
+            assert_eq!(match_a.candidates[0].notation, "8/5 6/5");
+            assert_eq!(match_a.candidates[0].plies, Some(plies.min(3)));
+        }
         let cube_match_mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [0, 0]);
         for plies in [2, 4] {
             let (_, reported, cmat) = engine

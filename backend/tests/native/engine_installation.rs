@@ -8,7 +8,7 @@ async fn bundled_engines_report_release_versions() {
     let engines = facade.list_engines().await.unwrap();
     let puretd = engines.iter().find(|e| e.id == "puretd").unwrap();
     assert!(puretd.available, "PureTD failed its opening probe");
-    assert_eq!(puretd.version.as_deref(), Some("PureTD (0.1.5)"));
+    assert_eq!(puretd.version.as_deref(), Some("PureTD (0.1.6)"));
 
     let native = engines.iter().find(|e| e.id == "neongammon").unwrap();
     assert!(native.available, "NeonGammon failed its opening probe");
@@ -17,6 +17,28 @@ async fn bundled_engines_report_release_versions() {
     let fork = native.fork.as_ref().unwrap();
     assert_eq!(fork.repository, "HendrikReh/neongammon");
     assert_eq!(fork.revision, "4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f");
+}
+
+/// Run this release-mode integration binary outside the app, without overrides.
+/// A checkout containing development weights must not mask missing bundle data.
+#[tokio::test]
+#[ignore = "requires a release binary outside the bundle with both asset overrides unset"]
+async fn release_without_bundled_assets_reports_both_engines_unavailable() {
+    let (_directory, _library, facade) = super::open_library().await;
+    let engines = facade.list_engines().await.unwrap();
+    for id in ["puretd", "neongammon"] {
+        let info = engines.iter().find(|e| e.id == id).unwrap();
+        assert!(!info.available, "{id} loaded external assets");
+        assert!(info.version.is_none());
+        assert!(info.fork.is_none());
+    }
+    let error = neondojo::engines::NeonGammonEngine::probe(2, 2)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("NeonGammon assets are missing"),
+        "{error:#}"
+    );
 }
 
 fn fixture_engine(script: &str) -> (tempfile::TempDir, Engine) {

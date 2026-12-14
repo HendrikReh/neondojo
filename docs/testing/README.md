@@ -39,7 +39,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 - [ ] Open **NeonDojo → About NeonDojo** and expand **Technical details**. Confirm the release version, full commit SHA, and availability/versions of:
   - **NeonGammon** (bundled 5.0.0 assets)
-  - **PureTD** (0.1.5, both bundled 5L-Wide networks and `bg_bearoff_c.bin`)
+  - **PureTD** (0.1.6, both bundled 5L-Wide networks and `bg_bearoff_c.bin`)
   - **GNU Backgammon** (1.08.003 via **Settings → Engines → Check installation**)
   - **TachiAI** (when BGBlitz is installed in `/Applications/BGBlitz` or `NEONDOJO_BGBLITZ_HOME`)
 - [ ] Click **Copy version information** and confirm the clipboard contains the full report.

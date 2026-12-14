@@ -1,4 +1,4 @@
-//! Bots other than GNUbg: NeonGammon and TachiAI choose actions; GNUbg alone
+//! Bots other than GNUbg: NeonGammon, PureTD and TachiAI choose actions; GNUbg alone
 //! executes rules, rolls dice and scores games.
 use super::{
     NativeRequest, NativeSnapshot, PlayPhase, PlaySession,
@@ -371,24 +371,37 @@ mod tests {
     #[ignore = "requires a BGBlitz install and GNUbg with embedded Python; no database"]
     async fn tachiai_executes_reference_checker_turns_using_gnubg_rules() {
         let bot = TachiEngine::new(crate::engines::TachiSnapshot::probe(2).await.unwrap());
+        for plies in [1, 4] {
+            execute_reference_turns(ExternalBot::TachiAi(&bot, plies)).await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PureTD assets and GNUbg with embedded Python; no database"]
+    async fn puretd_executes_reference_checker_turns_using_gnubg_rules() {
+        let bot = PureTdEngine::new(crate::engines::PureTdSnapshot::probe(2).await.unwrap());
+        for plies in [1, 2, 3] {
+            execute_reference_turns(ExternalBot::PureTd(&bot, plies)).await;
+        }
+    }
+
+    async fn execute_reference_turns(bot: ExternalBot<'_>) {
         let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
         let turns: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
-        for plies in [1, 4] {
-            for turn in &turns {
-                benchmark_checker_turn(
-                    &ExternalBot::TachiAi(&bot, plies),
-                    &rules,
-                    (
-                        turn["sgf"].as_str().unwrap(),
-                        turn["native_id"].as_str().unwrap(),
-                    ),
-                    turn["bot_player"].as_i64().unwrap() as i32,
-                    serde_json::from_value(turn["dice"].clone()).unwrap(),
-                )
-                .await
-                .unwrap();
-            }
+        for turn in &turns {
+            benchmark_checker_turn(
+                &bot,
+                &rules,
+                (
+                    turn["sgf"].as_str().unwrap(),
+                    turn["native_id"].as_str().unwrap(),
+                ),
+                turn["bot_player"].as_i64().unwrap() as i32,
+                serde_json::from_value(turn["dice"].clone()).unwrap(),
+            )
+            .await
+            .unwrap();
         }
     }
 }

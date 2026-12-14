@@ -1604,6 +1604,7 @@ async fn benchmark_play_with_analysis_thread_budget() {
             wall[18], engine_wall[18], background.0, background.1
         );
     }
+    shutdown_workers().await;
 }
 
 #[tokio::test]
