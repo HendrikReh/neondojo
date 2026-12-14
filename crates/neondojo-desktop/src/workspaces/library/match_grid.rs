@@ -21,6 +21,7 @@ use gpui_kit::{
     component::{
         Disableable,
         checkbox::Checkbox,
+        menu::{PopupMenu, PopupMenuItem},
         table::{Column, ColumnSort, TableDelegate, TableEvent, TableState},
         tooltip::Tooltip,
     },
@@ -133,7 +134,17 @@ impl MatchColumn {
             Self::Data(Data::White) => item.white.clone(),
             Self::Data(Data::Black) => item.black.clone(),
             Self::Data(col @ (Data::WhitePr | Data::BlackPr)) => {
-                format_pr(pr_value(item, col), locale)
+                let manual = if col == Data::WhitePr {
+                    item.white_pr_override
+                } else {
+                    item.black_pr_override
+                };
+                let value = pr_value(item, col);
+                let mut label = format_pr(value, locale);
+                if value.is_some() && manual.is_some() {
+                    label.push('*');
+                }
+                label
             }
             Self::Data(Data::PlayMode) => item
                 .play_mode
@@ -289,6 +300,8 @@ struct ColumnSpec {
 /// The workspace and delegate share immutable pages. Filter drafts are not table inputs.
 #[derive(Default)]
 struct MatchRows {
+    emphasize_pr: u8,
+    luck_bars: bool,
     matches: Rc<[DatabaseMatch]>,
     tag_styles: Rc<[AnnotationTagStyle]>,
     databases: Rc<Vec<Database>>,
@@ -301,7 +314,9 @@ struct MatchRows {
 
 impl MatchRows {
     fn is_current(&self, ws: &LibraryWorkspace) -> bool {
-        Rc::ptr_eq(&self.matches, &ws.matches)
+        self.emphasize_pr == ws.emphasize_pr
+            && self.luck_bars == ws.luck_bars
+            && Rc::ptr_eq(&self.matches, &ws.matches)
             && Rc::ptr_eq(&self.tag_styles, &ws.tag_styles)
             && Rc::ptr_eq(&self.databases, &ws.databases)
             && self.loading_matches == ws.loading_matches
@@ -317,6 +332,8 @@ impl MatchRows {
 
     fn from_workspace(ws: &LibraryWorkspace) -> Self {
         Self {
+            emphasize_pr: ws.emphasize_pr,
+            luck_bars: ws.luck_bars,
             matches: ws.matches.clone(),
             tag_styles: ws.tag_styles.clone(),
             databases: ws.databases.clone(),
@@ -417,6 +434,36 @@ impl LibraryWorkspace {
         }
     }
 
+    pub(super) fn offers_compact_columns(&self) -> bool {
+        self.inspector_open
+            && (1..1040).contains(&self.center_width)
+            && self.layout.is_empty()
+            && !self.applied_filters.has_position_filter()
+            && self.columns.ordered_visible() == LibraryDataColumn::DEFAULT_VISIBLE
+    }
+
+    pub(super) fn displayed_columns(&self) -> Vec<LibraryDataColumn> {
+        use LibraryDataColumn::*;
+        let mut cols = self
+            .columns
+            .ordered_visible_for_database(self.selected_database_id);
+        if self.offers_compact_columns() && !self.expand_columns {
+            // Keep the sorted field and anything explicitly resized. Hide only
+            // secondary fields from the original layout while the inspector is open.
+            let date = if self.sort == CreatedAt.id() {
+                PlayedAt
+            } else {
+                CreatedAt
+            };
+            cols.retain(|col| {
+                col.id() == self.sort
+                    || self.columns.custom_width(col.id())
+                    || ![date, PositionCount, Tags].contains(col)
+            });
+        }
+        cols
+    }
+
     pub(super) fn sync_match_table(&self, locale: Locale, cx: &mut Context<Self>) {
         self.sync_match_rows(cx);
         let occurrence_cols = OccurrenceColumn::ALL
@@ -424,14 +471,9 @@ impl LibraryWorkspace {
             .copied()
             .filter(|_| self.applied_filters.has_position_filter())
             .map(MatchColumn::Occurrence);
-        let columns: Vec<_> = occurrence_cols
+        let mut columns: Vec<_> = occurrence_cols
             .chain([MatchColumn::Select])
-            .chain(
-                self.columns
-                    .ordered_visible_for_database(self.selected_database_id)
-                    .into_iter()
-                    .map(MatchColumn::Data),
-            )
+            .chain(self.displayed_columns().into_iter().map(MatchColumn::Data))
             .map(|kind| ColumnSpec {
                 kind,
                 width: kind.width(self),
@@ -446,6 +488,37 @@ impl LibraryWorkspace {
                 }),
             })
             .collect();
+        // Keep identity columns stable as panes resize. Only flexible, unmodified
+        // widths participate in temporary compression.
+        let total = columns.iter().map(|c| c.width).sum::<u32>();
+        let room = |c: &ColumnSpec| {
+            if matches!(
+                c.kind,
+                MatchColumn::Select | MatchColumn::Data(LibraryDataColumn::Id)
+            ) || self.columns.custom_width(c.kind.id())
+            {
+                0
+            } else {
+                use LibraryDataColumn::*;
+                let readable = match c.kind {
+                    MatchColumn::Data(
+                        PlayedAt | CreatedAt | MatchLength | Score | PositionCount,
+                    ) => c.width,
+                    MatchColumn::Data(White | Black) => 96,
+                    MatchColumn::Data(WhitePr | BlackPr) => 66,
+                    MatchColumn::Data(AnalysisStatus) => 124,
+                    _ => c.kind.min_width(),
+                };
+                c.width.saturating_sub(readable)
+            }
+        };
+        let slack = columns.iter().map(room).sum::<u32>();
+        if self.center_width > 0 && slack > 0 && total > self.center_width {
+            let shrink = (total - self.center_width).min(slack);
+            for col in &mut columns {
+                col.width -= (room(col) * shrink).div_ceil(slack);
+            }
+        }
         self.match_table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             if columns != delegate.columns || locale != delegate.locale {
@@ -546,6 +619,13 @@ impl TableDelegate for MatchGrid {
             .min_width(px(spec.kind.min_width() as f32))
             .max_width(px(MAX_COLUMN_WIDTH as f32))
             .resizable(true);
+        if (col_ix == 0 && spec.kind == MatchColumn::Select)
+            || (col_ix == 1
+                && spec.kind == MatchColumn::Data(LibraryDataColumn::Id)
+                && self.columns[0].kind == MatchColumn::Select)
+        {
+            col = col.fixed_left();
+        }
         col.sort = spec.sort;
         col
     }
@@ -646,6 +726,75 @@ impl TableDelegate for MatchGrid {
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .into_any_element()
         }
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let Some(m) = self.rows.matches.get(row_ix) else {
+            return menu;
+        };
+        let owner = self.owner.clone();
+        let event = row_open_event(m);
+        let t = |key| I18n::t(self.locale, "library", key);
+        let menu = menu.item(
+            PopupMenuItem::new(t("matchOpen")).on_click(move |_, _, cx| {
+                let _ = owner.update(cx, |_, cx| cx.emit(event.clone()));
+            }),
+        );
+        let owner = self.owner.clone();
+        let key = library_row_key(m);
+        let mut menu = menu.item(PopupMenuItem::new(t("matchInspector")).on_click(
+            move |_, _, cx| {
+                let _ = owner.update(cx, |ws, cx| {
+                    if let Some(ix) = ws
+                        .matches
+                        .iter()
+                        .position(|row| library_row_key(row) == key)
+                    {
+                        ws.set_focused_row(Some(ix), false, cx);
+                        ws.set_inspector_open(true, cx);
+                    }
+                });
+            },
+        ));
+        for (id, name) in [(m.white_player_id, &m.white), (m.black_player_id, &m.black)] {
+            if let Some(id) = id {
+                let owner = self.owner.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(format!("{} · {name}", t("playerFilter"))).on_click(
+                        move |_, _, cx| {
+                            let _ = owner
+                                .update(cx, |ws, cx| ws.set_profile_filter(Some(id), None, cx));
+                        },
+                    ),
+                );
+            }
+        }
+        if super::state::can_analyze_match(m) {
+            use neondojo::databases::{MatchEditTarget, ReviewState::*};
+            menu = menu.separator();
+            for state in [New, Reviewing, Reviewed, Revisit] {
+                if state == m.review_state {
+                    continue;
+                }
+                let target = MatchEditTarget::from(m);
+                let owner = self.owner.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(super::state::review_label(state, self.locale)).on_click(
+                        move |_, _, cx| {
+                            let _ = owner
+                                .update(cx, |ws, cx| ws.set_review_state(vec![target], state, cx));
+                        },
+                    ),
+                );
+            }
+        }
+        menu
     }
 
     fn render_tr(
@@ -767,10 +916,20 @@ impl TableDelegate for MatchGrid {
         }
         if kind == MatchColumn::Data(LibraryDataColumn::AnalysisStatus) {
             let label = kind.text(ws, item, locale);
-            let tooltip_text = match item.pr_profile.as_deref().filter(|s| !s.trim().is_empty()) {
+            let mut tooltip_text = match item.pr_profile.as_deref().filter(|s| !s.trim().is_empty())
+            {
                 Some(profile) => format!("{label} · {profile}"),
                 None => label.clone(),
             };
+            if item.import_warning_count > 0 {
+                tooltip_text.push_str(" · ");
+                tooltip_text.push_str(&I18n::format(
+                    locale,
+                    "library",
+                    "importNotesCount",
+                    &[("count", Param::from(item.import_warning_count as i64))],
+                ));
+            }
             let fg = analysis_status_text_color(
                 &p,
                 item.analysis_status.as_deref(),
@@ -794,6 +953,9 @@ impl TableDelegate for MatchGrid {
                     library_row_key(item)
                 )))
                 .aria_label(label.clone())
+                .when(item.import_warning_count > 0, |el| {
+                    el.child(action_icon(ActionIconName::Warning, 12., p.warning_text))
+                })
                 .test_support()
                 .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
                 .child(
@@ -835,6 +997,43 @@ impl TableDelegate for MatchGrid {
                 })
                 .into_any_element();
         }
+        if ws.luck_bars && kind == MatchColumn::Data(LibraryDataColumn::NetLuck) {
+            return base()
+                .v_flex()
+                .justify_center()
+                .gap(px(1.))
+                .child(
+                    div()
+                        .tabular_nums()
+                        .truncate()
+                        .child(kind.text(ws, item, locale)),
+                )
+                .child(div().h_flex().gap(px(4.)).children(
+                    [item.white_net_luck, item.black_net_luck].map(|v| {
+                        let val = v.unwrap_or_default();
+                        div().w(px(26.)).h(px(3.)).bg(p.border).child(
+                            div()
+                                .ml(px(13. + 13. * (val as f32).clamp(-1., 0.)))
+                                .h_full()
+                                .w(px(13. * (val.abs() as f32).min(1.)))
+                                .bg(if val < 0. {
+                                    p.warning_text
+                                } else {
+                                    p.success_text
+                                }),
+                        )
+                    }),
+                ))
+                .into_any_element();
+        }
+        let win = item
+            .white_score
+            .zip(item.black_score)
+            .is_some_and(|(white, black)| {
+                item.result_state == "completed"
+                    && ((white > black && kind == MatchColumn::Data(LibraryDataColumn::White))
+                        || (black > white && kind == MatchColumn::Data(LibraryDataColumn::Black)))
+            });
         let numeric = kind.is_numeric();
         let text = div()
             .min_w_0()
@@ -849,6 +1048,9 @@ impl TableDelegate for MatchGrid {
                     ),
                 |el| el.tabular_nums(),
             )
+            .when(win, |el| {
+                el.font_weight(FontWeight::BOLD).text_color(p.success_text)
+            })
             .child(kind.text(ws, item, locale));
         if kind.opens_match() {
             let event = row_open_event(item);
@@ -933,7 +1135,13 @@ impl TableDelegate for MatchGrid {
             MatchColumn::Data(col @ (Data::WhitePr | Data::BlackPr))
                 if pr_value(item, col).is_some() =>
             {
-                p.text
+                if ws.emphasize_pr > 0
+                    && pr_value(item, col).is_some_and(|v| v >= f64::from(ws.emphasize_pr))
+                {
+                    p.warning_text
+                } else {
+                    p.text
+                }
             }
             MatchColumn::Data(Data::PlayMode) if item.play_mode.is_some() => p.text,
             MatchColumn::Data(Data::Black | Data::MatchLength | Data::Score)
@@ -966,18 +1174,12 @@ impl TableDelegate for MatchGrid {
             .text_color(if manual_pr { p.accent } else { color })
             .child(text)
             .when(
-                is_pr && has_pr_warning(item) && (!manual_pr || item.import_warning_count > 0),
+                is_pr
+                    && has_pr_warning(item)
+                    && !manual_pr
+                    && item.analysis_status.as_deref() == Some("partial"),
                 |el| {
-                    let tip = if item.import_warning_count > 0 {
-                        I18n::format(
-                            locale,
-                            "library",
-                            "importNotesCount",
-                            &[("count", Param::from(item.import_warning_count as i64))],
-                        )
-                    } else {
-                        I18n::t(locale, "library", "partial").into()
-                    };
+                    let tip = I18n::t(locale, "library", "partial");
                     el.child(
                         div()
                             .id(SharedString::from(format!(
@@ -985,7 +1187,7 @@ impl TableDelegate for MatchGrid {
                                 library_row_key(item),
                                 kind.id()
                             )))
-                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
                             .child(action_icon(ActionIconName::Warning, 12.0, p.warning_text)),
                     )
                 },

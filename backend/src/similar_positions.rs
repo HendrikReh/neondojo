@@ -10,6 +10,21 @@ use std::collections::BinaryHeap;
 use uuid::Uuid;
 
 mod history;
+
+pub struct Occurrences {
+    pub items: Vec<(Position, String)>,
+    pub next: Option<Uuid>,
+}
+
+/// An unsaved checker arrangement can be ranked without assigning it a library UUID.
+pub(crate) async fn find_external(
+    state: &AppState,
+    setup: crate::position_editor::PositionSetup,
+    query: SimilarQuery,
+) -> Result<SimilarPositions, crate::domain_error::DomainError> {
+    setup.validate()?;
+    sqlite::rank(state.library(), sqlite::Origin::Setup(setup), query).await
+}
 pub(crate) mod sqlite;
 pub use history::{
     HistoryQuery, SaveSimilarPracticeSummary, SimilarPracticeHistory, SimilarPracticeSummary,
@@ -38,7 +53,7 @@ pub struct SimilarQuery {
     pub same_cube: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SimilarHit {
     pub position: Position,
     pub match_name: String,
@@ -160,6 +175,7 @@ const INITIAL_PIP_BAND: i32 = 8;
 const MAX_PIPS: i32 = 15 * 25;
 
 struct Filter {
+    external: Option<crate::position_editor::PositionSetup>,
     target: Uuid,
     include_current_match: bool,
     source_match: Uuid,

@@ -151,7 +151,7 @@ impl CheckerCandidate {
         }
     }
 
-    fn delta(&self, reference: &Self) -> Option<f64> {
+    pub(super) fn delta(&self, reference: &Self) -> Option<f64> {
         if self.comparable_unit()? != reference.comparable_unit()? {
             return None;
         }
@@ -400,12 +400,13 @@ pub fn board_key(pos: &Position, notation: &str) -> String {
 pub struct CandidateCompareRow<'a> {
     pub display_notation: &'a str,
     pub played: bool,
+    pub reference: usize,
     pub slots: [Option<&'a CheckerCandidate>; CompareEngineSlot::COUNT],
 }
 
 impl CandidateCompareRow<'_> {
     pub fn delta(&self, column: usize) -> Option<f64> {
-        self.slots[column]?.delta(self.slots[0]?)
+        self.slots[column]?.delta(self.slots[self.reference]?)
     }
 }
 
@@ -430,6 +431,7 @@ pub fn build_candidate_compare_rows<'a>(
                 rows.push(CandidateCompareRow {
                     display_notation: &candidate.notation,
                     played: key == played,
+                    reference: 0,
                     slots: [None; CompareEngineSlot::COUNT],
                 });
                 rows.len() - 1
@@ -437,6 +439,11 @@ pub fn build_candidate_compare_rows<'a>(
             rows[*i].slots[index].get_or_insert(candidate);
         }
     }
+    sort_by_delta(&mut rows, sort);
+    rows
+}
+
+pub(super) fn sort_by_delta(rows: &mut [CandidateCompareRow<'_>], sort: Option<CompareEngineSlot>) {
     if let Some(slot) = sort {
         rows.sort_by(|a, b| {
             let magnitude =
@@ -444,5 +451,4 @@ pub fn build_candidate_compare_rows<'a>(
             magnitude(b).total_cmp(&magnitude(a))
         });
     }
-    rows
 }

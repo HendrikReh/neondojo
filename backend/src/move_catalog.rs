@@ -45,3 +45,12 @@ pub(crate) async fn load_move(
 ) -> Result<StoredMove, crate::domain_error::DomainError> {
     sqlite::load_move(state, id).await
 }
+
+/// Optional compact-history indicators. Keyed by the exact occurrence.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct HistoryMarks {
+    pub note: bool,
+    pub bookmark: bool,
+    pub card: bool,
+    pub rollout: bool,
+}

@@ -112,6 +112,75 @@ fn subject_name(subject: RolloutSubject) -> &'static str {
     }
 }
 
+const RECENT: &str = "FROM jobs
+                     WHERE kind = 'rollout' AND match_uuid = ?1
+                         AND result ->> 'occurrence_id' = ?2 AND result ->> 'subject' = ?3
+                     ORDER BY created_at DESC, id DESC LIMIT 50";
+
+/// Count the same recent jobs as the dialog without decoding snapshots, trial
+/// checkpoints or generating legal plays just to paint a badge.
+pub(crate) async fn summary(
+    library: &Store,
+    query: RolloutTargetQuery,
+    subject: RolloutSubject,
+) -> Result<super::RolloutSummary, DomainError> {
+    library
+        .read(move |db| {
+            let source = resolve(db, query)?;
+            // Only visit the JSON payload for the single most recent completed job.
+            let sql = format!(
+                "WITH recent AS (SELECT id, status, created_at {RECENT}),
+                    finished AS (SELECT * FROM recent WHERE status = 'completed')
+                 SELECT (SELECT count(*) FROM finished), j.engine_snapshot ->> 'engine_id',
+                    j.result ->> '$.lines[0].label', j.result ->> '$.lines[1].label',
+                    j.result ->> 'equity_unit', j.result ->> 'gap',
+                    j.result ->> '$.gap_interval[0]', j.result ->> '$.gap_interval[1]'
+                 FROM jobs j WHERE j.id = (
+                    SELECT id FROM finished ORDER BY created_at DESC, id DESC LIMIT 1)"
+            );
+            let summary = db
+                .query_row(
+                    &sql,
+                    params![
+                        Id(source.match_uuid),
+                        source.occurrence_id.to_string(),
+                        subject_name(subject)
+                    ],
+                    |row| {
+                        Ok(super::RolloutSummary {
+                            count: row.get(0)?,
+                            latest: match subject {
+                                RolloutSubject::Checker => checker_gap(row),
+                                RolloutSubject::Cube => None,
+                            },
+                        })
+                    },
+                )
+                .optional()?
+                .unwrap_or_default();
+            Ok(summary)
+        })
+        .await
+}
+
+// Older or incomplete results may lack the gap or its uncertainty.
+fn checker_gap(row: &Row<'_>) -> Option<super::GapSummary> {
+    let interval = row
+        .get::<_, f64>(6)
+        .ok()
+        .zip(row.get::<_, f64>(7).ok())
+        .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && lo <= hi)
+        .map(|(lo, hi)| [lo, hi]);
+    let gap = row.get::<_, f64>(5).ok()?;
+    gap.is_finite().then_some(super::GapSummary {
+        engine: row.get(1).ok()?,
+        lines: [row.get(2).ok()?, row.get(3).ok()?],
+        unit: row.get(4).ok()?,
+        gap,
+        interval,
+    })
+}
+
 /// The source of a rollout target and its latest 50 rollouts of `subject`,
 /// newest first.
 pub(super) async fn target(
@@ -123,12 +192,7 @@ pub(super) async fn target(
         .read(move |db| {
             let source = resolve(db, query)?;
             let jobs = db
-                .prepare(&format!(
-                    "SELECT {JOB} FROM jobs
-                     WHERE kind = 'rollout' AND match_uuid = ?1
-                         AND result ->> 'occurrence_id' = ?2 AND result ->> 'subject' = ?3
-                     ORDER BY created_at DESC, id DESC LIMIT 50"
-                ))?
+                .prepare(&format!("SELECT {JOB} {RECENT}"))?
                 .query_map(
                     params![
                         Id(source.match_uuid),

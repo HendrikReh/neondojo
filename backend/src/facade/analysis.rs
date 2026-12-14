@@ -110,9 +110,35 @@ impl BackendFacade {
     // ── Analysis Jobs, Rollouts, Catalog & Statistics ────────────────────────
 
     pub fn create_position_job(&self, request: JobRequest) -> FacadeFuture<'_, Job> {
+        Box::pin(async move { Ok(self.submit_batch_position(request).await?.0) })
+    }
+
+    /// The boolean indicates whether this submission created the job.
+    pub fn submit_batch_position(&self, request: JobRequest) -> FacadeFuture<'_, (Job, bool)> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             api::submit_position_job(&self.state, request).await
+        })
+    }
+
+    /// Rebuild a legal, temporary variation from its original occurrence.
+    pub fn evaluate_variation(
+        &self,
+        query: crate::variation::Request,
+    ) -> FacadeFuture<'_, crate::variation::Evaluation> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            crate::variation::evaluate(&self.state, query).await
+        })
+    }
+
+    pub fn rollout_summary(
+        &self,
+        query: RolloutTargetQuery,
+    ) -> FacadeFuture<'_, position_rollouts::RolloutSummary> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_rollouts::summary(&self.state, query).await
         })
     }
 
@@ -290,6 +316,17 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             move_assessments::load_move_assessments(&self.state, match_id, query).await
+        })
+    }
+
+    pub fn history_marks(
+        &self,
+        match_id: Uuid,
+        game_no: i32,
+    ) -> FacadeFuture<'_, std::collections::HashMap<Uuid, crate::move_catalog::HistoryMarks>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            crate::move_catalog::sqlite::history_marks(&self.state, match_id, game_no).await
         })
     }
 

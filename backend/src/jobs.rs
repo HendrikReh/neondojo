@@ -539,6 +539,18 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
             |evaluated| progress(state, job.id, token, (evaluated * 100 / total) as i32),
         )
         .await?;
+    Ok(serde_json::to_value(roll_distribution(
+        &dice, analyses, job.plies,
+    )?)?)
+}
+
+/// Shared by saved dice jobs and temporary side-by-side comparisons.
+pub(crate) fn roll_distribution(
+    dice: &[[i32; 2]],
+    analyses: Vec<crate::engine::Analysis>,
+    plies: i32,
+) -> Result<Distribution> {
+    ensure!(analyses.len() == 21, "Dice equity needs all 21 rolls");
     let mut engine = String::new();
     let mut rolls = Vec::with_capacity(dice.len());
     for ([a, b], analysis) in dice.iter().copied().zip(analyses) {
@@ -560,12 +572,12 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let mean_equity = rolls.iter().map(|r| r.best.equity * r.probability).sum();
     let mut distribution = Distribution {
         engine,
-        plies: job.plies,
+        plies,
         mean_equity,
         rolls,
     };
     distribution.plies = distribution.checker_plies();
-    Ok(serde_json::to_value(distribution)?)
+    Ok(distribution)
 }
 
 pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {

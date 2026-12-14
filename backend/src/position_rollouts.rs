@@ -154,15 +154,44 @@ pub struct LocalRolloutResult {
     pub gap_interval: Option<[f64; 2]>,
 }
 
+/// Latest saved comparison for a badge, independent of the displayed analysis.
+#[derive(Debug)]
+pub struct GapSummary {
+    pub lines: [String; 2],
+    pub engine: String,
+    pub unit: String,
+    pub gap: f64,
+    pub interval: Option<[f64; 2]>,
+}
+
+#[derive(Default, Debug)]
+pub struct RolloutSummary {
+    pub count: usize,
+    pub latest: Option<GapSummary>,
+}
+
+impl RolloutTargetQuery {
+    fn resolved_subject(self) -> RolloutSubject {
+        self.subject.unwrap_or(if self.position_id.is_some() {
+            RolloutSubject::Checker
+        } else {
+            RolloutSubject::Cube
+        })
+    }
+}
+
+pub(crate) async fn summary(
+    state: &AppState,
+    query: RolloutTargetQuery,
+) -> Result<RolloutSummary, DomainError> {
+    sqlite::summary(state.library(), query, query.resolved_subject()).await
+}
+
 pub(crate) async fn target(
     state: &AppState,
     query: RolloutTargetQuery,
 ) -> Result<RolloutTargetView, DomainError> {
-    let subject = query.subject.unwrap_or(if query.position_id.is_some() {
-        RolloutSubject::Checker
-    } else {
-        RolloutSubject::Cube
-    });
+    let subject = query.resolved_subject();
     let (source, jobs) = sqlite::target(state.library(), query, subject).await?;
     Ok(RolloutTargetView {
         choices: tokio::task::spawn_blocking(move || source.choices())
@@ -364,6 +393,7 @@ mod tests {
         let a = a?;
         assert_eq!((a.id, b?.id), (older_id, older_id));
         assert_eq!(a.progress, 20);
+        assert_eq!(facade.rollout_summary(query).await?.count, 0);
         let wrong = sqlite::checkpoint(store, older_id, Uuid::new_v4(), json!({}), 40)
             .await
             .unwrap_err();
@@ -383,6 +413,23 @@ mod tests {
         assert_eq!(saved.progress, 50);
         assert_eq!(enqueue().await?.id, first.id);
 
+        let finished_id = first.id;
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    r#"UPDATE jobs SET status='completed', progress=100,
+                result=json_set(result, '$.lines',json('[{"label":"A"},{"label":"B"}]'),
+                    '$.gap',0.012,'$.gap_interval',json('[-0.001,0.025]'))
+                WHERE id=?1"#,
+                    [Id(finished_id)],
+                )?;
+                Ok(())
+            })
+            .await?;
+        let summary = facade.rollout_summary(query).await?;
+        assert_eq!(summary.count, 1);
+        assert_eq!(summary.latest.unwrap().interval, Some([-0.001, 0.025]));
+
         // A competition started while the client was preparing a submission.
         store
             .write(move |tx| -> anyhow::Result<()> {
@@ -401,6 +448,10 @@ mod tests {
                 Ok(())
             })
             .await?;
+        assert_eq!(
+            facade.rollout_summary(query).await.unwrap_err().kind,
+            ErrorKind::UnprocessableEntity
+        );
         let blocked = enqueue().await.unwrap_err();
         assert_eq!(blocked.kind, ErrorKind::UnprocessableEntity);
         assert!(blocked.body.error.contains("competition"));
@@ -472,6 +523,7 @@ mod tests {
         };
         let target = facade.rollout_target(query).await?;
         assert!(target.jobs.is_empty());
+        assert_eq!(facade.rollout_summary(query).await?.count, 0);
         let refused = facade
             .create_rollout(request(query, Vec::new()))
             .await

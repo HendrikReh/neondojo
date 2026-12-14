@@ -48,6 +48,7 @@ fn sample_database(
         updated_at: now,
         match_count: count,
         analyzed_count: 0,
+        eligible_count: 0,
     }
 }
 
@@ -69,7 +70,8 @@ async fn match_table_page_size_updates_navigation_and_survives_reopen(
         ws.seed_test_data(cx, Vec::new(), vec![row]);
         ws.total_matches = Some(151);
         ws.page = 3;
-        ws.draft_filters.player = "Alice".into();
+        ws.draft_filters.player = "Unsaved".into();
+        ws.draft_filters.date_from = "not a date".into();
         ws.applied_filters.player = "Alice".into();
         cx.notify();
     });
@@ -96,6 +98,8 @@ async fn match_table_page_size_updates_navigation_and_survives_reopen(
             assert_eq!(workspace.read(cx).page, 1);
             assert_eq!(workspace.read(cx).selection.len(), 1);
             assert_eq!(workspace.read(cx).applied_filters.player, "Alice");
+            assert_eq!(workspace.read(cx).draft_filters.player, "Unsaved");
+            assert!(workspace.read(cx).draft_filters.has_invalid_date());
         }
     })
     .unwrap();
@@ -140,6 +144,10 @@ fn german_seed_labels_respect_database_identity_and_custom_names() {
 
 fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
     DatabaseMatch {
+        source_revision: 0,
+        analysis_id: None,
+        analysis_revision: None,
+        review_state: Default::default(),
         occurrence: None,
         player_sides: None,
         opponent_player_id: None,
@@ -2551,12 +2559,18 @@ async fn batch_actions_report_the_matches_they_changed(cx: &mut gpui_kit::TestAp
     assert_eq!(changed, [ChangedMatches::Some(vec![deleted, busy])]);
 }
 
-#[gpui_kit::test]
-async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppContext) {
+struct ConnectedLibrary {
+    _directory: tempfile::TempDir,
+    runtime: Arc<neondojo::runtime::CoreRuntime>,
+    rows: Vec<DatabaseMatch>,
+    window: gpui_kit::AnyWindowHandle,
+    workspace: Entity<LibraryWorkspace>,
+}
+
+fn open_connected_library(cx: &mut gpui_kit::TestAppContext) -> ConnectedLibrary {
     use crate::app_context::DesktopAppContext;
     use gpui_kit::BorrowAppContext;
     use neondojo::runtime::{CoreConfig, CoreRuntime};
-    use std::time::{Duration, Instant};
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -2600,6 +2614,104 @@ async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppCon
         })
         .unwrap()
     });
+    ConnectedLibrary {
+        _directory: directory,
+        runtime,
+        rows,
+        window,
+        workspace,
+    }
+}
+
+impl ConnectedLibrary {
+    fn shutdown(self, cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_context::DesktopAppContext;
+        use gpui_kit::BorrowAppContext;
+
+        let handle = cx.update(|cx| {
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown());
+            TokioBridge::handle(cx)
+        });
+        handle.block_on(crate::app_context::shutdown_core_runtime(self.runtime));
+    }
+}
+
+#[gpui_kit::test]
+async fn inspector_saves_review_state_and_insights_count_the_refreshed_matches(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use neondojo::databases::ReviewState;
+    use std::time::{Duration, Instant};
+
+    let library = open_connected_library(cx);
+    let window = library.window;
+    let workspace = &library.workspace;
+    let wait_for = |cx: &mut gpui_kit::TestAppContext, ready: fn(&LibraryWorkspace) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            if cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let ws = workspace.read(cx);
+                    assert!(ws.load_error.is_none(), "{:?}", ws.load_error);
+                    ready(ws)
+                })
+                .unwrap()
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the library"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait_for(cx, |ws| ws.matches.len() == 2 && !ws.loading_matches);
+    let id = cx
+        .update_window(window, |_, window, cx| {
+            window.click("library-inspector-toggle-btn", cx);
+            window.render_frame(cx);
+            let id = workspace.read(cx).focused_match().unwrap().id;
+            window.click("library-inspector-revisit", cx);
+            id
+        })
+        .unwrap();
+    wait_for(cx, |ws| {
+        !ws.loading_matches
+            && ws
+                .focused_match()
+                .is_some_and(|m| m.review_state == ReviewState::Revisit)
+    });
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let saved = handle
+        .block_on(library.runtime.facade().get_match_metadata(id))
+        .unwrap();
+    assert_eq!(saved.review_state, ReviewState::Revisit);
+    cx.update_window(window, |_, window, cx| {
+        window.click("library-insights", cx);
+    })
+    .unwrap();
+    wait_for(cx, |ws| ws.insights.is_some());
+    cx.update(|cx| {
+        let ws = workspace.read(cx);
+        let insights = ws.insights.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(insights.total, 2);
+        assert_eq!(insights.months.iter().map(|(_, n)| n).sum::<i64>(), 2);
+    });
+    library.shutdown(cx);
+}
+
+#[gpui_kit::test]
+async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppContext) {
+    use std::time::{Duration, Instant};
+    let library = open_connected_library(cx);
+    let window = library.window;
+    let workspace = &library.workspace;
+    let rows = &library.rows;
+    let runtime = &library.runtime;
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
     let wait_for = |cx: &mut gpui_kit::TestAppContext, id, visible| {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -2799,10 +2911,7 @@ async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppCon
         });
     }
 
-    cx.update(|cx| {
-        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
-    });
-    handle.block_on(crate::app_context::shutdown_core_runtime(runtime));
+    library.shutdown(cx);
 }
 
 #[test]
@@ -2918,7 +3027,10 @@ fn smart_duplicate_selection_keeps_best_analyzed_annotated_copy() {
     let analyzed_id = group.items[1].id;
 
     let mut sel = LibrarySelectionState::default();
+    sel.set_many(&[sample_match(Uuid::new_v4(), 3, db)], true);
+    sel.set_many(&group.items, true);
     assert_eq!(sel.select_duplicate_copies_smart(&[group]), 1);
+    assert_eq!(sel.len(), 1);
     assert!(sel.contains(unanalyzed_id));
     assert!(!sel.contains(analyzed_id));
 }
@@ -3019,4 +3131,145 @@ async fn keyboard_navigation_selection_inspector_and_both_player_links_work(
             ..
         } if *id == black_pid
     )));
+}
+
+#[test]
+fn restores_the_exact_occurrence_or_clears_the_anchor() {
+    let mut m = sample_match(Uuid::new_v4(), 1, Uuid::new_v4());
+    m.occurrence = Some(LibraryOccurrence {
+        id: Uuid::new_v4(),
+        game_no: 1,
+        move_no: 1,
+        database_name: "League".into(),
+    });
+    let mut second = super::state::clone_database_match(&m);
+    second.occurrence.as_mut().unwrap().id = Uuid::new_v4();
+    let first = super::state::clone_database_match(&m);
+    let next = [second, first];
+    let previous = [m];
+    assert_eq!(
+        super::state::restore_row(&previous, Some(0), &next),
+        Some(1)
+    );
+    assert_eq!(
+        super::state::restore_row(&previous, Some(0), &next[..1]),
+        None
+    );
+    assert_eq!(super::state::restore_row(&previous, Some(0), &[]), None);
+}
+
+#[test]
+fn smart_collections_round_trip_profile_relative_filters() {
+    use neondojo::databases::{LibraryQuery, LibraryRefinements, ReviewState};
+    let q = LibraryQuery {
+        virtual_player_id: Some(Uuid::new_v4()),
+        result: Some("player_won".into()),
+        refinements: LibraryRefinements {
+            recent_days: Some(30),
+            min_plies: Some(3),
+            engine: Some("neongammon".into()),
+            review: Some(ReviewState::Revisit),
+            loss_milli: Some(80),
+        },
+        ..Default::default()
+    };
+    let mut state = LibraryFilterState::from_library_query(&q);
+    let actual =
+        state.to_library_query(None, "created_at", super::state::SortDirection::Desc, 1, 50);
+    assert_eq!(actual.refinements, q.refinements);
+    assert_eq!(actual.virtual_player_id, q.virtual_player_id);
+    assert_eq!(actual.result, q.result);
+    assert!(state.has_active_filters());
+    for id in ["scope", "recent", "depth", "engine", "loss", "review"] {
+        assert!(state.remove_filter(id));
+    }
+    assert!(!state.has_active_filters());
+}
+
+#[gpui_kit::test]
+async fn preset_changes_restore_custom_width_and_sort(cx: &mut gpui_kit::TestAppContext) {
+    let (_window, ws) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    ws.update(cx, |ws, cx| {
+        let column = super::state::LibraryDataColumn::White;
+        ws.columns.set_width(column.id(), column.min_width(), 256);
+        ws.sort = "white".to_owned();
+        ws.switch_layout("review", cx);
+        assert!(
+            ws.columns
+                .is_visible(super::state::LibraryDataColumn::WhitePr)
+        );
+        assert_ne!(ws.columns.width_of(column), 256);
+        ws.switch_layout("organize", cx);
+        assert!(ws.columns.is_visible(super::state::LibraryDataColumn::Tags));
+        ws.switch_layout("", cx);
+        assert_eq!(ws.columns.width_of(column), 256);
+        assert_eq!(ws.sort, "white");
+    });
+}
+
+#[gpui_kit::test]
+fn review_controls_include_hidden_selections_and_restore_the_sidebar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let db = Uuid::new_v4();
+    let (window, workspace) =
+        open_library_for_batch_action(cx, vec![sample_database(db, "Club", false, false, 2)], db);
+    let hidden = sample_match(Uuid::new_v4(), 2, db);
+    let hidden_id = SharedString::from(format!("selected-{}", hidden.id));
+    workspace.update(cx, |ws, cx| {
+        ws.selection.set_many(&[hidden], true);
+        ws.sync_match_rows(cx);
+        cx.notify();
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("library-sidebar-toggle", cx);
+        window.render_frame(cx);
+        assert!(workspace.read(cx).sidebar_collapsed);
+        window.click("library-sidebar-toggle", cx);
+        window.render_frame(cx);
+        assert!(!workspace.read(cx).sidebar_collapsed);
+        window.click("library-compare-selection", cx);
+        window.render_frame(cx);
+        assert!(window.find("library-deck-name").visible());
+        assert_eq!(window.find(hidden_id.clone()).checked(), Some(true));
+        window.click(hidden_id, cx);
+        window.render_frame(cx);
+        assert_eq!(workspace.read(cx).selection.len(), 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn narrow_inspector_respects_sort_custom_widths_and_expansion(cx: &mut gpui_kit::TestAppContext) {
+    let (_window, ws) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    ws.update(cx, |ws, _| {
+        use LibraryDataColumn::*;
+        ws.center_width = 860;
+        ws.inspector_open = true;
+        ws.sort = CreatedAt.id().into();
+        let cols = ws.displayed_columns();
+        assert!(cols.contains(&CreatedAt) && cols.contains(&AnalysisStatus));
+        assert!(!cols.contains(&PlayedAt) && !cols.contains(&Tags));
+        ws.columns.set_width(Tags.id(), Tags.min_width(), 200);
+        ws.sort = PositionCount.id().into();
+        let cols = ws.displayed_columns();
+        assert!(cols.contains(&Tags) && cols.contains(&PositionCount));
+        ws.expand_columns = true;
+        assert_eq!(ws.displayed_columns(), LibraryDataColumn::DEFAULT_VISIBLE);
+    });
 }

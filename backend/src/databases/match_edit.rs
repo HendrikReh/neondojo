@@ -41,6 +41,7 @@ pub enum MatchTagEdit {
 /// An omitted field is preserved. For nullable fields, Some(None) clears it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MatchEdit {
+    pub review_state: Option<super::ReviewState>,
     pub display_name: Option<String>,
     pub white: Option<String>,
     pub black: Option<String>,
@@ -251,6 +252,17 @@ fn save_one(
             ":set_black_score": edit.black_score.is_some(), ":black_score": edit.black_score.flatten(),
         },
     )?;
+    if let Some(state) = edit.review_state {
+        if state == super::ReviewState::New {
+            tx.execute("DELETE FROM match_review_states WHERE match_id=?1", [id])?;
+        } else {
+            tx.execute(
+                "INSERT INTO match_review_states(match_id,state) VALUES(?1,?2)
+                ON CONFLICT(match_id) DO UPDATE SET state=excluded.state",
+                params![id, state.key()],
+            )?;
+        }
+    }
     let renamed = edit.white.as_ref().is_some_and(|new| *new != white)
         || edit.black.as_ref().is_some_and(|new| *new != black);
     if renamed {

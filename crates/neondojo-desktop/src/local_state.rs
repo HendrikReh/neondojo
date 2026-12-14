@@ -122,8 +122,26 @@ impl AnalysisBoardWidths {
 }
 
 /// Local Match Library table & bulk-analysis session preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryLayout {
+    pub visible_columns: Vec<String>,
+    pub column_order: Vec<String>,
+    pub column_widths: BTreeMap<String, u32>,
+    pub sort: TableSort,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryUiPrefs {
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub layouts: BTreeMap<String, LibraryLayout>,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub emphasize_pr: u8,
+    #[serde(default)]
+    pub luck_bars: bool,
     #[serde(default)]
     pub database_id: String,
     #[serde(default)]
@@ -196,9 +214,23 @@ pub struct PendingSimilarPractice {
     pub payload_json: String,
 }
 
+/// A per-profile training baseline. The period is relative on recall.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrainingView {
+    pub query: neondojo::player_insights::PlayerStatsQuery,
+    pub period: String,
+    pub focus: neondojo::player_insights::InsightFocus,
+    pub reference: Option<neondojo::player_insights::InsightPlayer>,
+    pub saved_at: i64,
+    pub contribution: f64,
+    pub decisions: usize,
+}
+
 /// Local Players workspace preferences (detail sub-tab, filters, chart modes, sidebar width).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayersUiPrefs {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub training_views: Vec<TrainingView>,
     #[serde(default = "default_players_detail_tab")]
     pub detail_tab: String,
     #[serde(default = "default_players_all")]
@@ -226,6 +258,7 @@ pub struct PlayersUiPrefs {
 impl Default for PlayersUiPrefs {
     fn default() -> Self {
         Self {
+            training_views: vec![],
             detail_tab: default_players_detail_tab(),
             period: default_players_all(),
             independent_only: false,
@@ -259,7 +292,13 @@ impl PlayersUiPrefs {
             let trimmed = id.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         });
-        if !matches!(self.format_filter.as_str(), "all" | "match" | "money") {
+        if !matches!(self.format_filter.as_str(), "all" | "match" | "money")
+            && self
+                .format_filter
+                .strip_prefix("points-")
+                .and_then(|v| v.parse::<u16>().ok())
+                .is_none()
+        {
             self.format_filter = default_players_all();
         }
         if self.last_n_matches == Some(0) {
@@ -269,7 +308,7 @@ impl PlayersUiPrefs {
             .sidebar_width
             .filter(|w| w.is_finite())
             .map(|w| w.clamp(180.0, 640.0));
-        if !matches!(self.ranking_mode.as_str(), "absolute" | "impact") {
+        if !matches!(self.ranking_mode.as_str(), "absolute" | "impact" | "rate") {
             self.ranking_mode = default_players_ranking_mode();
         }
         if !matches!(
@@ -905,6 +944,7 @@ mod tests {
                 sidebar_width: Some(280),
                 inspector_open: true,
                 inspector_width: Some(320),
+                ..Default::default()
             },
             positions: PositionsUiPrefs {
                 visible_columns: vec!["origin".into(), "loss".into()],
@@ -1183,6 +1223,7 @@ mod tests {
         // Full round-trip + sanitization of invalid / out-of-range fields.
         let state = LocalUiState {
             players: PlayersUiPrefs {
+                training_views: vec![],
                 detail_tab: "stats".into(),
                 period: "quarter".into(),
                 independent_only: true,
@@ -1213,6 +1254,7 @@ mod tests {
 
         // Invalid enum values, blank database_id, zero last_n_matches, and NaN width sanitize cleanly.
         let mut invalid = PlayersUiPrefs {
+            training_views: vec![],
             detail_tab: "bogus".into(),
             period: "forever".into(),
             independent_only: false,

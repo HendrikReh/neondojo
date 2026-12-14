@@ -12,6 +12,7 @@
 //! - [`import_panel`]: Native macOS file & recursive folder pickers, Finder `MatchDropZone`,
 //!   cooperative cancel, and `ImportWarningList`
 
+mod details;
 mod dialogs;
 mod import_panel;
 mod inspector;
@@ -21,6 +22,7 @@ mod match_grid;
 mod search_panels;
 mod sidebar;
 pub mod state;
+mod study;
 mod table;
 
 #[cfg(test)]
@@ -57,7 +59,7 @@ use neondojo::annotations::{AnnotationHit, AnnotationKind, AnnotationTagStyle};
 use neondojo::databases::{ActionResponse, Database, DatabaseMatch, SavedLibraryFilter};
 use neondojo::duplicate_matches::DuplicateMatchQuery;
 use neondojo::facade::BackendFacade;
-use neondojo::model::{ImportWarning, Job, MatchGame};
+use neondojo::model::Job;
 use neondojo_i18n::{I18n, Locale};
 use state::{
     BulkAnalysisTracker, ColumnLayoutState, DUPLICATES_PAGE_SIZE, DuplicateFinderState,
@@ -117,6 +119,18 @@ pub struct LibraryWorkspace {
     pub(super) databases: Rc<Vec<Database>>,
     pub(super) saved_filters: Rc<Vec<SavedLibraryFilter>>,
     pub(super) active_saved_filter_id: Option<Uuid>,
+    my_profile: Option<Uuid>,
+    my_profile_name: Option<String>,
+    show_selection: bool,
+    comparison: details::Comparison,
+    deck_name: Entity<InputState>,
+    deck_busy: bool,
+    action_notice: Option<String>,
+    insights: Option<Result<neondojo::databases::LibraryInsights, String>>,
+    insights_task: Option<ReadTask<()>>,
+    preparation_epoch: u64,
+    bulk_preparation: Option<ReadTask<()>>,
+    preparation_progress: Option<(usize, usize)>,
     pub(super) selected_database_id: Option<Uuid>,
     pub(super) import_database_id: Option<Uuid>,
     pub(super) matches: Rc<[DatabaseMatch]>,
@@ -135,6 +149,12 @@ pub struct LibraryWorkspace {
     match_table_host: Entity<match_grid::MatchTableHost>,
 
     // Resizable sidebar & Match Quick Inspector state
+    center_width: u32,
+    expand_columns: bool,
+    sidebar_collapsed: bool,
+    layout: String,
+    emphasize_pr: u8,
+    luck_bars: bool,
     pub(super) sidebar_width: f32,
     sidebar_splitter_focus: FocusHandle,
     sidebar_dragging: bool,
@@ -151,8 +171,8 @@ pub struct LibraryWorkspace {
     inspector_drag_saved_width: f32,
     pub(super) inspector_match_id: Option<Uuid>,
     pub(super) inspector_loading: bool,
-    pub(super) inspector_games: Vec<MatchGame>,
-    pub(super) inspector_warnings: Vec<ImportWarning>,
+    details: Rc<details::Details>,
+    detail_cache: std::collections::VecDeque<(details::Key, Rc<details::Details>)>,
     inspector_epoch: u64,
     _inspector_task: Option<ReadTask<()>>,
 
@@ -432,6 +452,18 @@ impl LibraryWorkspace {
             databases: Rc::default(),
             saved_filters: Rc::default(),
             active_saved_filter_id: None,
+            my_profile: None,
+            my_profile_name: None,
+            show_selection: false,
+            comparison: Default::default(),
+            deck_name: localized_input("library", "deckName", window, cx),
+            deck_busy: false,
+            action_notice: None,
+            insights: None,
+            insights_task: None,
+            preparation_epoch: 0,
+            bulk_preparation: None,
+            preparation_progress: None,
             selected_database_id,
             import_database_id: None,
             matches: Rc::default(),
@@ -449,6 +481,12 @@ impl LibraryWorkspace {
             load_error: None,
             focused_row: None,
             selection_anchor: None,
+            center_width: 0,
+            expand_columns: false,
+            sidebar_collapsed: local_state.library.sidebar_collapsed,
+            layout: local_state.library.layout.clone(),
+            emphasize_pr: local_state.library.emphasize_pr,
+            luck_bars: local_state.library.luck_bars,
             sidebar_width,
             sidebar_splitter_focus: cx.focus_handle(),
             sidebar_dragging: false,
@@ -464,8 +502,8 @@ impl LibraryWorkspace {
             inspector_drag_saved_width: inspector_width,
             inspector_match_id: None,
             inspector_loading: false,
-            inspector_games: Vec::new(),
-            inspector_warnings: Vec::new(),
+            details: Default::default(),
+            detail_cache: Default::default(),
             inspector_epoch: 0,
             _inspector_task: None,
             columns,
@@ -574,6 +612,9 @@ impl LibraryWorkspace {
             return;
         }
         self.inspector_open = open;
+        if !open {
+            self.stop_inspector();
+        }
         if open {
             if self.focused_row.is_none() && !self.matches.is_empty() {
                 self.focused_row = Some(0);
@@ -686,10 +727,7 @@ impl LibraryWorkspace {
                     self.load_inspector_details(id, cx);
                 }
             } else {
-                self.inspector_match_id = None;
-                self.inspector_games.clear();
-                self.inspector_warnings.clear();
-                self.inspector_loading = false;
+                self.stop_inspector();
             }
         }
         cx.notify();
@@ -741,6 +779,11 @@ impl LibraryWorkspace {
                 self.sync_job_watcher(cx);
             }
         } else {
+            self.stop_inspector();
+            self.bulk_preparation = None;
+            self.comparison.clear();
+            self.preparation_progress = None;
+            self.detail_cache.clear();
             self.restore_watch = None;
             self.job_watch = None;
         }
@@ -800,7 +843,16 @@ impl LibraryWorkspace {
             return;
         }
         self.refresh_facade_from_global(cx);
-        self.pending_bulk_analysis_ids = Some(match_ids);
+        let mut seen = std::collections::HashSet::new();
+        self.bulk_preparation = None;
+        self.preparation_progress = None;
+        self.preparation_epoch = self.preparation_epoch.wrapping_add(1);
+        self.pending_bulk_analysis_ids = Some(
+            match_ids
+                .into_iter()
+                .filter(|id| seen.insert(*id))
+                .collect(),
+        );
         cx.notify();
     }
 
@@ -873,6 +925,53 @@ impl LibraryWorkspace {
             .map(|d| d.id)
     }
 
+    fn switch_layout(&mut self, layout: &str, cx: &mut Context<Self>) {
+        if self.layout == layout {
+            return;
+        }
+        self.persist_library_prefs(cx);
+        let saved = cx
+            .try_global::<LocalUiState>()
+            .and_then(|state| state.library.layouts.get(layout))
+            .cloned();
+        self.layout = layout.to_owned();
+        if let Some(saved) = saved {
+            self.columns = ColumnLayoutState::from_prefs(&crate::local_state::LibraryUiPrefs {
+                visible_columns: saved.visible_columns,
+                column_order: saved.column_order,
+                column_widths: saved.column_widths,
+                ..Default::default()
+            });
+            self.sort = saved.sort.column;
+            self.direction = if saved.sort.descending {
+                SortDirection::Desc
+            } else {
+                SortDirection::Asc
+            };
+        } else {
+            self.columns = ColumnLayoutState::preset(layout);
+            self.sort = "created_at".into();
+            self.direction = SortDirection::Desc;
+        }
+        if !self.applied_filters.has_position_filter()
+            && OccurrenceColumn::ALL
+                .iter()
+                .any(|c| c.sort_key() == self.sort)
+        {
+            self.sort = "created_at".into();
+        }
+        crate::ui::table::update_preferences("library-matches", cx, |prefs| {
+            prefs.sort = Some(crate::local_state::TableSort::new(
+                self.sort.clone(),
+                self.direction == SortDirection::Desc,
+            ));
+        });
+        self.page = 1;
+        self.persist_library_prefs(cx);
+        self.load_matches(cx);
+        cx.notify();
+    }
+
     pub(super) fn persist_library_prefs(&self, cx: &mut Context<Self>) {
         let mut state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
         state.library.database_id = self
@@ -883,6 +982,23 @@ impl LibraryWorkspace {
         state.library.inspector_open = self.inspector_open;
         state.library.inspector_width = Some(self.inspector_width.round() as u32);
         self.columns.write_to_prefs(&mut state.library);
+        let prefs = &mut state.library;
+        prefs.layout = self.layout.clone();
+        prefs.sidebar_collapsed = self.sidebar_collapsed;
+        prefs.luck_bars = self.luck_bars;
+        prefs.emphasize_pr = self.emphasize_pr;
+        prefs.layouts.insert(
+            self.layout.clone(),
+            crate::local_state::LibraryLayout {
+                visible_columns: prefs.visible_columns.clone(),
+                column_order: prefs.column_order.clone(),
+                column_widths: prefs.column_widths.clone(),
+                sort: crate::local_state::TableSort::new(
+                    self.sort.clone(),
+                    self.direction == SortDirection::Desc,
+                ),
+            },
+        );
         self.sync_match_table(current_locale(cx), cx);
         self.bulk_tracker.write_to_prefs(&mut state.library);
         cx.set_global(state.clone());
@@ -934,6 +1050,21 @@ impl LibraryWorkspace {
             return;
         }
         self.applied_filters = self.draft_filters.clone();
+        self.reload_filter_results(cx);
+    }
+
+    fn set_profile_filter(
+        &mut self,
+        player: Option<Uuid>,
+        profile: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        self.applied_filters.set_scope(player, profile);
+        self.draft_filters.set_scope(player, profile);
+        self.reload_filter_results(cx);
+    }
+
+    fn reload_filter_results(&mut self, cx: &mut Context<Self>) {
         self.active_saved_filter_id = None;
         self.page = 1;
         self.sync_match_table(current_locale(cx), cx);
@@ -1069,7 +1200,9 @@ impl LibraryWorkspace {
         save_page_size("library-matches", size, cx);
         self.match_table
             .update(cx, |table, cx| table.scroll_to_row(0, cx));
-        self.apply_current_filters(cx);
+        self.page = 1;
+        self.load_matches(cx);
+        cx.notify();
     }
 
     pub(super) fn go_to_page(&mut self, target_page: usize, cx: &mut Context<Self>) {
@@ -1078,6 +1211,8 @@ impl LibraryWorkspace {
             return;
         }
         self.page = next;
+        self.match_table
+            .update(cx, |table, cx| table.scroll_to_row(0, cx));
         self.load_matches(cx);
         cx.notify();
     }
@@ -1103,6 +1238,7 @@ impl LibraryWorkspace {
     pub(super) fn select_duplicate_copies_smart(&mut self, cx: &mut Context<Self>) {
         self.selection
             .select_duplicate_copies_smart(&self.duplicates.groups);
+        self.show_selection = true;
         self.sync_match_rows(cx);
         cx.notify();
     }
@@ -1147,17 +1283,33 @@ impl LibraryWorkspace {
         let Some(facade) = self.facade.clone() else {
             return;
         };
+        let query = self.applied_filters.to_library_query(
+            database_id,
+            &self.sort,
+            self.direction,
+            1,
+            self.page_size,
+        );
+        let epoch = self.matches_epoch;
         let task = TokioBridge::read(cx, move || async move {
-            facade.unanalyzed_match_ids(database_id).await
+            facade.filtered_analysis_ids(query).await
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(ids)) = task.await
-                && !ids.is_empty()
-            {
-                let _ = this.update(cx, |ws, cx| {
-                    ws.start_bulk_analysis(ids, cx);
-                });
-            }
+            let Ok(result) = task.await else { return };
+            let _ = this.update(cx, |ws, cx| {
+                if epoch != ws.matches_epoch {
+                    return;
+                }
+                let locale = current_locale(cx);
+                match result {
+                    Ok(ids) if !ids.is_empty() => ws.start_bulk_analysis(ids, cx),
+                    Ok(_) => {
+                        ws.action_notice = Some(I18n::t(locale, "library", "noneEligible").into())
+                    }
+                    Err(err) => ws.load_error = Some(format_domain_error(locale, &err).into()),
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -1252,6 +1404,7 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) {
         self.bulk_tracker.track_jobs(jobs, continues_batch);
+        self.load_databases(cx);
         self.persist_library_prefs(cx);
         self.load_matches(cx);
         self.sync_job_watcher(cx);
@@ -1261,6 +1414,8 @@ impl LibraryWorkspace {
     // ── Backend Async Queries (TokioBridge + Epoch Guards) ───────────────────
 
     pub(super) fn reload_all(&mut self, cx: &mut Context<Self>) {
+        self.detail_cache.clear();
+        self.stop_inspector();
         if self.visible
             && self.restore_watch.is_none()
             && let Some(facade) = self.facade.clone()
@@ -1323,49 +1478,6 @@ impl LibraryWorkspace {
         .detach();
     }
 
-    fn load_inspector_details(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
-        let Some(facade) = self.facade.clone() else {
-            self.inspector_match_id = Some(match_id);
-            self.inspector_loading = false;
-            self.inspector_games.clear();
-            self.inspector_warnings.clear();
-            return;
-        };
-        self.inspector_epoch = self.inspector_epoch.wrapping_add(1);
-        let epoch = self.inspector_epoch;
-        self.inspector_match_id = Some(match_id);
-        self.inspector_loading = true;
-        self.inspector_games.clear();
-        self.inspector_warnings.clear();
-        cx.notify();
-
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::read(cx, move || async move {
-            let result = tokio::join!(
-                facade.match_games(match_id),
-                facade.match_import_warnings(match_id)
-            );
-            let _ = tx.send(result);
-        });
-        self._inspector_task = Some(read_task);
-
-        cx.spawn(async move |this, cx| {
-            let Ok((games, warnings)) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |ws, cx| {
-                if ws.inspector_epoch != epoch {
-                    return;
-                }
-                ws.inspector_loading = false;
-                ws.inspector_games = games.unwrap_or_default();
-                ws.inspector_warnings = warnings.unwrap_or_default();
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn load_databases(&mut self, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             return;
@@ -1376,13 +1488,13 @@ impl LibraryWorkspace {
 
         let (tx, rx) = tokio::sync::oneshot::channel();
         let read_task = TokioBridge::read(cx, move || async move {
-            let res = facade.list_databases().await;
+            let res = tokio::join!(facade.list_databases(), facade.get_my_player_profile());
             let _ = tx.send(res);
         });
         self._databases_task = Some(read_task);
 
         cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.await else {
+            let Ok((result, profile)) = rx.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
@@ -1399,6 +1511,13 @@ impl LibraryWorkspace {
                             ws.page = 1;
                             ws.load_matches(cx);
                         }
+                        match profile {
+                            Ok(me) => {
+                                ws.my_profile = me.profile.as_ref().map(|p| p.id);
+                                ws.my_profile_name = me.profile.map(|p| p.name);
+                            }
+                            Err(e) => ws.action_notice = Some(format_domain_error(locale, &e)),
+                        }
                         ws.databases = dbs.into();
                         ws.sync_match_rows(cx);
                         cx.notify();
@@ -1414,6 +1533,9 @@ impl LibraryWorkspace {
     }
 
     fn load_matches(&mut self, cx: &mut Context<Self>) {
+        self.insights = None;
+        self.insights_task = None;
+        self.comparison.clear();
         let Some(facade) = self.facade.clone() else {
             self.loading_matches = false;
             self.sync_match_rows(cx);
@@ -1456,24 +1578,29 @@ impl LibraryWorkspace {
                 }
                 match result {
                     Ok(page) => {
+                        let last = (page.total.unwrap_or(0) as usize)
+                            .div_ceil(ws.page_size)
+                            .max(1);
+                        if page.items.is_empty() && ws.page > last {
+                            ws.go_to_page(last, cx);
+                            return;
+                        }
+                        ws.focused_row =
+                            state::restore_row(&ws.matches, ws.focused_row, &page.items);
+                        ws.selection_anchor =
+                            state::restore_row(&ws.matches, ws.selection_anchor, &page.items);
                         ws.selection.sync_visible_page(&page.items);
                         ws.matches = page.items.into();
                         ws.total_matches = page.total;
                         ws.load_error = None;
-                        if let Some(ix) = ws.focused_row
-                            && ix >= ws.matches.len()
-                        {
-                            ws.focused_row =
-                                (!ws.matches.is_empty()).then_some(ws.matches.len() - 1);
-                        }
-                        if ws.inspector_open {
-                            if let Some(m) = ws.focused_match() {
-                                let id = m.id;
-                                ws.load_inspector_details(id, cx);
-                            } else if !ws.matches.is_empty() {
+                        if ws.inspector_open && ws.visible {
+                            if ws.focused_row.is_none() && !ws.matches.is_empty() {
                                 ws.focused_row = Some(0);
-                                let id = ws.matches[0].id;
-                                ws.load_inspector_details(id, cx);
+                            }
+                            if let Some(m) = ws.focused_match() {
+                                ws.load_inspector_details(m.id, cx);
+                            } else {
+                                ws.set_focused_row(None, false, cx);
                             }
                         }
                         ws.sync_job_watcher(cx);
@@ -1865,36 +1992,70 @@ impl LibraryWorkspace {
                 }
             } else if let Some(facade) = self.facade.clone() {
                 let window_handle = window.window_handle();
-                let task = TokioBridge::read(cx, move || async move {
-                    let mut fetched = resolved;
-                    for id in missing_ids {
-                        if let Ok(m) = facade.get_match_metadata(id).await {
-                            fetched.push(m);
+                let epoch = self.preparation_epoch;
+                let total = resolved.len() + missing_ids.len();
+                self.preparation_progress = Some((resolved.len(), total));
+                let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+                self.bulk_preparation = Some(TokioBridge::read(cx, move || async move {
+                    for chunk in missing_ids.chunks(state::MAX_SELECTION) {
+                        let rows = facade.get_match_edit_rows(chunk.to_vec()).await;
+                        let failed = rows.is_err();
+                        if tx.send(rows).await.is_err() || failed {
+                            return;
                         }
                     }
-                    fetched
-                });
+                }));
                 cx.spawn(async move |this, cx| {
-                    if let Ok(fetched) = task.await {
-                        let analyzable: Vec<_> = fetched
-                            .iter()
-                            .filter(|m| can_analyze_match(m))
-                            .map(clone_database_match)
-                            .collect();
-                        let unavailable = fetched.len().saturating_sub(analyzable.len());
-                        if !analyzable.is_empty() {
-                            let _ = window_handle.update(cx, |_, window, cx| {
+                    while let Some(result) = rx.recv().await {
+                        let rows = match result {
+                            Ok(rows) => rows,
+                            Err(e) => {
                                 let _ = this.update(cx, |ws, cx| {
-                                    ws.open_bulk_analysis_modal(
-                                        analyzable,
-                                        unavailable,
-                                        window,
-                                        cx,
-                                    );
+                                    if ws.preparation_epoch == epoch
+                                        && ws.bulk_preparation.take().is_some()
+                                    {
+                                        ws.preparation_progress = None;
+                                        ws.load_error = Some(
+                                            format_domain_error(current_locale(cx), &e).into(),
+                                        );
+                                        cx.notify();
+                                    }
                                 });
-                            });
+                                return;
+                            }
+                        };
+                        resolved.extend(rows);
+                        if !this
+                            .update(cx, |ws, cx| {
+                                if ws.preparation_epoch != epoch || ws.bulk_preparation.is_none() {
+                                    return false;
+                                }
+                                ws.preparation_progress = Some((resolved.len(), total));
+                                cx.notify();
+                                true
+                            })
+                            .unwrap_or(false)
+                        {
+                            return;
                         }
                     }
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        let _ = this.update(cx, |ws, cx| {
+                            if epoch != ws.preparation_epoch || ws.bulk_preparation.take().is_none()
+                            {
+                                return;
+                            }
+                            ws.preparation_progress = None;
+                            if resolved.len() == total {
+                                resolved.retain(can_analyze_match);
+                                let unavailable = total - resolved.len();
+                                if !resolved.is_empty() {
+                                    ws.open_bulk_analysis_modal(resolved, unavailable, window, cx);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    });
                 })
                 .detach();
             }
@@ -2080,6 +2241,21 @@ impl LibraryWorkspace {
 impl Render for LibraryWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_window_actions(window, cx);
+        let left = if self.sidebar_collapsed {
+            0.
+        } else {
+            self.sidebar_width + SPLITTER_WIDTH
+        };
+        let right = if self.inspector_open {
+            self.inspector_width + SPLITTER_WIDTH
+        } else {
+            0.
+        };
+        let width = (f32::from(window.viewport_size().width) - left - right - 28.).max(1.) as u32;
+        if self.center_width != width {
+            self.center_width = width;
+            self.sync_match_table(current_locale(cx), cx);
+        }
 
         let p = NeonTheme::current_palette(cx);
         let locale: Locale = current_locale(cx);
@@ -2119,13 +2295,18 @@ impl Render for LibraryWorkspace {
                 }),
             )
             .when(!import_running, |this| {
-                this.on_drop::<gpui_kit::ExternalPaths>(move |paths, _window, cx| {
+                this.drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| {
+                    style.border_2().border_color(p.accent)
+                })
+                .on_drop::<gpui_kit::ExternalPaths>(move |paths, _window, cx| {
                     let dropped = paths.paths().to_vec();
                     ent_drop.update(cx, |ws, cx| ws.import_paths(dropped, cx));
                 })
             })
-            .child(self.render_database_sidebar(p, locale, window, cx))
-            .child(self.render_sidebar_splitter(p, locale, cx))
+            .when(!self.sidebar_collapsed, |el| {
+                el.child(self.render_database_sidebar(p, locale, window, cx))
+                    .child(self.render_sidebar_splitter(p, locale, cx))
+            })
             .child(
                 div()
                     .id("library-main-pane")

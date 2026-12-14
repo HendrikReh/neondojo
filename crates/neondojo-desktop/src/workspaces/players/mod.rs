@@ -81,9 +81,7 @@ use neondojo::player_directory::{
 };
 use neondojo::player_insights::luck::LuckProgress;
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, format_pr};
-use rating_trend::RatingPointContext;
 use stats::PlayerStatsView;
-use std::collections::HashMap;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, resolve_match_perspective,
 };
@@ -213,11 +211,12 @@ const RECENT_PROFILES: usize = 12;
 /// Master-detail Players workspace.
 pub struct PlayersWorkspace {
     visible: bool,
-    initialized: bool,
     dirty: bool,
     focus_handle: FocusHandle,
     // Sidebar resize state
     sidebar_width: f32,
+    stats_stale: bool,
+    insights_stale: bool,
     splitter_focus: FocusHandle,
     dragging_splitter: bool,
     drag_start_x: f32,
@@ -326,10 +325,11 @@ impl PlayersWorkspace {
         );
         let mut ws = Self {
             visible: true,
-            initialized: false,
             dirty: false,
             focus_handle: cx.focus_handle(),
             sidebar_width,
+            stats_stale: false,
+            insights_stale: false,
             splitter_focus: cx.focus_handle(),
             dragging_splitter: false,
             drag_start_x: 0.0,
@@ -407,6 +407,9 @@ impl PlayersWorkspace {
         let clamped = clamp_sidebar_width(width);
         if (self.sidebar_width - clamped).abs() >= 0.5 {
             self.sidebar_width = clamped;
+            if let Some((view, _)) = &self.insights_view {
+                view.update(cx, |v, cx| v.set_sidebar_width(clamped, cx));
+            }
             if persist {
                 self.persist_players_prefs(cx);
             }
@@ -487,13 +490,9 @@ impl PlayersWorkspace {
         }
         self.load_selected_details(cx);
         self.load_selected_matches(cx);
+        self.stats_stale = self.stats_view.is_some();
+        self.insights_stale = self.insights_view.is_some();
         self.sync_tab_views(cx);
-        if let Some((view, _)) = &self.stats_view {
-            view.update(cx, |view, cx| view.reload(cx));
-        }
-        if let Some((view, _)) = &self.insights_view {
-            view.update(cx, |view, cx| view.reload(cx));
-        }
         self.sync_stats_active(cx);
     }
 
@@ -640,23 +639,30 @@ impl PlayersWorkspace {
                     Ok(list) => {
                         ws.virtuals = list.items;
                         ws.sync_tab_views(cx);
-                        if !ws.initialized {
-                            ws.initialized = true;
-                            if ws.selection.is_none()
-                                && let Some(initial) = choose_initial_selection(&ws.virtuals)
-                            {
-                                ws.select_entry(initial, cx);
-                                return;
-                            }
-                        }
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
                     }
                 }
+                ws.select_initial_if_ready(cx);
                 cx.notify();
             });
         }));
+    }
+
+    // Either list can finish first. Wait for the preferred virtual profile
+    // before falling back to the first real player on the current page.
+    fn select_initial_if_ready(&mut self, cx: &mut Context<Self>) {
+        if self.selection.is_some() || self.virtuals_loading {
+            return;
+        }
+        if let Some(initial) = choose_initial_selection(&self.virtuals) {
+            self.select_entry(initial, cx);
+        } else if !self.players_loading
+            && let Some(first) = self.players.first()
+        {
+            self.select_entry(PlayerSelection::Real(first.profile.id), cx);
+        }
     }
 
     fn load_players(&mut self, cx: &mut Context<Self>) {
@@ -692,13 +698,7 @@ impl PlayersWorkspace {
                     Ok(page) => {
                         ws.players_total = page.total.unwrap_or(page.items.len() as i64);
                         ws.players = page.items;
-                        if ws.selection.is_none()
-                            && !ws.virtuals_loading
-                            && let Some(first) = ws.players.first()
-                        {
-                            ws.select_entry(PlayerSelection::Real(first.profile.id), cx);
-                            return;
-                        }
+                        ws.select_initial_if_ready(cx);
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
@@ -772,11 +772,10 @@ impl PlayersWorkspace {
             player: insight_player(PlayerSelection::Virtual(profile.id)),
             name: profile.name.clone().into(),
         });
+        let mut seen = std::collections::HashSet::new();
         let mut choices: Vec<CompareChoice> = Vec::new();
         for choice in virtuals.chain(self.recent_profiles.iter().cloned()) {
-            if Some(choice.player) != current
-                && !choices.iter().any(|other| other.player == choice.player)
-            {
+            if Some(choice.player) != current && seen.insert(choice.player) {
                 choices.push(choice);
             }
         }
@@ -794,7 +793,18 @@ impl PlayersWorkspace {
                 .players
                 .iter()
                 .find(|h| h.profile.id == id)
-                .map(|h| h.profile.display_name.clone().into())
+                .map(|h| {
+                    if h.name_platforms.is_empty() {
+                        h.profile.display_name.clone().into()
+                    } else {
+                        format!(
+                            "{} · {}",
+                            h.profile.display_name,
+                            h.name_platforms.join(", ")
+                        )
+                        .into()
+                    }
+                })
                 .or_else(|| {
                     self.recent_profiles
                         .iter()
@@ -807,27 +817,10 @@ impl PlayersWorkspace {
     fn reset_tab_views(&mut self) {
         self.stats_view = None;
         self.insights_view = None;
-    }
-
-    /// Builds opponent/score context metadata from currently loaded matches for the PR trend tooltip.
-    fn build_match_contexts(&self) -> HashMap<Uuid, RatingPointContext> {
-        self.matches
-            .iter()
-            .map(|m| {
-                let view = resolve_match_perspective(m);
-                let score_label = match (view.player_score, view.opponent_score) {
-                    (Some(ps), Some(os)) => Some(format!("{ps}–{os}")),
-                    _ => None,
-                };
-                (
-                    m.id,
-                    RatingPointContext {
-                        opponent_name: (!view.both_sides).then_some(view.opponent_name),
-                        score_label,
-                    },
-                )
-            })
-            .collect()
+        self.stats_stale = false;
+        self.insights_stale = false;
+        self.insight_filter.opponent = None;
+        self.insight_filter.added_after = None;
     }
 
     /// Drops the Stats and Insights views of another player and creates the
@@ -861,14 +854,8 @@ impl PlayersWorkspace {
                     .map(|details| details.rating_history().to_vec())
                     .unwrap_or_default();
                 let databases = self.databases.clone();
-                let contexts = self.build_match_contexts();
-                let view = cx.new(|cx| {
-                    let mut v = PlayerStatsView::new(player, history, filter, databases, cx);
-                    if !contexts.is_empty() {
-                        v.set_match_contexts(contexts, cx);
-                    }
-                    v
-                });
+                let view =
+                    cx.new(|cx| PlayerStatsView::new(player, history, filter, databases, cx));
                 let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
                 self.stats_view = Some((view, sub));
             }
@@ -884,12 +871,35 @@ impl PlayersWorkspace {
             }
             _ => {}
         }
+        if self.detail_tab == DetailTab::Stats
+            && let Some((view, _)) = &self.stats_view
+        {
+            view.update(cx, |v, cx| {
+                if self.stats_stale && v.filter() == filter {
+                    v.reload(cx);
+                } else {
+                    v.set_filter(filter, cx);
+                }
+            });
+            self.stats_stale = false;
+        }
         self.sync_stats_active(cx);
         if let Some((view, _)) = &self.insights_view {
+            if self.detail_tab == DetailTab::Insights {
+                view.update(cx, |v, cx| {
+                    if self.insights_stale && v.filter_matches(filter) {
+                        v.reload(cx);
+                    } else {
+                        v.set_filter(filter, cx);
+                    }
+                });
+                self.insights_stale = false;
+            }
             let choices = self.compare_choices();
             let dbs = self.databases.clone();
             let pname = self.details.as_ref().map(|d| d.display_name().to_owned());
             view.update(cx, |view, cx| {
+                view.set_sidebar_width(self.sidebar_width, cx);
                 view.set_compare_choices(choices, cx);
                 view.set_databases(dbs, cx);
                 if pname.is_some() {
@@ -933,7 +943,11 @@ impl PlayersWorkspace {
         cx: &mut Context<Self>,
     ) {
         let Some(task) = spawn_facade_write(cx, move |facade| async move {
-            facade.calculate_player_luck(query, LUCK_BATCH).await
+            let progress = facade.calculate_player_luck(query, LUCK_BATCH).await?;
+            facade
+                .get_player_luck(query)
+                .await
+                .map(|luck| (progress, luck))
         }) else {
             self.cancel_luck_task(cx);
             return;
@@ -941,25 +955,35 @@ impl PlayersWorkspace {
         self._luck_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |ws, cx| match result {
-                Ok(Ok(LuckProgress {
-                    calculated,
-                    pending,
-                })) => {
-                    if calculated > 0 && pending > 0 && ws.visible {
+                Ok(Ok((
+                    LuckProgress {
+                        calculated,
+                        pending,
+                    },
+                    luck,
+                ))) => {
+                    let done = luck.points.len();
+                    let average = (done > 0)
+                        .then(|| luck.points.iter().map(|pt| pt.net()).sum::<f64>() / done as f64);
+                    let keep_going = calculated > 0
+                        && pending > 0
+                        && ws.visible
+                        && ws.detail_tab == DetailTab::Insights;
+                    if let Some((view, _)) = &ws.insights_view {
+                        view.update(cx, |v, cx| {
+                            v.update_luck(ws.insight_filter, average, done, luck.pending, cx);
+                            v.set_luck_calculating(keep_going, cx);
+                        });
+                    }
+                    if let Some((view, _)) = &ws.stats_view {
+                        view.update(cx, |v, cx| v.apply_luck(ws.insight_filter, luck, cx));
+                    }
+                    if keep_going {
                         ws.run_luck_batch(query, locale, cx);
                     } else {
                         ws._luck_task = None;
-                        if let Some((view, _)) = &ws.insights_view {
-                            view.update(cx, |view, cx| {
-                                view.set_luck_calculating(false, cx);
-                                view.reload(cx);
-                            });
-                        }
-                        if let Some((view, _)) = &ws.stats_view {
-                            view.update(cx, |view, cx| view.reload(cx));
-                        }
-                        cx.notify();
                     }
+                    cx.notify();
                 }
                 Ok(Err(err)) => {
                     ws.cancel_luck_task(cx);
@@ -991,8 +1015,18 @@ impl PlayersWorkspace {
                     });
                 }
             }
-            PlayerDetailEvent::AnalyzeUnrated => {
-                self.start_analyze_unrated(cx);
+            PlayerDetailEvent::AnalyzeUnrated(ids) => {
+                if !ids.is_empty() {
+                    self.pending_bulk_analysis = Some(ids.clone());
+                    cx.notify();
+                }
+            }
+            PlayerDetailEvent::LuckUpdated(filter, avg, done, pending) => {
+                if let Some((v, _)) = &self.insights_view {
+                    v.update(cx, |v, cx| {
+                        v.update_luck(*filter, *avg, *done, *pending, cx)
+                    });
+                }
             }
             PlayerDetailEvent::SearchDecisions(preset) => {
                 cx.emit(WorkspaceEvent::SearchDecisions(preset.clone()));
@@ -1021,13 +1055,8 @@ impl PlayersWorkspace {
                 self.insight_filter = *filter;
                 self.persist_players_prefs(cx);
                 self.cancel_luck_task(cx);
-                // Keep BOTH sibling views alive and update them in place.
-                if let Some((view, _)) = &self.stats_view {
-                    view.update(cx, |view, cx| view.set_filter(*filter, cx));
-                }
-                if let Some((view, _)) = &self.insights_view {
-                    view.update(cx, |view, cx| view.set_filter(*filter, cx));
-                }
+                // The sibling consumes the new selection on activation.
+                self.sync_tab_views(cx);
             }
         }
     }
@@ -1154,6 +1183,7 @@ impl PlayersWorkspace {
             let choices = self.compare_choices();
             view.update(cx, |view, cx| {
                 view.set_player_name(pname, cx);
+                view.set_sidebar_width(self.sidebar_width, cx);
                 view.set_compare_choices(choices, cx);
             });
         }
@@ -1210,10 +1240,6 @@ impl PlayersWorkspace {
                     Ok(page) => {
                         ws.matches_total = page.total.unwrap_or(page.items.len() as i64);
                         ws.matches = page.items;
-                        if let Some((view, _)) = &ws.stats_view {
-                            let contexts = ws.build_match_contexts();
-                            view.update(cx, |view, cx| view.set_match_contexts(contexts, cx));
-                        }
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
@@ -1686,6 +1712,7 @@ impl PlayersWorkspace {
                 let selected = self.selection == Some(PlayerSelection::Real(pid));
                 let hover_bg = if selected { p.selected } else { p.surface_alt };
                 let ent = entity.clone();
+                let compare_entity = entity.clone();
                 let sub_meta = if let Some(alias) = &hit.matching_alias {
                     Some(format!(
                         "{}: {} ({})",
@@ -1802,6 +1829,34 @@ impl PlayersWorkspace {
                                         ("games", Param::from(hit.profile.game_count)),
                                     ],
                                 )),
+                        )
+                        .when(
+                            !selected
+                                && self.detail_tab == DetailTab::Insights
+                                && self.selection.is_some(),
+                            |el| {
+                                el.child(
+                                    ActionButton::new(SharedString::from(format!(
+                                        "compare-player-{pid}"
+                                    )))
+                                    .label(I18n::t(locale, "player-insights", "compareShort"))
+                                    .palette(p)
+                                    .ghost()
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            compare_entity.update(cx, |v, cx| {
+                                                v.on_detail_event(
+                                                    &PlayerDetailEvent::CompareWith(
+                                                        PlayerSelection::Real(pid),
+                                                    ),
+                                                    cx,
+                                                )
+                                            });
+                                        },
+                                    ),
+                                )
+                            },
                         )
                         .when_some(sub_meta, |this, meta| {
                             this.child(
@@ -3034,12 +3089,11 @@ impl PlayersWorkspace {
             DetailTab::Stats => div()
                 .id("players-detail-pane")
                 .test_support()
-                .track_scroll(&self.detail_scroll)
                 .v_flex()
                 .flex_1()
                 .min_h(px(0.0))
-                .overflow_y_scroll()
-                .p(px(20.0))
+                .overflow_hidden()
+                .p(px(16.0))
                 .children(self.stats_view.as_ref().map(|(view, _)| view.clone()))
                 .into_any_element(),
             DetailTab::Insights => div()
@@ -3292,6 +3346,43 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn initial_player_selection_survives_either_directory_load_order(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (_window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| PlayersWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        workspace.update(cx, |ws, cx| {
+            let first = Uuid::new_v4();
+            ws.players = vec![PlayerSearchHit {
+                profile: make_real_details(first, "Alpha").profile,
+                matching_alias: None,
+                name_platforms: Vec::new(),
+            }];
+            for virtuals_first in [true, false] {
+                ws.selection = None;
+                ws.players_loading = virtuals_first;
+                ws.virtuals_loading = !virtuals_first;
+                ws.select_initial_if_ready(cx);
+                assert_eq!(ws.current_selection(), None);
+                ws.players_loading = false;
+                ws.virtuals_loading = false;
+                ws.select_initial_if_ready(cx);
+                assert_eq!(ws.current_selection(), Some(PlayerSelection::Real(first)));
+            }
+            let chosen = PlayerSelection::Real(Uuid::new_v4());
+            ws.select_entry(chosen, cx);
+            ws.select_initial_if_ready(cx);
+            assert_eq!(ws.current_selection(), Some(chosen));
+        });
+    }
+
+    #[gpui_kit::test]
     fn player_tables_remember_separate_page_sizes(cx: &mut gpui_kit::TestAppContext) {
         let (window, workspace) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -3479,7 +3570,9 @@ mod tests {
             assert_eq!(workspace.read(cx).detail_tab, DetailTab::Stats);
             assert!(window.find("players-sticky-header").visible());
             assert!(window.try_find("player-profile-identity-card").is_none());
-            assert!(window.find("player-stats-trend").visible());
+            // With no facade in this test, history alone must not leak into an unscoped chart.
+            assert!(window.try_find("player-stats-trend").is_none());
+            assert!(window.find("player-stats").visible());
 
             window.click("player-detail-tab-insights", cx);
             window.render_frame(cx);
@@ -3665,6 +3758,10 @@ mod tests {
         let matches = (1..=13)
             .rev()
             .map(|index| DatabaseMatch {
+                source_revision: 0,
+                analysis_id: None,
+                analysis_revision: None,
+                review_state: Default::default(),
                 occurrence: None,
                 player_sides: Some(vec![0]),
                 opponent_player_id: Some(Uuid::from_u128(index)),

@@ -197,6 +197,7 @@ fn finished(tx: &WriteTx<'_>, job_id: Uuid) -> Result<()> {
 }
 
 /// Reuse an active job with the same position, kind, depth and engine, or queue a new one.
+#[cfg(test)]
 pub(crate) async fn create_position_job(
     library: &Store,
     position_id: Uuid,
@@ -204,6 +205,21 @@ pub(crate) async fn create_position_job(
     plies: i32,
     snapshot: EngineSnapshot,
 ) -> Result<Job> {
+    Ok(
+        submit_position_job(library, position_id, kind, plies, snapshot)
+            .await?
+            .0,
+    )
+}
+
+/// Report ownership in the insert transaction so a batch can safely cancel only its own jobs.
+pub(crate) async fn submit_position_job(
+    library: &Store,
+    position_id: Uuid,
+    kind: &'static str,
+    plies: i32,
+    snapshot: EngineSnapshot,
+) -> Result<(Job, bool)> {
     let engine_config = snapshot.fingerprint();
     library
         .write(move |tx| {
@@ -241,7 +257,9 @@ pub(crate) async fn create_position_job(
                     "queued",
                     &json!({"status": "queued", "progress": 0}),
                 )?;
-                return get_job(tx, id)?.context("The new job");
+                return get_job(tx, id)?
+                    .context("The new job")
+                    .map(|job| (job, true));
             }
             tx.query_row(
                 &format!(
@@ -252,6 +270,7 @@ pub(crate) async fn create_position_job(
                 job,
             )
             .context("The active job")
+            .map(|job| (job, false))
         })
         .await
 }

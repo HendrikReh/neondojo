@@ -90,6 +90,7 @@ impl LibraryWorkspace {
             self.sync_job_watcher(cx);
         }
         if reload {
+            self.load_databases(cx);
             if self.loading_matches {
                 // Let the in-flight query finish, then cover any later commit.
                 self.pending_job_refresh = true;

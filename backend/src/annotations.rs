@@ -200,8 +200,6 @@ pub(crate) const ANNOTATION_MATCH_JOIN_SQL: &str = "annotations a LEFT JOIN posi
 /// Owning `match_uuid` expression for [`ANNOTATION_MATCH_JOIN_SQL`].
 pub(crate) const ANNOTATION_MATCH_UUID_EXPR: &str =
     "coalesce(a.match_uuid,p.match_uuid,g.match_uuid,mv.match_uuid)";
-/// Subquery `FROM … WHERE` joining `annotations` (`n`) to an outer `matches m`.
-pub(crate) const MATCH_ANNOTATION_EXISTS_FROM: &str = "FROM annotations n LEFT JOIN positions np ON np.id=n.position_uuid LEFT JOIN match_games ng ON ng.id=n.game_uuid LEFT JOIN match_moves nm ON nm.id=n.move_uuid WHERE coalesce(n.match_uuid,np.match_uuid,ng.match_uuid,nm.match_uuid)=m.id";
 
 pub(crate) async fn load_target_annotation(
     state: &AppState,

@@ -113,7 +113,7 @@ impl DecisionSearchView {
             columns.push(DecisionColumnSpec {
                 kind: DecisionGridColumn::Data(kind),
                 width: self.table_layout.width_for(kind),
-                sort: Some(if kind != self.sort_column {
+                sort: (!self.blind).then_some(if kind != self.sort_column {
                     ColumnSort::Default
                 } else {
                     match self.direction {
@@ -314,6 +314,14 @@ impl TableDelegate for DecisionGrid {
         };
         let full_label = I18n::t(locale, "decision-search", col_kind.id());
 
+        if spec.sort.is_none() {
+            return div()
+                .px(px(6.))
+                .text_table_heading()
+                .text_color(p.muted)
+                .child(label)
+                .into_any_element();
+        }
         let owner = self.owner.clone();
         let icon = match spec.sort {
             Some(ColumnSort::Ascending) => Some(ActionIconName::SortUp),
@@ -445,7 +453,26 @@ impl TableDelegate for DecisionGrid {
             cell = cell.justify_end().tabular_nums();
         }
 
+        if ws.blind
+            && matches!(
+                col,
+                DecisionTableColumn::Played
+                    | DecisionTableColumn::Best
+                    | DecisionTableColumn::Loss
+                    | DecisionTableColumn::Theme
+                    | DecisionTableColumn::GamePlan
+            )
+        {
+            return cell.child("—").into_any_element();
+        }
         match col {
+            DecisionTableColumn::Dice => {
+                cell = cell.child(if hit.kind == "checker" {
+                    super::dice_label(&hit.position.dice)
+                } else {
+                    "—".to_owned()
+                })
+            }
             DecisionTableColumn::Match => {
                 cell = cell.child(
                     div()
@@ -461,7 +488,7 @@ impl TableDelegate for DecisionGrid {
                 ));
             }
             DecisionTableColumn::Kind => {
-                let lbl = match hit.mistake_kind {
+                let lbl = match hit.mistake_kind.filter(|_| !ws.blind) {
                     Some(mk) => mistake_kind_label(locale, mk),
                     None => decision_kind_label(locale, &hit.kind),
                 };
@@ -511,7 +538,7 @@ impl TableDelegate for DecisionGrid {
             DecisionTableColumn::Loss => {
                 let sev =
                     SeverityStyle::resolve(ws.error_thresholds().classify(hit.equity_loss), &p);
-                cell = cell.child(
+                cell = cell.child(super::loss_bar(hit.equity_loss, &sev)).child(
                     div()
                         .px(px(5.0))
                         .py(px(1.0))

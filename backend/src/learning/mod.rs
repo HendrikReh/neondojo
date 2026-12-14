@@ -51,7 +51,13 @@ pub(crate) use management::{
 };
 mod reviews;
 pub use reviews::sqlite::RatingUndo;
-pub(crate) use reviews::sqlite::{rate_with_undo, undo_rating};
+pub(crate) use reviews::sqlite::{decision_history, rate_with_undo, undo_rating};
+
+/// Shared schedule and most recent native ratings, independent of deck membership.
+pub struct DecisionHistory {
+    pub card: CardQuestion,
+    pub ratings: Vec<(DateTime<Utc>, String)>,
+}
 mod rounds;
 pub(crate) use rounds::sqlite::{start_cards, start_mixed};
 pub use rounds::{

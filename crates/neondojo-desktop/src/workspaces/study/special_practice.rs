@@ -54,6 +54,10 @@ impl StudyWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        Self::score_variants_for_card(card_id, window, cx);
+    }
+
+    pub(crate) fn score_variants_for_card(card_id: Uuid, window: &mut Window, cx: &mut App) {
         let board_view = cx.new(|cx| themed_board("study-score-variants-board", cx));
         let state = cx.new(|_| ScoreVariantsModalState {
             card_id,
@@ -72,7 +76,7 @@ impl StudyWorkspace {
             let task = TokioBridge::write(cx, move || async move {
                 facade.start_score_variants(card_id).await
             });
-            cx.spawn(async move |_, cx| {
+            cx.spawn(async move |cx| {
                 let res = task.await;
                 cx.update(|cx| {
                     st_load.update(cx, |s, cx| {

@@ -70,6 +70,7 @@ pub mod practice;
 mod search;
 pub mod similar_positions;
 mod untrusted_sqlite;
+pub mod variation;
 
 pub mod engine_matches;
 mod engine_process;

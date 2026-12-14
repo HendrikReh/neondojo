@@ -437,6 +437,7 @@ impl LibraryFilterDefinition {
                 "Unsupported library filter scope; expected 'library'",
             ));
         }
+        self.query.validate_refinements()?;
         self.query.after = None;
         self.query.page = None;
         self.query.limit = None;
