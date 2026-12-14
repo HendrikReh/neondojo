@@ -1,5 +1,5 @@
     JOIN anki_package_decks d ON (d.package,d.source_id)=(c.package,c.source_id)
-    WHERE ?1 IS NULL AND c.due<=?2 AND c.kind=2
+    WHERE ?1 IS NULL AND c.kind=2
     GROUP BY d.name
 ), homes AS (
     SELECT DISTINCT package,source_id FROM cards WHERE package IS NOT NULL
@@ -37,7 +37,8 @@
     -- The daily limit applies to the gathered set, before display sorting.
     -- Highest Position reverses the source order. The other gather modes use
     -- ascending position here, with source card IDs for older imports.
-    SELECT c.*,b.home_name,b.new_left,b.review_left,b.new_minimum,b.ignore_review_limit,b.reviews_waiting,b.new_sort,
+    SELECT c.deck_id,c.id,c.version,c.due,c.is_new,c.template_number,c.kind,
+           b.home_name,b.new_left,b.review_left,b.new_minimum,b.ignore_review_limit,b.reviews_waiting,b.new_sort,
            row_number() OVER (PARTITION BY c.deck_id,b.home_name,c.kind ORDER BY
                CASE WHEN b.home_name IS NOT NULL AND c.kind=0 THEN
                    CASE WHEN b.new_gather=2 THEN -c.source_position ELSE c.source_position END
@@ -45,7 +46,6 @@
                CASE WHEN b.home_name IS NOT NULL AND c.kind=0 THEN c.source_card_id END NULLS LAST,
                c.due,c.id) AS position
     FROM cards c LEFT JOIN budget b ON (b.home_package,b.home_id)=(c.package,c.source_id)
-    WHERE c.due<=?2
 ), eligible AS (
     SELECT o.*,CASE WHEN home_name IS NULL THEN (kind!=0 OR position<=?3)
         WHEN kind=2 THEN position<=review_left
