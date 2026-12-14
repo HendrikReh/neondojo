@@ -5,6 +5,7 @@ mod engine_installation;
 mod game_plan_rules;
 mod game_results;
 mod mat_corpus;
+mod match_database;
 mod match_reads;
 mod neongammon;
 mod ogxm_import;

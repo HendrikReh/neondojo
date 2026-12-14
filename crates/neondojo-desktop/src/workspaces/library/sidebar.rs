@@ -48,117 +48,133 @@ impl LibraryWorkspace {
                 .child(label)
         };
 
-        let render_db_row =
-            |db: &Database, window: &mut gpui_kit::Window, cx: &mut Context<Self>| {
-                let db_id = db.id;
-                let selected = self.selected_database_id == Some(db_id)
-                    && self.active_saved_filter_id.is_none();
-                let display_name = database_display_name(db, locale);
-                let base_tooltip = database_tooltip(db, locale);
-                let coverage_tip = (db.match_count > 0).then(|| {
-                    I18n::format(
-                        locale,
-                        "library",
-                        "analyzedCoverageTooltip",
-                        &[
-                            ("analyzed", Param::from(db.analyzed_count)),
-                            ("total", Param::from(db.match_count)),
-                        ],
-                    )
-                });
-                let tooltip_text = match (base_tooltip, coverage_tip) {
-                    (Some(a), Some(b)) => Some(format!("{a} · {b}")),
-                    (Some(a), None) => Some(a),
-                    (None, Some(b)) => Some(b),
-                    (None, None) => None,
-                };
-                let icon = if db.is_system {
-                    ActionIconName::SystemDatabase
-                } else {
-                    ActionIconName::Database
-                };
-                let ent = entity.clone();
-                let row_id = SharedString::from(format!("library-db-{db_id}"));
-                let row_focus = window
-                    .use_keyed_state(
-                        SharedString::from(format!("{row_id}-focus")),
-                        cx,
-                        |_, cx| cx.focus_handle(),
-                    )
-                    .read(cx)
-                    .clone();
-                let count_label = if db.match_count > 0 {
-                    format!("{}/{}", db.analyzed_count, db.match_count)
-                } else {
-                    "0".to_string()
-                };
-
-                gpui_kit::base::Button::new(row_id)
-                    .tab_stop(true)
-                    .selected(selected)
-                    .track_focus(&row_focus)
-                    .accessibility_label(SharedString::from(format!(
-                        "{display_name} ({})",
-                        db.match_count
-                    )))
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(transparent)
-                    .focus_visible(move |s| s.border_2().border_color(p.accent))
-                    .cursor_pointer()
-                    .bg(if selected { p.selected } else { p.surface_alt })
-                    .text_color(if selected { p.accent } else { p.text })
-                    .hover(move |s| s.bg(p.selected))
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |this, cx| this.select_database(Some(db_id), cx));
-                    })
-                    .when_some(tooltip_text, |el, tip| {
-                        el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    })
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(action_icon(
-                                icon,
-                                14.0,
-                                if selected { p.accent } else { p.muted },
-                            ))
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(if selected {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .truncate()
-                                    .child(display_name),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_micro()
-                            .tabular_nums()
-                            .text_color(if selected {
-                                p.accent
-                            } else if db.match_count > 0 && db.analyzed_count == db.match_count {
-                                p.success_text
-                            } else {
-                                p.muted
-                            })
-                            .child(count_label),
-                    )
+        let render_db_row = |db: &Database,
+                             window: &mut gpui_kit::Window,
+                             cx: &mut Context<Self>| {
+            let db_id = db.id;
+            let selected =
+                self.selected_database_id == Some(db_id) && self.active_saved_filter_id.is_none();
+            let display_name = database_display_name(db, locale);
+            let base_tooltip = database_tooltip(db, locale);
+            let coverage_tip = (db.match_count > 0).then(|| {
+                I18n::format(
+                    locale,
+                    "library",
+                    "analyzedCoverageTooltip",
+                    &[
+                        ("analyzed", Param::from(db.analyzed_count)),
+                        ("total", Param::from(db.match_count)),
+                    ],
+                )
+            });
+            let tooltip_text = match (base_tooltip, coverage_tip) {
+                (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
             };
+            let icon = if db.is_system {
+                ActionIconName::SystemDatabase
+            } else {
+                ActionIconName::Database
+            };
+            let ent = entity.clone();
+            let row_id = SharedString::from(format!("library-db-{db_id}"));
+            let row_focus = window
+                .use_keyed_state(
+                    SharedString::from(format!("{row_id}-focus")),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone();
+            let count_label = if db.match_count > 0 {
+                format!("{}/{}", db.analyzed_count, db.match_count)
+            } else {
+                "0".to_string()
+            };
+
+            gpui_kit::base::Button::new(row_id)
+                .tab_stop(true)
+                .selected(selected)
+                .track_focus(&row_focus)
+                .accessibility_label(SharedString::from(format!(
+                    "{display_name} ({})",
+                    db.match_count
+                )))
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(transparent)
+                .focus_visible(move |s| s.border_2().border_color(p.accent))
+                .cursor_pointer()
+                .bg(if selected { p.selected } else { p.surface_alt })
+                .text_color(if selected { p.accent } else { p.text })
+                .hover(move |s| s.bg(p.selected))
+                .on_click(move |_, _, cx| {
+                    ent.update(cx, |this, cx| this.select_database(Some(db_id), cx));
+                })
+                .when_some(tooltip_text, |el, tip| {
+                    el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(action_icon(
+                            icon,
+                            14.0,
+                            if selected { p.accent } else { p.muted },
+                        ))
+                        .child(
+                            div()
+                                .text_label()
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .truncate()
+                                .child(display_name),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_micro()
+                        .tabular_nums()
+                        .text_color(if selected {
+                            p.accent
+                        } else if db.match_count > 0 && db.analyzed_count == db.match_count {
+                            p.success_text
+                        } else {
+                            p.muted
+                        })
+                        .child(count_label)
+                        .v_flex()
+                        .when(db.match_count > 0, |el| {
+                            el.child(
+                                div()
+                                    .w(px(38.))
+                                    .h(px(3.))
+                                    .bg(p.border)
+                                    .rounded(px(1.5))
+                                    .child(
+                                        div().h_full().bg(p.accent).w(px(38.
+                                            * (db.analyzed_count as f32 / db.match_count as f32)
+                                                .clamp(0., 1.))),
+                                    ),
+                            )
+                        }),
+                )
+        };
 
         let all_count_label = if total_matches > 0 {
             format!("{total_analyzed}/{total_matches}")

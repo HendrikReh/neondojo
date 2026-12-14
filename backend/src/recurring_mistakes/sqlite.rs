@@ -484,7 +484,7 @@ pub(crate) async fn refresh_scope(
     refresh_scope_opt(library, database, Some(names), independent_only).await
 }
 
-async fn refresh_scope_opt(
+pub(crate) async fn refresh_scope_opt(
     library: &Store,
     database: Option<Uuid>,
     names: Option<Vec<String>>,

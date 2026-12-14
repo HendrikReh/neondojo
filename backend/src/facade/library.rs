@@ -87,6 +87,24 @@ impl BackendFacade {
         })
     }
 
+    /// All eligible distinct match IDs in the applied search, across every page.
+    pub fn library_insights(
+        &self,
+        query: LibraryQuery,
+    ) -> FacadeFuture<'_, databases::LibraryInsights> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(databases::library_insights(self.state.library(), query).await?)
+        })
+    }
+
+    pub fn filtered_analysis_ids(&self, query: LibraryQuery) -> FacadeFuture<'_, Vec<Uuid>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(databases::filtered_analysis_ids(self.state.library(), query).await?)
+        })
+    }
+
     pub fn list_saved_library_filters(&self) -> FacadeFuture<'_, Vec<SavedLibraryFilter>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;

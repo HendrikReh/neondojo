@@ -1615,6 +1615,7 @@ async fn headless_study_searches_all_players_and_databases(cx: &mut gpui_kit::Te
                         updated_at: Utc::now(),
                         match_count: 0,
                         analyzed_count: 0,
+                        eligible_count: 0,
                     })
                     .collect();
                 ws.selected_player = players[0].clone();

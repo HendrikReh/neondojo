@@ -11,8 +11,7 @@ use crate::ui::pagination::{NumberedSearchPagination, rows_per_page};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::dialogs::BatchDialogKind;
 use crate::workspaces::library::state::{
-    ColumnLayoutState, clone_database_match, database_display_name, format_library_analysis_status,
-    resumable_session_id,
+    ColumnLayoutState, clone_database_match, format_library_analysis_status, resumable_session_id,
 };
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -36,16 +35,11 @@ impl LibraryWorkspace {
     ) -> impl IntoElement {
         let entity = cx.entity();
         let has_occurrences = self.applied_filters.has_position_filter();
-        let active_db_label = self
-            .selected_database_id
-            .and_then(|id| self.databases.iter().find(|d| d.id == id))
-            .map(|db| database_display_name(db, locale))
-            .unwrap_or_else(|| I18n::t(locale, "library", "allDatabases").to_string());
-
-        let count_text = match self.total_matches {
-            Some(total) => format!("{active_db_label} · {total}"),
-            None => format!("{active_db_label} · {}", self.matches.len()),
-        };
+        let count_text = format!(
+            "{} {}",
+            I18n::t(locale, "library", "resultsLabel"),
+            self.total_matches.unwrap_or(self.matches.len() as i64)
+        );
 
         let hidden_sort_badge = self
             .columns
@@ -116,6 +110,26 @@ impl LibraryWorkspace {
                             .text_color(p.text)
                             .child(count_text),
                     )
+                    .when(self.offers_compact_columns(), |el| {
+                        el.child(
+                            ActionButton::new("library-secondary-columns")
+                                .label(I18n::t(
+                                    locale,
+                                    "library",
+                                    if self.expand_columns {
+                                        "compactColumns"
+                                    } else {
+                                        "moreColumns"
+                                    },
+                                ))
+                                .palette(p)
+                                .on_click(cx.listener(|ws, _, _, cx| {
+                                    ws.expand_columns = !ws.expand_columns;
+                                    ws.sync_match_table(crate::i18n::current_locale(cx), cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when_some(hidden_sort_badge, |el, badge| {
                         el.child(
                             div()
@@ -205,6 +219,14 @@ impl LibraryWorkspace {
                     .h_flex()
                     .items_center()
                     .gap(px(6.0))
+                    .flex_wrap()
+                    .child(
+                        ActionButton::new("library-insights")
+                            .label(I18n::t(locale, "library", "libraryInsights"))
+                            .palette(p)
+                            .disabled(self.facade.is_none())
+                            .on_click(cx.listener(|ws, _, _, cx| ws.toggle_insights(cx))),
+                    )
                     .when(self.columns.has_custom_widths(), |el| {
                         let ent = entity.clone();
                         el.child(
@@ -293,6 +315,26 @@ impl LibraryWorkspace {
             .v_flex()
             .gap(px(8.0))
             .child(toolbar)
+            .when(
+                self.insights_task.is_some() || self.insights.is_some(),
+                |el| el.child(self.render_insights(p, locale)),
+            )
+            .when_some(self.preparation_progress, |el, (done, total)| {
+                el.child(
+                    ActionButton::new("library-cancel-prepare")
+                        .palette(p)
+                        .label(format!(
+                            "{} · {done}/{total} · {}",
+                            I18n::t(locale, "library", "preparing"),
+                            I18n::t(locale, "library", "stopBatch")
+                        ))
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.bulk_preparation = None;
+                            ws.preparation_progress = None;
+                            cx.notify();
+                        })),
+                )
+            })
             .when(self.show_bulk_queue_popover, |el| {
                 el.child(self.render_bulk_queue_popover(p, locale, cx))
             })
@@ -695,6 +737,75 @@ impl LibraryWorkspace {
 
         div()
             .id("library-columns-popover")
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(
+                        [
+                            ("", "customView"),
+                            ("review", "reviewQueue"),
+                            ("organize", "organizeView"),
+                        ]
+                        .map(|(layout, label)| {
+                            gpui_kit::base::Button::new(SharedString::from(format!(
+                                "library-layout-{label}"
+                            )))
+                            .tab_index(0)
+                            .text_meta()
+                            .text_color(if self.layout == layout {
+                                p.accent
+                            } else {
+                                p.text
+                            })
+                            .rounded(px(4.))
+                            .bg(p.surface_alt)
+                            .p(px(6.))
+                            .cursor_pointer()
+                            .child(I18n::t(locale, "library", label))
+                            .on_click(cx.listener(move |ws, _, _, cx| ws.switch_layout(layout, cx)))
+                        }),
+                    )
+                    .child(
+                        ActionButton::new("library-pr-threshold")
+                            .label(format!(
+                                "PR ≥ {}",
+                                if self.emphasize_pr == 0 {
+                                    "—".to_string()
+                                } else {
+                                    self.emphasize_pr.to_string()
+                                }
+                            ))
+                            .tooltip(I18n::t(locale, "library", "emphasizePr"))
+                            .palette(p)
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.emphasize_pr = match ws.emphasize_pr {
+                                    0 => 5,
+                                    5 => 8,
+                                    8 => 12,
+                                    _ => 0,
+                                };
+                                ws.persist_library_prefs(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ActionButton::new("library-luck-bars")
+                            .label(format!(
+                                "{} {}",
+                                if self.luck_bars { "✓" } else { "○" },
+                                I18n::t(locale, "library", "luckBars")
+                            ))
+                            .palette(p)
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.luck_bars = !ws.luck_bars;
+                                ws.persist_library_prefs(cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
             .test_support()
             .v_flex()
             .gap(px(8.0))
@@ -777,6 +888,12 @@ impl LibraryWorkspace {
         let can_export = self.selection.can_export() && self.facade.is_some();
         let can_tags = self.facade.is_some();
 
+        let hidden = self
+            .selection
+            .items()
+            .iter()
+            .filter(|row| !self.matches.iter().any(|m| m.id == row.id))
+            .count();
         let selected_label = I18n::format(
             locale,
             "library",
@@ -808,7 +925,10 @@ impl LibraryWorkspace {
                             .font_weight(FontWeight::SEMIBOLD)
                             .tabular_nums()
                             .text_color(p.text)
-                            .child(selected_label),
+                            .child(format!(
+                                "{selected_label} · {hidden} {}",
+                                I18n::t(locale, "library", "hiddenCount")
+                            )),
                     )
                     .child(div().text_micro().text_color(p.muted).child(I18n::t(
                         locale,
@@ -822,6 +942,16 @@ impl LibraryWorkspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(6.0))
+                    .child(
+                        ActionButton::new("library-compare-selection")
+                            .palette(p)
+                            .label(I18n::t(locale, "library", "compareSelected"))
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.show_selection = !ws.show_selection;
+                                ws.comparison.clear();
+                                cx.notify();
+                            })),
+                    )
                     .when_some(
                         single
                             .as_ref()
@@ -1143,6 +1273,28 @@ impl LibraryWorkspace {
                 )))
             })
             .child(table_content)
+            .when(self.show_selection && !self.selection.is_empty(), |el| {
+                el.child(self.render_selected(p, locale, cx))
+            })
+            .when_some(self.action_notice.as_ref(), |el, msg| {
+                el.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_meta()
+                        .child(msg.clone())
+                        .child(
+                            ActionButton::new("library-dismiss-action")
+                                .icon(ActionIconName::Close)
+                                .palette(p)
+                                .on_click(cx.listener(|ws, _, _, cx| {
+                                    ws.action_notice = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .when(!self.selection.is_empty(), |el| {
                 el.child(self.render_batch_bar(p, locale, cx))
             })

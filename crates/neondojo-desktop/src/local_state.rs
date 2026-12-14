@@ -122,8 +122,26 @@ impl AnalysisBoardWidths {
 }
 
 /// Local Match Library table & bulk-analysis session preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryLayout {
+    pub visible_columns: Vec<String>,
+    pub column_order: Vec<String>,
+    pub column_widths: BTreeMap<String, u32>,
+    pub sort: TableSort,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryUiPrefs {
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub layouts: BTreeMap<String, LibraryLayout>,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub emphasize_pr: u8,
+    #[serde(default)]
+    pub luck_bars: bool,
     #[serde(default)]
     pub database_id: String,
     #[serde(default)]
@@ -899,6 +917,7 @@ mod tests {
                 sidebar_width: Some(280),
                 inspector_open: true,
                 inspector_width: Some(320),
+                ..Default::default()
             },
             positions: PositionsUiPrefs {
                 visible_columns: vec!["origin".into(), "loss".into()],

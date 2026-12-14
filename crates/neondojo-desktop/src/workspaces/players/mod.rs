@@ -3665,6 +3665,10 @@ mod tests {
         let matches = (1..=13)
             .rev()
             .map(|index| DatabaseMatch {
+                source_revision: 0,
+                analysis_id: None,
+                analysis_revision: None,
+                review_state: Default::default(),
                 occurrence: None,
                 player_sides: Some(vec![0]),
                 opponent_player_id: Some(Uuid::from_u128(index)),

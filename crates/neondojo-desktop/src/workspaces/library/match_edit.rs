@@ -321,6 +321,7 @@ impl MatchDraft {
             value(Tags).map(|tags| MatchTagEdit::Replace(tag_lines(&tags)))
         };
         Ok(MatchEdit {
+            review_state: None,
             display_name: value(Name),
             white: value(White),
             black: value(Black),

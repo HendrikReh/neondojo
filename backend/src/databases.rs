@@ -27,8 +27,8 @@ pub(crate) mod sqlite;
 use actions::*;
 use browse::*;
 pub(crate) use browse::{
-    ANALYSIS_STATUS_FILTERS, DATE_FIELDS, MATCH_TYPES, RESULT_STATES, library_matches, sort_spec,
-    valid_match_points_range, valid_pr_range,
+    ANALYSIS_STATUS_FILTERS, DATE_FIELDS, MATCH_TYPES, RESULT_STATES, filtered_analysis_ids,
+    library_insights, library_matches, sort_spec, valid_match_points_range, valid_pr_range,
 };
 use repo::*;
 pub(crate) use routes::{
@@ -144,6 +144,8 @@ pub struct Database {
     pub match_count: i64,
     #[serde(default)]
     pub analyzed_count: i64,
+    #[serde(default)]
+    pub eligible_count: i64,
 }
 #[derive(Deserialize)]
 pub struct DatabaseWrite {
@@ -199,6 +201,14 @@ pub struct LibraryOccurrence {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DatabaseMatch {
+    #[serde(default)]
+    pub review_state: ReviewState,
+    #[serde(default)]
+    pub source_revision: i64,
+    #[serde(default)]
+    pub analysis_id: Option<String>,
+    #[serde(default)]
+    pub analysis_revision: Option<String>,
     /// Present in position-filtered results, where every stored occurrence is a row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence: Option<LibraryOccurrence>,
@@ -273,8 +283,69 @@ pub struct LibraryPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
 }
+/// Counts over distinct matches. Each category totals the same filtered set.
+#[derive(Debug, Default)]
+pub struct LibraryInsights {
+    pub total: i64,
+    pub completed: i64,
+    pub imported: i64,
+    pub partial: i64,
+    pub months: Vec<(String, i64)>,
+    pub players: Vec<(String, i64)>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewState {
+    #[default]
+    New,
+    Reviewing,
+    Reviewed,
+    Revisit,
+}
+impl ReviewState {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Reviewing => "reviewing",
+            Self::Reviewed => "reviewed",
+            Self::Revisit => "revisit",
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryRefinements {
+    pub review: Option<ReviewState>,
+    pub recent_days: Option<u16>,
+    pub engine: Option<String>,
+    pub min_plies: Option<u8>,
+    pub loss_milli: Option<u32>,
+}
+impl LibraryRefinements {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+    pub(crate) fn validate(&self) -> ApiResult<()> {
+        if self.recent_days == Some(0)
+            || self.min_plies.is_some_and(|n| !(1..=5).contains(&n))
+            || self.loss_milli == Some(0)
+            || self
+                .engine
+                .as_deref()
+                .is_some_and(|e| !matches!(e, "gnubg" | "neongammon" | "puretd" | "tachiai"))
+        {
+            return Err(ApiError::invalid("Invalid library filter"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct LibraryQuery {
+    #[serde(default, skip_serializing_if = "LibraryRefinements::is_empty")]
+    pub refinements: LibraryRefinements,
     pub database_id: Option<Uuid>,
     pub q: Option<String>,
     pub player: Option<String>,
@@ -469,6 +540,21 @@ fn validate_database(w: &DatabaseWrite) -> ApiResult<()> {
 
 impl LibraryQuery {
     /// The player whose sides the rows report: `(id, virtual profile)`.
+    pub(crate) fn validate_refinements(&self) -> ApiResult<()> {
+        self.refinements.validate()?;
+        if self.player_id.is_some() && self.virtual_player_id.is_some() {
+            return Err(ApiError::invalid(
+                "Choose either player_id or virtual_player_id",
+            ));
+        }
+        if matches!(self.result.as_deref(), Some("player_won" | "player_lost"))
+            && self.player_scope().is_none()
+        {
+            return Err(ApiError::invalid("Choose a player for a relative result"));
+        }
+        Ok(())
+    }
+
     fn player_scope(&self) -> Option<(Uuid, bool)> {
         self.player_id
             .map(|id| (id, false))
