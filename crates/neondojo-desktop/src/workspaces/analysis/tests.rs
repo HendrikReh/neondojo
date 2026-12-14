@@ -2249,6 +2249,15 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
+            for (button, hint) in [
+                ("candidates-unit-emg", "emgHint"),
+                ("candidates-unit-mwc", "mwcHint"),
+            ] {
+                assert_eq!(
+                    window.find(button).description(),
+                    Some(neondojo_i18n::I18n::t(locale, "candidate", hint))
+                );
+            }
             let radios = window.within(filters).find_all_by_role(Role::RadioButton);
             assert_eq!(radios.len(), 6);
             assert_eq!(radios[1].label(), Some(errors_label));

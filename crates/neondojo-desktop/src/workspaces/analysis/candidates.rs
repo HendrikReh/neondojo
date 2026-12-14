@@ -488,6 +488,7 @@ fn render_candidates_subtab(
                             .child(
                                 ActionButton::new("candidates-unit-emg")
                                     .label("EMG")
+                                    .tooltip(I18n::t(locale, "candidate", "emgHint"))
                                     .active(display_mode == EquityDisplayMode::Emg)
                                     .palette(p)
                                     .on_click(move |_, w, cx| {
@@ -497,6 +498,7 @@ fn render_candidates_subtab(
                             .child(
                                 ActionButton::new("candidates-unit-mwc")
                                     .label("MWC")
+                                    .tooltip(I18n::t(locale, "candidate", "mwcHint"))
                                     .active(display_mode == EquityDisplayMode::Mwc)
                                     .palette(p)
                                     .on_click(move |_, w, cx| {
