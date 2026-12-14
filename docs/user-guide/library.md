@@ -236,7 +236,21 @@ and check the aliases and matches. You can use a single player entry
 immediately. A name from a bot match appears under **NeonDojo**. The bot
 itself has no personal profile.
 
+Press **Down** or **Enter** in search to open the first result. Use the
+bookmark beside a profile to pin it. **Favorites and recent players**
+also lists the last twelve profiles you opened this session. **Back** and
+**Forward** return to the tab, filters and page you were using.
+
 [![A player profile with its alias, separate checker and cube ratings and the match that contributed them](images/players.webp)](images/players.webp)
+
+Choose **Match details** to see your opponent’s PR, the event and the
+rating source. **PR Δ** subtracts your opponent’s rating from yours.
+A negative number means your PR was lower. A blank means the ratings
+cannot be compared.
+
+Use **Export CSV** on **Profile** to save every page of the filtered match
+list in the current order. On **Stats** or **Insights**, the same button
+saves the report, its filters and any loaded comparison.
 
 ### Aliases, merges, and virtual profiles
 
@@ -244,7 +258,7 @@ itself has no personal profile.
 | --- | --- |
 | One player also uses another name | **Edit → Add alias** records the name and its platform. |
 | You already have several player entries and want a combined view | **New virtual** creates a group. Use **Add member …** to include the entries. They remain individually accessible. |
-| You confirmed that two entries represent the same person and want a single permanent entry | Back up first. Open the entry to keep and use **Merge …**. The other entry is removed and its aliases and history move to the retained player. |
+| You confirmed that two entries represent the same person and want a single permanent entry | Back up first. Open the entry to keep and use **Merge …**. Check both platforms, the distinct match count and which fields will be kept. Confirming moves the aliases and history to the retained player and removes the other entry. |
 | You want to store biographical details | **Edit** can set a display name, country, birth year, tags, comments and a manual **Profile PR**. This entered rating is separate from calculated match ratings. |
 
 ### A worked example
@@ -307,16 +321,22 @@ single rated match, enough to inspect a result but too little to show a trend.
 
 [![Stats shows one rated match, its result by length, the opponent, luck and dice](images/players-stats.webp)](images/players-stats.webp)
 
-- Use the same analysis profile over time. **Recent PR** weights up to
+- To compare matches analyzed at the same depth, open **All displayed
+  analyses** beside the tabs and choose an analysis profile. Both tabs
+  apply this filter before selecting the last 25 matches. Switch back to
+  **All displayed analyses** to include imported results.
+- Choose a **Rolling average** of 5, 10, 25 or 50 rated matches to smooth
+  the chart. The match selection stays the same. **Recent PR** weights up to
   ten rated matches by decision count. With 20 you can compare two groups
   of ten. A lower PR means less value lost per rated decision.
 - Click a chart point to highlight it, then **Enter** or double-click to
   open the match. Choose a match length or **Head-to-head** for a rival
   to narrow both tabs. Check luck coverage and separate opening rolls
   from ordinary dice before comparing them.
-- Use **Analyze selection** for the filtered group. **Analyze unrated
-  matches …** looks across the player’s eligible history for matches without
-  an analysis. For a calculated PR choose GNUbg and the whole match.
+- Use **Analyze selection** for the filtered group. On **Profile**, choose
+  **Entire profile · Analyze …** to find eligible matches across all
+  databases. Check the count in the dialog before starting. For a calculated
+  PR choose GNUbg and the whole match.
   Assisted or running bot games still appear in the list without contributing to PR.
 
 #### Choose what to practice in Insights

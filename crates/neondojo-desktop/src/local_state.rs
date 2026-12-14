@@ -233,6 +233,8 @@ pub struct PlayersUiPrefs {
     pub training_views: Vec<TrainingView>,
     #[serde(default = "default_players_detail_tab")]
     pub detail_tab: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_profile: Option<Uuid>,
     #[serde(default = "default_players_all")]
     pub period: String,
     #[serde(default)]
@@ -261,6 +263,7 @@ impl Default for PlayersUiPrefs {
             training_views: vec![],
             detail_tab: default_players_detail_tab(),
             period: default_players_all(),
+            rating_profile: None,
             independent_only: false,
             dice_phase: default_players_all(),
             database_id: None,
@@ -455,6 +458,15 @@ impl SavedBoardTheme {
     }
 }
 
+/// Local player shortcuts store identities only. Names are resolved in the open library.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DirectoryPrefs {
+    pub favorites: Vec<Uuid>,
+    pub compact: bool,
+    pub match_details: bool,
+}
+
 /// Authoritative local desktop UI state persisted in `ui-state.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalUiState {
@@ -501,6 +513,8 @@ pub struct LocalUiState {
     pub study: StudyUiPrefs,
     #[serde(default)]
     pub players: PlayersUiPrefs,
+    #[serde(default)]
+    pub player_directory: DirectoryPrefs,
     /// Bounds use display-local coordinates. When zoomed they describe the restore frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBoundsPref>,
@@ -559,6 +573,7 @@ impl Default for LocalUiState {
             play_history_collapsed: false,
             study: StudyUiPrefs::default(),
             players: PlayersUiPrefs::default(),
+            player_directory: DirectoryPrefs::default(),
             window_bounds: None,
             window_zoomed: None,
             window_display: None,
@@ -1233,6 +1248,7 @@ mod tests {
                 detail_tab: "stats".into(),
                 period: "quarter".into(),
                 independent_only: true,
+                rating_profile: None,
                 dice_phase: "contact".into(),
                 database_id: Some("  db-42  ".into()),
                 format_filter: "money".into(),
@@ -1264,6 +1280,7 @@ mod tests {
             detail_tab: "bogus".into(),
             period: "forever".into(),
             independent_only: false,
+            rating_profile: None,
             dice_phase: "unknown".into(),
             database_id: Some("   ".into()),
             format_filter: "weird".into(),

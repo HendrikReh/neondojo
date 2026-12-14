@@ -26,7 +26,7 @@ pub(crate) use virtual_profiles::{
     set_my_profile_service,
 };
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlayerProfile {
     pub id: Uuid,
     pub display_name: String,
@@ -41,7 +41,7 @@ pub struct PlayerProfile {
     pub virtual_profile: Option<VirtualPlayerRef>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerAlias {
     pub platform: String,
     pub name: String,
@@ -180,6 +180,35 @@ pub struct PlayerPage {
     /// Total matching players when `page` is supplied.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
+}
+
+/// Lightweight directory information for compact rows and pinned shortcuts.
+#[derive(Debug, Clone)]
+pub struct DirectoryEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub platforms: Vec<String>,
+    pub profile_pr: Option<f64>,
+    pub last_active: Option<crate::databases::MatchDate>,
+}
+
+/// Identity and metadata only. Inspecting a merge should never load analysis history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeProfile {
+    pub profile: PlayerProfile,
+    pub birth_year: Option<i32>,
+    pub profile_pr: Option<f64>,
+    pub comment: String,
+    pub tags: Vec<String>,
+    pub aliases: Vec<PlayerAlias>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerMergePreview {
+    pub target: MergeProfile,
+    pub source: MergeProfile,
+    pub distinct_matches: i64,
+    pub combined_tags: Vec<String>,
 }
 
 /// A validated directory request, shared by both stores.
@@ -449,7 +478,7 @@ pub(crate) async fn merge_players_service(
     if id == body.source_id {
         return Err(DomainError::invalid("Choose a different player"));
     }
-    sqlite::merge(state.library(), id, body).await
+    sqlite::merge(state.library(), id, body, None).await
 }
 
 /// Source identifiers accepted when adding an alias. An empty identifier covers other sources.

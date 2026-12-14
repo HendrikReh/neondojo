@@ -19,7 +19,7 @@ use crate::{
     checker_themes::{CheckerTheme, CoachNote},
     configuration::ErrorThresholds,
     domain_error::DomainError,
-    player_directory::sqlite::DISPLAY_NAME,
+    player_directory::sqlite::{DISPLAY_NAME, PLAYED},
     recurring_mistakes::{MistakeKind, sqlite as decision_index},
     sqlite_store::{
         Store,
@@ -30,17 +30,16 @@ use rusqlite::{Connection, OptionalExtension, ToSql, params_from_iter};
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
-/// The played date a match counts on: its played date, or the local date it
-/// was imported, as the decision index stores it.
-const PLAYED: &str =
-    "coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch', 'localtime'))";
-
 /// The CTEs `player_sides` and `scoped`. Binds `?1` (the profile or virtual
 /// profile id), `?2` (the first played date or NULL), `?3` (database id or NULL),
 /// `?4` (exact match length or NULL), and `?5` (last_n_matches limit or NULL).
 pub(crate) fn scope_sql(query: &PlayerStatsQuery) -> String {
     let virtual_profile = matches!(query.player, InsightPlayer::Virtual(_));
     let sides = crate::player_scope::sqlite::sides(virtual_profile, query.independent_only);
+    let profile_clause = query
+        .rating_profile
+        .map(crate::databases::rating_profile_clause)
+        .unwrap_or_default();
     let format_clause = match query.format {
         MatchFormatFilter::All => "AND (?4 IS NULL OR 1 = 1)",
         MatchFormatFilter::MatchPlay => "AND m.match_length > 0 AND ?4 IS NULL",
@@ -85,7 +84,7 @@ pub(crate) fn scope_sql(query: &PlayerStatsQuery) -> String {
                      AS opponent_name,
                  CASE x.side WHEN 0 THEN m.black ELSE m.white END AS opponent_text
              FROM scoped_sides x JOIN matches m ON m.id = x.id
-             WHERE NOT m.collection_only
+             WHERE NOT m.collection_only {profile_clause}
                AND (?2 IS NULL OR {PLAYED} >= ?2)
                AND (?3 IS NULL OR m.database_id = ?3)
                {format_clause} {rival} {after}

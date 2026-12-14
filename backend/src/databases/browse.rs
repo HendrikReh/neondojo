@@ -6,6 +6,7 @@ pub(crate) use sqlite::{
     filtered_analysis_ids, library_analysis_statuses_on_library, library_insights, library_match,
     library_matches, scoped_unrated, unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
 };
+pub(crate) use sqlite::{rating_profile_clause, visit_player_matches};
 
 // Select the PR source independently of any active whole-match job.
 // Incomplete or imported selected results never borrow another source's rating.

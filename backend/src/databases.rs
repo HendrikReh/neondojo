@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod actions;
 mod browse;
+pub(crate) use browse::{rating_profile_clause, visit_player_matches};
 mod match_date;
 pub use match_date::MatchDate;
 pub(crate) mod match_edit;

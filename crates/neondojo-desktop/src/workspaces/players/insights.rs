@@ -86,6 +86,7 @@ impl SearchableListItem for CompareChoice {
 }
 
 pub struct PlayerInsightsView {
+    scroll: gpui_kit::ScrollHandle,
     player: InsightPlayer,
     player_name: Option<String>,
     filter: StatsFilter,
@@ -111,7 +112,7 @@ pub struct PlayerInsightsView {
     compare_loading: bool,
     comparison_error: Option<SharedString>,
     // Sticky Error Inspector state
-    focus: InsightFocus,
+    pub(super) focus: InsightFocus,
     hits: Vec<DecisionHitRow>,
     hits_loading: bool,
     hits_error: Option<SharedString>,
@@ -120,6 +121,8 @@ pub struct PlayerInsightsView {
     show_best_arrow: bool,
     board: Entity<BoardView>,
     // Background tasks
+    pub(super) report_query: Option<neondojo::player_insights::PlayerStatsQuery>,
+    comparison_query: Option<neondojo::player_insights::PlayerStatsQuery>,
     _load_task: Option<Task<()>>,
     _compare_task: Option<Task<()>>,
     _compare_name_task: Option<Task<()>>,
@@ -135,6 +138,7 @@ impl PlayerInsightsView {
         filter: StatsFilter,
         databases: Vec<Database>,
         compare_choices: Vec<CompareChoice>,
+        scroll: gpui_kit::ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let (ranking_mode, radar_capped) =
@@ -154,6 +158,7 @@ impl PlayerInsightsView {
         });
 
         let mut view = Self {
+            scroll,
             player,
             player_name,
             filter,
@@ -191,6 +196,8 @@ impl PlayerInsightsView {
             selected_hit_index: 0,
             show_best_arrow: false,
             board,
+            comparison_query: None,
+            report_query: None,
             _load_task: None,
             _compare_task: None,
             _compare_name_task: None,
@@ -198,6 +205,24 @@ impl PlayerInsightsView {
         };
         view.load(false, cx);
         view
+    }
+
+    pub(super) fn exportable(&self) -> Option<&PlayerInsights> {
+        if self.loading
+            || self.compare_loading
+            || self.error.is_some()
+            || (self.compare.is_some() && self.comparison_export().is_none())
+        {
+            return None;
+        }
+        self.insights.as_ref()
+    }
+
+    pub(super) fn comparison_export(
+        &self,
+    ) -> Option<(neondojo::player_insights::PlayerStatsQuery, &PlayerInsights)> {
+        self.compare.as_ref()?;
+        Some((self.comparison_query?, self.compare_insights.as_ref()?))
     }
 
     pub fn player(&self) -> InsightPlayer {
@@ -421,6 +446,7 @@ impl PlayerInsightsView {
                 view.loading = false;
                 match result {
                     Ok(insights) => {
+                        view.report_query = Some(query);
                         view.insights = Some(insights);
                         view.load_hits(cx);
                     }
@@ -469,6 +495,7 @@ impl PlayerInsightsView {
                 return;
             };
             let _ = this.update(cx, |view, cx| {
+                view.comparison_query = result.as_ref().ok().map(|_| query);
                 view.compare_loading = false;
                 match result {
                     Ok(insights) => view.compare_insights = Some(insights),
@@ -750,6 +777,7 @@ impl PlayerInsightsView {
         let q = saved.query;
         self.filter = StatsFilter {
             period: super::insight_common::StatsPeriod::from_pref_str(&saved.period),
+            rating_profile: q.rating_profile,
             independent_only: q.independent_only,
             database_id: q.database_id,
             format: q.format,
@@ -3185,6 +3213,7 @@ impl Render for PlayerInsightsView {
         if wide_split {
             let main_analytics = div()
                 .id("player-insights-main-scroll")
+                .track_scroll(&self.scroll)
                 .test_support()
                 .v_flex()
                 .flex_1()
@@ -3225,6 +3254,7 @@ impl Render for PlayerInsightsView {
                 .child(
                     div()
                         .id("player-insights-narrow-scroll")
+                        .track_scroll(&self.scroll)
                         .v_flex()
                         .flex_1()
                         .min_h(px(0.0))
@@ -3511,6 +3541,7 @@ mod tests {
                             player: InsightPlayer::Virtual(Uuid::new_v4()),
                             name: "Me".into(),
                         }],
+                        gpui_kit::ScrollHandle::new(),
                         cx,
                     )
                 });
@@ -3608,24 +3639,31 @@ mod tests {
             window.render_frame(cx);
             assert!(matches!(view.read(cx).focus, InsightFocus::Score(_)));
             scroll_to("insight-cube-stage-initial-double", -180., window, cx);
+            assert!(view.read(cx).scroll.offset().y < px(0.));
             window.click("insight-cube-stage-initial-double", cx);
             window.render_frame(cx);
             assert_eq!(
                 view.read(cx).focus,
                 InsightFocus::Stage(CubeStage::InitialDouble)
             );
+            let profile = Some(Uuid::new_v4());
+            view.update(cx, |v, _| v.filter.rating_profile = profile);
             window.click("save-training", cx);
             window.render_frame(cx);
             assert_eq!(
                 view.read(cx).saved.as_ref().unwrap().focus,
                 InsightFocus::Stage(CubeStage::InitialDouble)
             );
+            view.update(cx, |v, _| v.filter.rating_profile = None);
             window.click("fresh-training", cx);
             window.render_frame(cx);
             assert!(view.read(cx).filter.added_after.is_some());
+            assert_eq!(view.read(cx).filter.rating_profile, profile);
+            view.update(cx, |v, _| v.filter.rating_profile = None);
             window.click("recall-training", cx);
             window.render_frame(cx);
             assert!(view.read(cx).filter.added_after.is_none());
+            assert_eq!(view.read(cx).filter.rating_profile, profile);
 
             // Click a category to focus & test Clear focus pill.
             scroll_to("insight-category-Taking", 180., window, cx);

@@ -16,7 +16,7 @@ use uuid::Uuid;
 const MAX_VIRTUAL_PROFILES: i64 = 500;
 
 /// The virtual profile a real profile belongs to.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VirtualPlayerRef {
     pub id: Uuid,
     pub name: String,

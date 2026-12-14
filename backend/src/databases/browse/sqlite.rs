@@ -58,6 +58,14 @@ const PR_RESULT: &str = concat!(
     " THEN j.result END"
 );
 
+/// Use the same complete, selected PR result as the match table. Only
+/// the fixed-width hex ID enters the query text, never an engine label.
+pub(crate) fn rating_profile_clause(id: Uuid) -> String {
+    format!("AND EXISTS (SELECT 1 FROM effective_analysis_selections s
+        JOIN jobs j ON j.id=s.job_id LEFT JOIN play_sessions ps ON ps.library_match_id=s.match_id
+        WHERE s.match_id=m.id AND nd_rating_profile(({PR_RESULT})->>'$.performance_rating.profile')=x'{}')",id.simple())
+}
+
 // A missing coverage field carries no evidence of an incomplete result.
 macro_rules! incomplete_result {
     ($job:literal) => {
@@ -933,7 +941,31 @@ pub(crate) async fn browse_library(library: &Store, mut p: LibraryQuery) -> ApiR
     let cursor = decode_browse_cursor(after, &plan)?;
     refresh_decisions(library, &p).await?;
     library
-        .read(move |db| -> ApiResult<_> { browse_on(db, &plan, &p, cursor) })
+        .read(move |db| -> ApiResult<_> { browse_on(db, &plan, &p, cursor, None) })
+        .await
+}
+
+/// Stream the full profile in browse order from one read snapshot. The same
+/// filters, PR resolution and side projection apply as on numbered pages.
+pub(crate) async fn visit_player_matches(
+    library: &Store,
+    mut query: LibraryQuery,
+    mut visit: impl FnMut(DatabaseMatch) -> Result<(), crate::domain_error::DomainError>
+    + Send
+    + 'static,
+) -> ApiResult<()> {
+    if query.player_id.is_none() && query.virtual_player_id.is_none() {
+        return Err(ApiError::invalid("A player is required"));
+    }
+    query.page = None;
+    query.after = None;
+    let (plan, _) = prepare_browse_plan(&mut query)?;
+    refresh_decisions(library, &query).await?;
+    library
+        .read(move |db| -> ApiResult<_> {
+            browse_on(db, &plan, &query, None, Some(&mut visit))?;
+            Ok(())
+        })
         .await
 }
 
@@ -1028,6 +1060,9 @@ fn browse_on(
     plan: &BrowsePlan,
     p: &LibraryQuery,
     cursor: Option<LibraryCursor>,
+    mut visit: Option<
+        &mut dyn FnMut(DatabaseMatch) -> Result<(), crate::domain_error::DomainError>,
+    >,
 ) -> ApiResult<LibraryPage> {
     let cursor = match cursor {
         Some(mut c) => {
@@ -1129,7 +1164,7 @@ fn browse_on(
             q.push(", hit.ordinal ASC, hit.id ASC");
         }
     }
-    let limit = q.bind(plan.limit + 1);
+    let limit = q.bind(if visit.is_some() { -1 } else { plan.limit + 1 });
     let offset = q.bind(plan.offset.unwrap_or(0));
     q.push(&format!(" LIMIT {limit} OFFSET {offset}), "));
     if plan.uses_analysis {
@@ -1178,6 +1213,10 @@ fn browse_on(
         if player.is_some() {
             item.player_sides = Some(row.get::<_, Json<Vec<i16>>>(next)?.0);
             item.opponent_player_id = row.get::<_, Option<Id>>(next + 1)?.map(|id| id.0);
+        }
+        if let Some(accept) = &mut visit {
+            accept(item)?;
+            continue;
         }
         page.push(BrowseRow {
             item,
