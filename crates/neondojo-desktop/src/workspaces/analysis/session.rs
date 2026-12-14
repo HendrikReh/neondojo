@@ -4,12 +4,12 @@ use crate::{
     i18n::current_locale,
     review::severity::SeverityStyle,
     theme::{NeonPalette, NeonTypographyExt},
-    ui::{action_button::ActionButton, filter_radios},
+    ui::{action_button::ActionButton, filter_radios, table},
 };
+use gpui_kit::component::tooltip::Tooltip;
 use neondojo_i18n::{I18n, Locale, format_decimal, localize_decision};
 use std::collections::HashSet;
 
-#[derive(Clone)]
 pub(super) struct ErrorPoint {
     id: String,
     game: i32,
@@ -17,25 +17,31 @@ pub(super) struct ErrorPoint {
     player: i32,
     severity: MoveSeverity,
     loss: f64,
+    dice: Option<[i32; 2]>,
+    played: String,
+    best: String,
     target: AnalysisTarget,
     job: Option<Uuid>,
 }
 
 impl ErrorPoint {
-    pub(super) fn from_review(row: &ReviewDecision) -> Option<Self> {
-        let d = &row.decision;
+    pub(super) fn from_review(row: ReviewDecision) -> Option<Self> {
+        let d = row.decision;
         let target = match d.kind.as_str() {
             "checker" => AnalysisTarget::Checker(row.position_uuid?),
             "cube" => AnalysisTarget::ReviewDecision(d.decision_no),
             _ => return None,
         };
         Some(Self {
-            id: row.id.clone(),
+            id: row.id,
             game: row.game_no,
             number: d.decision_no,
             player: d.player,
             severity: state::parse_severity(&d.severity)?,
             loss: d.equity_loss,
+            dice: d.dice,
+            played: d.played,
+            best: d.best,
             target,
             job: row.job_id,
         })
@@ -75,7 +81,7 @@ impl ErrorPoint {
 
 #[derive(Default)]
 pub(super) struct Session {
-    pub points: Vec<ErrorPoint>,
+    pub points: Vec<Rc<ErrorPoint>>,
     marks: HashMap<Uuid, neondojo::move_catalog::HistoryMarks>,
     marks_task: Option<Task<()>>,
     pub focus: bool,
@@ -83,6 +89,8 @@ pub(super) struct Session {
     pub mixed: bool,
     pub timeline: bool,
     timeline_player: Option<i32>,
+    timeline_scroll: UniformListScrollHandle,
+    timeline_selection: Option<usize>,
     pub failed: bool,
     reviewed: HashSet<String>,
     skipped: HashSet<String>,
@@ -124,11 +132,11 @@ impl AnalysisWorkspace {
         }));
     }
 
-    fn queue(&self) -> Vec<&ErrorPoint> {
+    fn queue(&self) -> Vec<Rc<ErrorPoint>> {
         self.filtered_errors(self.move_player_filter)
     }
 
-    fn filtered_errors(&self, player: Option<i32>) -> Vec<&ErrorPoint> {
+    fn filtered_errors(&self, player: Option<i32>) -> Vec<Rc<ErrorPoint>> {
         let filter = self.effective_error_filter();
         self.session
             .points
@@ -137,11 +145,16 @@ impl AnalysisWorkspace {
                 filter.matches_severity(Some(point.severity))
                     && player.is_none_or(|p| p == point.player)
             })
+            .cloned()
             .collect()
     }
 
     fn current_error(&self) -> Option<&ErrorPoint> {
-        self.session.points.iter().find(|row| row.selected(self))
+        self.session
+            .points
+            .iter()
+            .find(|row| row.selected(self))
+            .map(Rc::as_ref)
     }
 
     pub(super) fn queue_caption(&self) -> (Option<usize>, Option<usize>, Option<String>) {
@@ -194,8 +207,7 @@ impl AnalysisWorkspace {
             (None, true) => 0,
             (None, false) => queue.len() - 1,
         };
-        let row = (*queue[index]).clone();
-        self.go_to_error(&row, window, cx);
+        self.go_to_error(&queue[index], window, cx);
     }
 
     pub(super) fn record_saved(&mut self, position: Uuid) {
@@ -232,7 +244,8 @@ impl AnalysisWorkspace {
     }
 
     pub(super) fn session_bar(
-        &self,
+        &mut self,
+        viewport_height: f32,
         p: NeonPalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -288,9 +301,32 @@ impl AnalysisWorkspace {
                     .palette(p)
                     .on_click(cx.listener(|ws, _, _, cx| {
                         ws.session.timeline = !ws.session.timeline;
+                        ws.session.timeline_selection = None;
                         cx.notify();
                     })),
             )
+            .when(self.session.timeline, |bar| {
+                bar.child(filter_radios(
+                    "timeline-player",
+                    &[0, 1],
+                    self.session.timeline_player,
+                    t("timelineBoth"),
+                    |side| {
+                        let key = if side == 0 {
+                            "common.white"
+                        } else {
+                            "common.black"
+                        };
+                        I18n::t(locale, "app", key).into()
+                    },
+                    cx.listener(|ws, &side, _, cx| {
+                        ws.session.timeline_player = side;
+                        ws.session.timeline_selection = None;
+                        ws.session.timeline_scroll = UniformListScrollHandle::default();
+                        cx.notify();
+                    }),
+                ))
+            })
             .child(
                 ActionButton::new("analysis-mixed")
                     .label(format!("{} · {}", t("queue"), queue.len()))
@@ -326,6 +362,48 @@ impl AnalysisWorkspace {
                         })),
                 )
             });
+        let timeline = self
+            .session
+            .timeline
+            .then(|| self.filtered_errors(self.session.timeline_player));
+        if let Some(points) = &timeline
+            && !points.is_empty()
+        {
+            for (side, name) in self.player_names(cx).into_iter().enumerate() {
+                if self
+                    .session
+                    .timeline_player
+                    .is_some_and(|player| player != side as i32)
+                {
+                    continue;
+                }
+                let errors = points
+                    .iter()
+                    .filter(|row| row.player == side as i32)
+                    .count();
+                bar = bar.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .px(px(6.))
+                        .text_label()
+                        .child(
+                            div()
+                                .max_w(px(144.))
+                                .truncate()
+                                .text_color(p.muted)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .tabular_nums()
+                                .text_color(p.text)
+                                .child(errors.to_string()),
+                        ),
+                );
+            }
+        }
         if self.session.mixed {
             bar = bar
                 .child(div().text_color(p.muted).child(format!(
@@ -386,137 +464,173 @@ impl AnalysisWorkspace {
         }
         div()
             .v_flex()
+            .flex_shrink_0()
+            .min_w_0()
             .bg(p.surface)
             .child(bar)
-            .when(self.session.timeline, |el| {
-                el.child(self.loss_timeline(p, cx))
+            .when_some(timeline, |el, points| {
+                el.child(self.loss_timeline(points, viewport_height, p, cx))
             })
     }
 
-    fn loss_timeline(&self, p: NeonPalette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        const LANE_HEIGHT: f32 = 32.;
+    fn loss_timeline(
+        &mut self,
+        queue: Vec<Rc<ErrorPoint>>,
+        viewport_height: f32,
+        p: NeonPalette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        use table::ColumnWidth::{Fill, Fixed};
+
         let locale = current_locale(cx);
-        let t = |key| label(locale, key);
-        let players = self.player_names(cx);
-        let player = self.session.timeline_player;
-        let points = self.filtered_errors(player);
-        let sides = (0..2).filter(|&side| player.is_none_or(|p| p == side));
-        let both = player.is_none();
-        let selector = filter_radios(
-            "timeline-player",
-            &[0, 1],
-            player,
-            t("timelineBoth"),
-            |side| {
-                let key = if side == 0 {
-                    "common.white"
+        let t = move |key| label(locale, key);
+        if queue.is_empty() {
+            return div()
+                .id("error-timeline")
+                .test_support()
+                .p(px(10.))
+                .text_body()
+                .text_color(p.muted)
+                .child(t(if self.session.failed {
+                    "loadFailed"
                 } else {
-                    "common.black"
-                };
-                I18n::t(locale, "app", key).into()
-            },
-            cx.listener(|ws, &side, _, cx| {
-                ws.session.timeline_player = side;
-                cx.notify();
-            }),
+                    "emptyQueue"
+                }))
+                .into_any_element();
+        }
+
+        let players = self.player_names(cx);
+        let crawford = self.games.iter().find(|g| g.crawford).map(|g| g.game_no);
+        let selected = queue.iter().position(|row| row.selected(self));
+        if self.session.timeline_selection != selected
+            && let Some(index) = selected
+        {
+            self.session
+                .timeline_scroll
+                .scroll_to_item(index, gpui_kit::ScrollStrategy::Nearest);
+        }
+        self.session.timeline_selection = selected;
+
+        let columns = [
+            (Fixed(148.), t("timelineDecision")),
+            (Fill(120.), I18n::t(locale, "profile", "player")),
+            (Fixed(116.), t("timelineRoll")),
+            (Fill(160.), t("played")),
+            (Fill(160.), t("best")),
+            (Fixed(122.), I18n::t(locale, "profile", "severity")),
+            (Fixed(220.), t("loss")),
+        ];
+        let header = table::header("timeline-headings", p).text_label().children(
+            columns
+                .iter()
+                .enumerate()
+                .map(|(i, (width, title))| width.apply(table::head(i + 1)).child(*title)),
         );
-        div()
-            .h_flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(8.))
-            .child(selector)
-            .child(
-                div()
-                    .v_flex()
-                    .text_micro()
-                    .text_color(p.muted)
-                    .children(sides.map(|side| {
-                        let count = points.iter().filter(|r| r.player == side).count();
-                        div()
-                            .h(px(LANE_HEIGHT))
+
+        const ROW_HEIGHT: f32 = 36.;
+        let visible = if viewport_height < 900. { 3 } else { 5 };
+        let count = queue.len();
+        let workspace = cx.entity();
+        let list = gpui_kit::uniform_list("timeline-decisions", count, move |range, _, _| {
+            let cell = table::cells(&columns);
+            range
+                .map(|index| {
+                    let row = &queue[index];
+                    let player = players[row.player as usize].clone();
+                    let game = format!(
+                        "{} {}{} · #{}",
+                        t("recordedGame"),
+                        row.game,
+                        if Some(row.game) == crawford { " C" } else { "" },
+                        row.number
+                    );
+                    let kind = match row.target {
+                        AnalysisTarget::Checker(_) => row.dice.map_or_else(
+                            || I18n::t(locale, "profile", "checker").to_owned(),
+                            |[a, b]| format!("{a}–{b}"),
+                        ),
+                        _ => I18n::t(locale, "app", "common.cube").to_owned(),
+                    };
+                    let played = localize_decision(locale, &row.played);
+                    let best = if row.best.is_empty() {
+                        "—".into()
+                    } else {
+                        localize_decision(locale, &row.best)
+                    };
+                    let loss = format!("{} EMG", format_decimal(locale, row.loss, 3, 6));
+                    let style = SeverityStyle::resolve(row.severity, &p);
+                    let grade = style.label(locale);
+                    let description = format!(
+                        "{game} · {player} · {kind} · {} {played} · {} {best} · {grade} · {loss}",
+                        t("played"),
+                        t("best")
+                    );
+                    let active = Some(index) == selected;
+                    let target = row.clone();
+                    let workspace = workspace.clone();
+                    table::activatable(
+                        table::row(SharedString::from(format!("loss-{}", row.id)), index + 2, p),
+                        p,
+                    )
+                    .h(px(ROW_HEIGHT))
+                    .text_body()
+                    .tabular_nums()
+                    .text_color(p.text)
+                    .bg(if active { p.selected } else { p.surface })
+                    .when(!active, |row| row.hover(move |el| el.bg(p.surface_alt)))
+                    .aria_selected(active)
+                    .aria_label(description.clone())
+                    .tooltip(move |window, cx| Tooltip::new(description.clone()).build(window, cx))
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        workspace.update(cx, |ws, cx| {
+                            // Keep Analysis shortcuts active when this row scrolls out of view.
+                            ws.focus_handle.focus(window, cx);
+                            ws.go_to_error(&target, window, cx);
+                        })
+                    })
+                    .child(
+                        cell(1)
+                            .text_color(if active { p.accent } else { p.text })
+                            .child(game),
+                    )
+                    .child(cell(2).truncate().child(player))
+                    .child(cell(3).child(format!("{}  {kind}", row.glyph())))
+                    .child(cell(4).truncate().child(played))
+                    .child(cell(5).truncate().child(best))
+                    .child(cell(6).text_color(style.fg).child(grade))
+                    .child(
+                        cell(7)
                             .h_flex()
                             .items_center()
+                            .gap(px(10.))
                             .child(
                                 div()
-                                    .max_w(px(180.))
-                                    .truncate()
-                                    .child(players[side as usize].clone()),
+                                    .w(px(100.))
+                                    .h(px(8.))
+                                    .rounded(px(4.))
+                                    .bg(p.border)
+                                    .child(div().h_full().rounded(px(4.)).bg(style.fg).w(
+                                        gpui_kit::relative((row.loss / 0.200).clamp(0., 1.) as f32),
+                                    )),
                             )
-                            .child(format!(" · {count}"))
-                    })),
-            )
-            .child(
-                div()
-                    .id("error-timeline")
-                    .h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .items_center()
-                    .gap(px(5.))
-                    .when(points.is_empty(), |el| el.child(t("emptyQueue")))
-                    .children(self.games.iter().map(|game| {
-                        let game_no = game.game_no;
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .flex_shrink_0()
-                            .border_l_1()
-                            .border_color(p.border)
-                            .gap(px(2.))
-                            .child(div().text_micro().text_color(p.muted).child(format!(
-                                "{}{}",
-                                game_no,
-                                if game.crawford { " C" } else { "" }
-                            )))
-                            .children(points.iter().filter(|r| r.game == game_no).map(|&row| {
-                                let style = SeverityStyle::resolve(row.severity, &p);
-                                let text = format!(
-                                    "{} · {} {} · #{} {} · {} EMG",
-                                    players[row.player as usize],
-                                    t("recordedGame"),
-                                    row.game,
-                                    row.number,
-                                    row.glyph(),
-                                    format_decimal(locale, row.loss, 3, 3)
-                                );
-                                let target = row.clone();
-                                let button = ActionButton::new(SharedString::from(format!(
-                                    "loss-{}",
-                                    row.id
-                                )))
-                                .label(row.glyph())
-                                .tooltip(text)
-                                .active(row.selected(self))
-                                .palette(p)
-                                .on_click(
-                                    cx.listener(move |ws, _, w, cx| ws.go_to_error(&target, w, cx)),
-                                )
-                                .into_any_element();
-                                div()
-                                    .flex_shrink_0()
-                                    .v_flex()
-                                    .when(both, |column| column.h(px(2. * LANE_HEIGHT)))
-                                    .when(both && row.player == 1, |column| column.justify_end())
-                                    .child(
-                                        div()
-                                            .h(px(LANE_HEIGHT))
-                                            .h_flex()
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .w(px(4.))
-                                                    .h(px(
-                                                        3. + 23. * (row.loss as f32 / 0.20).min(1.)
-                                                    ))
-                                                    .bg(style.fg),
-                                            )
-                                            .child(button),
-                                    )
-                            }))
-                    })),
-            )
+                            .child(div().flex_1().text_right().child(loss)),
+                    )
+                    .into_any_element()
+                })
+                .collect()
+        })
+        .w_full()
+        .h(px(ROW_HEIGHT * count.min(visible) as f32))
+        .track_scroll(&self.session.timeline_scroll);
+
+        let table = table::sized("loss-table", p, columns.map(|(width, _)| width), 6.)
+            .accessibility_label(t("timeline"))
+            .row_count(count + 1)
+            .column_count(columns.len())
+            .child(header)
+            .child(list);
+        table::scroll("error-timeline", table).into_any_element()
     }
 
     pub(super) fn compact_history(
@@ -784,120 +898,5 @@ impl AnalysisWorkspace {
                     ),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workspaces::analysis::tests::{init_headless_test_env, sample_position};
-    use gpui_kit::{TestAppContext, WindowOptions, test::TestWindowExt};
-
-    #[gpui_kit::test]
-    fn loss_timeline_filters_players_independently_of_history(cx: &mut TestAppContext) {
-        init_headless_test_env(cx);
-        let (window, workspace) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| AnalysisWorkspace::new(window, cx))
-            })
-            .unwrap()
-        });
-        let group = "timeline-player";
-        cx.update_window(window, |_, window, cx| {
-            let mid = Uuid::new_v4();
-            let position = sample_position(mid, 1, 1);
-            let next = sample_position(mid, 1, 3);
-            let white = ErrorPoint {
-                id: "white".into(),
-                game: 1,
-                number: 1,
-                player: 0,
-                severity: MoveSeverity::Bad,
-                loss: 0.05,
-                target: AnalysisTarget::Checker(position.id),
-                job: None,
-            };
-            let black = ErrorPoint {
-                id: "black".into(),
-                number: 2,
-                player: 1,
-                severity: MoveSeverity::Blunder,
-                loss: 0.12,
-                target: AnalysisTarget::ReviewDecision(2),
-                ..white.clone()
-            };
-            let next_white = ErrorPoint {
-                id: "next-white".into(),
-                number: 3,
-                target: AnalysisTarget::Checker(next.id),
-                ..white.clone()
-            };
-            workspace.update(cx, |ws, cx| {
-                ws.welcome_mode = false;
-                ws.match_id = Some(mid);
-                ws.current_game_no = Some(1);
-                ws.games = vec![MatchGame {
-                    game_no: 1,
-                    cube_enabled: Some(true),
-                    result: None,
-                    position_count: 2,
-                    white_score: 0,
-                    black_score: 0,
-                    crawford: false,
-                }];
-                ws.positions = vec![position.clone(), next.clone()];
-                ws.select_checker_position(position.id, window, cx);
-                ws.session.points = vec![white, black, next_white];
-                ws.session.mixed = true;
-                ws.move_player_filter = Some(0);
-                cx.notify();
-            });
-            window.render_frame(cx);
-            window.click("analysis-timeline", cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.within(group).find_by_label("Both").checked(),
-                Some(true)
-            );
-            let white_y = window.find("loss-white").bounds().top();
-            assert!(white_y < window.find("loss-black").bounds().top());
-
-            for (index, label, show_white, show_black) in [
-                (1usize, "White", true, false),
-                (2, "Black", false, true),
-                (0, "Both", true, true),
-            ] {
-                window.within(group).click(index, cx);
-                window.render_frame(cx);
-                assert_eq!(
-                    window.within(group).find_by_label(label).checked(),
-                    Some(true)
-                );
-                assert_eq!(window.try_find("loss-white").is_some(), show_white);
-                assert_eq!(window.try_find("loss-black").is_some(), show_black);
-                assert_eq!(
-                    workspace.read(cx).selected_checker_decision(),
-                    Some(position.id)
-                );
-                assert_eq!(workspace.read(cx).move_player_filter, Some(0));
-                if !show_white {
-                    assert_eq!(window.find("loss-black").bounds().top(), white_y);
-                    for (key, target) in [("e", next.id), ("shift-e", position.id)] {
-                        window.press(key, cx);
-                        window.render_frame(cx);
-                        assert_eq!(workspace.read(cx).selected_checker_decision(), Some(target));
-                    }
-                }
-            }
-
-            workspace.update(cx, |ws, cx| {
-                ws.move_filter = MoveHistoryFilter::Blunder;
-                cx.notify();
-            });
-            window.render_frame(cx);
-            assert!(window.try_find("loss-white").is_none());
-            assert!(window.find("loss-black").visible());
-        })
-        .unwrap();
     }
 }

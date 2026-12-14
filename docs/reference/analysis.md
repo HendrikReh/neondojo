@@ -24,12 +24,17 @@ and grade in move history. **E** and **Shift+E** cycle through those matching
 decisions across games. A missed double and the subsequent checker play remain
 separate.
 
-**Loss timeline** starts with **Both** players in separate lanes. Choose
-**White** or **Black** to show one lane. The timeline uses the severity filter
-from move history and has its own player filter. Each numbered game boundary
-can carry a Crawford marker **C**. Click a checker circle or cube diamond to
-jump to the decision. Bar heights saturate at 0.200 EMG. Hover for the exact
-loss, player and decision number.
+**Loss timeline** lists errors in match order. Choose **Both** (the default),
+**White**, or **Black** beside the timeline button. The timeline shares the
+severity filter with move history and has its own player filter.
+
+Each row identifies the game, decision number and player. **C** marks the
+Crawford game. A circle marks a checker play with its roll when available.
+A diamond marks a cube decision. Compare the recorded play with the best play
+and check the grade and equity loss. The bars stop at 0.200 EMG.
+The number beside each bar shows
+the full loss to three to six decimal places, including larger losses.
+Scroll through the list or click a row to open the decision on the board.
 
 **Test yourself** hides the recorded answer, candidate ranks and history. Choose
 a legal checker play or a cube action to return to the analysis with your
@@ -167,7 +172,7 @@ The toolbar above the board pairs **Save position** with **Search this position*
 
 ### Desktop layout
 
-- Drag the divider beside the board (or focus it and press **Left**/**Right**, **Shift** for larger steps, **Home**/**End** for limits, **Enter** or double-click or **View → Reset Pane Widths** to reset). Each Analysis tab (**Checker**, **Cube**, **Statistics**, **Notes**, **Study cards**) stores its own width locally up to 1,680 logical pixels wide.
+- Drag the divider beside the board with the left mouse button. Release to keep the width or press **Escape** during the drag to restore the previous width. With the divider focused, use **Left**/**Right** to resize, **Shift** for larger steps and **Home**/**End** for limits. Press **Enter**, double-click or choose **View → Reset Pane Widths** to reset. Each Analysis tab (**Checker**, **Cube**, **Statistics**, **Notes**, **Study cards**) stores its own width locally up to 1,680 logical pixels wide.
 - Designed for mouse and keyboard use across all [supported desktop resolutions](https://github.com/HendrikReh/neondojo/blob/main/README.md#supported-desktop-resolutions). Typography follows the shared native scale (`NeonTypographyExt`, [Typography](../typography.md)) and underlined text navigation ([UI navigation](../ui-navigation.md)).
 
 ---
