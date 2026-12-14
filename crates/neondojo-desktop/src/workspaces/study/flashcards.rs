@@ -15,9 +15,9 @@ use super::common::{
     DECK_FILTER_THRESHOLD, DEFAULT_CARD_PREVIEW_WIDTH, DueBadgeTone, SelectedCardMeta, UiAction,
     UiCallback, UiCallback2, UiCallback3, UiCallback4, UiCallback5, WITHOUT_DECK_ID,
     card_kind_label, card_kind_str_label, clamp_preview_width, clamp_preview_width_for_viewport,
-    format_card_due_badge, format_card_position_summary, format_cards_count, format_due_count,
-    format_interval, game_plan_label, merged_card_tags, position_to_board_position,
-    preview_for_notation, render_match_context_strip, study_board_height_px,
+    format_card_due_badge, format_card_position_summary, format_cards_count, format_interval,
+    game_plan_label, merged_card_tags, position_to_board_position, preview_for_notation,
+    render_match_context_strip, study_board_height_px,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
@@ -124,6 +124,7 @@ fn review_status_label(locale: Locale, status: CardReviewState) -> &'static str 
         CardReviewState::New => "new",
         CardReviewState::Due => "due",
         CardReviewState::Reviewed => "reviewed",
+        CardReviewState::Difficult => "difficult",
     };
     I18n::t(locale, "card-search", key)
 }
@@ -138,7 +139,7 @@ pub enum DeckExport {
 }
 
 /// Search filters of the learning card browser.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CardFilterState {
     pub q: String,
     pub player: String,
@@ -258,6 +259,50 @@ impl CardFilterState {
     }
 }
 
+struct BrowserRow {
+    meta: SelectedCardMeta,
+    summary: String,
+    tags: Vec<String>,
+    subtitle: String,
+    reviews: i32,
+    due: chrono::DateTime<chrono::Utc>,
+    hold: Option<neondojo::learning::StudyHold>,
+}
+
+impl BrowserRow {
+    fn new(item: &CardBrowseItem, locale: Locale) -> Self {
+        let mut subtitle_parts = vec![card_kind_str_label(locale, &item.card.kind).to_string()];
+        if let Some(plan) = item.card.game_plan {
+            subtitle_parts.push(game_plan_label(locale, plan).to_string());
+        }
+        if let Some(stability) = item.card.stability
+            && stability > 0.0
+        {
+            subtitle_parts.push(format!(
+                "S {}",
+                format_interval(locale, (stability * 86_400.0).round() as i64)
+            ));
+        }
+
+        Self {
+            meta: SelectedCardMeta {
+                id: item.card.id,
+                version: item.card.version,
+                tags_version: item.browse.tags_version,
+                deck_ids: item.browse.decks.iter().map(|d| d.id).collect(),
+            },
+            summary: format_card_position_summary(item, locale),
+            tags: merged_card_tags(item),
+            subtitle: subtitle_parts.join(" · "),
+            reviews: item.card.review_count,
+            due: item.card.due_at,
+            hold: item.browse.hold.clone(),
+        }
+    }
+}
+
+type BrowserRows = std::rc::Rc<Vec<BrowserRow>>;
+
 /// Complete Flashcards & Anki browser/deck/sync state.
 pub struct FlashcardsState {
     pub decks: Vec<Deck>,
@@ -282,6 +327,11 @@ pub struct FlashcardsState {
     pub page: usize,
     pub page_size: usize,
     pub card_page: Option<CardPage>,
+    formatted_rows: std::cell::RefCell<Option<(Locale, BrowserRows)>>,
+    row_scroll: gpui_kit::UniformListScrollHandle,
+    pub counting: bool,
+    pub count_scope: Option<(String, CardFilterState)>,
+    pub round_size: i64,
     pub cards_loading: bool,
     pub cards_error: Option<String>,
     pub selection: CardSelectionSet,
@@ -352,6 +402,11 @@ impl FlashcardsState {
             page: 1,
             page_size: saved_page_size("study-card-browser-table", cx),
             card_page: None,
+            formatted_rows: Default::default(),
+            row_scroll: gpui_kit::UniformListScrollHandle::new(),
+            counting: false,
+            count_scope: None,
+            round_size: 10,
             cards_loading: false,
             cards_error: None,
             selection: CardSelectionSet::default(),
@@ -482,6 +537,34 @@ impl FlashcardsState {
         total.div_ceil(self.page_size).max(1)
     }
 
+    pub(super) fn set_page(&mut self, page: CardPage) {
+        let keep_position = self.card_page.as_ref().is_some_and(|old| {
+            old.items.first().map(|i| i.card.id) == page.items.first().map(|i| i.card.id)
+        });
+        if !keep_position {
+            self.row_scroll = gpui_kit::UniformListScrollHandle::new();
+        }
+        self.formatted_rows.take();
+        self.card_page = Some(page);
+    }
+
+    fn rows(&self, page: &CardPage, locale: Locale) -> BrowserRows {
+        let mut cache = self.formatted_rows.borrow_mut();
+        if let Some((lang, rows)) = cache.as_ref()
+            && *lang == locale
+        {
+            return rows.clone();
+        }
+        let rows: BrowserRows = std::rc::Rc::new(
+            page.items
+                .iter()
+                .map(|item| BrowserRow::new(item, locale))
+                .collect(),
+        );
+        *cache = Some((locale, rows.clone()));
+        rows
+    }
+
     /// Moves the previewed card selection up or down by `delta` rows (`j`/`k`/`↑`/`↓`).
     pub fn step_preview_row(&mut self, delta: isize) -> Option<Uuid> {
         let items = &self.card_page.as_ref()?.items;
@@ -495,6 +578,8 @@ impl FlashcardsState {
             Some(cur) => (cur as isize + delta).clamp(0, (items.len() - 1) as isize) as usize,
             None => 0,
         };
+        self.row_scroll
+            .scroll_to_item(next_idx, gpui_kit::ScrollStrategy::Nearest);
         let next_id = items[next_idx].card.id;
         self.preview_card_id = Some(next_id);
         self.preview_answer = None;
@@ -508,6 +593,9 @@ pub struct FlashcardsCallbacks {
     pub on_toggle_create_deck: UiAction,
     pub on_create_deck: UiCallback<String>,
     pub on_study_deck: UiCallback<Uuid>,
+    pub on_practice_cards: UiCallback<Vec<Uuid>>,
+    pub on_family: UiCallback<String>,
+    pub on_round_size: UiCallback<i64>,
     pub on_start_round: UiCallback<i64>,
     pub on_resume_round: UiCallback<Uuid>,
     pub on_open_manage_decks: UiAction,
@@ -597,10 +685,31 @@ pub fn render_flashcards_browser(
         selected_deck.map(|deck| deck.id)
     };
     let on_study = cb.on_study_deck.clone();
+    let review_label = review_deck
+        .and_then(|id| state.decks.iter().find(|d| d.id == id))
+        .map(|deck| {
+            I18n::format(
+                locale,
+                "study",
+                if deck.today_due_count == 0 {
+                    "reviewNamed"
+                } else {
+                    "deckReady"
+                },
+                &[
+                    ("name", deck.name.as_str().into()),
+                    (
+                        "count",
+                        format_int(locale, deck.today_due_count as i64).into(),
+                    ),
+                ],
+            )
+        })
+        .unwrap_or_else(|| I18n::t(locale, "study-overview", "studyDue").to_owned());
     left_actions = left_actions.child(
         ActionButton::new("flashcards-study-now")
             .icon(ActionIconName::Cards)
-            .label(I18n::t(locale, "study-overview", "studyDue"))
+            .label(review_label)
             .primary()
             .tab_stop()
             .disabled(review_deck.is_none())
@@ -611,28 +720,45 @@ pub fn render_flashcards_browser(
                 }
             }),
     );
-    let on_round_10 = cb.on_start_round.clone();
-    let on_round_20 = cb.on_start_round.clone();
+    let size = state.round_size;
+    let practice = cb.on_start_round;
+    let set_size = cb.on_round_size;
     left_actions = left_actions
         .child(
-            ActionButton::new("flashcards-practice-10")
+            ActionButton::new("flashcards-practice")
                 .icon(ActionIconName::Play)
-                .label(format!(
-                    "{} (10)",
-                    I18n::t(locale, "card-practice", "start")
+                .label(I18n::format(
+                    locale,
+                    "study",
+                    "practiceSize",
+                    &[("count", size.into())],
                 ))
+                .tooltip(I18n::t(locale, "study", "practiceHint"))
+                .tab_stop()
                 .palette(palette)
-                .on_click(move |_, window, cx| on_round_10(10, window, cx)),
+                .on_click(move |_, window, cx| practice(size, window, cx)),
         )
         .child(
-            ActionButton::new("flashcards-practice-20")
-                .icon(ActionIconName::Play)
-                .label(format!(
-                    "{} (20)",
-                    I18n::t(locale, "card-practice", "start")
-                ))
-                .palette(palette)
-                .on_click(move |_, window, cx| on_round_20(20, window, cx)),
+            Button::new("flashcards-round-size")
+                .small()
+                .label(I18n::t(locale, "study", "roundSize"))
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for n in [10_i64, 20] {
+                        let set = set_size.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(I18n::format(
+                                locale,
+                                "study",
+                                "practiceSize",
+                                &[("count", n.into())],
+                            ))
+                            .checked(size == n)
+                            .on_click(move |_, window, cx| set(n, window, cx)),
+                        );
+                    }
+                    menu
+                }),
         )
         .when_some(resumable_round_id, |this, rid| {
             let on_resume = cb.on_resume_round.clone();
@@ -655,10 +781,9 @@ pub fn render_flashcards_browser(
 
     let busy = state.transfer_busy;
     let policy = state.reimport_policy;
-    let menu_label = I18n::t(locale, "deck-library", "deckActions");
-    let menu = Button::new("flashcards-deck-actions")
+    let files = Button::new("flashcards-file-actions")
         .small()
-        .label(menu_label)
+        .label(I18n::t(locale, "study", "files"))
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, window, cx| {
             if let Some(id) = deck_uuid {
@@ -700,26 +825,12 @@ pub fn render_flashcards_browser(
                             .on_click(move |_, window, cx| export(id, format, window, cx)),
                     );
                 }
-                for (label, action) in [
-                    (
-                        I18n::t(locale, "card-practice", "ankiImport"),
-                        cb.on_import_deck_apkg.clone(),
-                    ),
-                    (
-                        I18n::t(locale, "card-practice", "sendAnki"),
-                        cb.on_send_to_anki.clone(),
-                    ),
-                    (
-                        I18n::t(locale, "card-practice", "syncAnkiReviews"),
-                        cb.on_sync_with_anki.clone(),
-                    ),
-                ] {
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| action(id, window, cx)),
-                    );
-                }
+                let import = cb.on_import_deck_apkg.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(I18n::t(locale, "card-practice", "ankiImport"))
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| import(id, window, cx)),
+                );
                 menu = menu.separator();
             }
             let set_policy = cb.on_set_reimport_policy.clone();
@@ -754,28 +865,45 @@ pub fn render_flashcards_browser(
                         .on_click(move |_, window, cx| import(with_progress, window, cx)),
                 );
             }
-            for (label, disabled, action) in [
-                (
-                    I18n::t(locale, "card-practice", "ankiOverview"),
-                    false,
-                    cb.on_open_anki_sync_overview.clone(),
-                ),
-                (
-                    I18n::t(locale, "deck-library", "decks"),
-                    false,
-                    cb.on_open_manage_decks.clone(),
-                ),
-                (
-                    I18n::t(locale, "deck-library", "duplicates"),
-                    false,
-                    cb.on_open_duplicates.clone(),
-                ),
+            menu
+        });
+    let menu = Button::new("flashcards-deck-actions")
+        .small()
+        .label(I18n::t(locale, "deck-library", "deckActions"))
+        .dropdown_caret(true)
+        .dropdown_menu(move |mut menu, _, _| {
+            for (key, action) in [
+                ("decks", cb.on_open_manage_decks.clone()),
+                ("duplicates", cb.on_open_duplicates.clone()),
             ] {
                 menu = menu.item(
-                    PopupMenuItem::new(label)
-                        .disabled(disabled)
+                    PopupMenuItem::new(I18n::t(locale, "deck-library", key))
                         .on_click(move |_, window, cx| action(window, cx)),
                 );
+            }
+            menu
+        });
+    let sync = Button::new("flashcards-sync-actions")
+        .small()
+        .label(I18n::t(locale, "card-practice", "ankiOverview"))
+        .dropdown_caret(true)
+        .dropdown_menu(move |mut menu, _, _| {
+            let overview = cb.on_open_anki_sync_overview.clone();
+            menu = menu.item(
+                PopupMenuItem::new(I18n::t(locale, "card-practice", "ankiOverview"))
+                    .on_click(move |_, window, cx| overview(window, cx)),
+            );
+            if let Some(id) = deck_uuid {
+                for (key, action) in [
+                    ("sendAnki", cb.on_send_to_anki.clone()),
+                    ("syncAnkiReviews", cb.on_sync_with_anki.clone()),
+                ] {
+                    menu = menu.item(
+                        PopupMenuItem::new(I18n::t(locale, "card-practice", key))
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| action(id, window, cx)),
+                    );
+                }
             }
             menu
         });
@@ -785,6 +913,8 @@ pub fn render_flashcards_browser(
         .items_center()
         .gap(px(6.0))
         .child(menu)
+        .child(files)
+        .child(sync)
         .child({
             let on_tools = cb.on_toggle_tools.clone();
             crate::ui::panel_toggle(
@@ -804,6 +934,8 @@ pub fn render_flashcards_browser(
 
     let mut deck_sidebar = div()
         .id("study-deck-selector")
+        .min_h_0()
+        .overflow_y_scroll()
         .test_support()
         .v_flex()
         .gap(px(6.0))
@@ -953,7 +1085,7 @@ pub fn render_flashcards_browser(
         for (deck, label) in group.decks {
             let id_str = deck.id.to_string();
             let active = state.selected_deck == id_str;
-            let meta = if deck.today_due_count > 0 {
+            let meta = {
                 I18n::format(
                     locale,
                     "study",
@@ -966,8 +1098,6 @@ pub fn render_flashcards_browser(
                         ("total", Param::from(format_int(locale, deck.card_count))),
                     ],
                 )
-            } else {
-                format_int(locale, deck.card_count)
             };
             deck_sidebar = deck_sidebar.child(render_deck_row(
                 SharedString::from(format!("deck-option-{}", deck.id)),
@@ -988,27 +1118,61 @@ pub fn render_flashcards_browser(
             .label(I18n::t(locale, "card-practice", "ankiAutoSync"))
             .checked(enabled)
             .on_change(move |&checked, window, cx| on_toggle_auto(id, checked, window, cx));
-        deck_sidebar =
-            deck_sidebar.child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .pt(px(8.0))
-                    .mt(px(4.0))
-                    .border_t_1()
-                    .border_color(palette.border)
-                    .child(sync_switch)
-                    .when_some(auto.profile.as_deref(), |this, profile| {
-                        this.child(div().text_micro().text_color(palette.muted).child(
-                            I18n::format(
+        deck_sidebar = deck_sidebar.child(
+            div()
+                .v_flex()
+                .gap(px(4.0))
+                .pt(px(8.0))
+                .mt(px(4.0))
+                .border_t_1()
+                .border_color(palette.border)
+                .when(enabled, |col| {
+                    let key = match auto.last_outcome {
+                        Some(SyncOutcome::Synced) => "ankiUpToDate",
+                        Some(SyncOutcome::Failed) => "ankiAutoFailed",
+                        Some(SyncOutcome::NoMatches) => "ankiAutoNoMatches",
+                        None => "ankiAutoWaiting",
+                    };
+                    col.child(
+                        div()
+                            .text_label()
+                            .text_color(if matches!(auto.last_outcome, Some(SyncOutcome::Failed)) {
+                                palette.warning_text
+                            } else {
+                                palette.text
+                            })
+                            .child(I18n::t(locale, "card-practice", key)),
+                    )
+                    .when_some(auto.last_synced_at, |c, time| {
+                        c.child(
+                            div()
+                                .text_micro()
+                                .text_color(palette.muted)
+                                .child(format_datetime_short_local(locale, time)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_micro()
+                            .text_color(palette.muted)
+                            .child(I18n::t(locale, "study", "syncHint")),
+                    )
+                })
+                .child(sync_switch)
+                .when_some(auto.profile.as_deref(), |this, profile| {
+                    this.child(
+                        div()
+                            .text_micro()
+                            .text_color(palette.muted)
+                            .child(I18n::format(
                                 locale,
                                 "card-practice",
                                 "ankiAutoProfile",
                                 &[("profile", Param::from(profile))],
-                            ),
-                        ))
-                    }),
-            );
+                            )),
+                    )
+                }),
+        );
     }
 
     // ── Center Column: 9-Filter Bar + Topics + Batch Selection Bar + Paginated Table
@@ -1078,6 +1242,7 @@ pub fn render_flashcards_browser(
                 CardReviewState::New,
                 CardReviewState::Due,
                 CardReviewState::Reviewed,
+                CardReviewState::Difficult,
             ],
             state.filters.status,
             I18n::t(locale, "card-search", "allStatuses"),
@@ -1267,6 +1432,13 @@ pub fn render_flashcards_browser(
         .gap(px(8.0));
 
     let total_cards = state.card_page.as_ref().map_or(0, |p| p.total);
+    if state.filters.status == Some(CardReviewState::Difficult) {
+        filter_bar = filter_bar.child(div().text_meta().text_color(palette.muted).child(I18n::t(
+            locale,
+            "study",
+            "difficultHint",
+        )));
+    }
     selection_bar = selection_bar.child(
         div()
             .h_flex()
@@ -1277,12 +1449,16 @@ pub fn render_flashcards_browser(
                     .text_meta()
                     .tabular_nums()
                     .text_color(palette.muted)
-                    .child(I18n::format(
-                        locale,
-                        "card-search",
-                        "found",
-                        &[("count", Param::from(total_cards))],
-                    )),
+                    .child(if state.counting {
+                        I18n::t(locale, "study", "counting").to_owned()
+                    } else {
+                        I18n::format(
+                            locale,
+                            "card-search",
+                            "found",
+                            &[("count", total_cards.into())],
+                        )
+                    }),
             )
             .child({
                 let on_all = cb.on_select_all_page.clone();
@@ -1296,6 +1472,14 @@ pub fn render_flashcards_browser(
     );
 
     if selected_count > 0 {
+        let selected = state.selection.ids();
+        let practice = cb.on_practice_cards.clone();
+        selection_bar = selection_bar.child(
+            ActionButton::new("cards-practice-selection")
+                .label(I18n::t(locale, "study", "practiceSelection"))
+                .palette(palette)
+                .on_click(move |_, window, cx| practice(selected.clone(), window, cx)),
+        );
         let on_add = cb.on_open_batch_action.clone();
         let on_move = cb.on_open_batch_action.clone();
         let on_rm = cb.on_open_batch_action.clone();
@@ -1460,8 +1644,7 @@ pub fn render_flashcards_browser(
                 (Fixed(64.), I18n::t(locale, "study", "reviewsColumn")),
                 (Fixed(130.), I18n::t(locale, "learning", "tags")),
             ]);
-            let cell = table::cells(&columns);
-            let mut table =
+            let table =
                 table::sized(
                     "study-card-browser-table",
                     palette,
@@ -1492,144 +1675,160 @@ pub fn render_flashcards_browser(
                             },
                         )),
                 );
-            for (idx, item) in page_data.items.iter().enumerate() {
-                let card_id = item.card.id;
-                let checked = state.selection.contains(card_id);
-                let active = state.preview_card_id == Some(card_id);
-                let meta = SelectedCardMeta {
-                    id: card_id,
-                    version: item.card.version,
-                    tags_version: item.browse.tags_version,
-                    deck_ids: item.browse.decks.iter().map(|d| d.id).collect(),
-                };
-                let on_toggle = cb.on_toggle_card_select.clone();
-                let on_prev = cb.on_preview_card.clone();
-                let hover_bg = palette.surface_alt;
-                let position_summary = format_card_position_summary(item, locale);
-                let all_tags = merged_card_tags(item);
-                let (due_label, due_tone) =
-                    format_card_due_badge(item.card.review_count, item.card.due_at, now, locale);
-                let (due_fg, due_bg) = match due_tone {
-                    DueBadgeTone::New => (palette.accent, palette.selected),
-                    DueBadgeTone::DueNow => (palette.warning_text, palette.warning_bg),
-                    DueBadgeTone::Upcoming => (palette.muted, palette.surface_alt),
-                };
-                let mut subtitle_parts =
-                    vec![card_kind_str_label(locale, &item.card.kind).to_string()];
-                if let Some(plan) = item.card.game_plan {
-                    subtitle_parts.push(game_plan_label(locale, plan).to_string());
-                }
-                if let Some(stability) = item.card.stability
-                    && stability > 0.0
-                {
-                    subtitle_parts.push(format!(
-                        "S {}",
-                        format_interval(locale, (stability * 86_400.0).round() as i64)
-                    ));
-                }
-
-                let mut tags_cell = div().h_flex().flex_wrap().gap(px(3.0)).overflow_hidden();
-                for tag in all_tags.iter().take(3) {
-                    tags_cell = tags_cell.child(
-                        div()
-                            .text_micro()
-                            .truncate()
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(palette.surface_alt)
-                            .border_1()
-                            .border_color(palette.border)
-                            .text_color(palette.muted)
-                            .child(tag.clone()),
-                    );
-                }
-                if all_tags.len() > 3 {
-                    tags_cell = tags_cell.child(
-                        div()
-                            .text_micro()
-                            .text_color(palette.muted)
-                            .child(format!("+{}", all_tags.len() - 3)),
-                    );
-                }
-
-                table = table.child(
-                    table::row(
-                        SharedString::from(format!("card-row-{card_id}")),
-                        idx + 2,
-                        palette,
-                    )
-                    .aria_selected(active)
-                    .bg(if active {
-                        palette.selected
-                    } else {
-                        palette.surface
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(move |_, window, cx| on_prev(card_id, window, cx))
-                    .child(
-                        cell(1).child(
-                            Checkbox::new(SharedString::from(format!("card-select-{card_id}")))
-                                .checked(checked)
-                                .accessibility_label(I18n::format(
-                                    locale,
-                                    "library",
-                                    "select",
-                                    &[("name", position_summary.as_str().into())],
-                                ))
-                                .on_change(move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    on_toggle(meta.clone(), window, cx);
-                                }),
-                        ),
-                    )
-                    .child(
-                        cell(2)
-                            .v_flex()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_table()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.text)
-                                    .truncate()
-                                    .child(position_summary),
-                            )
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .text_color(palette.muted)
-                                    .truncate()
-                                    .child(subtitle_parts.join(" · ")),
+            let rows = state.rows(page_data, locale);
+            let selection = state.selection.clone();
+            let preview = state.preview_card_id;
+            let toggle = cb.on_toggle_card_select.clone();
+            let show = cb.on_preview_card.clone();
+            let list = gpui_kit::uniform_list("study-card-rows", rows.len(), move |range, _, _| {
+                let cell = table::cells(&columns);
+                range
+                    .map(|idx| {
+                        let row = &rows[idx];
+                        let meta = row.meta.clone();
+                        let card_id = meta.id;
+                        let checked = selection.contains(card_id);
+                        let active = preview == Some(card_id);
+                        let on_toggle = toggle.clone();
+                        let on_prev = show.clone();
+                        let hover_bg = palette.surface_alt;
+                        let position_summary = row.summary.clone();
+                        let all_tags = &row.tags;
+                        let (due_label, due_tone) = match &row.hold {
+                            Some(neondojo::learning::StudyHold::Suspended) => (
+                                I18n::t(locale, "study", "suspended").to_owned(),
+                                DueBadgeTone::Upcoming,
                             ),
-                    )
-                    .child(
-                        cell(3).h_flex().items_center().child(
-                            div()
-                                .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded(px(4.0))
-                                .bg(due_bg)
-                                .text_micro()
-                                .font_weight(FontWeight::MEDIUM)
+                            Some(neondojo::learning::StudyHold::BuriedUntil(_)) => (
+                                I18n::t(locale, "study", "buried").to_owned(),
+                                DueBadgeTone::Upcoming,
+                            ),
+                            None => format_card_due_badge(row.reviews, row.due, now, locale),
+                        };
+                        let (due_fg, due_bg) = match due_tone {
+                            DueBadgeTone::New => (palette.accent, palette.selected),
+                            DueBadgeTone::DueNow => (palette.warning_text, palette.warning_bg),
+                            DueBadgeTone::Upcoming => (palette.muted, palette.surface_alt),
+                        };
+                        let mut tags_cell =
+                            div().h_flex().flex_wrap().gap(px(3.0)).overflow_hidden();
+                        for tag in all_tags.iter().take(3) {
+                            tags_cell = tags_cell.child(
+                                div()
+                                    .text_micro()
+                                    .truncate()
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(4.0))
+                                    .bg(palette.surface_alt)
+                                    .border_1()
+                                    .border_color(palette.border)
+                                    .text_color(palette.muted)
+                                    .child(tag.clone()),
+                            );
+                        }
+                        if all_tags.len() > 3 {
+                            tags_cell = tags_cell.child(
+                                div()
+                                    .text_micro()
+                                    .text_color(palette.muted)
+                                    .child(format!("+{}", all_tags.len() - 3)),
+                            );
+                        }
+
+                        table::row(
+                            SharedString::from(format!("card-row-{card_id}")),
+                            idx + 2,
+                            palette,
+                        )
+                        .h(px(56.))
+                        .overflow_hidden()
+                        .aria_selected(active)
+                        .bg(if active {
+                            palette.selected
+                        } else {
+                            palette.surface
+                        })
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, window, cx| on_prev(card_id, window, cx))
+                        .child(
+                            cell(1).child(
+                                Checkbox::new(SharedString::from(format!("card-select-{card_id}")))
+                                    .checked(checked)
+                                    .accessibility_label(I18n::format(
+                                        locale,
+                                        "library",
+                                        "select",
+                                        &[("name", position_summary.as_str().into())],
+                                    ))
+                                    .on_change(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        on_toggle(meta.clone(), window, cx);
+                                    }),
+                            ),
+                        )
+                        .child(
+                            cell(2)
+                                .v_flex()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_table()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(palette.text)
+                                        .truncate()
+                                        .child(position_summary),
+                                )
+                                .child(
+                                    div()
+                                        .text_meta()
+                                        .text_color(palette.muted)
+                                        .truncate()
+                                        .child(row.subtitle.clone()),
+                                ),
+                        )
+                        .child(
+                            cell(3).h_flex().items_center().child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded(px(4.0))
+                                    .bg(due_bg)
+                                    .text_micro()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .tabular_nums()
+                                    .text_color(due_fg)
+                                    .child(due_label),
+                            ),
+                        )
+                        .child(
+                            cell(4)
+                                .text_right()
                                 .tabular_nums()
-                                .text_color(due_fg)
-                                .child(due_label),
-                        ),
-                    )
-                    .child(
-                        cell(4)
-                            .text_right()
-                            .tabular_nums()
-                            .text_meta()
-                            .text_color(palette.muted)
-                            .child(format_int(locale, i64::from(item.card.review_count))),
-                    )
-                    .child(cell(5).when(!all_tags.is_empty(), |this| this.child(tags_cell))),
-                );
-            }
-            table::scroll("study-card-browser-scroll", table).into_any_element()
+                                .text_meta()
+                                .text_color(palette.muted)
+                                .child(format_int(locale, i64::from(row.reviews))),
+                        )
+                        .child(cell(5).when(!all_tags.is_empty(), |this| this.child(tags_cell)))
+                    })
+                    .collect()
+            })
+            .track_scroll(&state.row_scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full();
+            div()
+                .id("study-card-browser-scroll")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .max_w_full()
+                .overflow_x_scroll()
+                .flex_1()
+                .min_h(px(144.0))
+                .child(table.h_full().child(list))
+                .into_any_element()
         }
     } else {
         card_status()
@@ -1650,12 +1849,17 @@ pub fn render_flashcards_browser(
     let on_page = cb.on_select_page.clone();
     let on_page_size = cb.on_page_size.clone();
     let center_col = div()
+        .id("study-card-center")
         .v_flex()
+        .min_h_0()
+        .overflow_y_scroll()
         .flex_1()
         .min_w(px(240.0))
         .gap(px(10.0))
-        .child(filter_bar)
-        .when(state.show_tools_drawer, |this| this.child(tools_section))
+        .child(filter_bar.flex_shrink_0())
+        .when(state.show_tools_drawer, |this| {
+            this.child(tools_section.flex_shrink_0())
+        })
         .when(state.selection.cap_hit(), |this| {
             this.child(
                 StatusBanner::new(
@@ -1671,10 +1875,13 @@ pub fn render_flashcards_browser(
                 .palette(palette),
             )
         })
-        .child(selection_bar)
+        .child(selection_bar.flex_shrink_0())
         .child(browser)
         .child(
             div()
+                .id("study-card-pager")
+                .test_support()
+                .flex_shrink_0()
                 .h_flex()
                 .flex_wrap()
                 .items_center()
@@ -1687,7 +1894,7 @@ pub fn render_flashcards_browser(
                     cx,
                     move |&size, window, cx| on_page_size(size, window, cx),
                 ))
-                .when(last_page > 1, |footer| {
+                .when(last_page > 1 && !state.counting, |footer| {
                     footer.child(
                         NumberedSearchPagination::new("cards-pagination", state.page, last_page)
                             .disabled(state.cards_loading)
@@ -1768,6 +1975,8 @@ pub fn render_flashcards_browser(
     let preview_board_h = study_board_height_px((preview_width as f32 - 24.0).max(200.0));
     let mut preview_pane = div()
         .id("study-card-preview-pane")
+        .min_h_0()
+        .overflow_y_scroll()
         .test_support()
         .v_flex()
         .gap(px(10.0))
@@ -1794,8 +2003,8 @@ pub fn render_flashcards_browser(
         let on_pips = cb.on_open_pips_modal.clone();
         let on_score = cb.on_open_score_variants.clone();
         let on_open_analysis = cb.on_open_in_analysis.clone();
-        let on_review_deck = cb.on_study_deck.clone();
-        let first_deck_id = item.browse.decks.first().map(|d| d.id).or(deck_uuid);
+        let practice = cb.on_practice_cards.clone();
+        let family = cb.on_family.clone();
         let analysis_source = AnalysisLink::from_card(card);
         let all_tags = merged_card_tags(item);
 
@@ -1823,6 +2032,7 @@ pub fn render_flashcards_browser(
                     .id("study-preview-board-frame")
                     .test_support()
                     .h(px(preview_board_h))
+                    .flex_shrink_0()
                     .w_full()
                     .rounded(px(8.0))
                     .overflow_hidden()
@@ -1840,18 +2050,31 @@ pub fn render_flashcards_browser(
                     .child(
                         ActionButton::new("preview-show-answer")
                             .icon(ActionIconName::Solution)
-                            .label(I18n::t(locale, "learning", "reveal"))
+                            .label(if state.preview_answer.is_some() {
+                                I18n::t(locale, "study", "hideAnswer")
+                            } else {
+                                I18n::t(locale, "learning", "reveal")
+                            })
                             .disabled(state.preview_answer_loading)
                             .palette(palette)
                             .on_click(move |_, window, cx| on_reveal(card_id, window, cx)),
                     )
-                    .when_some(first_deck_id, |this, did| {
-                        this.child(
-                            ActionButton::new("preview-review-card")
-                                .icon(ActionIconName::Cards)
-                                .label(I18n::t(locale, "study", "reviewCard"))
+                    .child(
+                        ActionButton::new("preview-review-card")
+                            .icon(ActionIconName::Play)
+                            .label(I18n::t(locale, "study", "practiceOne"))
+                            .tab_stop()
+                            .palette(palette)
+                            .on_click(move |_, window, cx| practice(vec![card_id], window, cx)),
+                    )
+                    .when_some(card.position.as_ref(), |row, pos| {
+                        let id = pos.position_id.clone();
+                        row.child(
+                            ActionButton::new("preview-family")
+                                .label(I18n::t(locale, "study", "family"))
+                                .tooltip(I18n::t(locale, "study", "familyHint"))
                                 .palette(palette)
-                                .on_click(move |_, window, cx| on_review_deck(did, window, cx)),
+                                .on_click(move |_, window, cx| family(id.clone(), window, cx)),
                         )
                     })
                     .when_some(analysis_source, |this, link| {
@@ -1912,18 +2135,36 @@ pub fn render_flashcards_browser(
                 format_interval(locale, (stability * 86_400.0).round() as i64)
             ));
         }
-        fsrs_parts.push(I18n::format(
-            locale,
-            "learning",
-            "nextDue",
-            &[(
-                "date",
-                Param::from(neondojo_i18n::format_datetime_short_local(
-                    locale,
-                    card.due_at,
-                )),
-            )],
-        ));
+        fsrs_parts.push(match &item.browse.hold {
+            Some(neondojo::learning::StudyHold::Suspended) => {
+                I18n::t(locale, "study", "suspended").to_owned()
+            }
+            Some(neondojo::learning::StudyHold::BuriedUntil(date)) => I18n::format(
+                locale,
+                "study",
+                "buriedUntil",
+                &[("date", format_datetime_short_local(locale, *date).into())],
+            ),
+            None => I18n::format(
+                locale,
+                "learning",
+                "nextDue",
+                &[(
+                    "date",
+                    format_datetime_short_local(locale, card.due_at).into(),
+                )],
+            ),
+        });
+        fsrs_parts.insert(
+            0,
+            if card.source.as_ref().is_some_and(|s| s.xg2anki.is_some()) {
+                "XG2Anki".to_owned()
+            } else if card.kind == "anki" {
+                "Anki".to_owned()
+            } else {
+                I18n::t(locale, "study", "original").to_owned()
+            },
+        );
         meta_box = meta_box.child(
             div()
                 .text_micro()
@@ -2056,7 +2297,9 @@ pub fn render_flashcards_browser(
         .v_flex()
         .gap(px(12.0))
         .w_full()
-        .child(toolbar);
+        .flex_1()
+        .min_h_0()
+        .child(toolbar.flex_shrink_0());
 
     if let Some(status) = &state.transfer_status {
         root = root.child(
@@ -2096,13 +2339,52 @@ pub fn render_flashcards_browser(
                 .child("·")
                 .child(format_cards_count(locale, deck.card_count))
                 .child("·")
-                .child(format_due_count(locale, deck.due_count)),
+                .child(I18n::format(
+                    locale,
+                    "study",
+                    "ready",
+                    &[(
+                        "count",
+                        format_int(locale, deck.today_due_count as i64).into(),
+                    )],
+                ))
+                .child(I18n::format(
+                    locale,
+                    "study",
+                    "queueDetails",
+                    &[
+                        (
+                            "reviews",
+                            format_int(locale, deck.review_due_count as i64).into(),
+                        ),
+                        (
+                            "new",
+                            format_int(
+                                locale,
+                                deck.today_due_count.saturating_sub(deck.review_due_count) as i64,
+                            )
+                            .into(),
+                        ),
+                        (
+                            "held",
+                            format_int(
+                                locale,
+                                deck.due_count.saturating_sub(deck.today_due_count as i64),
+                            )
+                            .into(),
+                        ),
+                    ],
+                )),
         );
     }
 
+    // Measure wrapped controls, notices and the deck summary before allocating
+    // the remaining height to the three independently scrolling panes.
     root.child(
         div()
             .h_flex()
+            .flex_1()
+            .min_h(px(280.0))
             .items_stretch()
             .gap(px(12.0))
             .w_full()

@@ -1,6 +1,56 @@
 //! Native deck file pickers, import and export.
 
 use super::*;
+use gpui_kit::{PromptButton, PromptLevel};
+use neondojo::learning::{AnkiPackagePreview, AnkiReimportPolicy};
+
+fn preview_details(
+    locale: Locale,
+    package: &AnkiPackagePreview,
+    policy: AnkiReimportPolicy,
+    with_progress: bool,
+) -> String {
+    let choice = match policy {
+        AnkiReimportPolicy::Update => "ankiUpdateNotes",
+        AnkiReimportPolicy::KeepMine => "ankiKeepNotes",
+        AnkiReimportPolicy::MergeNoteTypes => "ankiMergeTypes",
+    };
+    let counts = I18n::format(
+        locale,
+        "study",
+        "packageCounts",
+        &[
+            ("decks", Param::from(package.deck_names.len() as i64)),
+            ("cards", Param::from(package.cards as i64)),
+            ("matches", Param::from(package.matches as i64)),
+            ("files", Param::from(package.media_files as i64)),
+            (
+                "size",
+                Param::from(package.media_bytes.div_ceil(1024) as i64),
+            ),
+        ],
+    );
+    let decks = package
+        .deck_names
+        .iter()
+        .take(3)
+        .map(|name| name.chars().take(55).collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let progress = I18n::t(
+        locale,
+        "study",
+        if with_progress {
+            "packageProgress"
+        } else {
+            "packageOnly"
+        },
+    );
+    format!(
+        "{counts}\n{decks}\n\n{}\n{progress}",
+        I18n::t(locale, "card-practice", choice)
+    )
+}
 
 impl StudyWorkspace {
     pub(super) fn begin_deck_transfer(&mut self, cx: &mut Context<Self>) -> bool {
@@ -186,6 +236,9 @@ impl StudyWorkspace {
             self.finish_deck_transfer(cx);
             return;
         };
+        let window = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next());
         let policy = self.flashcards.read(cx).reimport_policy;
         let locale = current_locale(cx);
         cx.spawn(async move |this, cx| {
@@ -216,22 +269,78 @@ impl StudyWorkspace {
 
                 let f = facade.clone();
                 let p = path.clone();
+                let native = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("ndeck"));
+                let preview = if deck_id.is_none() && !native {
+                    let source = f.clone();
+                    let file = p.clone();
+                    let read = cx.update(|cx| {
+                        TokioBridge::read(cx, move || async move {
+                            source.preview_anki_package(&file, with_progress).await
+                        })
+                    });
+                    let package = match read.await {
+                        Ok(Ok(package)) => package,
+                        Ok(Err(err)) => {
+                            errors.push(format!(
+                                "{file_name}: {}",
+                                format_domain_error(locale, &err)
+                            ));
+                            continue;
+                        }
+                        Err(err) => {
+                            errors.push(format!("{file_name}: {err}"));
+                            continue;
+                        }
+                    };
+                    let details = preview_details(locale, &package, policy, with_progress);
+                    let Some(prompt) = window.and_then(|handle| {
+                        handle
+                            .update(cx, |_, window, cx| {
+                                window.prompt(
+                                    PromptLevel::Info,
+                                    &file_name,
+                                    Some(&details),
+                                    &[
+                                        PromptButton::new(I18n::t(
+                                            locale,
+                                            "study",
+                                            "confirmPackage",
+                                        )),
+                                        PromptButton::cancel(I18n::t(
+                                            locale,
+                                            "study",
+                                            "skipPackage",
+                                        )),
+                                    ],
+                                    cx,
+                                )
+                            })
+                            .ok()
+                    }) else {
+                        break;
+                    };
+                    if prompt.await != Ok(0) {
+                        continue;
+                    }
+                    Some(package)
+                } else {
+                    None
+                };
                 let step = cx.update(|cx| {
                     TokioBridge::write(cx, move || async move {
                         if let Some(did) = deck_id {
                             f.import_deck_apkg_from_path(did, &p).await.map(|_| None)
-                        } else if p
-                            .extension()
-                            .and_then(|s| s.to_str())
-                            .is_some_and(|s| s.eq_ignore_ascii_case("ndeck"))
-                        {
+                        } else if let Some(package) = preview {
+                            f.import_anki_preview(package, policy)
+                                .await
+                                .map(|r| Some(r.counts))
+                        } else {
                             f.import_ndeck_from_path(&p, with_progress)
                                 .await
                                 .map(|_| None)
-                        } else {
-                            f.import_anki_package_with_policy(&p, with_progress, policy)
-                                .await
-                                .map(|r| Some(r.counts))
                         }
                     })
                 });

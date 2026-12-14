@@ -130,9 +130,50 @@ impl Render for StudyTabView {
                 independent_only,
             } => {
                 let cb = OverviewCallbacks {
+                    on_horizon: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |days, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.overview.as_mut(cx).horizon = days;
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_goal: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |accuracy, loss, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                update_local_ui_state(cx, |state| {
+                                    state.study.accuracy_goal = accuracy;
+                                    state.study.loss_goal_milli = loss;
+                                });
+                                w.overview.update(cx, |_, cx| cx.notify());
+                            })
+                        }
+                    }),
+                    on_mixed: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |window, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.select_tab(StudyTab::Flashcards, window, cx);
+                                w.launch_practice(10, None, true, window, cx);
+                            })
+                        }
+                    }),
+                    on_follow_up: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |scope, window, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.select_tab(StudyTab::Flashcards, window, cx);
+                                w.launch_transfer(scope, window, cx);
+                            })
+                        }
+                    }),
                     on_study_deck: Rc::new({
                         let ws = ws_entity.clone();
-                        move |deck_id, _, cx| ws.update(cx, |w, cx| w.start_fsrs_study(deck_id, cx))
+                        move |deck_id, window, cx| {
+                            ws.update(cx, |w, cx| w.start_fsrs_study(deck_id, window, cx))
+                        }
                     }),
                     on_open_flashcards: Rc::new({
                         let ws = ws_entity.clone();
@@ -261,6 +302,35 @@ impl Render for StudyTabView {
                 };
                 if self.fsrs.read(cx).active {
                     let cb = FsrsReviewCallbacks {
+                        on_focus: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
+                                    w.fsrs.as_mut(cx).session.focus ^= true;
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                        on_undo_rating: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
+                                    w.undo_last_rating(cx)
+                                })
+                            }
+                        }),
+                        on_retry_missed: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |ids, window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.practice_cards(ids, window, cx);
+                                    w.load_decks_and_cards(cx);
+                                    w.refresh_study_counts(cx);
+                                })
+                            }
+                        }),
                         on_toggle_original: Rc::new({
                             let ws = ws_entity.clone();
                             move |_, cx| {
@@ -276,9 +346,12 @@ impl Render for StudyTabView {
                         }),
                         on_back: Rc::new({
                             let ws = ws_entity.clone();
-                            move |_, cx| {
+                            move |window, cx| {
                                 ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
                                     w.fsrs.update(cx, |state, cx| state.stop(cx));
+                                    w.load_decks_and_cards(cx);
+                                    w.refresh_study_counts(cx);
                                     w.sync_anki_webview_visibility(cx);
                                     cx.notify();
                                 })
@@ -286,11 +359,21 @@ impl Render for StudyTabView {
                         }),
                         on_reveal: Rc::new({
                             let ws = ws_entity.clone();
-                            move |_, cx| ws.update(cx, |w, cx| w.reveal_fsrs_card(cx))
+                            move |window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
+                                    w.reveal_fsrs_card(cx)
+                                })
+                            }
                         }),
                         on_check_answer: Rc::new({
                             let ws = ws_entity.clone();
-                            move |_, cx| ws.update(cx, |w, cx| w.check_fsrs_answer(cx))
+                            move |window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
+                                    w.check_fsrs_answer(cx)
+                                })
+                            }
                         }),
                         on_undo_checker: Rc::new({
                             let ws = ws_entity.clone();
@@ -324,8 +407,11 @@ impl Render for StudyTabView {
                         }),
                         on_rate: Rc::new({
                             let ws = ws_entity.clone();
-                            move |rating, _, cx| {
-                                ws.update(cx, |w, cx| w.submit_fsrs_rating(rating, cx))
+                            move |rating, window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
+                                    w.submit_fsrs_rating(rating, cx)
+                                })
                             }
                         }),
                         on_arrow_target: Rc::new({
@@ -370,8 +456,9 @@ impl Render for StudyTabView {
                     let cb = PracticeRoundCallbacks {
                         on_close: Rc::new({
                             let ws = ws_entity.clone();
-                            move |_, cx| {
+                            move |window, cx| {
                                 ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
                                     w.practice_round.as_mut(cx).round = None;
                                     w.practice_round
                                         .read(cx)
@@ -560,7 +647,11 @@ impl Render for StudyTabView {
                                         flashcards.preview_answer = None;
                                     }
                                     update_local_ui_state(cx, |s| s.study.deck_id = deck_id);
-                                    w.load_decks_and_cards(cx);
+                                    w.load_cards_only(cx);
+                                    let deck = w.flashcards.read(cx).selected_deck_uuid();
+                                    if let Some(id) = deck {
+                                        w.load_deck_auto_sync(id, cx);
+                                    }
                                     cx.notify();
                                 })
                             }
@@ -625,7 +716,42 @@ impl Render for StudyTabView {
                         }),
                         on_study_deck: Rc::new({
                             let ws = ws_entity.clone();
-                            move |id, _, cx| ws.update(cx, |w, cx| w.start_fsrs_study(id, cx))
+                            move |id, window, cx| {
+                                ws.update(cx, |w, cx| w.start_fsrs_study(id, window, cx))
+                            }
+                        }),
+                        on_round_size: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |n, _, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.flashcards.as_mut(cx).round_size = n;
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                        on_practice_cards: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |ids, window, cx| {
+                                ws.update(cx, |w, cx| w.practice_cards(ids, window, cx))
+                            }
+                        }),
+                        on_family: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |id, window, cx| {
+                                ws.update(cx, |w, cx| {
+                                    let mut cards = w.flashcards.as_mut(cx);
+                                    cards.selected_deck = common::ALL_CARDS_DECK.into();
+                                    cards.deck_auto_sync = None;
+                                    cards.page = 1;
+                                    cards.filters.clear();
+                                    cards.filters.position_id = id;
+                                    drop(cards);
+                                    w.flashcards
+                                        .update(cx, |fc, cx| fc.push_filters_to_inputs(window, cx));
+                                    w.load_cards_only(cx);
+                                    cx.notify();
+                                })
+                            }
                         }),
                         on_start_round: Rc::new({
                             let ws = ws_entity.clone();
@@ -897,7 +1023,7 @@ impl Render for StudyTabView {
                             move |pg, _, cx| {
                                 ws.update(cx, |w, cx| {
                                     w.flashcards.as_mut(cx).page = pg;
-                                    w.load_cards_only(cx);
+                                    w.load_card_page(true, cx);
                                     cx.notify();
                                 })
                             }
@@ -969,8 +1095,9 @@ impl Render for StudyTabView {
                         }),
                         on_preview_card: Rc::new({
                             let ws = ws_entity.clone();
-                            move |id, _, cx| {
+                            move |id, window, cx| {
                                 ws.update(cx, |w, cx| {
+                                    w.focus_handle.focus(window, cx);
                                     {
                                         let mut flashcards = w.flashcards.as_mut(cx);
                                         flashcards.preview_card_id = Some(id);
@@ -989,6 +1116,16 @@ impl Render for StudyTabView {
                         on_reveal_preview: Rc::new({
                             let ws = ws_entity.clone();
                             move |id, _, cx| {
+                                if ws.read(cx).flashcards.read(cx).preview_answer.is_some() {
+                                    ws.update(cx, |w, cx| {
+                                        w.flashcards.update(cx, |cards, cx| {
+                                            cards.preview_answer = None;
+                                            cards.sync_preview_visuals(true, cx);
+                                        });
+                                        cx.notify();
+                                    });
+                                    return;
+                                }
                                 let Some(facade) = StudyWorkspace::facade(cx) else {
                                     return;
                                 };

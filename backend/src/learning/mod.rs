@@ -15,8 +15,8 @@ pub(crate) use anki::auto_sync::{
 pub use anki::collection_file::{PackageNote, visit_package_notes};
 pub(crate) use anki::connect::send_deck_service as send_deck_to_anki_service;
 pub use anki::flashcards::{
-    AnkiCardFaceParts, AnkiImportCounts, AnkiImportReport, AnkiMediaBlob, AnkiReimportPolicy,
-    ImportedAnkiDeck, Side,
+    AnkiCardFaceParts, AnkiImportCounts, AnkiImportReport, AnkiMediaBlob, AnkiPackagePreview,
+    AnkiReimportPolicy, ImportedAnkiDeck, Side,
 };
 pub(crate) use anki::flashcards::{
     import_anki_package_from_path, load_card_face_parts, load_media_blob,
@@ -50,7 +50,10 @@ pub(crate) use management::{
     remove_cards_service, resolve_duplicate_service,
 };
 mod reviews;
+pub use reviews::sqlite::RatingUndo;
+pub(crate) use reviews::sqlite::{rate_with_undo, undo_rating};
 mod rounds;
+pub(crate) use rounds::sqlite::{start_cards, start_mixed};
 pub use rounds::{
     PracticeRound, RoundAdvance, RoundAnswer, RoundResult, RoundSummary, RoundVersion,
 };
@@ -80,9 +83,9 @@ pub(crate) use content::saved_checker_move;
 pub(crate) use content::sqlite::saved_position_cards as saved_position_cards_on_library;
 pub use search::{
     CardBrowseContext, CardBrowseItem, CardDeck, CardKind, CardQuery, CardReviewState,
-    CardTableSort,
+    CardTableSort, StudyHold,
 };
-pub(crate) use search::{get_card_service, search_cards_service};
+pub(crate) use search::{get_card_service, search_cards_service, search_count, search_window};
 pub use transfer::{TransferRequest, TransferSummary};
 pub(crate) use transfer::{start_transfer_service, transfer_history_service};
 
@@ -139,6 +142,17 @@ pub struct StudyDeck {
     pub name: String,
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct ReviewActivity {
+    /// Local calendar days from today onward, with overdue cards in today's bucket.
+    pub upcoming: [u64; 30],
+    /// Local calendar days ending today, oldest first.
+    pub ratings: [u64; 28],
+    pub checked_7d: u64,
+    pub correct_7d: u64,
+    pub mean_loss_7d: Option<f64>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct LearningSummary {
     pub card_count: i64,
@@ -164,6 +178,7 @@ pub struct LearningSummary {
     pub streak_days: u64,
     /// Reviewed (non-new) cards in decks coming due over the next 7 local days (`[today, +1d, ..., +6d]`).
     pub upcoming_7d: [u64; 7],
+    pub activity: ReviewActivity,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -401,8 +416,17 @@ pub struct ReviewCounts {
     pub new_available: i64,
 }
 #[derive(Debug, Serialize, Deserialize)]
+pub struct HomeSchedule {
+    pub name: String,
+    /// SM-2 has no target retention.
+    pub retention: Option<f32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct NextCard {
     pub card: Option<CardQuestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeSchedule>,
     pub counts: ReviewCounts,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_attempt: Option<AttemptedCard>,

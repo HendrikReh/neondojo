@@ -120,6 +120,7 @@ async fn filters_preserve_metadata_and_review_actions_release_the_card_on_failur
                 review.deck_id = Some(Uuid::new_v4());
                 review.apply_next_card(
                     NextCard {
+                        home: None,
                         card: Some(study_card_question("cube_offer")),
                         counts: ReviewCounts {
                             total: 1,
@@ -203,6 +204,7 @@ async fn review_shortcuts_reach_the_card_only_on_the_flashcards_tab(
                     review.deck_id = Some(Uuid::new_v4());
                     review.apply_next_card(
                         NextCard {
+                            home: None,
                             card: Some(card),
                             counts: ReviewCounts {
                                 total: 1,
@@ -864,6 +866,8 @@ fn cube_practice_round(kind: &str) -> neondojo::learning::PracticeRound {
         card: Some(study_card_question(kind)),
         result: None,
         summary: RoundSummary {
+            sure: [0, 0],
+            unsure: [0, 0],
             errors: 0,
             correct: 0,
             revealed: 0,
@@ -1010,6 +1014,7 @@ fn cube_answer_radios_follow_clicks_and_shortcuts_in_both_reviews(
                         ws.fsrs.update(cx, |state, cx| {
                             state.apply_next_card(
                                 NextCard {
+                                    home: None,
                                     card: round.card,
                                     counts: ReviewCounts {
                                         total: 1,
@@ -1870,6 +1875,7 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
                 reviews_today: 0,
                 retention_7d: None,
                 streak_days: 0,
+                activity: Default::default(),
                 upcoming_7d: [0; 7],
             });
             cx.notify();
@@ -1895,6 +1901,7 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
             ws.fsrs.update(cx, |state, cx| {
                 state.apply_next_card(
                     NextCard {
+                        home: None,
                         card: Some(CardQuestion {
                             id: anki_card_id,
                             version: 1,
@@ -2214,6 +2221,7 @@ fn flashcard_move_preview_radios_follow_reveal(cx: &mut gpui_kit::TestAppContext
             ws.fsrs.update(cx, |state, cx| {
                 state.apply_next_card(
                     NextCard {
+                        home: None,
                         card: Some(card),
                         counts: ReviewCounts {
                             total: 1,
@@ -2297,6 +2305,7 @@ async fn fsrs_conflict_reload_clears_active_card_and_switches_anki_scoping(
         let anki_id = Uuid::new_v4();
         fsrs.apply_next_card(
             NextCard {
+                home: None,
                 card: Some(CardQuestion {
                     id: anki_id,
                     version: 1,
@@ -2339,6 +2348,7 @@ async fn fsrs_conflict_reload_clears_active_card_and_switches_anki_scoping(
         let checker_id = Uuid::new_v4();
         fsrs.apply_next_card(
             NextCard {
+                home: None,
                 card: Some(CardQuestion {
                     id: checker_id,
                     version: 1,
@@ -2382,6 +2392,57 @@ async fn fsrs_conflict_reload_clears_active_card_and_switches_anki_scoping(
         assert!(fsrs.anki_face_view.read(cx).request().is_none());
         assert!(!fsrs.can_submit_rating());
     });
+}
+
+#[gpui_kit::test]
+fn wrapped_german_controls_and_a_notice_leave_room_for_the_card_pager(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{Bounds, WindowBounds, point, size};
+    use neondojo::learning::{CardBrowseContext, CardBrowseItem, CardPage};
+
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        crate::i18n::set_locale(neondojo_i18n::Locale::De, cx);
+        // Space available to Study after the laptop window's shell and status bar.
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1240.), px(650.)),
+            ))),
+            ..WindowOptions::default()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        study.update(cx, |ws, cx| {
+            ws.select_tab(StudyTab::Flashcards, window, cx);
+            ws.flashcards.update(cx, |cards, cx| {
+                cards.transfer_status = Some("Import abgeschlossen".into());
+                cards.set_page(CardPage {
+                    items: vec![CardBrowseItem {
+                        card: study_card_question("checker"),
+                        browse: CardBrowseContext::default(),
+                    }],
+                    next_cursor: None,
+                    total: 120,
+                });
+                cx.notify();
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let pager = window.find("study-card-pager").bounds();
+        let list = window.find("study-card-browser-scroll").bounds();
+        assert!(list.size.height >= px(144.));
+        assert!(pager.top() >= list.bottom());
+        assert!(pager.bottom() <= window.viewport_size().height - px(19.));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -2584,6 +2645,7 @@ async fn fsrs_and_practice_round_board_splitter_drag_grows_board_and_resets(
                 fsrs.deck_name = "All cards".into();
                 fsrs.apply_next_card(
                     NextCard {
+                        home: None,
                         card: Some(sample_card()),
                         counts: ReviewCounts {
                             total: 1,
@@ -3409,6 +3471,7 @@ fn overview_new_cards_input_defaults_to_10_and_syncs_from_summary(
                     reviews_today: 4,
                     retention_7d: Some(0.85),
                     streak_days: 3,
+                    activity: Default::default(),
                     upcoming_7d: [2, 1, 0, 1, 0, 0, 0],
                 });
                 ov.pending_input_sync = Some(25);
@@ -3437,6 +3500,74 @@ fn overview_new_cards_input_defaults_to_10_and_syncs_from_summary(
             window.find("study-overview-retention-strip").visible(),
             "FSRS retention & forecast strip must render when summary has retention/upcoming data"
         );
+        window.click("forecast-30", cx);
+        window.render_frame(cx);
+        assert_eq!(study.read(cx).overview.read(cx).horizon, 30);
+        window.click("study-accuracy-goal", cx);
+        window.render_frame(cx);
+        assert_eq!(cx.global::<LocalUiState>().study.accuracy_goal, Some(80));
+        window.click("study-loss-goal", cx);
+        window.render_frame(cx);
+        assert_eq!(cx.global::<LocalUiState>().study.loss_goal_milli, Some(80));
+    })
+    .unwrap();
+}
+
+#[test]
+fn transfer_reminders_observe_age_player_and_full_scope() {
+    use super::overview::due_transfer;
+    use neondojo::learning::{CardKind, TransferRequest, TransferSummary};
+    let now = chrono::Utc::now();
+    let baseline = TransferSummary {
+        id: Uuid::new_v4(),
+        scope: TransferRequest {
+            player: "Alice".into(),
+            database_id: Some(Uuid::new_v4()),
+            game_plan: neondojo::game_plan::GamePlan::Opening,
+            kind: CardKind::Checker,
+            follow_up: false,
+        },
+        completed_at: now - chrono::Duration::days(7),
+        scored: 4,
+        correct: 2,
+        revealed: 1,
+        mean_loss: Some(0.06),
+        duration_seconds: 60,
+        unsure: 1,
+        lessons: vec![],
+    };
+    let mut tests = vec![baseline.clone()];
+    assert!(due_transfer(&tests, "Alice", now - chrono::Duration::minutes(1)).is_none());
+    assert!(due_transfer(&tests, "Bob", now).is_none());
+    let mut follow = baseline.clone();
+    follow.scope.follow_up = true;
+    follow.completed_at = now;
+    follow.scope.database_id = None;
+    tests.push(follow.clone());
+    assert_eq!(due_transfer(&tests, "Alice", now).unwrap().id, baseline.id);
+    follow.scope.database_id = baseline.scope.database_id;
+    tests.push(follow);
+    assert!(due_transfer(&tests, "Alice", now).is_none());
+}
+
+#[gpui_kit::test]
+fn starting_a_review_moves_focus_off_the_disappearing_launcher(cx: &mut gpui_kit::TestAppContext) {
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        study.update(cx, |ws, cx| {
+            window.focus(&ws.flashcards.read(cx).splitter_focus.clone(), cx);
+            ws.start_fsrs_study(Uuid::new_v4(), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(study.read(cx).focus_handle.is_focused(window));
     })
     .unwrap();
 }

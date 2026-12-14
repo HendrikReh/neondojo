@@ -82,14 +82,29 @@ pub struct AnkiMediaBlob {
     pub bytes: Vec<u8>,
 }
 
-async fn import_package_file_inner(
-    state: &AppState,
+pub struct AnkiPackagePreview {
+    pub deck_names: Vec<String>,
+    pub cards: usize,
+    /// Number of incoming cards with a known note GUID and template ordinal.
+    /// The selected note policy can still change individual merge decisions.
+    pub matches: usize,
+    pub media_files: usize,
+    pub media_bytes: usize,
+    package: PreparedImport,
+}
+
+struct PreparedImport {
+    rendered: RenderedPackage,
+    source: super::source_model::SourceModel,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+async fn read_package_file(
     directory: crate::async_temp_dir::AsyncTempDir,
     package: std::path::PathBuf,
     permit: tokio::sync::OwnedSemaphorePermit,
     with_progress: bool,
-    policy: AnkiReimportPolicy,
-) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
+) -> Result<PreparedImport, crate::domain_error::DomainError> {
     let inspected = package.clone();
     let (directory, inspection, _permit) =
         tokio::task::spawn_blocking(move || (directory, inspect_archive(&inspected), permit))
@@ -98,7 +113,6 @@ async fn import_package_file_inner(
     inspection.map_err(|error| {
         crate::domain_error::DomainError::invalid(format!("Invalid Anki package: {error}"))
     })?;
-    let library = state.library();
     let (_directory, _permit, result) = tokio::task::spawn_blocking(move || {
         (
             directory,
@@ -111,17 +125,39 @@ async fn import_package_file_inner(
     let (rendered, source) = result.map_err(|e| {
         crate::domain_error::DomainError::invalid(format!("Cannot import this Anki package: {e:#}"))
     })?;
-    super::sqlite::save_rendered_package_with_policy(library, rendered, Some(source), policy)
-        .await
-        .map_err(|error| {
-            if error.is::<rusqlite::Error>() {
-                crate::domain_error::DomainError::from(error)
-            } else {
-                crate::domain_error::DomainError::invalid(format!(
-                    "Cannot import this Anki package: {error}"
-                ))
-            }
-        })
+    Ok(PreparedImport {
+        rendered,
+        source,
+        _permit,
+    })
+}
+
+async fn save_package(
+    state: &AppState,
+    package: PreparedImport,
+    policy: AnkiReimportPolicy,
+) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
+    let PreparedImport {
+        rendered,
+        source,
+        _permit,
+    } = package;
+    super::sqlite::save_rendered_package_with_policy(
+        state.library(),
+        rendered,
+        Some(source),
+        policy,
+    )
+    .await
+    .map_err(|error| {
+        if error.is::<rusqlite::Error>() {
+            crate::domain_error::DomainError::from(error)
+        } else {
+            crate::domain_error::DomainError::invalid(format!(
+                "Cannot import this Anki package: {error}"
+            ))
+        }
+    })
 }
 
 pub(crate) async fn import_anki_package_from_path(
@@ -130,6 +166,52 @@ pub(crate) async fn import_anki_package_from_path(
     with_progress: bool,
     policy: AnkiReimportPolicy,
 ) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
+    save_package(
+        state,
+        prepare_package(state, path, with_progress).await?,
+        policy,
+    )
+    .await
+}
+
+pub(crate) async fn save_preview(
+    state: &AppState,
+    preview: AnkiPackagePreview,
+    policy: AnkiReimportPolicy,
+) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
+    save_package(state, preview.package, policy).await
+}
+
+pub(crate) async fn preview_package(
+    state: &AppState,
+    path: &FilePath,
+    with_progress: bool,
+) -> Result<AnkiPackagePreview, crate::domain_error::DomainError> {
+    let package = prepare_package(state, path, with_progress).await?;
+    Ok(state.library().read(move |db| -> anyhow::Result<_> {
+        let rendered=&package.rendered;
+        let mut known=db.prepare("SELECT EXISTS(SELECT 1 FROM anki_card_notes n JOIN anki_card_faces f ON f.card_id=n.card_id WHERE n.guid=?1 AND f.template_number=?2)")?;
+        let mut matches=0;
+        for card in &rendered.cards {
+            if let PackageCard::Source(card)=card {
+                matches+=known.query_row((&card.guid,card.number),|r|r.get::<_,usize>(0))?;
+            }
+        }
+        Ok(AnkiPackagePreview {
+            deck_names:rendered.decks.iter().map(|(name,_)|name.clone()).collect(),
+            cards:rendered.cards.len(),matches,
+            media_files:rendered.media.len(),
+            media_bytes:rendered.media.iter().map(|(_,_,data)|data.len()).sum(),
+            package,
+        })
+    }).await?)
+}
+
+async fn prepare_package(
+    state: &AppState,
+    path: &FilePath,
+    with_progress: bool,
+) -> Result<PreparedImport, crate::domain_error::DomainError> {
     check_package_path(path, MAX_PACKAGE_BYTES).await?;
     let permit = state
         .anki_limits
@@ -148,7 +230,7 @@ pub(crate) async fn import_anki_package_from_path(
         .map_err(package_io_error)?;
     copy_package_from_path(path, &mut destination, MAX_PACKAGE_BYTES).await?;
     drop(destination);
-    import_package_file_inner(state, directory, package, permit, with_progress, policy).await
+    read_package_file(directory, package, permit, with_progress).await
 }
 
 pub(super) const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;

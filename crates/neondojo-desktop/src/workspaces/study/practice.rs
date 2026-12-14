@@ -3,19 +3,60 @@
 use super::*;
 
 impl StudyWorkspace {
+    fn show_practice_round(
+        &mut self,
+        round: neondojo::learning::PracticeRound,
+        facade: &BackendFacade,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_tab == StudyTab::Flashcards && self.visible {
+            self.focus_handle.focus(window, cx);
+        }
+        self.practice_round.update(cx, |state, cx| {
+            state.apply_round(round, Some(facade), window, cx)
+        });
+        self.sync_anki_webview_visibility(cx);
+    }
+
     pub(super) fn start_practice_round(
         &mut self,
         limit: i64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.launch_practice(limit, None, false, window, cx);
+    }
+
+    pub(super) fn practice_cards(
+        &mut self,
+        ids: Vec<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.launch_practice(ids.len() as i64, Some(ids), false, window, cx);
+    }
+
+    pub(super) fn launch_practice(
+        &mut self,
+        limit: i64,
+        ids: Option<Vec<Uuid>>,
+        blind: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
-        self.fsrs.update(cx, |state, cx| state.stop(cx));
+        if self.practice_round.read(cx).loading {
+            return;
+        }
+        let targeted = ids.is_some();
         {
             let mut practice_round = self.practice_round.as_mut(cx);
-            practice_round.round_size = limit;
+            if !targeted && !blind {
+                practice_round.round_size = limit;
+            }
             practice_round.loading = true;
         }
         let deck_sel = self.flashcards.read(cx).selected_deck.clone();
@@ -29,7 +70,11 @@ impl StudyWorkspace {
         let facade_turns = facade.clone();
 
         let task = TokioBridge::write(cx, move || async move {
-            facade.start_practice_round(query).await
+            match ids {
+                Some(ids) => facade.practice_cards(ids).await,
+                None if blind => facade.practice_mixed().await,
+                None => facade.start_practice_round(query).await,
+            }
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -37,15 +82,16 @@ impl StudyWorkspace {
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(round) => {
-                        let rid = round.id;
-                        ws.resumable_round_id = Some(rid);
-                        update_local_ui_state(cx, |s| {
-                            s.study.practice_round_id = Some(rid.to_string())
-                        });
-                        ws.practice_round.update(cx, |state, cx| {
-                            state.apply_round(round, Some(&facade_turns), window, cx)
-                        });
-                        ws.sync_anki_webview_visibility(cx);
+                        ws.fsrs.update(cx, |state, cx| state.stop(cx));
+                        ws.practice_round.as_mut(cx).blind_id = blind.then_some(round.id);
+                        if !targeted && !blind {
+                            let rid = round.id;
+                            ws.resumable_round_id = Some(rid);
+                            update_local_ui_state(cx, |s| {
+                                s.study.practice_round_id = Some(rid.to_string())
+                            });
+                        }
+                        ws.show_practice_round(round, &facade_turns, window, cx);
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).loading = false;
@@ -79,10 +125,7 @@ impl StudyWorkspace {
             let res = read.await;
             let _ = this.update_in(cx, |ws, window, cx| match res {
                 Ok(Ok(round)) => {
-                    ws.practice_round.update(cx, |state, cx| {
-                        state.apply_round(round, Some(&facade_turns), window, cx)
-                    });
-                    ws.sync_anki_webview_visibility(cx);
+                    ws.show_practice_round(round, &facade_turns, window, cx);
                     cx.notify();
                 }
                 Ok(Err(err)) => ws.resume_failed(Ok(err), locale, cx),
@@ -288,10 +331,7 @@ impl StudyWorkspace {
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(updated) => {
-                        ws.practice_round.update(cx, |state, cx| {
-                            state.apply_round(updated, Some(&facade_turns), window, cx)
-                        });
-                        ws.sync_anki_webview_visibility(cx);
+                        ws.show_practice_round(updated, &facade_turns, window, cx);
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).busy = false;
@@ -346,10 +386,7 @@ impl StudyWorkspace {
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(updated) => {
-                        ws.practice_round.update(cx, |state, cx| {
-                            state.apply_round(updated, Some(&facade_turns), window, cx)
-                        });
-                        ws.sync_anki_webview_visibility(cx);
+                        ws.show_practice_round(updated, &facade_turns, window, cx);
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).busy = false;
@@ -383,10 +420,7 @@ impl StudyWorkspace {
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(updated) => {
-                        ws.practice_round.update(cx, |state, cx| {
-                            state.apply_round(updated, Some(&facade_turns), window, cx)
-                        });
-                        ws.sync_anki_webview_visibility(cx);
+                        ws.show_practice_round(updated, &facade_turns, window, cx);
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).busy = false;
@@ -403,15 +437,27 @@ impl StudyWorkspace {
         if self.selected_player.trim().is_empty() {
             return;
         }
-        let Some(facade) = Self::facade(cx) else {
-            return;
-        };
         let req = TransferRequest {
             player: self.selected_player.clone(),
             database_id: self.mistakes.read(cx).database_id,
             game_plan: self.practice_round.read(cx).transfer_game_plan,
             kind: self.practice_round.read(cx).transfer_kind,
             follow_up: self.practice_round.read(cx).transfer_follow_up,
+        };
+        self.launch_transfer(req, window, cx);
+    }
+
+    pub(super) fn launch_transfer(
+        &mut self,
+        req: TransferRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.practice_round.read(cx).loading || req.player != self.selected_player {
+            return;
+        }
+        let Some(facade) = Self::facade(cx) else {
+            return;
         };
         self.fsrs.update(cx, |state, cx| state.stop(cx));
         self.practice_round.as_mut(cx).loading = true;
@@ -426,10 +472,7 @@ impl StudyWorkspace {
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(round) => {
-                        ws.practice_round.update(cx, |state, cx| {
-                            state.apply_round(round, Some(&facade_turns), window, cx)
-                        });
-                        ws.sync_anki_webview_visibility(cx);
+                        ws.show_practice_round(round, &facade_turns, window, cx);
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).loading = false;

@@ -161,6 +161,7 @@ impl StudyWorkspace {
                         card: i.card.clone(),
                         browse: neondojo::learning::CardBrowseContext {
                             decks: Vec::new(),
+                            hold: i.browse.hold.clone(),
                             tags: i.browse.tags.clone(),
                             card_tags: i.browse.card_tags.clone(),
                             tags_version: i.browse.tags_version,

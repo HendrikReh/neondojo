@@ -284,6 +284,10 @@ impl PlayersUiPrefs {
 /// Local Study & Flashcard session preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudyUiPrefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy_goal: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_goal_milli: Option<u16>,
     #[serde(default = "default_deck_id")]
     pub deck_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -307,6 +311,8 @@ pub struct StudyUiPrefs {
 impl Default for StudyUiPrefs {
     fn default() -> Self {
         Self {
+            accuracy_goal: None,
+            loss_goal_milli: None,
             deck_id: default_deck_id(),
             practice_round_id: None,
             independent_only: false,
@@ -921,6 +927,8 @@ mod tests {
             play_session_id: Some(play_id),
             play_history_collapsed: true,
             study: StudyUiPrefs {
+                accuracy_goal: Some(90),
+                loss_goal_milli: Some(40),
                 deck_id: "deck-1".into(),
                 practice_round_id: Some("round-9".into()),
                 independent_only: true,
@@ -1242,6 +1250,8 @@ mod tests {
 
         let updated = LocalUiState {
             study: StudyUiPrefs {
+                accuracy_goal: Some(90),
+                loss_goal_milli: Some(40),
                 deck_id: "all".into(),
                 practice_round_id: None,
                 independent_only: false,

@@ -33,6 +33,9 @@ pub struct RoundSummary {
     pub revealed: i64,
     pub skipped: i64,
     pub retry_count: i64,
+    /// Correct and total evaluated answers for each self-reported confidence.
+    pub sure: [i64; 2],
+    pub unsure: [i64; 2],
 }
 
 #[derive(Debug, Deserialize)]

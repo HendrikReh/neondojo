@@ -338,3 +338,147 @@ async fn anki_new_cards_use_preset_gather_and_display_order() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn preview_selection_and_count_are_schedule_neutral() -> Result<()> {
+    use neondojo::learning::{AnkiReimportPolicy, CardQuery, StudyHold};
+    let (dir, _library, facade) = open_library().await;
+    let path = dir.path().join("preview.apkg");
+    let mut suspended = Card::new(12, 3);
+    suspended.queue = -1;
+    package(
+        &path,
+        json!({"name":"Study"}),
+        None,
+        &[Card::new(10, 1), Card::new(11, 2), suspended],
+    )?;
+    let preview = facade.preview_anki_package(&path, true).await?;
+    assert_eq!(
+        (preview.cards, preview.matches, preview.media_files),
+        (3, 0, 0)
+    );
+    assert!(facade.list_decks().await?.is_empty());
+    drop(preview);
+    let preview = facade.preview_anki_package(&path, true).await?;
+    facade
+        .import_anki_preview(preview, AnkiReimportPolicy::Update)
+        .await?;
+    let preview = facade.preview_anki_package(&path, true).await?;
+    assert_eq!(preview.matches, 3);
+    drop(preview);
+    let query = CardQuery {
+        limit: Some(1),
+        page: Some(1),
+        ..Default::default()
+    };
+    let window = facade.card_window(query.clone(), None).await?;
+    assert_eq!((window.items.len(), window.total), (1, 2));
+    assert_eq!(facade.count_cards(query).await?, 3);
+    let page = facade.card_window(CardQuery::default(), None).await?;
+    assert_eq!(
+        page.items
+            .iter()
+            .filter(|c| matches!(c.browse.hold, Some(StudyHold::Suspended)))
+            .count(),
+        1
+    );
+    let deck = facade.list_decks().await?[0].id;
+    let first = facade.next_fsrs_card(deck).await?;
+    assert!(first.home.is_some());
+    let first_id = first.card.context("scheduled question")?.id;
+    let target = page
+        .items
+        .iter()
+        .find(|c| c.card.id != first_id && c.browse.hold.is_none())
+        .context("another card")?
+        .card
+        .id;
+    let round = facade.practice_cards(vec![target, first_id]).await?;
+    assert_eq!(round.card.context("target")?.id, target);
+    assert_eq!(round.total, 2);
+    assert!(facade.practice_cards(vec![target, target]).await.is_err());
+    assert_eq!(
+        facade
+            .next_fsrs_card(deck)
+            .await?
+            .card
+            .context("unchanged queue")?
+            .id,
+        first_id
+    );
+    assert_eq!(facade.study_overview().await?.reviews_today, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn undo_is_single_use_and_rejects_reserved_exports() -> Result<()> {
+    let (dir, library, facade) = open_library().await;
+    let path = dir.path().join("undo.apkg");
+    package(&path, json!({"name":"Study"}), None, &[Card::new(10, 1)])?;
+    facade.import_anki_package_from_path(&path).await?;
+    let deck = facade.list_decks().await?[0].id;
+    library
+        .store()
+        .write(|tx| -> Result<()> {
+            tx.execute("DELETE FROM anki_card_homes", [])?;
+            Ok(())
+        })
+        .await?;
+    let card = facade
+        .next_fsrs_card(deck)
+        .await?
+        .card
+        .context("question")?;
+    let reveal = facade.reveal_fsrs_card(card.id, card.version).await?;
+    let request_id = Uuid::new_v4();
+    let grade = || ReviewCard {
+        session_id: reveal.session_id,
+        request_id,
+        rating: Rating::Good,
+    };
+    let (result, receipt) = facade.grade_with_undo(card.id, grade()).await?;
+    assert!(facade.grade_with_undo(card.id, grade()).await?.1.is_none());
+    let stats = facade.study_overview().await?;
+    assert_eq!((stats.reviews_today, stats.activity.checked_7d), (1, 0));
+    facade.undo_rating(receipt.context("undo")?).await?;
+    assert!(facade.grade_with_undo(card.id, grade()).await.is_err());
+    let restored = facade
+        .next_fsrs_card(deck)
+        .await?
+        .card
+        .context("restored question")?;
+    assert!(restored.version > result.version);
+    assert_eq!(restored.due_at, card.due_at);
+    assert_eq!(facade.study_overview().await?.reviews_today, 0);
+    let reveal = facade
+        .reveal_fsrs_card(restored.id, restored.version)
+        .await?;
+    let (_, receipt) = facade
+        .grade_with_undo(
+            restored.id,
+            ReviewCard {
+                session_id: reveal.session_id,
+                request_id: Uuid::new_v4(),
+                rating: Rating::Again,
+            },
+        )
+        .await?;
+    library
+        .store()
+        .write(|tx| -> Result<()> {
+            tx.execute(
+                "INSERT INTO anki_review_exports SELECT card_id,request_id,12345 FROM card_reviews",
+                [],
+            )?;
+            Ok(())
+        })
+        .await?;
+    assert!(
+        facade
+            .undo_rating(receipt.context("second grade")?)
+            .await
+            .is_err()
+    );
+    assert_eq!(facade.study_overview().await?.reviews_today, 1);
+    Ok(())
+}

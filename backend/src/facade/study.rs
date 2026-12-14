@@ -243,6 +243,26 @@ impl BackendFacade {
         })
     }
 
+    /// Fetch a numbered page without scanning the collection for a count.
+    /// The total is the offset plus returned rows and one if another row exists.
+    pub fn card_window(
+        &self,
+        query: CardQuery,
+        sort: Option<(learning::CardTableSort, bool)>,
+    ) -> FacadeFuture<'_, CardPage> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(learning::search_window(&self.state, query, sort).await?)
+        })
+    }
+
+    pub fn count_cards(&self, query: CardQuery) -> FacadeFuture<'_, i64> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(learning::search_count(&self.state, query).await?)
+        })
+    }
+
     pub fn get_card(&self, card_id: Uuid) -> FacadeFuture<'_, CardBrowseItem> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
@@ -402,6 +422,24 @@ impl BackendFacade {
         })
     }
 
+    pub fn grade_with_undo(
+        &self,
+        card: Uuid,
+        review: ReviewCard,
+    ) -> FacadeFuture<'_, (ReviewResult, Option<learning::RatingUndo>)> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(learning::rate_with_undo(self.state.library(), card, review).await?)
+        })
+    }
+
+    pub fn undo_rating(&self, receipt: learning::RatingUndo) -> FacadeFuture<'_, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(learning::undo_rating(self.state.library(), receipt).await?)
+        })
+    }
+
     pub fn submit_fsrs_grade(
         &self,
         card_id: Uuid,
@@ -410,6 +448,20 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             learning::review_card_service(&self.state, card_id, request).await
+        })
+    }
+
+    pub fn practice_mixed(&self) -> FacadeFuture<'_, PracticeRound> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(learning::start_mixed(self.state.library()).await?)
+        })
+    }
+
+    pub fn practice_cards(&self, cards: Vec<Uuid>) -> FacadeFuture<'_, PracticeRound> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(learning::start_cards(self.state.library(), cards).await?)
         })
     }
 
@@ -631,6 +683,29 @@ impl BackendFacade {
     }
 
     /// Merge a package into the selected library using the requested GUID conflict rule.
+    /// Parses once. Confirmation consumes this exact package even if the file changes.
+    pub fn preview_anki_package<'a>(
+        &'a self,
+        path: &'a Path,
+        with_progress: bool,
+    ) -> FacadeFuture<'a, learning::AnkiPackagePreview> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::anki_flashcards::preview_package(&self.state, path, with_progress).await
+        })
+    }
+
+    pub fn import_anki_preview(
+        &self,
+        preview: learning::AnkiPackagePreview,
+        policy: AnkiReimportPolicy,
+    ) -> FacadeFuture<'_, AnkiImportReport> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::anki_flashcards::save_preview(&self.state, preview, policy).await
+        })
+    }
+
     pub fn import_anki_package_with_policy<'a>(
         &'a self,
         path: &'a Path,

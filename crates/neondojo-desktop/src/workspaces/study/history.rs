@@ -415,7 +415,7 @@ pub fn render_practice_history(
                 palette,
                 move |window, cx| on_all_g(None, window, cx),
             ));
-            for (i, key) in unique_groups.iter().take(8).enumerate() {
+            for (i, key) in unique_groups.iter().enumerate() {
                 let active = state.mistake_group_filter.as_deref() == Some(key.as_str());
                 let g_val = key.clone();
                 let (plan_s, kind_s) = key.split_once(':').unwrap_or((key.as_str(), ""));
@@ -441,29 +441,7 @@ pub fn render_practice_history(
 
     match active_chart_mode {
         HistoryChartMode::Mistakes => {
-            let chart_points: Vec<TrendChartPoint> = filtered_mistakes
-                .iter()
-                .take(24)
-                .rev()
-                .map(|(_, d)| {
-                    let plan_txt = game_plan_from_str(&d.game_plan)
-                        .map(|p| game_plan_label(locale, p))
-                        .unwrap_or(&d.game_plan);
-                    let kind_txt = mistake_kind_from_str(&d.mistake_kind)
-                        .map(|k| mistake_kind_label(locale, k))
-                        .unwrap_or(&d.mistake_kind);
-                    let date_txt = format_naive_date_medium(locale, d.day);
-                    TrendChartPoint {
-                        date_label: date_txt.clone(),
-                        value: d.average_equity_loss.max(0.0),
-                        tooltip: format!(
-                            "{date_txt} · {} · {plan_txt} · {kind_txt} · {}",
-                            d.player,
-                            format_decimal(locale, d.average_equity_loss, 3, 3)
-                        ),
-                    }
-                })
-                .collect();
+            let chart_points = day_points(&filtered_mistakes, locale);
             if chart_points.len() >= 2 {
                 left_col = left_col.child(render_loss_trend_chart(
                     "history-loss-trend-chart",
@@ -1002,6 +980,38 @@ struct TrendChartPoint {
     tooltip: String,
 }
 
+// Aggregate after filtering and before limiting to the last 24 practice days.
+// The backend returns one row per day, player, game plan and mistake type.
+fn day_points(rows: &[(usize, &MistakePracticeDay)], locale: Locale) -> Vec<TrendChartPoint> {
+    let mut days = std::collections::BTreeMap::new();
+    for (_, d) in rows {
+        if d.attempts <= 0 {
+            continue;
+        }
+        let (loss, n) = days.entry(d.day).or_insert((0.0, 0_i64));
+        *loss += d.average_equity_loss * d.attempts as f64;
+        *n += d.attempts;
+    }
+    let skip = days.len().saturating_sub(24);
+    days.into_iter()
+        .skip(skip)
+        .map(|(day, (loss, n))| {
+            let date_label = format_naive_date_medium(locale, day);
+            let value = loss / n as f64;
+            let tooltip = format!(
+                "{date_label} · {} · n = {}",
+                format_decimal(locale, value, 3, 3),
+                format_int(locale, n)
+            );
+            TrendChartPoint {
+                date_label,
+                value,
+                tooltip,
+            }
+        })
+        .collect()
+}
+
 fn render_loss_trend_chart(
     id: &'static str,
     title: &'static str,
@@ -1457,5 +1467,28 @@ mod tests {
                 assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), ids);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod daily_trend_tests {
+    use super::*;
+    #[test]
+    fn trend_weights_checked_decisions_and_skips_empty_groups() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let group = |attempts, average_equity_loss| MistakePracticeDay {
+            day,
+            player: "A".into(),
+            game_plan: "race".into(),
+            mistake_kind: "checker".into(),
+            attempts,
+            best: 0,
+            average_equity_loss,
+        };
+        let (one, three, empty) = (group(1, 0.12), group(3, 0.04), group(0, 0.5));
+        let points = day_points(&[(0, &one), (1, &three), (2, &empty)], Locale::En);
+        assert_eq!(points.len(), 1);
+        assert!((points[0].value - 0.06).abs() < 1e-10);
+        assert!(points[0].tooltip.contains("n = 4"));
     }
 }

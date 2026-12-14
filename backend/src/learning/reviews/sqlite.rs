@@ -10,7 +10,8 @@ use crate::{
     api::{ApiError, ApiResult},
     learning::{
         AttemptData, AttemptRow, AttemptedCard, CardAttemptRequest, CardRow, Deck, LearningSummary,
-        NextCard, RevealedCard, ReviewCard, ReviewCounts, ReviewResult, StudyDeck, conflict,
+        NextCard, RevealedCard, ReviewActivity, ReviewCard, ReviewCounts, ReviewResult, StudyDeck,
+        conflict,
         daily::{NewCardAllowance, local_day_start},
         scheduler,
         search::sqlite::{answer, read_card},
@@ -265,63 +266,62 @@ fn review_streak(db: &Connection, today: NaiveDate) -> ApiResult<u64> {
         .query_row([today.to_string()], |row| row.get(0))?)
 }
 
-fn review_log_summary(db: &Connection) -> ApiResult<(u64, Option<f64>, u64, [u64; 7])> {
+fn review_log_summary(db: &Connection) -> ApiResult<(Option<f64>, u64, ReviewActivity)> {
     let today = Local::now().date_naive();
-    let day0 = local_day_start();
-    let reviews_today: i64 = db.query_row(
-        "SELECT count(*) FROM card_reviews WHERE reviewed_at >= ?1",
-        [Micros(day0)],
-        |r| r.get(0),
-    )?;
+    let mut activity = ReviewActivity::default();
     let start_7d = local_midnight_utc(today - Duration::days(6));
-    let (total_7d, passed_7d): (i64, i64) = db.query_row(
-        "SELECT count(*), count(*) FILTER (WHERE rating != 'again')
-         FROM card_reviews WHERE reviewed_at >= ?1",
+    let (total, passed,checked,correct,mean_loss): (u64,u64,u64,u64,Option<f64>) = db.query_row(
+        "SELECT count(*), count(*) FILTER (WHERE r.rating != 'again'),
+            count(s.attempt_result),
+            count(*) FILTER (WHERE s.attempt_result ->> 'verdict' IN ('best','playable','forced')),
+            avg(s.attempt_result ->> 'equity_loss')
+         FROM card_reviews r LEFT JOIN review_sessions s ON s.id=r.session_id AND s.card_id=r.card_id
+         WHERE r.reviewed_at >= ?1",
         [Micros(start_7d)],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
     )?;
-    let retention_7d = (total_7d > 0).then(|| passed_7d as f64 / total_7d as f64);
-
+    let retention_7d = (total > 0).then(|| passed as f64 / total as f64);
+    activity.checked_7d = checked;
+    activity.correct_7d = correct;
+    activity.mean_loss_7d = mean_loss;
     let streak_days = review_streak(db, today)?;
 
-    let bounds: [Micros; 7] =
-        std::array::from_fn(|i| Micros(local_midnight_utc(today + Duration::days((i + 1) as i64))));
-    let upcoming_raw: [i64; 7] = db.query_row(
-        "SELECT
-             count(*) FILTER (WHERE c.study_due_at < ?1),
-             count(*) FILTER (WHERE c.study_due_at >= ?1 AND c.study_due_at < ?2),
-             count(*) FILTER (WHERE c.study_due_at >= ?2 AND c.study_due_at < ?3),
-             count(*) FILTER (WHERE c.study_due_at >= ?3 AND c.study_due_at < ?4),
-             count(*) FILTER (WHERE c.study_due_at >= ?4 AND c.study_due_at < ?5),
-             count(*) FILTER (WHERE c.study_due_at >= ?5 AND c.study_due_at < ?6),
-             count(*) FILTER (WHERE c.study_due_at >= ?6 AND c.study_due_at < ?7)
-         FROM study_card_availability c
-         WHERE NOT c.study_is_new
-           AND c.study_due_at IS NOT NULL
-           AND c.study_due_at < ?7
-           AND EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id)",
-        params![
-            bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5], bounds[6]
-        ],
-        |r| {
-            Ok([
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-            ])
-        },
+    // Convert timestamps to local dates rather than dividing by 24 hours across DST.
+    let first = today - Duration::days(27);
+    let mut ratings = db.prepare(
+        "SELECT date(reviewed_at / 1000000, 'unixepoch','localtime'),count(*)
+        FROM card_reviews WHERE reviewed_at >= ?1 GROUP BY 1",
     )?;
-    let upcoming_7d = upcoming_raw.map(|n| u64::try_from(n).unwrap_or(0));
-    Ok((
-        u64::try_from(reviews_today).unwrap_or(0),
-        retention_7d,
-        streak_days,
-        upcoming_7d,
-    ))
+    let mut rows = ratings.query([Micros(local_midnight_utc(first))])?;
+    while let Some(row) = rows.next()? {
+        let day = row
+            .get::<_, String>(0)?
+            .parse::<NaiveDate>()
+            .map_err(anyhow::Error::from)?;
+        if let Some(slot) = activity.ratings.get_mut((day - first).num_days() as usize) {
+            *slot = row.get(1)?;
+        }
+    }
+    let mut forecast = db.prepare(
+        "SELECT date(max(c.study_due_at,?1) / 1000000, 'unixepoch','localtime'),count(*)
+         FROM study_card_availability c
+         WHERE NOT c.study_is_new AND c.study_due_at < ?2
+           AND EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id) GROUP BY 1",
+    )?;
+    let mut rows = forecast.query(params![
+        Micros(local_midnight_utc(today)),
+        Micros(local_midnight_utc(today + Duration::days(30)))
+    ])?;
+    while let Some(row) = rows.next()? {
+        let day = row
+            .get::<_, String>(0)?
+            .parse::<NaiveDate>()
+            .map_err(anyhow::Error::from)?;
+        if let Some(slot) = activity.upcoming.get_mut((day - today).num_days() as usize) {
+            *slot = row.get(1)?;
+        }
+    }
+    Ok((retention_7d, streak_days, activity))
 }
 
 /// [`summary`](super::super::queue::summary) on a library.
@@ -331,7 +331,9 @@ pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningS
             let allowance = allowance(db)?;
             let now = Micros(Utc::now());
             let q = queue(db, None, now, allowance.remaining())?;
-            let (reviews_today, retention_7d, streak_days, upcoming_7d) = review_log_summary(db)?;
+            let (retention_7d, streak_days, activity) = review_log_summary(db)?;
+            let reviews_today = activity.ratings[27];
+            let upcoming_7d = std::array::from_fn(|i| activity.upcoming[i]);
             let next_deck = if let Some(first) = q.first {
                 db.query_row(
                     "SELECT d.id,d.name FROM decks d JOIN deck_cards dc ON dc.deck_id=d.id
@@ -362,6 +364,7 @@ pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningS
                 retention_7d,
                 streak_days,
                 upcoming_7d,
+                activity,
             })
         })
         .await
@@ -405,6 +408,12 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
             } else {
                 None
             };
+            let home = row
+                .as_ref()
+                .map(|card| super::preset::Home::load(db, card))
+                .transpose()?
+                .flatten()
+                .map(|h| h.schedule());
             let (card, active_attempt) = match row {
                 Some(row) => {
                     let attempt = match active_attempt(db, &row)? {
@@ -416,6 +425,7 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
                 None => (None, None),
             };
             Ok(NextCard {
+                home,
                 card,
                 counts: ReviewCounts {
                     total: q.total,
@@ -520,6 +530,30 @@ pub(in crate::learning) async fn rate(
     id: Uuid,
     body: ReviewCard,
 ) -> ApiResult<ReviewResult> {
+    Ok(rate_with_undo(library, id, body).await?.0)
+}
+
+/// Ephemeral receipt for the precise native schedule preceding a desktop rating.
+/// Never serialized or constructed by a client.
+#[derive(Clone, Debug)]
+pub struct RatingUndo {
+    card: Uuid,
+    version: i64,
+    request: Uuid,
+    session: Uuid,
+    stability: Option<f64>,
+    difficulty: Option<f64>,
+    due: DateTime<Utc>,
+    last: Option<DateTime<Utc>>,
+    reviews: i32,
+    imported: i32,
+}
+
+pub(crate) async fn rate_with_undo(
+    library: &Store,
+    id: Uuid,
+    body: ReviewCard,
+) -> ApiResult<(ReviewResult, Option<RatingUndo>)> {
     library
         .write(move |tx| {
             let row = read_card(tx, id)?.ok_or_else(ApiError::missing)?;
@@ -543,7 +577,7 @@ pub(in crate::learning) async fn rate(
                         "request_id was already used for a different review",
                     ));
                 }
-                return Ok(result);
+                return Ok((result,None));
             }
             let session = tx
                 .query_row(
@@ -602,8 +636,73 @@ pub(in crate::learning) async fn rate(
                     Micros(now),
                 ],
             )?;
-            if let Some(home)=home {home.count_answer(tx,id,body.request_id,now)?;}
-            Ok(result)
+            let undo=if let Some(home)=home {
+                home.count_answer(tx,id,body.request_id,now)?;
+                None
+            } else {
+                Some(RatingUndo{card:id,version:result.version,request:body.request_id,session:body.session_id,
+                    stability:row.stability,difficulty:row.difficulty,due:row.due_at,last:row.last_review,
+                    reviews:row.review_count,imported:row.anki_review_count})
+            };
+            Ok((result,undo))
+        })
+        .await
+}
+
+/// Anki reserves outgoing IDs in a writer transaction before sending. Refuse an
+/// exported rating even when the network request has not yet finished.
+pub(crate) async fn undo_rating(library: &Store, receipt: RatingUndo) -> ApiResult<()> {
+    library
+        .write(move |tx| {
+            let id = Id(receipt.card);
+            let row = read_card(tx, receipt.card)?.ok_or_else(ApiError::missing)?;
+            if row.version != receipt.version
+                || row.anki_review_count != receipt.imported
+                || row.review_count != receipt.reviews + 1
+                || super::preset::Home::load(tx, &row)?.is_some()
+                || active_attempt(tx, &row)?.is_some()
+            {
+                return Err(conflict(
+                    "The schedule has changed. Cannot undo this rating.",
+                ));
+            }
+            let removed = tx.execute(
+                "DELETE FROM card_reviews WHERE card_id=?1 AND request_id=?2 AND session_id=?3
+          AND NOT EXISTS(SELECT 1 FROM anki_review_exports WHERE card_id=?1 AND request_id=?2)
+          AND NOT EXISTS(SELECT 1 FROM anki_deck_answers WHERE card_id=?1 AND request_id=?2)",
+                params![id, Id(receipt.request), Id(receipt.session)],
+            )?;
+            if removed != 1 {
+                return Err(conflict(
+                    "The rating was synced or changed. Cannot undo it.",
+                ));
+            }
+            tx.execute(
+                "UPDATE learning_cards SET stability=?2,difficulty=?3,due_at=?4,last_review=?5,
+            review_count=?6,version=version+1,updated_at=?7 WHERE id=?1",
+                params![
+                    id,
+                    receipt.stability,
+                    receipt.difficulty,
+                    Micros(receipt.due),
+                    receipt.last.map(Micros),
+                    receipt.reviews,
+                    Micros(tx.now())
+                ],
+            )?;
+            // Restore the checked first answer under a fresh session. Late retries of
+            // the original rating must never grade the restored card.
+            tx.execute(
+                "UPDATE review_sessions SET id=?1,card_version=?2 WHERE id=?3 AND card_id=?4
+            AND attempt_request_id IS NOT NULL",
+                params![
+                    Id(Uuid::new_v4()),
+                    receipt.version + 1,
+                    Id(receipt.session),
+                    id
+                ],
+            )?;
+            Ok(())
         })
         .await
 }
