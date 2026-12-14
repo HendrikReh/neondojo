@@ -1255,3 +1255,34 @@ async fn upgrading_v17_keeps_matches_and_starts_with_an_empty_review_queue() -> 
     }).await?;
     upgraded.close().await
 }
+
+#[tokio::test]
+async fn upgrading_v18_pins_only_pending_assessment_instructions() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+    static V18: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(18).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let old = Store::open(fixture.path.clone(), &V18).await?;
+    old.write(|tx| -> Result<()> {
+        tx.execute_batch(
+            "INSERT INTO match_assessments
+            (id,report_id,report_version,language,prompt_version,model,status,result,created_at)
+            VALUES(zeroblob(16),zeroblob(16),1,'en',1,'model','queued',NULL,1),
+                  (randomblob(16),zeroblob(16),1,'de',1,'model','completed','{}',2)",
+        )?;
+        Ok(())
+    })
+    .await?;
+    old.close().await?;
+    let upgraded = open(fixture.path.clone()).await?;
+    upgraded.read(|db| -> Result<()> {
+        let prompt: String = db.query_row("SELECT prompt_text FROM match_assessments WHERE status='queued'", [], |row| row.get(0))?;
+        assert_eq!(prompt, include_str!("../match_assessment/prompt.txt"));
+        let saved: String = db.query_row("SELECT result FROM match_assessments WHERE status='completed' AND prompt_text IS NULL", [], |row| row.get(0))?;
+        assert_eq!(saved, "{}");
+        Ok(())
+    }).await?;
+    upgraded.close().await
+}

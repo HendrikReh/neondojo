@@ -13,6 +13,7 @@ pub mod engines;
 pub mod general;
 pub mod playing;
 pub mod profiles;
+mod prompts;
 pub(crate) mod provider;
 #[cfg(test)]
 mod tests;
@@ -291,6 +292,7 @@ pub struct SettingsDialogView {
     gnubg_path_input: Entity<InputState>,
     profile_name_input: Entity<InputState>,
     provider: provider::ProviderInputs,
+    prompt_inputs: prompts::PromptInputs,
     threshold_inputs: ThresholdInputEntities,
     tutor_threshold_input: Entity<DecimalInput>,
     arrow_opacity_slider: Entity<SliderState>,
@@ -559,6 +561,9 @@ impl SettingsDialogView {
         }
 
         let mut subscriptions = Vec::new();
+        draft.prompts = prompts::PromptDraft::new(facade.as_ref());
+        let prompt_inputs =
+            prompts::PromptInputs::new(&draft.prompts, &mut subscriptions, window, cx);
         let window_inputs = Self::window_inputs(&draft.window_size, &mut subscriptions, window, cx);
         subscriptions.push(cx.subscribe(
             &arrow_opacity_slider,
@@ -650,6 +655,7 @@ impl SettingsDialogView {
             gnubg_path_input,
             profile_name_input,
             provider,
+            prompt_inputs,
             threshold_inputs,
             tutor_threshold_input,
             arrow_opacity_slider,
@@ -691,6 +697,7 @@ impl SettingsDialogView {
 
     fn sync_inputs_from_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_window_inputs(window, cx);
+        self.sync_prompt_inputs(window, cx);
         let player_name = self.draft.draft_config.general.player_name.clone();
         self.player_name_input
             .update(cx, |s, cx| s.set_value(player_name, window, cx));
@@ -825,6 +832,7 @@ impl SettingsDialogView {
                             my_id,
                         );
                         draft.window_size = view.draft.window_size.clone();
+                        draft.prompts = view.draft.prompts.clone();
                         view.draft = draft;
                         view.sync_inputs_from_draft(window, cx);
                         view.load_my_profile_members(cx);
@@ -864,7 +872,7 @@ impl SettingsDialogView {
 
     /// Requests switching category or closing Settings; opens stacked
     /// `SettingsDraftGuardDialog` whenever unapplied edits exist across any of
-    /// the 3 save destinations.
+    /// the save destinations.
     pub fn request_destination(
         &mut self,
         destination: GuardedDestination,
@@ -951,11 +959,23 @@ impl SettingsDialogView {
         cx: &mut Context<Self>,
     ) {
         self.draft.sync_parsed_thresholds();
-        if !self.draft.can_apply(self.saving) {
+        if !self.draft.can_apply(self.saving || self.provider.busy) {
             return;
         }
-        let destinations = self.draft.dirty_destinations();
+        if self.draft.prompts.dirty() {
+            self.save_prompts(continue_after, window, cx);
+        } else {
+            self.apply_remaining(continue_after, window, cx);
+        }
+    }
 
+    fn apply_remaining(
+        &mut self,
+        continue_after: Option<GuardedDestination>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let destinations = self.draft.dirty_destinations();
         if !destinations.backend() {
             self.commit_window_size(window, cx);
             if let Some(dest) = continue_after {
@@ -1976,9 +1996,9 @@ impl Render for SettingsDialogView {
             )
             .into_any_element(),
 
-            SettingsCategory::AiProvider => {
-                self.provider_section(disabled, p, cx).into_any_element()
-            }
+            SettingsCategory::AiProvider => self
+                .provider_section(disabled, p, window, cx)
+                .into_any_element(),
 
             SettingsCategory::Profiles => render_profiles_section(
                 &self.profiles,
@@ -2044,7 +2064,7 @@ impl Render for SettingsDialogView {
 
         let destinations = self.draft.dirty_destinations();
         let dirty_hint = destinations.hint(locale);
-        let can_apply = self.draft.can_apply(self.saving);
+        let can_apply = self.draft.can_apply(disabled);
 
         div()
             .id("settings-modal-body")

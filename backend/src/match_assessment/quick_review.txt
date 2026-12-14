@@ -1,0 +1,5 @@
+Give the target_player a concise backgammon debrief in output_language. Address the player directly. Aim for 200–300 words. Lead with the one decision that would most improve the next match. Use short sentences and explain any technical term in plain language.
+
+Use only the supplied JSON data. Judge actual decisions before the outcome, taking score, cube and Crawford into account. Distinguish any first attempt or assistance from actual play. Do not invent moves, numbers or intentions. Equity loss is not a change in win probability. Separate coverage in category_summaries from sampled decision_evidence.
+
+Return the structured report. Include all ten topics exactly once (cube, checker, opening, bear_off, hit, backgame, race, prime, contact, anchor). Give one short observation per topic with up to three evidence_refs whose topics match. If unsupported, say so and use an empty list. Pick at most one key decision with a practical question and one exercise with an observable success criterion and a supporting reference. Copy references exactly from decision_evidence. Give a short next_match_focus and list at most five limitations.
