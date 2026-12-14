@@ -1013,13 +1013,20 @@ impl DecisionSearchView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
+        if let Some(idx) = self.items.iter().position(|h| h.ref_key() == key)
+            && self.table_state.read(cx).selected_row() != Some(idx)
+        {
+            self.table_state
+                .update(cx, |t, cx| t.set_selected_row(idx, cx));
+        }
         self.select_row_key_only(key, cx);
     }
 
+    // TableState::set_selected_row emits SelectRow even for the current index.
+    // The subscriber must only update the preview, never write back to the table.
     pub(super) fn select_row_key_only(&mut self, key: String, cx: &mut Context<Self>) {
-        if let Some(idx) = self.items.iter().position(|h| h.ref_key() == key) {
-            self.table_state
-                .update(cx, |t, cx| t.set_selected_row(idx, cx));
+        if self.selected_key.as_ref() == Some(&key) {
+            return;
         }
         self.selected_key = Some(key);
         self.table_host.update(cx, |_, cx| cx.notify());

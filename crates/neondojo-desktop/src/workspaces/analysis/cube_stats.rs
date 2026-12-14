@@ -441,10 +441,9 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                     ));
                 }
                 if let Some(id) = dec.move_id {
-                    let doubler = if response { 1 - player_idx } else { player_idx };
                     let mut btn = super::rollouts::cube_button(
                         id,
-                        dec.review_position.as_ref().map(|pos| (pos, doubler)),
+                        super::rollouts::cube_context(dec),
                         locale,
                     );
                     if props.cube_rollout_count > 0 {

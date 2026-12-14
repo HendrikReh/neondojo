@@ -13,7 +13,7 @@ use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
     ImportFileStatus, ImportRowFilter, ImportRunState, accepts_library_matches, can_empty_database,
-    database_display_name, format_import_warning,
+    database_description, database_display_name, format_import_warning,
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement,
@@ -113,7 +113,7 @@ impl LibraryWorkspace {
             .unwrap_or_else(|| I18n::t(locale, "library", "allDatabases").to_string());
         let active_db_desc = active_db
             .as_ref()
-            .map(|db| db.description.trim().to_string())
+            .map(|db| database_description(db, locale).to_string())
             .filter(|s| !s.is_empty());
         let (scope_total, scope_analyzed) = match &active_db {
             Some(db) => (db.match_count, db.analyzed_count),

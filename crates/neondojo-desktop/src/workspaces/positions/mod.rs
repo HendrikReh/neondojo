@@ -1585,6 +1585,48 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn selecting_a_checker_emits_one_selection_and_updates_the_preview(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::component::table::TableEvent;
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
+                cx.new(|cx| DecisionSearchView::new_with_persist_path(None, window, cx))
+            })
+            .unwrap()
+        });
+        let checker = sample_decision_hit(true);
+        let expected = checker.ref_key();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update_window(window, |_, _, cx| {
+            view.update(cx, |v, cx| {
+                v.set_items_for_test(vec![sample_decision_hit(false), checker], cx)
+            });
+            let table = view.read(cx).table_state.clone();
+            let count = calls.clone();
+            cx.subscribe(&table, move |_, event: &TableEvent, _| {
+                if let TableEvent::SelectRow(row) = event {
+                    assert_eq!(*row, 1);
+                    assert_eq!(
+                        count.replace(count.get() + 1),
+                        0,
+                        "selection was echoed back to the table"
+                    );
+                }
+            })
+            .detach();
+            table.update(cx, |t, cx| t.set_selected_row(1, cx));
+        })
+        .unwrap();
+        cx.update(|cx| {
+            assert_eq!(calls.get(), 1);
+            assert_eq!(view.read(cx).active_preview_ref_key(), Some(expected));
+        });
+    }
+
+    #[gpui_kit::test]
     fn practice_visibility_selection_and_return_navigation(cx: &mut gpui_kit::TestAppContext) {
         let (window, ws) = cx.update(|cx| {
             gpui_kit::init(cx);

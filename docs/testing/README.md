@@ -32,7 +32,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 - [ ] **Fresh library:** Launch against a new `--main-library` path; verify **Home** loads cleanly and `library.sqlite3` initializes without errors.
 - [ ] **Upgrade snapshot:** Open a copy of an older main library; confirm NeonDojo writes a `NeonDojo-before-v…-to-v…-….neondojo-sqlite` snapshot beside the library before migrating.
-- [ ] **Missing library & bootstrap errors:** Point `bootstrap.json` to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable `bootstrap.json`, and allows picking a valid library.
+- [ ] **Missing library & bootstrap errors:** Point `bootstrap.json` to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable `bootstrap.json`, and allows picking a valid library for this session. Recheck the file bytes after quitting.
 - [ ] **Quit confirmation:** Press **⌘Q** and **⌘W** with and without unsaved notes or active analysis jobs; verify unsaved-note prompts (**Save**, **Don't Save**, **Cancel**) and quit confirmation appear as expected.
 
 ### 2. Engines and About NeonDojo
@@ -82,6 +82,9 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 ### 8. Localization and layout
 
 - [ ] Switch language to **Deutsch** in **Settings → General** and verify menus, dialogs, and terminology (**Doppler**, **Dopplerentscheidung**, **Checker**, **Checkerzug**, **3-Ply**, **Mit Doppler** / **Ohne Doppler**).
+- [ ] Select a checker row in **Positions → All analyzed decisions** at both target resolutions. Confirm the preview changes and you can immediately switch workspaces.
+- [ ] Check a flashcard where the configured engine and saved analysis disagree. Compare the grade, arrows and explanation, then reopen the pending review.
+- [ ] Confirm a dead cube blocks rollout from both the panel and menu. Switch to a completed local analysis and save an evaluated standalone cube from **Study cards** without refreshing manually.
 - [ ] Spot-check dense views (**Analysis**, **Match database**, **Positions**, **Study**) at target logical resolutions (including `1710×1112` and `2560×1440`).
 - [ ] Confirm **Edit → Find…** (⌘F), **View → Reset Pane Widths**, **Analysis** menu items, and **Profile → Show changes…** are disabled in views where they do not apply.
 

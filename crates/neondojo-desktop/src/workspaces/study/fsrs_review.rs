@@ -228,6 +228,18 @@ pub struct FsrsReviewState {
     pub anki_face_view: Entity<AnkiCardFaceView>,
 }
 
+/// Checked answers use the grading engine throughout. A plain reveal uses the saved solution.
+pub(super) fn review_best<'a>(answer: &'a CardAnswer, checked: Option<&'a str>) -> Option<&'a str> {
+    checked.or_else(|| {
+        let saved = answer.solution.as_ref()?;
+        saved
+            .decision
+            .as_ref()
+            .map(|d| d.best.as_str())
+            .or_else(|| saved.candidates.first().map(|c| c.notation.as_str()))
+    })
+}
+
 impl FsrsReviewState {
     pub fn new(board_view: Entity<BoardView>, cx: &mut App) -> Self {
         let anki_face_view = cx.new(|cx| AnkiCardFaceView::new(None, cx));
@@ -464,18 +476,12 @@ impl FsrsReviewState {
                         .active_attempt()
                         .map(|a| a.evaluation.chosen.as_str())
                         .or_else(|| self.effective_revealed().map(|r| r.answer.played.as_str())),
-                    ArrowComparisonTarget::BestPlay => self
-                        .active_attempt()
-                        .map(|a| a.evaluation.best.as_str())
-                        .or_else(|| {
-                            self.effective_revealed()
-                                .and_then(|r| r.answer.solution.as_ref())
-                                .and_then(|s| {
-                                    s.decision.as_ref().map(|d| d.best.as_str()).or_else(|| {
-                                        s.candidates.first().map(|c| c.notation.as_str())
-                                    })
-                                })
-                        }),
+                    ArrowComparisonTarget::BestPlay => self.effective_revealed().and_then(|r| {
+                        review_best(
+                            &r.answer,
+                            self.active_attempt().map(|a| a.evaluation.best.as_str()),
+                        )
+                    }),
                 };
                 notation.and_then(|n| preview_for_notation(pos, n))
             } else {
@@ -1112,12 +1118,12 @@ pub fn render_fsrs_review(
             .overflow_y_scroll();
         // Show Answer details (best / played / notes / explanation / cube details)
         if let Some(solution) = &rev.answer.solution {
-            let best_str = solution
-                .decision
+            let best_str =
+                review_best(&rev.answer, attempt.map(|a| a.evaluation.best.as_str())).unwrap_or("");
+            let imported = solution
+                .imported_best_action
                 .as_ref()
-                .map(|d| d.best.as_str())
-                .or_else(|| solution.candidates.first().map(|c| c.notation.as_str()))
-                .unwrap_or("");
+                .filter(|_| attempt.is_none());
             if !best_str.is_empty() {
                 details = details.child(
                     div()
@@ -1129,7 +1135,7 @@ pub fn render_fsrs_review(
                         .child(div().text_label().text_color(palette.muted).child(I18n::t(
                             locale,
                             "learning",
-                            if card.source.as_ref().is_some_and(|s| s.xg2anki.is_some()) {
+                            if imported.is_some() {
                                 "importedBestAction"
                             } else {
                                 "best"
@@ -1137,9 +1143,8 @@ pub fn render_fsrs_review(
                         )))
                         .child(
                             div().text_subject().text_color(palette.text).child(
-                                solution
-                                    .imported_best_action
-                                    .clone()
+                                imported
+                                    .cloned()
                                     .unwrap_or_else(|| localize_decision(locale, best_str)),
                             ),
                         )
@@ -1194,15 +1199,14 @@ pub fn render_fsrs_review(
             if matches!(card.kind.as_str(), "cube_offer" | "cube_response")
                 && let Some(pos) = &card.position
             {
-                let cube_eval = attempt
-                    .and_then(|a| a.evaluation.cube_evaluation.as_ref())
-                    .or_else(|| {
-                        solution
-                            .decision
-                            .as_ref()
-                            .and_then(|d| d.cube_evaluation.as_ref())
-                    })
-                    .map(cube_eval_to_view_data);
+                let cube_eval = match attempt {
+                    Some(a) => a.evaluation.cube_evaluation.as_ref(),
+                    None => solution
+                        .decision
+                        .as_ref()
+                        .and_then(|d| d.cube_evaluation.as_ref()),
+                }
+                .map(cube_eval_to_view_data);
                 details = details.child(
                     CubeDecisionDetailsView::new(
                         "fsrs-cube-details",

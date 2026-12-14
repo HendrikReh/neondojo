@@ -96,7 +96,7 @@ Single-letter shortcuts apply to the active workspace and are ignored while typi
 | Symptom | What to check |
 | --- | --- |
 | **Cannot open SQLite library** | Verify the file is on a connected local volume and no other NeonDojo process holds it. Use **File → Library File…** to open or create a library. |
-| **Could not read `bootstrap.json`** | Check the path and error shown at startup to repair or restore permissions on the file (NeonDojo preserves the unreadable file), then reselect your library. |
+| **Could not read `bootstrap.json`** | With malformed JSON, choose a library for this session using **File → Library File…**. NeonDojo preserves the file. Repair the JSON or restore file access, then select the library again to save your choice. |
 | **GNUbg analyses or play fail** | Open **Settings → Engines → Check installation**. GNUbg requires its evaluation weights; Playing also requires GNUbg's embedded Python module. |
 | **NeonGammon is unavailable or presets disabled** | NeonGammon uses weights bundled in `NeonDojo.app`. Reinstall the release app, or if building from source extract the NeonGammon 5.0.0 assets and rebuild ([NeonGammon setup](../neongammon-native.md#bundled-assets)). |
 | **PureTD is unavailable** | PureTD needs `cubeful_money_768_768_512_256_256.bin`, `cubeless_prob5_768_768_512_256_256.bin`, and `bg_bearoff_c.bin` bundled in the app or pointed to by `NEONDOJO_PURETD_HOME` / `local-data/puretd` ([PureTD](../reference/settings.md#puretd)). |

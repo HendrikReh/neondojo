@@ -1043,9 +1043,7 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
 
 #[cfg(unix)]
 #[gpui_kit::test]
-async fn only_a_successful_check_of_the_saved_gnubg_installation_updates_health(
-    cx: &mut TestAppContext,
-) {
+async fn only_checks_of_the_saved_gnubg_installation_update_health(cx: &mut TestAppContext) {
     use std::{cell::Cell, os::unix::fs::PermissionsExt};
 
     let dir = tempfile::tempdir().unwrap();
@@ -1073,8 +1071,8 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
             view.draft.draft_host.gnubg_path = binary.to_str().unwrap().into();
         });
         let verification_count = verification_count.clone();
-        cx.subscribe(&settings, move |_, _: &GnubgInstallationVerified, _| {
-            verification_count.set(verification_count.get() + 1);
+        cx.subscribe(&settings, move |_, status: &GnubgInstallationChecked, _| {
+            verification_count.set(if status.0 { 1 } else { 2 });
         })
     });
 
@@ -1099,6 +1097,17 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
             assert_eq!(verification_count.get(), usize::from(saved));
         });
     }
+    std::fs::rename(&binary, dir.path().join("moved")).unwrap();
+    let task = cx
+        .update_window(window, |_, window, cx| {
+            settings.update(cx, |view, cx| {
+                view.check_gnubg(window, cx);
+                view._gnubg_check_task.take().unwrap()
+            })
+        })
+        .unwrap();
+    task.await;
+    assert_eq!(verification_count.get(), 2);
 }
 
 /// Backend stand-in that keeps the version rules of the real stores: a

@@ -302,6 +302,7 @@ pub struct AnalysisWorkspace {
     checker_card_feedback: Option<(Uuid, UiText)>,
     pub(crate) card_suggestions: Option<CardSuggestions>,
     pub(crate) card_suggestions_loading: bool,
+    card_suggestions_task: Option<gpui_kit::Task<()>>,
     pub(crate) selected_suggestions: BTreeSet<SuggestionReference>,
     pub(crate) suggestion_boards: HashMap<SuggestionReference, Entity<BoardView>>,
     pub(crate) hide_in_deck_suggestions: bool,
@@ -433,6 +434,8 @@ impl AnalysisWorkspace {
 
         let job_controller = cx.new(MatchAnalysisJobEntity::new);
         let job_subscription = cx.subscribe_in(&job_controller, window, Self::on_job_event);
+        // Timing updates between job events also change the progress banner.
+        cx.observe(&job_controller, |_, _, cx| cx.notify()).detach();
         cx.observe_global_in::<crate::app_context::AnalysisThresholds>(
             window,
             |ws: &mut Self, window, cx| {
@@ -617,6 +620,7 @@ impl AnalysisWorkspace {
             checker_card_feedback: None,
             card_suggestions: None,
             card_suggestions_loading: false,
+            card_suggestions_task: None,
             selected_suggestions: BTreeSet::new(),
             suggestion_boards: HashMap::new(),
             hide_in_deck_suggestions: false,
@@ -830,9 +834,7 @@ impl AnalysisWorkspace {
             self.notes_drafts.as_mut(cx).retain_unsaved();
             self.notes_validation_error = None;
             self.notes_saved_feedback = false;
-            self.card_suggestions = None;
-            self.selected_suggestions.clear();
-            self.suggestion_boards.clear();
+            self.invalidate_card_suggestions();
 
             self.job_controller.update(cx, |jobs, cx| {
                 jobs.attach_existing_match_jobs(match_id, cx);
@@ -1035,6 +1037,9 @@ impl AnalysisWorkspace {
         cx: &mut Context<Self>,
     ) {
         match event {
+            AnalysisJobEvent::GnubgAvailability(available) => {
+                cx.emit(WorkspaceEvent::GnubgAvailability(*available));
+            }
             AnalysisJobEvent::CalculationEngineChanged => {
                 if let Some(pid) = self.active_checker_position_id() {
                     self.dice_state
@@ -1412,7 +1417,11 @@ impl AnalysisWorkspace {
                         .iter()
                         .any(|deck| Some(deck.id) == ws.selected_deck_id)
                     {
+                        ws.invalidate_card_suggestions();
                         ws.selected_deck_id = ws.decks.first().map(|deck| deck.id);
+                        if ws.active_tab == AnalysisDetailTab::Cards {
+                            ws.refresh_card_suggestions(cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -2139,6 +2148,14 @@ impl AnalysisWorkspace {
         if self.catalog_epoch != epoch || self.match_id != Some(page.match_id) {
             return false;
         }
+        if !self.catalog_initialized
+            || self.catalog_source_revision != page.source_revision
+            || self.catalog_selected_id != page.selected_id
+            || self.catalog_selected.as_ref().map(|e| &e.id)
+                != page.selected.as_ref().map(|e| &e.id)
+        {
+            self.invalidate_card_suggestions();
+        }
         if append {
             self.catalog_items.extend(page.items);
         } else {
@@ -2212,11 +2229,13 @@ impl AnalysisWorkspace {
                         ws.load_statistics(match_id, cx);
                     }
                 }
-                if (first_page
+                let analysis_changed = first_page
                     || previous_revision != ws.catalog_source_revision
-                    || selection_changed)
-                    && let Some(id) = ws.active_checker_position_id()
-                {
+                    || selection_changed;
+                if analysis_changed && ws.active_tab == AnalysisDetailTab::Cards {
+                    ws.refresh_card_suggestions(cx);
+                }
+                if analysis_changed && let Some(id) = ws.active_checker_position_id() {
                     ws.load_position_details(id, window, cx);
                 } else {
                     ws.load_visible_comparison(window, cx);
@@ -3338,7 +3357,7 @@ impl AnalysisWorkspace {
                 .await
         });
 
-        cx.spawn(async move |this, cx| {
+        self.card_suggestions_task = Some(cx.spawn(async move |this, cx| {
             let Ok(Ok(suggestions)) = read.await else {
                 let _ = this.update(cx, |ws, cx| {
                     if ws.match_id != Some(match_id) || ws.selected_deck_id != Some(deck_id) {
@@ -3399,8 +3418,7 @@ impl AnalysisWorkspace {
                 ws.card_suggestions = Some(suggestions);
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn create_new_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3424,8 +3442,9 @@ impl AnalysisWorkspace {
                 ws.cards_busy = false;
                 match res {
                     Ok(Ok(deck)) => {
-                        ws.selected_deck_id = Some(deck.id);
+                        ws.select_card_deck(deck.id);
                         ws.decks.push(deck);
+                        ws.refresh_card_suggestions(cx);
                         ws.new_deck_input
                             .update(cx, |inp, cx| inp.set_value("", window, cx));
                         ws.cards_status = Some(UiText::localized("card-suggestion", "deckCreated"));
@@ -3471,13 +3490,19 @@ impl AnalysisWorkspace {
         })
     }
 
+    fn invalidate_card_suggestions(&mut self) {
+        // A new displayed analysis can have the same match and deck IDs.
+        self.card_suggestions_task = None;
+        self.card_suggestions = None;
+        self.card_suggestions_loading = false;
+        self.selected_suggestions.clear();
+        self.suggestion_boards.clear();
+    }
+
     fn select_card_deck(&mut self, deck_id: Uuid) {
         if self.selected_deck_id != Some(deck_id) {
             self.selected_deck_id = Some(deck_id);
-            self.card_suggestions = None;
-            self.card_suggestions_loading = false;
-            self.selected_suggestions.clear();
-            self.suggestion_boards.clear();
+            self.invalidate_card_suggestions();
         }
     }
 
@@ -3494,13 +3519,12 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        let req = if current_position_only {
-            let Some(request) = self.checker_card_request() else {
-                return;
-            };
-            request
-        } else {
-            AddCards {
+        enum Request {
+            Cards(AddCards),
+            Cube(neondojo::recurring_mistakes::MistakeReference),
+        }
+        let req = if !current_position_only {
+            Request::Cards(AddCards {
                 analysis_id: self.catalog_selected_id.clone(),
                 match_id: self.match_id,
                 game_no: None,
@@ -3508,10 +3532,21 @@ impl AnalysisWorkspace {
                 min_loss: Some(0.04),
                 player: None,
                 tags: Vec::new(),
-            }
+            })
+        } else if let Some(cube) = self
+            .active_cube_decision()
+            .and_then(ReviewDecision::cube_card_reference)
+        {
+            Request::Cube(cube)
+        } else if let Some(request) = self.checker_card_request() {
+            Request::Cards(request)
+        } else {
+            return;
         };
-
-        let checker_id = req.position_id;
+        let checker_id = match &req {
+            Request::Cards(cards) => cards.position_id,
+            Request::Cube(_) => None,
+        };
         let deck_name = self
             .decks
             .iter()
@@ -3522,10 +3557,33 @@ impl AnalysisWorkspace {
         self.checker_card_feedback = None;
         self.cards_busy = true;
         cx.notify();
-        let write = TokioBridge::write(
-            cx,
-            move || async move { facade.add_cards(deck_id, req).await },
-        );
+        let write = TokioBridge::write(cx, move || async move {
+            use neondojo::learning::{AddCardsResult, DecisionAddStatus};
+            match req {
+                Request::Cards(cards) => facade.add_cards(deck_id, cards).await,
+                Request::Cube(reference) => {
+                    let result = facade
+                        .add_decisions_to_deck(deck_id, vec![reference])
+                        .await?;
+                    if let Some(item) = result.items.into_iter().next()
+                        && matches!(
+                            item.status,
+                            DecisionAddStatus::Unavailable | DecisionAddStatus::NotFound
+                        )
+                    {
+                        return Err(neondojo::domain_error::DomainError::invalid(
+                            item.message
+                                .unwrap_or_else(|| "Cube decision unavailable".into()),
+                        ));
+                    }
+                    Ok(AddCardsResult {
+                        added: result.added,
+                        updated: result.updated,
+                        total: result.total,
+                    })
+                }
+            }
+        });
 
         cx.spawn(async move |this, cx| {
             let res = write.await;
@@ -3535,6 +3593,11 @@ impl AnalysisWorkspace {
                     Ok(Ok(r)) => {
                         if let Some(deck) = ws.decks.iter_mut().find(|d| d.id == deck_id) {
                             deck.card_count = r.total;
+                        }
+                        if ws.selected_deck_id == Some(deck_id)
+                            && ws.active_tab == AnalysisDetailTab::Cards
+                        {
+                            ws.refresh_card_suggestions(cx);
                         }
                         if let Some(pid) = checker_id {
                             ws.record_saved(pid);
@@ -4463,13 +4526,21 @@ impl AnalysisWorkspace {
         rollouts::open_checker(pos, Vec::new(), preview, window, cx);
     }
 
+    pub(crate) fn can_rollout_cube(&self) -> bool {
+        self.active_cube_decision()
+            .is_some_and(rollouts::cube_available)
+    }
+
     pub(crate) fn on_rollout_cube(
         &mut self,
         _: &crate::keybindings::RolloutCube,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dec) = self.active_cube_decision() else {
+        let Some(dec) = self
+            .active_cube_decision()
+            .filter(|dec| rollouts::cube_available(dec))
+        else {
             return;
         };
         let Some(move_id) = dec.move_id else {
@@ -5882,6 +5953,10 @@ impl Render for AnalysisWorkspace {
                         deck_picker: picker.into_any_element(),
                         selected_deck_id: self.selected_deck_id,
                         new_deck_input: &self.new_deck_input,
+                        can_add_cube: self
+                            .active_cube_decision()
+                            .and_then(ReviewDecision::cube_card_reference)
+                            .is_some(),
                         position: self
                             .active_position()
                             .filter(|pos| Some(pos.id) == self.selected_checker_decision()),

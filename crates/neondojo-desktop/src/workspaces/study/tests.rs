@@ -527,6 +527,30 @@ fn groups_decks_hierarchically_and_filters_preserving_active_deck() {
     );
 }
 
+#[test]
+fn checked_review_uses_the_graded_best_even_when_the_saved_move_differs() {
+    let mut decision = sample_review().games.remove(0).decisions.remove(0);
+    decision.best = "13/7".into();
+    let answer = CardAnswer {
+        solution: Some(neondojo::learning::CardSolution {
+            imported_best_action: None,
+            engine: "GNUbg".into(),
+            plies: Some(1),
+            imported: None,
+            candidates: vec![],
+            decision: Some(decision),
+        }),
+        notes: String::new(),
+        tags: vec![],
+        played: "24/18".into(),
+    };
+    assert_eq!(fsrs_review::review_best(&answer, None), Some("13/7"));
+    assert_eq!(
+        fsrs_review::review_best(&answer, Some("24/23 13/8")),
+        Some("24/23 13/8")
+    );
+}
+
 fn sample_review() -> PlayReview {
     PlayReview {
         analysis_plies: 3,
@@ -3025,17 +3049,26 @@ async fn recurring_mistake_practice_modal_board_resizes_smoothly_and_persists(
             Some(DEFAULT_STUDY_BOARD_WIDTH)
         );
 
-        // StudyWorkspace::reset_pane_widths also resets an open practice modal.
+        // Dispatch the same action as the native View menu while the modal owns focus.
         window.press("shift-right", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("mistake-practice-board-pane").bounds().size.width,
             px((DEFAULT_STUDY_BOARD_WIDTH + 80) as f32)
         );
-        study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+        assert!(window.is_action_available(&crate::keybindings::ResetPaneWidths, cx));
+        window.dispatch_action(Box::new(crate::keybindings::ResetPaneWidths), cx);
+    }).unwrap();
+    // GPUI defers native actions until this window update returns.
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("mistake-practice-board-pane").bounds().size.width,
+            window
+                .find("mistake-practice-board-pane")
+                .bounds()
+                .size
+                .width,
             px(DEFAULT_STUDY_BOARD_WIDTH as f32)
         );
     })

@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use gpui_kit::{App, Context, EventEmitter, Task, Window};
 use neondojo::{
     api::{JobRequest, MatchAnalysisEngine, MatchAnalysisRequest, PositionJobKind},
-    benchmarks::estimate::{AnalysisTimeEstimate, EstimateQuery},
+    benchmarks::estimate::{AnalysisTimeEstimate, EstimateQuery, EstimateUnavailableReason},
     domain_error::{DomainError, ErrorKind},
     facade::{BackendFacade, FacadeFuture, JobEventStream},
     model::{Job, JobEvent},
@@ -57,6 +57,7 @@ pub(super) fn watch_reconnect_backoff(attempt: u32) -> Duration {
 #[derive(Debug, Clone)]
 pub enum AnalysisJobEvent {
     CalculationEngineChanged,
+    GnubgAvailability(bool),
     /// A match or game job transitioned (progress, completed, failed, cancelled).
     MatchJobUpdated {
         match_id: Uuid,
@@ -139,6 +140,7 @@ pub struct MatchAnalysisJobEntity {
     watch_last_event_ids: HashMap<Uuid, i64>,
     watch_reconnect_attempts: HashMap<Uuid, u32>,
     countdown_task: Option<Task<()>>,
+    timing_reads: HashMap<Uuid, Task<()>>,
     #[cfg(test)]
     pub(super) test_watch_backend: Option<Arc<dyn JobWatchBackend>>,
 }
@@ -166,10 +168,11 @@ impl MatchAnalysisJobEntity {
             watch_last_event_ids: HashMap::new(),
             watch_reconnect_attempts: HashMap::new(),
             countdown_task: None,
+            timing_reads: HashMap::new(),
             #[cfg(test)]
             test_watch_backend: None,
         };
-        entity.refresh_engines(cx);
+        entity.refresh_engines(true, cx);
         entity
     }
 
@@ -207,11 +210,20 @@ impl MatchAnalysisJobEntity {
                             return false;
                         }
                         let mut changed = false;
-                        for timer in state.remaining.values_mut() {
+                        let mut refresh = Vec::new();
+                        for (&id, timer) in &mut state.remaining {
                             if matches!(timer.state, Some(TimerPhase::Estimated)) {
                                 timer.tick_one_second();
                                 changed = true;
                             }
+                            // The checkpoint may arrive between games, before the next
+                            // engine lease starts. No further event is required at start.
+                            if timer.needs_sample() && !state.timing_reads.contains_key(&id) {
+                                refresh.push(id);
+                            }
+                        }
+                        for id in refresh {
+                            state.poll_remaining_time(id, cx);
                         }
                         if changed {
                             cx.notify();
@@ -228,7 +240,7 @@ impl MatchAnalysisJobEntity {
     }
 
     /// Loads available engines and default analysis settings from the backend.
-    pub fn refresh_engines(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_engines(&mut self, load_defaults: bool, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -239,7 +251,11 @@ impl MatchAnalysisJobEntity {
         let initial_selection = (self.options.engine, self.options.plies);
         let read = TokioBridge::read(cx, move || async move {
             let engines = facade_clone.list_engines().await?;
-            let settings = facade_clone.get_settings().await.ok();
+            let settings = if load_defaults {
+                facade_clone.get_settings().await.ok()
+            } else {
+                None
+            };
             Ok::<_, neondojo::domain_error::DomainError>((engines, settings))
         });
 
@@ -289,7 +305,15 @@ impl MatchAnalysisJobEntity {
     }
 
     pub fn can_start_match(&self, engine: MatchAnalysisEngine, plies: i32) -> bool {
-        !self.busy_submitting && self.supports_match_analysis(engine, plies)
+        !self.busy_submitting
+            && self.supports_match_analysis(engine, plies)
+            && !self.estimate.as_ref().is_some_and(|est| {
+                est.engine_id == engine_id(engine)
+                    && matches!(
+                        est.unavailable_reason,
+                        Some(EstimateUnavailableReason::EngineUnavailable)
+                    )
+            })
     }
 
     pub fn set_options(
@@ -369,6 +393,16 @@ impl MatchAnalysisJobEntity {
             let _ = this.update(cx, |state, cx| {
                 state.estimate_loading = false;
                 if let Ok(Ok(est)) = res {
+                    if est.engine_id == "gnubg" {
+                        if matches!(
+                            est.unavailable_reason,
+                            Some(EstimateUnavailableReason::EngineUnavailable)
+                        ) {
+                            cx.emit(AnalysisJobEvent::GnubgAvailability(false));
+                        } else if est.engine_version.is_some() {
+                            cx.emit(AnalysisJobEvent::GnubgAvailability(true));
+                        }
+                    }
                     state.estimate = Some(est);
                 }
                 cx.notify();
@@ -691,6 +725,7 @@ impl MatchAnalysisJobEntity {
             self.reconcile_tasks.remove(&job_id);
             self.watch_last_event_ids.remove(&job_id);
             self.watch_reconnect_attempts.remove(&job_id);
+            self.timing_reads.remove(&job_id);
             self.remaining.remove(&job_id);
             if self.remaining.is_empty() {
                 self.countdown_task = None;
@@ -749,6 +784,7 @@ impl MatchAnalysisJobEntity {
         self.active_match_jobs.remove(&job_id);
         self.active_position_jobs.remove(&job_id);
         self.active_dice_jobs.remove(&job_id);
+        self.timing_reads.remove(&job_id);
         self.remaining.remove(&job_id);
         if self.remaining.is_empty() {
             self.countdown_task = None;
@@ -766,7 +802,7 @@ impl MatchAnalysisJobEntity {
             .map(|facade| Arc::new(facade) as Arc<dyn JobWatchBackend>)
     }
 
-    fn poll_remaining_time(&self, job_id: Uuid, cx: &mut Context<Self>) {
+    fn poll_remaining_time(&mut self, job_id: Uuid, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -776,11 +812,18 @@ impl MatchAnalysisJobEntity {
         let read = TokioBridge::read(cx, move || async move {
             facade.job_remaining_time(job_id).await
         });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(sample)) = read.await else {
-                return;
-            };
+        let task = cx.spawn(async move |this, cx| {
+            let result = read.await;
             let _ = this.update(cx, |state, cx| {
+                state.timing_reads.remove(&job_id);
+                if state
+                    .active_match_jobs
+                    .get(&job_id)
+                    .is_none_or(job_terminal)
+                {
+                    return;
+                }
+                let Ok(Ok(sample)) = result else { return };
                 state
                     .remaining
                     .entry(job_id)
@@ -789,8 +832,8 @@ impl MatchAnalysisJobEntity {
                 state.ensure_countdown_ticker(cx);
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        self.timing_reads.insert(job_id, task);
     }
 
     fn ensure_watcher(&mut self, job_id: Uuid, target: JobWatchTarget, cx: &mut Context<Self>) {

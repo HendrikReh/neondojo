@@ -238,7 +238,32 @@ fn validates_14_char_gnubg_position_ids_strictly() {
 }
 
 #[test]
+fn only_the_original_unsorted_description_is_translated() {
+    let mut db = sample_database(Uuid::new_v4(), "Unsorted", true, true, 0);
+    db.description = "Matches ohne konkrete Zuordnung".into();
+    assert_eq!(
+        database_description(&db, Locale::En),
+        "Matches without a collection"
+    );
+    assert_eq!(database_description(&db, Locale::De), db.description);
+    assert!(
+        database_tooltip(&db, Locale::En)
+            .unwrap()
+            .contains("Matches without a collection")
+    );
+    db.description = "Custom text".into();
+    assert_eq!(database_description(&db, Locale::En), "Custom text");
+}
+
+#[test]
 fn parses_iso_german_and_english_filter_dates() {
+    for (locale, forms) in [
+        (Locale::En, ["YYYY-MM-DD", "D.M.YYYY", "M/D/YYYY"]),
+        (Locale::De, ["JJJJ-MM-TT", "T.M.JJJJ", "M/T/JJJJ"]),
+    ] {
+        let message = neondojo_i18n::I18n::t(locale, "library", "invalidDate");
+        assert!(forms.iter().all(|form| message.contains(form)));
+    }
     let dec_1 = NaiveDate::from_ymd_opt(2026, 12, 1);
     assert_eq!(parse_filter_date("2026-12-01"), dec_1);
     assert_eq!(parse_filter_date(" 2026-12-1 "), dec_1);

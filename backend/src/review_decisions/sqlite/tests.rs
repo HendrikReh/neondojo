@@ -92,6 +92,23 @@ async fn same_number_cube_precedes_checker_on_cold_and_warm_numbered_pages() {
             .await
             .unwrap();
         assert!(warm.1.is_none());
+        let reference = cold.items[0].cube_card_reference();
+        if expected_kind == "cube" {
+            let reference = reference.expect("evaluated imported cube");
+            assert_eq!(
+                format!("imported:{}", reference.imported_analysis_id.unwrap()),
+                *expected_id
+            );
+            let deck = app.facade.create_deck("Cube review".into()).await.unwrap();
+            let saved = app
+                .facade
+                .add_decisions_to_deck(deck.id, vec![reference])
+                .await
+                .unwrap();
+            assert_eq!(saved.added, 1, "{saved:?}");
+        } else {
+            assert!(reference.is_none());
+        }
         for page in [cold, warm.0] {
             let [item] = page.items.as_slice() else {
                 panic!("expected exactly one decision");

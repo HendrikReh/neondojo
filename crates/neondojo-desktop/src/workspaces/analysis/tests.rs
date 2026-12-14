@@ -138,6 +138,29 @@ fn cube_rollout_needs_a_cube_the_doubler_can_turn() {
     assert!(doubling_available(&unreadable, 0));
 }
 
+#[test]
+fn refresh_eta_between_game_checkpoints_and_after_countdown_expires() {
+    use super::state::{MonotonicRemainingTimer, TimerPhase};
+    let mut timer = MonotonicRemainingTimer::default();
+    for state in [
+        TimerPhase::Waiting,
+        TimerPhase::Unavailable,
+        TimerPhase::Reestimating,
+    ] {
+        timer.state = Some(state);
+        assert!(timer.needs_sample());
+    }
+    timer.state = Some(TimerPhase::Estimated);
+    timer.display_remaining_ms = Some(800.0);
+    assert!(!timer.needs_sample());
+    timer.tick_one_second();
+    assert!(timer.needs_sample());
+    for state in [TimerPhase::Completed, TimerPhase::Failed] {
+        timer.state = Some(state);
+        assert!(!timer.needs_sample());
+    }
+}
+
 fn sample_distribution(mean: f64) -> Distribution {
     let mut rolls = Vec::new();
     for d1 in 1..=6 {
@@ -501,6 +524,30 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         depth_plies: Some(3),
         job_id: Some(Uuid::new_v4()),
     };
+
+    let reference = cube_review.cube_card_reference().unwrap();
+    assert_eq!(reference.job_id, cube_review.job_id);
+    assert_eq!((reference.game_no, reference.decision_no), (4, 1));
+    let mut dead = cube_review.clone();
+    dead.decision.evaluation_status = "not_evaluated".into();
+    assert!(dead.cube_card_reference().is_none());
+    use neondojo_rules::backgammon::ids::{Field, MatchId};
+    let mut id = MatchId::decode("cInlAAAAAAAE").unwrap();
+    for (field, value) in [
+        (Field::LENGTH, 3),
+        (Field::SCORE_0, 1),
+        (Field::SCORE_1, 0),
+        (Field::CUBE_LOG2, 1),
+        (Field::CUBE_OWNER, 0),
+        (Field::CRAWFORD, 0),
+    ] {
+        id.set(field, value);
+    }
+    dead.review_position.as_mut().unwrap().gnubg_match_id = id.encode();
+    assert!(!super::rollouts::cube_available(&dead));
+    id.set(Field::SCORE_0, 0);
+    dead.review_position.as_mut().unwrap().gnubg_match_id = id.encode();
+    assert!(super::rollouts::cube_available(&dead));
 
     // Another occurrence on the same board is not a review of this move.
     cube_review.move_id = Some(Uuid::new_v4());
@@ -968,6 +1015,23 @@ fn compare_matrix_monotonic_eta_cube_auto_select_and_responsive_stats_work() {
     });
     assert_eq!(timer.display_remaining_ms, Some(11_000.0));
 
+    timer.display_remaining_ms = Some(0.0);
+    timer.sync_from_server(&AnalysisRemainingTime {
+        job_id,
+        status: "running".into(),
+        state: RemainingTimeState::Estimated,
+        basis: Some(RemainingTimeBasis::Observed),
+        remaining_ms: Some(5_000.0),
+        total_moves: 100,
+        completed_moves: 80,
+        timed_moves: 80,
+        measured_elapsed_ms: 20_000.0,
+        current_game_elapsed_ms: 0.0,
+        sampled_at: Utc::now(),
+        attempt: 1,
+    });
+    assert_eq!(timer.display_remaining_ms, Some(5_000.0));
+
     // Cube auto-select triggers only once per tab visit.
     let mut auto = CubeAutoSelectState::default();
     auto.on_enter_cube_tab();
@@ -1194,6 +1258,11 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
             ws.active_tab = AnalysisDetailTab::Cards;
             ws.decks = ["Openings", "Blitz", "Holding", "Race"].map(deck).into();
             ws.selected_deck_id = Some(ws.decks[2].id);
+            ws.card_suggestions = Some(super::CardSuggestions {
+                items: Vec::new(),
+                has_analysis: false,
+                history_available: true,
+            });
             ws.selected_suggestions.insert(super::SuggestionReference {
                 job_id: Uuid::new_v4(),
                 game_no: 1,
@@ -1213,6 +1282,7 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
         window.within(picker).click(1usize, cx);
         let ws = workspace.read(cx);
         assert_eq!(ws.selected_deck_id, Some(ws.decks[1].id));
+        assert!(ws.card_suggestions.is_none());
         assert!(ws.selected_suggestions.is_empty());
         workspace.update(cx, |ws, cx| {
             ws.decks.push(deck("Bearoff"));
@@ -1635,6 +1705,15 @@ async fn catalog_pages_follow_checker_navigation_and_reject_stale_continuations(
             let (epoch, query) = ws.begin_catalog_read(None);
             assert_eq!(query.position_id, Some(first.id));
             assert!(ws.apply_catalog_page(epoch, page("xg", Some("first-next")), false));
+            ws.card_suggestions = Some(super::CardSuggestions {
+                items: Vec::new(),
+                has_analysis: false,
+                history_available: true,
+            });
+            let mut revised = page("xg", Some("first-next"));
+            revised.source_revision += 1;
+            assert!(ws.apply_catalog_page(epoch, revised, false));
+            assert!(ws.card_suggestions.is_none(), "same deck, updated analysis");
             let read_epoch = ws.position_epoch;
             assert!(ws.accepts_position_result(read_epoch, first.id, Some("job:chosen")));
             assert!(!ws.accepts_position_result(read_epoch, first.id, None));
@@ -1778,6 +1857,12 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
                 unavailable_reason: None,
                 benchmark: None,
             });
+        });
+        jobs.update(cx, |jobs, _| {
+            assert!(jobs.can_start_match(jobs.options.engine, 5));
+            jobs.estimate.as_mut().unwrap().unavailable_reason =
+                Some(neondojo::benchmarks::estimate::EstimateUnavailableReason::EngineUnavailable);
+            assert!(!jobs.can_start_match(jobs.options.engine, 5));
         });
         window.within(engines).click(1usize, cx);
         assert!(jobs.read(cx).estimate.is_none());

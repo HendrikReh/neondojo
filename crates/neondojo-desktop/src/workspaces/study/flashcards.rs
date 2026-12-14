@@ -824,6 +824,9 @@ pub fn render_flashcards_browser(
                             .disabled(busy)
                             .on_click(move |_, window, cx| export(id, format, window, cx)),
                     );
+                    if matches!(format, DeckExport::AnkiCopy) {
+                        menu = menu.label(I18n::t(locale, "card-practice", "ankiCopyExclusions"));
+                    }
                 }
                 let import = cb.on_import_deck_apkg.clone();
                 menu = menu.item(

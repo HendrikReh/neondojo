@@ -315,10 +315,10 @@ pub struct SettingsDialogView {
     gnubg_check_generation: u64,
 }
 
-/// A successful probe of the active GNUbg settings.
-pub(crate) struct GnubgInstallationVerified;
+/// Result of checking the applied GNUbg configuration.
+pub(crate) struct GnubgInstallationChecked(pub bool);
 
-impl EventEmitter<GnubgInstallationVerified> for SettingsDialogView {}
+impl EventEmitter<GnubgInstallationChecked> for SettingsDialogView {}
 
 impl SettingsDialogView {
     #[allow(clippy::too_many_arguments)]
@@ -1064,7 +1064,7 @@ impl SettingsDialogView {
             self.draft.saved_host = host.clone();
             self.draft.draft_host = host;
             self.draft.gnubg_edited = false;
-            cx.emit(GnubgInstallationVerified);
+            cx.emit(GnubgInstallationChecked(true));
         } else if let Some(latest) = outcome.latest_host {
             self.draft.rebase_host(latest);
         }
@@ -1226,15 +1226,15 @@ impl SettingsDialogView {
                     cx.notify();
                     return;
                 }
+                if view.draft.saved_host.gnubg_path == path
+                    && view.draft.saved_host.gnubg_threads == threads
+                {
+                    cx.emit(GnubgInstallationChecked(res.is_ok()));
+                }
                 match res {
                     Ok(ok) => {
                         view.draft.gnubg_checked_version = Some(ok.version);
                         view.draft.gnubg_edited = false;
-                        if view.draft.saved_host.gnubg_path == path
-                            && view.draft.saved_host.gnubg_threads == threads
-                        {
-                            cx.emit(GnubgInstallationVerified);
-                        }
                     }
                     Err(err) => {
                         let locale = current_locale(cx);

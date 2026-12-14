@@ -159,6 +159,24 @@ pub(super) fn doubling_available(pos: &Position, doubler: usize) -> bool {
         .is_none_or(|id| i32::try_from(doubler).is_ok_and(|doubler| id.can_double(doubler)))
 }
 
+pub(super) fn cube_context(
+    dec: &neondojo::review_decisions::ReviewDecision,
+) -> Option<(&Position, usize)> {
+    let player = usize::try_from(dec.decision.player)
+        .ok()
+        .filter(|&p| p <= 1)?;
+    let response = matches!(dec.decision.played.as_str(), "take" | "drop" | "pass");
+    Some((
+        dec.review_position.as_ref()?,
+        if response { 1 - player } else { player },
+    ))
+}
+
+pub(super) fn cube_available(dec: &neondojo::review_decisions::ReviewDecision) -> bool {
+    dec.move_id.is_some()
+        && cube_context(dec).is_none_or(|(pos, doubler)| doubling_available(pos, doubler))
+}
+
 /// The button that opens a cube rollout. `decision` is the decision's
 /// position and its doubler where the caller knows them; the button is
 /// disabled with a reason where that doubler cannot turn the cube.

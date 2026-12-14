@@ -1421,17 +1421,21 @@ impl LibraryWorkspace {
                     .child(
                         div()
                             .v_flex()
+                            .min_w_0()
+                            .max_w_full()
                             .gap(px(2.0))
                             .child(div().text_panel().text_color(p.text).child(I18n::t(
                                 locale,
                                 "library",
                                 "duplicateFinder",
                             )))
-                            .child(div().text_meta().text_color(p.muted).child(I18n::t(
-                                locale,
-                                "library",
-                                "duplicateHelp",
-                            ))),
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .whitespace_normal()
+                                    .text_color(p.muted)
+                                    .child(I18n::t(locale, "library", "duplicateHelp")),
+                            ),
                     )
                     .child(
                         div()

@@ -197,9 +197,19 @@ pub fn database_display_name(db: &Database, locale: Locale) -> String {
     I18n::t(locale, "library", key).to_string()
 }
 
+/// Localize the original seed without changing stored data or user descriptions.
+pub(super) fn database_description(db: &Database, locale: Locale) -> &str {
+    let description = db.description.trim();
+    if db.is_system && db.is_default && description == "Matches ohne konkrete Zuordnung" {
+        I18n::t(locale, "library", "unsortedDescription")
+    } else {
+        description
+    }
+}
+
 /// Builds the sidebar tooltip for a database.
 pub fn database_tooltip(db: &Database, locale: Locale) -> Option<String> {
-    let description = db.description.trim();
+    let description = database_description(db, locale);
     let repeats_name = description.eq_ignore_ascii_case(db.name.trim());
     let default_description = if db.id == PAUSED_MATCHES_DATABASE_ID {
         I18n::t(locale, "library", "pausedMatchesDescription")

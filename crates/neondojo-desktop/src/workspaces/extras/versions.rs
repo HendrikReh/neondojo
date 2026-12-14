@@ -200,6 +200,10 @@ impl VersionInfoView {
                 return;
             };
             let _ = this.update(cx, |v, cx| {
+                let available = res.is_ok();
+                let _ = v
+                    .shell
+                    .update(cx, |shell, cx| shell.set_gnubg_availability(available, cx));
                 v.gnubg_check = match res {
                     Ok(resp) => CheckStatus::Ready(resp.version),
                     Err(err) => CheckStatus::Error(format_domain_error(locale, &err).into()),
@@ -212,6 +216,7 @@ impl VersionInfoView {
     fn gnubg_info(&self) -> (bool, Option<String>) {
         match &self.gnubg_check {
             CheckStatus::Ready(ver) => (true, Some(ver.clone())),
+            CheckStatus::Error(_) => (false, None),
             _ => {
                 let eng = self
                     .engines

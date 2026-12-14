@@ -1282,6 +1282,7 @@ pub struct CardsCallbacks {
 }
 
 pub struct CardsViewProps<'a> {
+    pub can_add_cube: bool,
     pub deck_picker: gpui_kit::AnyElement,
     pub selected_deck_id: Option<Uuid>,
     pub new_deck_input: &'a Entity<InputState>,
@@ -1360,7 +1361,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                         .primary()
                         .disabled(
                             props.busy
-                                || props.position.is_none()
+                                || (props.position.is_none() && !props.can_add_cube)
                                 || props.selected_deck_id.is_none(),
                         )
                         .palette(p)

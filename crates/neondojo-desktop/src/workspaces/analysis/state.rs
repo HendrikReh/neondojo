@@ -1232,7 +1232,7 @@ impl MonotonicRemainingTimer {
 
         match sample.remaining_ms {
             Some(server_ms) if server_ms.is_finite() && server_ms > 0.0 => {
-                if same_run && let Some(prev) = self.display_remaining_ms {
+                if same_run && let Some(prev) = self.display_remaining_ms.filter(|ms| *ms > 0.0) {
                     // Enforce monotonic non-increasing countdown within the same attempt
                     // unless server estimate jumped dramatically (>15s) due to rate shift.
                     if server_ms > prev && (server_ms - prev) < 15_000.0 {
@@ -1247,6 +1247,19 @@ impl MonotonicRemainingTimer {
             _ => {
                 self.display_remaining_ms = None;
             }
+        }
+    }
+
+    pub(super) fn needs_sample(&self) -> bool {
+        match self.state {
+            Some(
+                TimerPhase::Queued
+                | TimerPhase::Waiting
+                | TimerPhase::Unavailable
+                | TimerPhase::Reestimating,
+            ) => true,
+            Some(TimerPhase::Estimated) => self.display_remaining_ms.is_none_or(|ms| ms <= 0.0),
+            _ => false,
         }
     }
 

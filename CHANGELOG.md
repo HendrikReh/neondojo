@@ -6,6 +6,18 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-14
+
+### Fixed
+
+- **Positions** stays responsive when selecting an analyzed checker decision. The preview follows the selected row.
+- **Flashcard review** uses the grading engine’s best move for the grade, arrows and explanation, including when a saved solution differs.
+- **Analysis** refreshes the time estimate as work starts between games. GNUbg availability checks update the footer and block starting analysis with a missing executable. Dead cubes no longer offer a rollout in the menu or command palette.
+- **Study cards** refreshes suggestions when the displayed analysis changes. Evaluated standalone cube decisions can be added directly to a deck.
+- **Recurring mistakes** responds to **View → Reset Pane Widths** during practice.
+- **Library and export** show localized descriptions for the built-in Unsorted database, list all accepted date formats and keep the duplicate and Anki export explanations readable in smaller windows.
+- **Startup recovery** can open a chosen library for the current session while preserving a malformed `bootstrap.json` for repair.
+
 ## [2.10.0] - 2026-12-14
 
 ### Added

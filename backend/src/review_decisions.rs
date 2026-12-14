@@ -69,6 +69,33 @@ pub struct ReviewDecision {
     pub depth_plies: Option<i32>,
     pub job_id: Option<Uuid>,
 }
+impl ReviewDecision {
+    /// Identify this exact evaluated cube occurrence, including skipped doubles
+    /// that share a move with a checker decision.
+    pub fn cube_card_reference(&self) -> Option<crate::recurring_mistakes::MistakeReference> {
+        use crate::move_assessments::AssessmentSource;
+        if self.decision.kind != "cube" || self.review_position.is_none() {
+            return None;
+        }
+        crate::match_analysis::evaluated_equities(&self.decision)?;
+        let (job_id, imported_analysis_id) = match self.source {
+            AssessmentSource::Native if self.id.starts_with("native:") => {
+                (Some(self.job_id?), None)
+            }
+            AssessmentSource::Imported => {
+                (None, Some(self.id.strip_prefix("imported:")?.parse().ok()?))
+            }
+            _ => return None,
+        };
+        Some(crate::recurring_mistakes::MistakeReference {
+            job_id,
+            imported_analysis_id,
+            game_no: self.game_no,
+            decision_no: self.decision.decision_no,
+        })
+    }
+}
+
 #[derive(Serialize)]
 pub struct ReviewDecisionPage {
     pub items: Vec<ReviewDecision>,

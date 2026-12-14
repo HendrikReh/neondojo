@@ -160,6 +160,7 @@ impl ChangedMatches {
 pub enum WorkspaceEvent {
     /// The visible Analysis match changed or finished loading. Refresh native menu availability.
     AnalysisMatchChanged,
+    GnubgAvailability(bool),
     /// Import a Finder selection through the shared Library import workflow.
     ImportMatchFiles(crate::ui::drop_zone::DroppedMatchBatch),
     /// Open a match (and optional game/position/cube decision) in the Analysis workspace.
@@ -176,19 +177,34 @@ pub enum WorkspaceEvent {
         move_id: Uuid,
     },
     /// Open or resume a live/paused play session in the Play workspace.
-    OpenPlaySession { session_id: Uuid, resume: bool },
+    OpenPlaySession {
+        session_id: Uuid,
+        resume: bool,
+    },
     /// Open the specified database in the Match Library.
-    OpenLibraryDatabase { database_id: Uuid },
+    OpenLibraryDatabase {
+        database_id: Uuid,
+    },
     /// Jump to Match Library with an exact GNUbg Position ID filter applied.
-    SearchPositionInLibrary { position_id: String },
+    SearchPositionInLibrary {
+        position_id: String,
+    },
     /// Start bulk match analysis in Match Library for the given match IDs.
-    StartBulkAnalysis { match_ids: Vec<Uuid> },
+    StartBulkAnalysis {
+        match_ids: Vec<Uuid>,
+    },
     /// Open a specific Extras sub-tool (`benchmark`, `matches`, `backup`, `versions`).
-    OpenExtrasTool { tool: SharedString },
+    OpenExtrasTool {
+        tool: SharedString,
+    },
     /// Open the Settings modal on a specific category.
-    OpenSettings { category: SettingsCategory },
+    OpenSettings {
+        category: SettingsCategory,
+    },
     /// Open Study reports for a specific match.
-    OpenStudyReport { match_id: Uuid },
+    OpenStudyReport {
+        match_id: Uuid,
+    },
     /// Open a real or virtual player profile in the Players workspace, optionally selecting a detail tab.
     OpenPlayer {
         selection: PlayerSelection,
@@ -197,18 +213,26 @@ pub enum WorkspaceEvent {
     /// Open Positions → All Analyzed Decisions with a pre-filled filter preset.
     SearchDecisions(DecisionSearchPreset),
     /// Notify listeners that library matches/databases changed.
-    LibraryMutated { changed: ChangedMatches },
+    LibraryMutated {
+        changed: ChangedMatches,
+    },
     /// Notify listeners that an analysis job started, progressed, completed, or failed.
     AnalysisJobChanged {
         match_id: Option<Uuid>,
         active_jobs: usize,
     },
     /// Notify Analysis to invalidate cached data after Play switches to Competition mode.
-    PlaySwitchedToCompetition { match_id: Uuid },
+    PlaySwitchedToCompetition {
+        match_id: Uuid,
+    },
     /// Notify listeners that annotations were saved for a match.
-    AnnotationSaved { match_id: Uuid },
+    AnnotationSaved {
+        match_id: Uuid,
+    },
     /// Request a full desktop entity reset (for example after restoring a database backup).
-    TriggerAppReset { reason: SharedString },
+    TriggerAppReset {
+        reason: SharedString,
+    },
     /// Surface a banner notice in [`crate::shell::AppShell`]'s `AppNotices` strip.
     ShowNotice(AppNotice),
     /// Toggle the global benchmark-busy banner below the header.
