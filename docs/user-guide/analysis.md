@@ -45,6 +45,17 @@ Details: [Analysis workspace](../reference/analysis.md#analysis-workspace)
 
 ---
 
+## Reviewing a match
+
+Turn on **Loss timeline** and click a circle for a checker play or a diamond for
+a cube decision. To work through both kinds, choose **Mixed errors**. Filter
+by player and severity in move history, then use **E** and **Shift+E** to
+move between errors. **Test yourself** hides the answer until you choose a
+play or select **Reveal**. Mark a decision reviewed, skip it or open **Study
+cards** to save it. Your answers here leave the review schedule unchanged.
+
+For more room, use **Compact history** or hide history with **Focus**.
+
 ## Checker
 
 The **Checker** tab places move history on the left, the board in the center, and four evaluation sub-tabs on the right.
@@ -54,7 +65,8 @@ The **Checker** tab places move history on the left, the board in the center, an
 ![Candidate moves table with equity, loss and win, gammon and backgammon chances](images/analysis-candidates.webp)
 
 - The single-row action bar above the table shows the **engine**, **search depth** (for example *3-ply cubeful*), **equity unit**, and **player perspective**, alongside **EMG** / **MWC** unit switching in match play, **Hover preview**, **Rollout (N)** (when saved rollouts exist) / **Roll out selected moves**, quick flashcard save, and **Recalculate position**.
-- **Best** marks the engine's top play; **Played** marks the recorded move.
+- Switch between **Played** and **Best** with **⌥B**. Read the changes from left to right. A higher win rate can still cost equity if the play loses more gammons. **Lose G+** includes backgammons.
+- Scroll the five-row list or use **Expand**. Option-Up and Option-Down follow the selected sort order. **Probabilities** shows the detailed columns.
 - **Equity** is the expected value of each play; **Loss** is the signed difference from the best play with a severity pill.
 - **Wins** and **Losses** show an inline win/loss proportion bar alongside total, gammon, and backgammon probabilities (total includes gammons and backgammons; gammon excludes backgammons).
 - Click a candidate row, enable **Hover preview**, or press **Alt+↑** / **Alt+↓** to preview plays on the board. Press **V** / **Space** to cycle **Initial**, **Arrows**, and **Final** (**[** / **]** jump to **Initial** / **Final**); **Reset preview** returns to the recorded move.
@@ -86,10 +98,19 @@ Details: [Imported analysis and opening books](../reference/analysis.md#imported
 
 - Each engine column shows rank, equity (default **3 dec** with full 6-decimal tooltip; switch **3 dec** / **6 dec** in the toolbar), and actual search depth; a dash means that analysis omitted the move.
 - Use a column header menu to pick a different saved analysis for that engine.
-- Click **|Δ|** in a local engine column to sort by the largest absolute equity difference from XG. Up/down arrows beside the rank show whether the local engine ranks the move higher (↑) or lower (↓) than XG.
+- Select a **Reference** engine. Use **Rank changes** to find shared moves ranked differently. **|Δ|** sorts by absolute equity difference from your reference. Arrows mark higher and lower ranks.
 - Click any engine cell to preview that engine's move route on the board.
 
-> **Pro:** Compare moves opens with the deepest saved analysis per engine. Equity differences to XG are shown only when both analyses share a known, compatible unit.
+> **Pro:** Compare moves opens with the deepest saved analysis per engine. Equity differences to the reference are shown only when both analyses share a known, compatible unit.
+
+### Trying two lines
+
+Select **Played** in **Arrows** view and click **Pin A**. Select **Best** and
+click **Pin B**. Open **Explore** and choose **All 21 rolls** on each board
+to compare the opponent's replies. Choose the same dice on both boards to
+play out a continuation. Try the score presets and **Evaluate roll** to
+compare how the score changes the engine's choice. [Exploration details](../reference/analysis.md#exploring-alternatives)
+cover the score and cube rules.
 
 ### Position rollouts
 
@@ -109,6 +130,10 @@ When two checker plays or a cube decision are close, run a local rollout or insp
 Details: [Position rollouts](../reference/analysis.md#position-rollouts)
 
 ### Dice equity
+
+Choose **Δ from mean** to see how far each roll lies above or below average.
+**Percentile** gives the percentage of rolls with equal or lower equity. Use
+**Win** or **Lose G+** when probability data is available.
 
 ![Dice equity grid with 36 cells, color-coded by the expected equity of each roll](images/analysis-dice.webp)
 

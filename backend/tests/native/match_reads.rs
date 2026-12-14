@@ -61,6 +61,23 @@ async fn source_games_warnings_positions_and_rolls_share_the_imported_match() {
     };
     let first = facade.list_positions(game_slice(None, 1)).await.unwrap();
     let first_id = first.items[0].id;
+    let marks = facade.history_marks(id, 1).await.unwrap();
+    assert!(!marks[&first_id].bookmark);
+    facade.bookmark_position(first_id).await.unwrap();
+    assert!(facade.history_marks(id, 1).await.unwrap()[&first_id].bookmark);
+    facade.unbookmark_position(first_id).await.unwrap();
+    assert_eq!(
+        facade
+            .rollout_summary(neondojo::position_rollouts::RolloutTargetQuery {
+                position_id: Some(first_id),
+                move_id: None,
+                subject: None
+            })
+            .await
+            .unwrap()
+            .count,
+        0
+    );
     let pos_id = first.items[0].position_id.clone();
     assert_eq!(first.next_cursor, Some(first_id));
     let rest = facade
@@ -451,4 +468,65 @@ fn source_metadata_uses_explicit_sgf_context_and_rejects_guesses() {
     assert!(m.played_on.is_none());
     assert_eq!(m.result_state, "unknown");
     assert!(m.white_score.is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires the NeonGammon assets"]
+async fn temporary_lines_analyze_one_or_all_rolls_without_saving_a_job() {
+    use neondojo::{
+        api::MatchAnalysisEngine,
+        variation::{Evaluation, Line, Request},
+    };
+    let (_directory, _library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game-results-match.sgf");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let source = facade
+        .list_positions(PositionQuery {
+            match_id: Some(id),
+            game_no: Some(1),
+            limit: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .remove(0);
+    let query = |all_rolls| Request {
+        line: Line {
+            origin: source.id,
+            turns: Vec::new(),
+            dice: [3, 1],
+            away: Some([2, 4]),
+        },
+        engine: MatchAnalysisEngine::NeonGammonNative,
+        all_rolls,
+    };
+    let Evaluation::Checker(analysis) = facade.evaluate_variation(query(false)).await.unwrap()
+    else {
+        panic!("expected a checker evaluation");
+    };
+    let Evaluation::Rolls(rolls) = facade.evaluate_variation(query(true)).await.unwrap() else {
+        panic!("expected a roll distribution");
+    };
+    assert_eq!(rolls.rolls.len(), 21);
+    assert_eq!(rolls.rolls.iter().map(|r| r.weight).sum::<i32>(), 36);
+    let single = &analysis.candidates[0];
+    let paired = &rolls.rolls.iter().find(|r| r.dice == [1, 3]).unwrap().best;
+    assert_eq!(single.notation, paired.notation);
+    assert!((single.equity - paired.equity).abs() < 1e-6);
+    let stored = facade.get_position(source.id).await.unwrap();
+    assert_eq!(stored.gnubg_match_id, source.gnubg_match_id);
+    assert_eq!(stored.board, source.board);
+    assert!(
+        facade
+            .list_position_jobs(source.id, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -116,6 +116,27 @@ impl BackendFacade {
         })
     }
 
+    /// Rebuild a legal, temporary variation from its original occurrence.
+    pub fn evaluate_variation(
+        &self,
+        query: crate::variation::Request,
+    ) -> FacadeFuture<'_, crate::variation::Evaluation> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            crate::variation::evaluate(&self.state, query).await
+        })
+    }
+
+    pub fn rollout_summary(
+        &self,
+        query: RolloutTargetQuery,
+    ) -> FacadeFuture<'_, position_rollouts::RolloutSummary> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_rollouts::summary(&self.state, query).await
+        })
+    }
+
     pub fn rollout_target(&self, query: RolloutTargetQuery) -> FacadeFuture<'_, RolloutTargetView> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
@@ -290,6 +311,17 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             move_assessments::load_move_assessments(&self.state, match_id, query).await
+        })
+    }
+
+    pub fn history_marks(
+        &self,
+        match_id: Uuid,
+        game_no: i32,
+    ) -> FacadeFuture<'_, std::collections::HashMap<Uuid, crate::move_catalog::HistoryMarks>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            crate::move_catalog::sqlite::history_marks(&self.state, match_id, game_no).await
         })
     }
 

@@ -309,6 +309,7 @@ pub struct BoardView {
     /// and opacity (used by Settings → Board to live-preview arrow styling).
     hover_preview_demo: Option<Vec<MovePreviewStep>>,
     view_mode: BoardViewMode,
+    highlight_changes: bool,
     cube_offer_pending: bool,
     show_pip_counts: bool,
     show_player_bars: bool,
@@ -360,6 +361,7 @@ impl BoardView {
             preview: None,
             hover_preview_demo: None,
             view_mode: BoardViewMode::Before,
+            highlight_changes: false,
             cube_offer_pending: false,
             show_pip_counts: true,
             show_player_bars: true,
@@ -455,6 +457,14 @@ impl BoardView {
         self.play_number_player
             .or_else(|| self.play_orientation.map(|o| o.human))
             .unwrap_or(self.position.player)
+    }
+
+    /// Outline the destination stacks when studying a completed play.
+    pub fn set_highlight_changes(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.highlight_changes != enabled {
+            self.highlight_changes = enabled;
+            cx.notify();
+        }
     }
 
     pub fn set_preview(
@@ -789,6 +799,7 @@ struct FrameThemeTextures {
 }
 
 struct PaintSnapshot {
+    before_play: Option<[i32; 26]>,
     geom: BoardGeometry,
     board_theme_builtin: BuiltInThemeId,
     checker_theme_id: String,
@@ -1307,6 +1318,10 @@ impl Render for BoardView {
             .map_or_else(Vec::new, |i| i.checker_moves.keys().copied().collect());
 
         let snapshot = PaintSnapshot {
+            before_play: (self.highlight_changes
+                && effective_mode == BoardViewMode::After
+                && active_visual.is_none())
+            .then_some(self.position.board),
             geom,
             board_theme_builtin,
             checker_theme_id,
@@ -1828,6 +1843,20 @@ fn paint_board(
                 variant_base + i,
                 1.0,
             );
+            if let Some(before) = &s.before_play
+                && (0..=25).contains(&pt)
+            {
+                let previous = before[pt as usize] * count.signum();
+                if i >= previous.max(0) as usize {
+                    paint_circle_stroke(
+                        window,
+                        transform.map_point(slot.center()),
+                        transform.scale_len(slot.height.min(slot.width) * 0.43),
+                        rgb(s.hover_arrow_color.fill_rgb()).into(),
+                        transform.scale_len(2.5),
+                    );
+                }
+            }
         }
         if let Some(badge_center) = stack.badge_center() {
             let mut cache = s.paint_cache.lock().expect("board paint cache lock");
