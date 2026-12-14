@@ -1140,7 +1140,7 @@ fn saving_multiline_comments_preserves_newer_edits_and_advances_version() {
 
 // ── 6. Headless GPUI Rendering & Interaction Tests ───────────────────────────
 
-fn init_headless_test_env(cx: &mut TestAppContext) {
+pub(super) fn init_headless_test_env(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         TokioBridge::init(cx).expect("init tokio bridge");

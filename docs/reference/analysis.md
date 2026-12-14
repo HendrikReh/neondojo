@@ -22,7 +22,11 @@ The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to re
 **Mixed errors** combines checker and cube errors in match order. Set the player
 and grade in move history. **E** and **Shift+E** cycle through those matching
 decisions across games. A missed double and the subsequent checker play remain
-separate. **Loss timeline** shows two player lanes. Each numbered game boundary
+separate.
+
+**Loss timeline** starts with **Both** players in separate lanes. Choose
+**White** or **Black** to show one lane. The timeline uses the severity filter
+from move history and has its own player filter. Each numbered game boundary
 can carry a Crawford marker **C**. Click a checker circle or cube diamond to
 jump to the decision. Bar heights saturate at 0.200 EMG. Hover for the exact
 loss, player and decision number.

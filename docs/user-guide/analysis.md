@@ -47,8 +47,11 @@ Details: [Analysis workspace](../reference/analysis.md#analysis-workspace)
 
 ## Reviewing a match
 
-Turn on **Loss timeline** and click a circle for a checker play or a diamond for
-a cube decision. To work through both kinds, choose **Mixed errors**. Filter
+Turn on **Loss timeline** and choose **Both**, **White**, or **Black**. Click
+a circle for a checker play or a diamond for a cube decision. Changing players
+on the timeline leaves your board selection and move history unchanged.
+
+To work through both kinds, choose **Mixed errors**. Filter
 by player and severity in move history, then use **E** and **Shift+E** to
 move between errors. **Test yourself** hides the answer until you choose a
 play or select **Reveal**. Mark a decision reviewed, skip it or open **Study

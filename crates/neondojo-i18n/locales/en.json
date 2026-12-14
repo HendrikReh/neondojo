@@ -602,6 +602,7 @@
     "noPin": "Pin a second decision to compare two lines.",
     "nextRoll": "Choose next roll",
     "timeline": "Loss timeline",
+    "timelineBoth": "Both",
     "queue": "Mixed errors",
     "focusMode": "Focus",
     "compactHistory": "Compact history",

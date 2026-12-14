@@ -4,7 +4,7 @@ use crate::{
     i18n::current_locale,
     review::severity::SeverityStyle,
     theme::{NeonPalette, NeonTypographyExt},
-    ui::action_button::ActionButton,
+    ui::{action_button::ActionButton, filter_radios},
 };
 use neondojo_i18n::{I18n, Locale, format_decimal, localize_decision};
 use std::collections::HashSet;
@@ -82,6 +82,7 @@ pub(super) struct Session {
     pub compact: bool,
     pub mixed: bool,
     pub timeline: bool,
+    timeline_player: Option<i32>,
     pub failed: bool,
     reviewed: HashSet<String>,
     skipped: HashSet<String>,
@@ -124,13 +125,17 @@ impl AnalysisWorkspace {
     }
 
     fn queue(&self) -> Vec<&ErrorPoint> {
+        self.filtered_errors(self.move_player_filter)
+    }
+
+    fn filtered_errors(&self, player: Option<i32>) -> Vec<&ErrorPoint> {
         let filter = self.effective_error_filter();
         self.session
             .points
             .iter()
             .filter(|point| {
                 filter.matches_severity(Some(point.severity))
-                    && self.move_player_filter.is_none_or(|p| p == point.player)
+                    && player.is_none_or(|p| p == point.player)
             })
             .collect()
     }
@@ -379,92 +384,139 @@ impl AnalysisWorkspace {
                         })),
                 );
         }
-        let players = self.player_names(cx);
         div()
             .v_flex()
             .bg(p.surface)
             .child(bar)
             .when(self.session.timeline, |el| {
-                el.child(
-                    div()
-                        .id("error-timeline")
-                        .h_flex()
-                        .overflow_x_scroll()
-                        .items_center()
-                        .gap(px(5.))
-                        .px(px(8.))
-                        .child(div().v_flex().text_micro().text_color(p.muted).children(
-                            (0..2).map(|side| {
-                                div().h(px(26.)).child(format!(
-                                    "{} · {}",
-                                    players[side],
-                                    queue.iter().filter(|r| r.player == side as i32).count()
-                                ))
-                            }),
-                        ))
-                        .when(queue.is_empty(), |el| el.child(t("emptyQueue")))
-                        .children(self.games.iter().map(|game| {
-                            let game_no = game.game_no;
-                            div()
-                                .h_flex()
-                                .items_center()
-                                .flex_shrink_0()
-                                .border_l_1()
-                                .border_color(p.border)
-                                .gap(px(2.))
-                                .child(div().text_micro().text_color(p.muted).child(format!(
-                                    "{}{}",
-                                    game_no,
-                                    if game.crawford { " C" } else { "" }
-                                )))
-                                .children(queue.iter().filter(|r| r.game == game_no).map(|&row| {
-                                    let style = SeverityStyle::resolve(row.severity, &p);
-                                    let text = format!(
-                                        "{} · {} {} · #{} {} · {} EMG",
-                                        players[row.player as usize],
-                                        t("recordedGame"),
-                                        row.game,
-                                        row.number,
-                                        row.glyph(),
-                                        format_decimal(locale, row.loss, 3, 3)
-                                    );
-                                    let target = row.clone();
-                                    let button = ActionButton::new(SharedString::from(format!(
-                                        "loss-{}",
-                                        row.id
-                                    )))
-                                    .label(row.glyph())
-                                    .tooltip(text)
-                                    .active(row.selected(self))
-                                    .palette(p)
-                                    .on_click(cx.listener(move |ws, _, w, cx| {
-                                        ws.go_to_error(&target, w, cx)
-                                    }))
-                                    .into_any_element();
-                                    div()
-                                        .h(px(54.))
-                                        .flex_shrink_0()
-                                        .v_flex()
-                                        .pt(px(if row.player == 0 { 0. } else { 27. }))
-                                        .child(
-                                            div()
-                                                .h(px(26.))
-                                                .h_flex()
-                                                .items_center()
-                                                .child(
-                                                    div()
-                                                        .w(px(4.))
-                                                        .h(px(3.
-                                                            + 23.
-                                                                * (row.loss as f32 / 0.20).min(1.)))
-                                                        .bg(style.fg),
-                                                )
-                                                .child(button),
-                                        )
-                                }))
-                        })),
-                )
+                el.child(self.loss_timeline(p, cx))
             })
+    }
+
+    fn loss_timeline(&self, p: NeonPalette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const LANE_HEIGHT: f32 = 32.;
+        let locale = current_locale(cx);
+        let t = |key| label(locale, key);
+        let players = self.player_names(cx);
+        let player = self.session.timeline_player;
+        let points = self.filtered_errors(player);
+        let sides = (0..2).filter(|&side| player.is_none_or(|p| p == side));
+        let both = player.is_none();
+        let selector = filter_radios(
+            "timeline-player",
+            &[0, 1],
+            player,
+            t("timelineBoth"),
+            |side| {
+                let key = if side == 0 {
+                    "common.white"
+                } else {
+                    "common.black"
+                };
+                I18n::t(locale, "app", key).into()
+            },
+            cx.listener(|ws, &side, _, cx| {
+                ws.session.timeline_player = side;
+                cx.notify();
+            }),
+        );
+        div()
+            .h_flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .child(selector)
+            .child(
+                div()
+                    .v_flex()
+                    .text_micro()
+                    .text_color(p.muted)
+                    .children(sides.map(|side| {
+                        let count = points.iter().filter(|r| r.player == side).count();
+                        div()
+                            .h(px(LANE_HEIGHT))
+                            .h_flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .max_w(px(180.))
+                                    .truncate()
+                                    .child(players[side as usize].clone()),
+                            )
+                            .child(format!(" · {count}"))
+                    })),
+            )
+            .child(
+                div()
+                    .id("error-timeline")
+                    .h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .items_center()
+                    .gap(px(5.))
+                    .when(points.is_empty(), |el| el.child(t("emptyQueue")))
+                    .children(self.games.iter().map(|game| {
+                        let game_no = game.game_no;
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .flex_shrink_0()
+                            .border_l_1()
+                            .border_color(p.border)
+                            .gap(px(2.))
+                            .child(div().text_micro().text_color(p.muted).child(format!(
+                                "{}{}",
+                                game_no,
+                                if game.crawford { " C" } else { "" }
+                            )))
+                            .children(points.iter().filter(|r| r.game == game_no).map(|&row| {
+                                let style = SeverityStyle::resolve(row.severity, &p);
+                                let text = format!(
+                                    "{} · {} {} · #{} {} · {} EMG",
+                                    players[row.player as usize],
+                                    t("recordedGame"),
+                                    row.game,
+                                    row.number,
+                                    row.glyph(),
+                                    format_decimal(locale, row.loss, 3, 3)
+                                );
+                                let target = row.clone();
+                                let button = ActionButton::new(SharedString::from(format!(
+                                    "loss-{}",
+                                    row.id
+                                )))
+                                .label(row.glyph())
+                                .tooltip(text)
+                                .active(row.selected(self))
+                                .palette(p)
+                                .on_click(
+                                    cx.listener(move |ws, _, w, cx| ws.go_to_error(&target, w, cx)),
+                                )
+                                .into_any_element();
+                                div()
+                                    .flex_shrink_0()
+                                    .v_flex()
+                                    .when(both, |column| column.h(px(2. * LANE_HEIGHT)))
+                                    .when(both && row.player == 1, |column| column.justify_end())
+                                    .child(
+                                        div()
+                                            .h(px(LANE_HEIGHT))
+                                            .h_flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .w(px(4.))
+                                                    .h(px(
+                                                        3. + 23. * (row.loss as f32 / 0.20).min(1.)
+                                                    ))
+                                                    .bg(style.fg),
+                                            )
+                                            .child(button),
+                                    )
+                            }))
+                    })),
+            )
     }
 
     pub(super) fn compact_history(
@@ -732,5 +784,120 @@ impl AnalysisWorkspace {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::analysis::tests::{init_headless_test_env, sample_position};
+    use gpui_kit::{TestAppContext, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    fn loss_timeline_filters_players_independently_of_history(cx: &mut TestAppContext) {
+        init_headless_test_env(cx);
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let group = "timeline-player";
+        cx.update_window(window, |_, window, cx| {
+            let mid = Uuid::new_v4();
+            let position = sample_position(mid, 1, 1);
+            let next = sample_position(mid, 1, 3);
+            let white = ErrorPoint {
+                id: "white".into(),
+                game: 1,
+                number: 1,
+                player: 0,
+                severity: MoveSeverity::Bad,
+                loss: 0.05,
+                target: AnalysisTarget::Checker(position.id),
+                job: None,
+            };
+            let black = ErrorPoint {
+                id: "black".into(),
+                number: 2,
+                player: 1,
+                severity: MoveSeverity::Blunder,
+                loss: 0.12,
+                target: AnalysisTarget::ReviewDecision(2),
+                ..white.clone()
+            };
+            let next_white = ErrorPoint {
+                id: "next-white".into(),
+                number: 3,
+                target: AnalysisTarget::Checker(next.id),
+                ..white.clone()
+            };
+            workspace.update(cx, |ws, cx| {
+                ws.welcome_mode = false;
+                ws.match_id = Some(mid);
+                ws.current_game_no = Some(1);
+                ws.games = vec![MatchGame {
+                    game_no: 1,
+                    cube_enabled: Some(true),
+                    result: None,
+                    position_count: 2,
+                    white_score: 0,
+                    black_score: 0,
+                    crawford: false,
+                }];
+                ws.positions = vec![position.clone(), next.clone()];
+                ws.select_checker_position(position.id, window, cx);
+                ws.session.points = vec![white, black, next_white];
+                ws.session.mixed = true;
+                ws.move_player_filter = Some(0);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click("analysis-timeline", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label("Both").checked(),
+                Some(true)
+            );
+            let white_y = window.find("loss-white").bounds().top();
+            assert!(white_y < window.find("loss-black").bounds().top());
+
+            for (index, label, show_white, show_black) in [
+                (1usize, "White", true, false),
+                (2, "Black", false, true),
+                (0, "Both", true, true),
+            ] {
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+                assert_eq!(window.try_find("loss-white").is_some(), show_white);
+                assert_eq!(window.try_find("loss-black").is_some(), show_black);
+                assert_eq!(
+                    workspace.read(cx).selected_checker_decision(),
+                    Some(position.id)
+                );
+                assert_eq!(workspace.read(cx).move_player_filter, Some(0));
+                if !show_white {
+                    assert_eq!(window.find("loss-black").bounds().top(), white_y);
+                    for (key, target) in [("e", next.id), ("shift-e", position.id)] {
+                        window.press(key, cx);
+                        window.render_frame(cx);
+                        assert_eq!(workspace.read(cx).selected_checker_decision(), Some(target));
+                    }
+                }
+            }
+
+            workspace.update(cx, |ws, cx| {
+                ws.move_filter = MoveHistoryFilter::Blunder;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("loss-white").is_none());
+            assert!(window.find("loss-black").visible());
+        })
+        .unwrap();
     }
 }
