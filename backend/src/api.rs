@@ -23,7 +23,7 @@ use crate::json_errors::Json;
 use crate::{
     configuration::ConfigurationIssue,
     engine::Engine,
-    match_assessment::{AssessmentPrompts, AssessmentProvider},
+    match_assessment::{AssessmentPrompts, AssessmentProvider, AssessmentUpdate},
 };
 use axum::{
     http::StatusCode,
@@ -45,7 +45,7 @@ pub struct AppState {
     job_notifications: Arc<crate::job_events::JobNotifications>,
     pub(crate) benchmark_updates: broadcast::Sender<Uuid>,
     pub(crate) engine_match_updates: broadcast::Sender<Uuid>,
-    pub(crate) assessment_updates: broadcast::Sender<Option<Uuid>>,
+    pub(crate) assessment_updates: broadcast::Sender<AssessmentUpdate>,
     pub(crate) anki_sync_updates: broadcast::Sender<Option<Uuid>>,
     pub shutdown: CancellationToken,
     pub(crate) background_tasks: TaskTracker,
@@ -128,7 +128,7 @@ impl AppState {
             .desktop_provider
             .write()
             .unwrap_or_else(|e| e.into_inner()) = provider.map(Arc::new);
-        let _ = self.assessment_updates.send(None);
+        self.notify_assessment_update(AssessmentUpdate::SettingsChanged);
     }
 
     pub fn desktop_assessment_provider(&self) -> Option<Arc<AssessmentProvider>> {
@@ -153,7 +153,7 @@ impl AppState {
             .write()
             .unwrap_or_else(|e| e.into_inner()) =
             prompts.filter(AssessmentPrompts::valid).map(Arc::new);
-        let _ = self.assessment_updates.send(None);
+        self.notify_assessment_update(AssessmentUpdate::SettingsChanged);
     }
 
     pub fn assessment_model(&self) -> String {
@@ -205,7 +205,7 @@ impl AppState {
         self.engine_match_updates.subscribe()
     }
 
-    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<Option<Uuid>> {
+    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<AssessmentUpdate> {
         self.assessment_updates.subscribe()
     }
 
@@ -221,8 +221,8 @@ impl AppState {
         let _ = self.engine_match_updates.send(id);
     }
 
-    pub(crate) fn notify_assessment_update(&self, report_id: Uuid) {
-        let _ = self.assessment_updates.send(Some(report_id));
+    pub(crate) fn notify_assessment_update(&self, update: AssessmentUpdate) {
+        let _ = self.assessment_updates.send(update);
     }
 
     pub(crate) fn notify_anki_sync_update(&self, deck_id: Option<Uuid>) {

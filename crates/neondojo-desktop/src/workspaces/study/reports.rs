@@ -47,7 +47,7 @@ use neondojo_board::{BoardView, BoardViewMode};
 use neondojo_i18n::{
     I18n, format_datetime_short_local, format_decimal, format_ply, format_pr, localize_decision,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 /// Grouped entry in the Study Reports archive (either a money-game session card
@@ -214,6 +214,7 @@ pub struct StudyReportsState {
     pub assessment: Option<AssessmentState>,
     pub selected_prompt_id: Option<Uuid>,
     pub assessment_loading: bool,
+    pub(super) assessment_refresh_pending: bool,
     pub assessment_error: Option<String>,
     pub selected_ref_key: Option<String>,
 
@@ -247,6 +248,7 @@ impl StudyReportsState {
             assessment: None,
             selected_prompt_id: None,
             assessment_loading: false,
+            assessment_refresh_pending: false,
             assessment_error: None,
             selected_ref_key: None,
             positions: BTreeMap::new(),
@@ -268,6 +270,7 @@ impl StudyReportsState {
         self.assessment = None;
         self.selected_prompt_id = None;
         self.assessment_loading = false;
+        self.assessment_refresh_pending = false;
         self.assessment_error = None;
         self.selected_ref_key = None;
         self.positions.clear();
@@ -289,15 +292,18 @@ impl StudyReportsState {
         // A worker update for another prompt must not interrupt the current reading.
         let job = selected_job(&state, self.selected_prompt_id);
         self.selected_prompt_id = job.map(|job| job.prompt_id);
-        if state.jobs.iter().any(|job| job.result.is_some())
-            && let Some(report) = self
-                .reports
-                .iter_mut()
-                .find(|r| Some(r.id) == self.open_report_id)
+        if let Some(id) = self.open_report_id
+            && state.jobs.iter().any(|job| job.result.is_some())
         {
-            report.has_assessment = true;
+            self.mark_assessed(id);
         }
         self.assessment = Some(state);
+    }
+
+    pub(super) fn mark_assessed(&mut self, id: Uuid) {
+        if let Some(report) = self.reports.iter_mut().find(|r| r.id == id) {
+            report.has_assessment = true;
+        }
     }
 
     /// Selects an evidence reference chip (`"game:decision"` or `"game.decision"`) and syncs board preview.
@@ -1095,6 +1101,13 @@ fn assessment_controls(
     let locale = current_locale(cx);
     let t = |key| I18n::t(locale, "match-assessment", key);
     let selected = selected_job(assessment, state.selected_prompt_id);
+    let suffix = |status: &AssessmentStatus, in_menu: bool| match status {
+        AssessmentStatus::Completed => in_menu.then(|| t("savedLabel")),
+        AssessmentStatus::Queued => Some(t("queuedLabel")),
+        AssessmentStatus::Running => Some(t("runningLabel")),
+        AssessmentStatus::Failed if in_menu => Some(I18n::t(locale, "study", "retry")),
+        AssessmentStatus::Failed => Some(t("failedLabel")),
+    };
     let mut row = div().h_flex().flex_wrap().items_center().gap(px(8.));
     if matches!(assessment.availability, Availability::Ready) {
         let start = cb.on_start_assessment.clone();
@@ -1107,19 +1120,15 @@ fn assessment_controls(
                     .iter()
                     .find(|job| job.prompt_id == prompt.id);
                 let mut label = prompt.name.clone();
-                let suffix = match job.map(|j| &j.status) {
-                    Some(AssessmentStatus::Completed) => Some(t("savedLabel")),
-                    Some(AssessmentStatus::Queued) => Some(t("queuedLabel")),
-                    Some(AssessmentStatus::Running) => Some(t("runningLabel")),
-                    Some(AssessmentStatus::Failed) => Some(I18n::t(locale, "study", "retry")),
-                    None if prompt.is_default => Some(t("defaultLabel")),
-                    None => None,
+                let suffix = match job {
+                    Some(job) => suffix(&job.status, true),
+                    None => prompt.is_default.then(|| t("defaultLabel")),
                 };
                 if let Some(suffix) = suffix {
                     label.push_str(" · ");
                     label.push_str(suffix);
                 }
-                let disabled = job.is_some_and(|j| !matches!(j.status, AssessmentStatus::Failed));
+                let disabled = job.is_some_and(|j| !j.status.can_retry());
                 (prompt.id, label, disabled)
             })
             .collect();
@@ -1144,17 +1153,25 @@ fn assessment_controls(
                 }),
         );
     }
-    for job in &assessment.jobs {
+    // A name can be reused after a rename or deletion. Assign labels oldest
+    // first so later results leave existing buttons identifiable.
+    let mut used = HashSet::new();
+    let mut buttons = Vec::with_capacity(assessment.jobs.len());
+    for job in assessment.jobs.iter().rev() {
         let id = job.prompt_id;
         let name = job.prompt_name.as_deref().unwrap_or_else(|| t("earlier"));
-        let label = match job.status {
-            AssessmentStatus::Completed => name.to_owned(),
-            AssessmentStatus::Queued => format!("{name} · {}", t("queuedLabel")),
-            AssessmentStatus::Running => format!("{name} · {}", t("runningLabel")),
-            AssessmentStatus::Failed => format!("{name} · {}", t("failedLabel")),
-        };
+        let mut label = name.to_owned();
+        let mut next = 2;
+        while !used.insert(label.clone()) {
+            label = format!("{name} ({})", neondojo_i18n::format_uint(locale, next));
+            next += 1;
+        }
+        if let Some(status) = suffix(&job.status, false) {
+            label.push_str(" · ");
+            label.push_str(status);
+        }
         let select = cb.on_select_assessment.clone();
-        row = row.child(
+        buttons.push(
             div().max_w_full().child(
                 ActionButton::new(SharedString::from(format!("assessment-view-{id}")))
                     .label(label)
@@ -1165,7 +1182,7 @@ fn assessment_controls(
             ),
         );
     }
-    row
+    row.children(buttons.into_iter().rev())
 }
 
 /// Renders structured JSON AI Match Assessment (`MatchAssessmentPanel`) — NEVER Markdown!

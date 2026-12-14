@@ -777,17 +777,13 @@ fn phase6_study_benchmark() {
     });
 }
 
-#[test]
-fn parses_assessment_evidence_refs_and_groups_money_sessions() {
-    assert_eq!(parse_evidence_ref("2:14"), Some((2, 14)));
-    assert_eq!(parse_evidence_ref("3.7"), Some((3, 7)));
-    assert_eq!(parse_evidence_ref("0:5"), None);
-    assert_eq!(parse_evidence_ref("bad"), None);
-    assert_eq!(format_evidence_ref_chip("2:14"), "2.14");
-
+fn study_report_summary(
+    session_id: Uuid,
+    match_length: i32,
+    game_no: Option<i32>,
+) -> StudyReportSummary {
     let now = Utc::now();
-    let money_session = Uuid::new_v4();
-    let mk_rep = |session_id: Uuid, match_length: i32, game_no: Option<i32>| StudyReportSummary {
+    StudyReportSummary {
         id: Uuid::new_v4(),
         session_id,
         session_scores: vec![3, 1],
@@ -808,11 +804,87 @@ fn parses_assessment_evidence_refs_and_groups_money_sessions() {
         assisted: false,
         analysis_plies: 3,
         has_assessment: false,
-    };
+    }
+}
+
+#[gpui_kit::test]
+async fn assessment_updates_preserve_a_pending_submission_and_mark_closed_reports(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        TokioBridge::init(cx).unwrap();
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let facade = cx.update(|cx| crate::app_context::closed_test_facade(cx));
+    let session: PlaySession = serde_json::from_str(include_str!(
+        "../../../../../backend/tests/fixtures/assessment-report.json"
+    ))
+    .unwrap();
+    let id = session.id;
+    let prompt = Uuid::new_v4();
+    let submission = cx
+        .update_window(window, |_, _, cx| {
+            cx.set_global(TestStudyBackend(facade));
+            study.update(cx, |ws, cx| {
+                ws.visible = true;
+                let mut row = study_report_summary(id, 5, None);
+                row.id = id;
+                ws.reports.as_mut(cx).reports.push(row);
+                ws.reports.as_mut(cx).open_report_id = Some(id);
+                ws.reports.as_mut(cx).open_session = Some(session);
+                ws.start_assessment_for_open_report(prompt, cx);
+                let seq = ws.assessment_gen;
+                // Another prompt changed before GPUI received the write result.
+                ws.assessment_updated(AssessmentUpdate::JobChanged(id), cx);
+                assert_eq!(ws.assessment_gen, seq);
+                assert_eq!(ws.reports.read(cx).selected_prompt_id, Some(prompt));
+                assert!(ws.reports.read(cx).assessment_refresh_pending);
+                ws.assessment_task.take().unwrap()
+            })
+        })
+        .unwrap();
+    submission.await;
+    let refresh = cx.update(|cx| {
+        study.update(cx, |ws, cx| {
+            assert!(ws.reports.read(cx).assessment_error.is_some());
+            assert!(!ws.reports.read(cx).assessment_refresh_pending);
+            ws.assessment_task.take().unwrap()
+        })
+    });
+    refresh.await;
+    cx.update(|cx| {
+        study.update(cx, |ws, cx| {
+            ws.reports.as_mut(cx).close_open_report();
+            ws.assessment_updated(AssessmentUpdate::JobChanged(id), cx);
+            assert!(!ws.reports.read(cx).reports[0].has_assessment);
+            ws.assessment_updated(AssessmentUpdate::Saved(id), cx);
+            assert!(
+                reports::ReportArchiveFilter::Assessed.matches(&ws.reports.read(cx).reports[0])
+            );
+            assert!(ws.reports.read(cx).open_report_id.is_none());
+        })
+    });
+}
+
+#[test]
+fn parses_assessment_evidence_refs_and_groups_money_sessions() {
+    assert_eq!(parse_evidence_ref("2:14"), Some((2, 14)));
+    assert_eq!(parse_evidence_ref("3.7"), Some((3, 7)));
+    assert_eq!(parse_evidence_ref("0:5"), None);
+    assert_eq!(parse_evidence_ref("bad"), None);
+    assert_eq!(format_evidence_ref_chip("2:14"), "2.14");
+
+    let money_session = Uuid::new_v4();
     let list = vec![
-        mk_rep(money_session, 0, Some(2)),
-        mk_rep(Uuid::new_v4(), 7, None),
-        mk_rep(money_session, 0, Some(1)),
+        study_report_summary(money_session, 0, Some(2)),
+        study_report_summary(Uuid::new_v4(), 7, None),
+        study_report_summary(money_session, 0, Some(1)),
     ];
     let groups = group_study_reports(&list);
     assert_eq!(groups.len(), 2);
@@ -2171,10 +2243,25 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
         study.update(cx, |ws, cx| {
             let mut reports = ws.reports.as_mut(cx);
             let mut update = reports.assessment.take().unwrap();
-            update.jobs[0].prompt_name = Some("Other result".into());
+            // The original prompt was renamed and its old name reused.
+            update.jobs[0].prompt_name = Some("My coach".into());
+            update.jobs[1].prompt_name = Some("My coach".into());
             reports.set_assessments(update);
             assert_eq!(reports.selected_prompt_id, Some(Uuid::from_u128(2)));
         });
+        window.render_frame(cx);
+        assert!(
+            window
+                .within("study-match-assessment-panel")
+                .find_by_label("My coach (2)")
+                .visible()
+        );
+        assert!(
+            window
+                .within("study-match-assessment-panel")
+                .find_by_label("My coach · Running")
+                .visible()
+        );
         window.click("assessment-view-00000000-0000-0000-0000-000000000001", cx);
         window.render_frame(cx);
         assert!(window.find("assessment-summary").visible());

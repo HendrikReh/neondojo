@@ -59,9 +59,7 @@ pub(super) struct Request {
     pub(super) language: String,
     pub(super) model: String,
     pub(super) base_url: String,
-    pub(super) prompt_id: Uuid,
-    pub(super) prompt_name: String,
-    pub(super) prompt: String,
+    pub(super) prompt: super::AssessmentPrompt,
     pub(super) reasoning_effort: Option<ReasoningEffort>,
 }
 
@@ -93,9 +91,9 @@ pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
                     request.base_url,
                     request.reasoning_effort.map(ReasoningEffort::as_str),
                     Micros(now),
-                    Id(request.prompt_id),
-                    request.prompt_name,
-                    request.prompt,
+                    Id(request.prompt.id),
+                    request.prompt.name.trim(),
+                    request.prompt.text,
                 ],
             )?;
             Ok(())
@@ -234,9 +232,11 @@ mod tests {
             report_version: 1,
             language: "en".into(),
             model: "test-model".into(),
-            prompt_id: Uuid::from_u128(1),
-            prompt_name: "Test".into(),
-            prompt: "Original instructions".into(),
+            prompt: crate::match_assessment::AssessmentPrompt {
+                id: Uuid::from_u128(1),
+                name: "Test".into(),
+                text: "Original instructions".into(),
+            },
             base_url: "https://example.invalid/v1".into(),
             reasoning_effort: None,
         }

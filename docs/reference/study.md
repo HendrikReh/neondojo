@@ -42,7 +42,7 @@ Optional point-match coaching report covering an overall summary, ten backgammon
 
 - **Create an assessment.** After a point match, open **Learning review** and choose **Open report**, or go to **Study → Reports → Open report → AI assessment**. The report needs at least one evaluated decision by the human player. Click **Create AI assessment** and choose a prompt to submit one request. You can queue other prompts while the first runs.
 - **Review results.** Select a prompt name beside **Create AI assessment** to switch between results and check progress. Each prompt has one result per report version and interface language. The menu marks saved and pending prompts and prevents duplicate requests. For a failed request, select that prompt again in the menu to retry.
-- **Older assessments.** Results saved before NeonDojo recorded prompt names appear as **Earlier assessment**. They remain readable alongside new results.
+- **Saved names.** Each result keeps the name used when you requested it. If you reuse a name, the newer button gets a number, such as **Quick review (2)**. Results saved before NeonDojo recorded prompt names appear as **Earlier assessment**.
 - **Configuration (`Settings → AI provider → Connection`):**
   - **OpenAI (default):** Uses the Responses API with default model `gpt-6.2-sol` and configurable **Reasoning effort** (`low`, `medium`, `high` [default], `xhigh`, `max`). Requests time out after 10 minutes.
   - **Compatible providers:** Enter any HTTPS Chat Completions base URL (e.g. `https://provider.example/v1`) and model ID (reasoning effort is omitted).

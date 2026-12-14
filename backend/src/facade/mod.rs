@@ -17,6 +17,7 @@ mod study;
 use crate::{
     api::{self, AppState, Health, JobStatusBatch, VersionInfo},
     domain_error::DomainError,
+    match_assessment::AssessmentUpdate,
     model::{Job, JobEvent},
 };
 use futures_util::Stream;
@@ -106,8 +107,8 @@ impl BackendFacade {
         self.state.subscribe_engine_match_updates()
     }
 
-    /// A report ID signals a job update. `None` refreshes provider availability for all reports.
-    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<Option<Uuid>> {
+    /// Job progress, saved results and changes to the shared provider or prompts.
+    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<AssessmentUpdate> {
         self.state.subscribe_assessment_updates()
     }
 
@@ -260,15 +261,27 @@ mod tests {
         let id = Uuid::new_v4();
         facade.state().notify_benchmark_update(id);
         facade.state().notify_engine_match_update(id);
-        facade.state().notify_assessment_update(id);
+        facade
+            .state()
+            .notify_assessment_update(AssessmentUpdate::JobChanged(id));
+        facade
+            .state()
+            .notify_assessment_update(AssessmentUpdate::Saved(id));
         facade.state().notify_anki_sync_update(Some(id));
         facade.state().notify_anki_sync_update(None);
 
         assert_eq!(bench_rx.recv().await.unwrap(), id);
         assert_eq!(duel_rx.recv().await.unwrap(), id);
-        assert_eq!(assess_rx.recv().await.unwrap(), Some(id));
+        assert_eq!(
+            assess_rx.recv().await.unwrap(),
+            AssessmentUpdate::JobChanged(id)
+        );
+        assert_eq!(assess_rx.recv().await.unwrap(), AssessmentUpdate::Saved(id));
         facade.state().set_desktop_assessment_provider(None);
-        assert_eq!(assess_rx.recv().await.unwrap(), None);
+        assert_eq!(
+            assess_rx.recv().await.unwrap(),
+            AssessmentUpdate::SettingsChanged
+        );
         assert_eq!(anki_rx.recv().await.unwrap(), Some(id));
         assert_eq!(anki_rx.recv().await.unwrap(), None);
     }

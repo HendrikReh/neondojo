@@ -100,6 +100,7 @@ use neondojo::learning::{
     RoundAnswer, SaveCardTopic, ScoreAnswer, SyncAction, SyncActionRequest, TagCard,
     TransferRequest,
 };
+use neondojo::match_assessment::AssessmentUpdate;
 use neondojo::player_insights::ScoreSituation;
 use neondojo::practice::evaluation::{CubeOfferAction, CubeResponseAction, PracticeAnswer};
 use neondojo::recurring_mistakes::{
@@ -849,32 +850,23 @@ impl StudyWorkspace {
     fn start_push_subscriptions(&mut self, facade: BackendFacade, cx: &mut Context<Self>) {
         // 1. Live AI Match Assessment updates
         let mut assess_rx = facade.subscribe_assessment_updates();
-        let assess_task =
-            cx.spawn(async move |this, cx| {
-                loop {
-                    let changed_report = match assess_rx.recv().await {
-                        Ok(report) => report,
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    };
-                    if this
-                        .update(cx, |ws, cx| {
-                            if ws.reports.read(cx).open_report_id.is_some_and(|id| {
-                                changed_report.is_none_or(|changed| id == changed)
-                            }) {
-                                if ws.visible {
-                                    ws.load_assessment_for_open_report(cx);
-                                } else {
-                                    ws.assessment_dirty_while_hidden = true;
-                                }
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
+        let assess_task = cx.spawn(async move |this, cx| {
+            loop {
+                let update = match assess_rx.recv().await {
+                    Ok(update) => update,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        AssessmentUpdate::SettingsChanged
                     }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
+                if this
+                    .update(cx, |ws, cx| ws.assessment_updated(update, cx))
+                    .is_err()
+                {
+                    break;
                 }
-            });
+            }
+        });
 
         // 2. Live Anki Auto-Sync updates
         let mut anki_rx = facade.subscribe_anki_sync_updates();

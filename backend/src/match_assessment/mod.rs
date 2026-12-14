@@ -118,6 +118,20 @@ pub enum Failure {
     NotConfigured,
 }
 
+impl AssessmentStatus {
+    pub fn can_retry(&self) -> bool {
+        matches!(self, Self::Failed)
+    }
+}
+
+/// Only a committed result can put a report in the Assessed archive filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssessmentUpdate {
+    SettingsChanged,
+    JobChanged(Uuid),
+    Saved(Uuid),
+}
+
 #[derive(Debug, Serialize)]
 pub struct AssessmentState {
     pub availability: Availability,
@@ -227,7 +241,7 @@ pub(crate) async fn start_assessment_service(
     if existing
         .jobs
         .iter()
-        .any(|job| job.prompt_id == prompt_id && !matches!(job.status, AssessmentStatus::Failed))
+        .any(|job| job.prompt_id == prompt_id && !job.status.can_retry())
     {
         return Ok(existing);
     }
@@ -263,9 +277,7 @@ pub(crate) async fn start_assessment_service(
                 report_id: id,
                 report_version: session.version,
                 language: language.clone(),
-                prompt_id,
-                prompt_name: prompt.name.trim().to_owned(),
-                prompt: prompt.text.clone(),
+                prompt: prompt.clone(),
                 model: provider.model().to_owned(),
                 base_url: provider.base_url().to_owned(),
                 reasoning_effort: provider.reasoning_effort(),
@@ -273,7 +285,7 @@ pub(crate) async fn start_assessment_service(
         )
         .await?;
         state.assessment_wake.notify_one();
-        state.notify_assessment_update(id);
+        state.notify_assessment_update(AssessmentUpdate::JobChanged(id));
         Ok(load(state, id, &session, &language).await?)
     }
 }
@@ -355,7 +367,7 @@ async fn run_one_on_library(
     let Some(job) = sqlite::claim(library, token).await? else {
         return Ok(false);
     };
-    state.notify_assessment_update(job.report_id);
+    state.notify_assessment_update(AssessmentUpdate::JobChanged(job.report_id));
     let provider = state.assessment_provider();
     let outcome = if !provider.configured() || provider.base_url() != job.provider_base_url {
         Err("not_configured")
@@ -372,6 +384,7 @@ async fn run_one_on_library(
             }
         }
     };
+    let completed = outcome.is_ok();
     let saved = match outcome {
         Ok(output) => {
             let saved =
@@ -384,7 +397,11 @@ async fn run_one_on_library(
         }
         Err(code) => sqlite::save(library, job.id, token, "failed", None, Some(code)).await,
     };
-    state.notify_assessment_update(job.report_id);
+    state.notify_assessment_update(if completed && matches!(saved, Ok(true)) {
+        AssessmentUpdate::Saved(job.report_id)
+    } else {
+        AssessmentUpdate::JobChanged(job.report_id)
+    });
     saved?;
     Ok(true)
 }

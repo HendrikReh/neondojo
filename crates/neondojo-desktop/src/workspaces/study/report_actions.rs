@@ -215,7 +215,39 @@ impl StudyWorkspace {
         }));
     }
 
+    pub(super) fn assessment_updated(&mut self, update: AssessmentUpdate, cx: &mut Context<Self>) {
+        let changed = match update {
+            AssessmentUpdate::SettingsChanged => None,
+            AssessmentUpdate::JobChanged(id) => Some(id),
+            AssessmentUpdate::Saved(id) => {
+                // Update the loaded row even after leaving the report, without
+                // losing the archive's cursor or scroll position.
+                self.reports.as_mut(cx).mark_assessed(id);
+                cx.notify();
+                Some(id)
+            }
+        };
+        if self
+            .reports
+            .read(cx)
+            .open_report_id
+            .is_some_and(|id| changed.is_none_or(|other| other == id))
+        {
+            if self.visible {
+                self.load_assessment_for_open_report(cx);
+            } else {
+                self.assessment_dirty_while_hidden = true;
+            }
+        }
+    }
+
     pub(super) fn load_assessment_for_open_report(&mut self, cx: &mut Context<Self>) {
+        // A notification can arrive before the write returns. Replacing its
+        // task would discard the submission response, including conflicts.
+        if self.reports.read(cx).assessment_loading {
+            self.reports.as_mut(cx).assessment_refresh_pending = true;
+            return;
+        }
         let Some(report_id) = self.reports.read(cx).open_report_id else {
             return;
         };
@@ -238,18 +270,34 @@ impl StudyWorkspace {
         self.assessment_task = Some(cx.spawn(async move |this, cx| {
             let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
-                if ws.assessment_gen != seq || ws.reports.read(cx).open_report_id != Some(report_id)
-                {
-                    return;
-                }
-                ws.reports.as_mut(cx).assessment_loading = false;
-                match res {
-                    Ok(state) => ws.reports.as_mut(cx).set_assessments(state),
-                    Err(err) => ws.reports.as_mut(cx).assessment_error = Some(err),
-                }
-                cx.notify();
+                ws.finish_assessment_request(report_id, seq, res, cx)
             });
         }));
+    }
+
+    fn finish_assessment_request(
+        &mut self,
+        report_id: Uuid,
+        seq: u64,
+        result: Result<neondojo::match_assessment::AssessmentState, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.assessment_gen != seq || self.reports.read(cx).open_report_id != Some(report_id) {
+            return;
+        }
+        let refresh = {
+            let mut reports = self.reports.as_mut(cx);
+            reports.assessment_loading = false;
+            std::mem::take(&mut reports.assessment_refresh_pending)
+        };
+        if refresh {
+            self.load_assessment_for_open_report(cx);
+        }
+        match result {
+            Ok(state) => self.reports.as_mut(cx).set_assessments(state),
+            Err(err) => self.reports.as_mut(cx).assessment_error = Some(err),
+        }
+        cx.notify();
     }
 
     pub(super) fn start_assessment_for_open_report(
@@ -257,6 +305,9 @@ impl StudyWorkspace {
         prompt_id: Uuid,
         cx: &mut Context<Self>,
     ) {
+        if self.reports.read(cx).assessment_loading {
+            return;
+        }
         let (Some(report_id), Some(version)) = (
             self.reports.read(cx).open_report_id,
             self.reports
@@ -288,16 +339,7 @@ impl StudyWorkspace {
         self.assessment_task = Some(cx.spawn(async move |this, cx| {
             let res = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
-                if ws.assessment_gen != seq || ws.reports.read(cx).open_report_id != Some(report_id)
-                {
-                    return;
-                }
-                ws.reports.as_mut(cx).assessment_loading = false;
-                match res {
-                    Ok(state) => ws.reports.as_mut(cx).set_assessments(state),
-                    Err(err) => ws.reports.as_mut(cx).assessment_error = Some(err),
-                }
-                cx.notify();
+                ws.finish_assessment_request(report_id, seq, res, cx)
             });
         }));
     }
