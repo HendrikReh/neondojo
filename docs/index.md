@@ -1,45 +1,43 @@
 # NeonDojo Documentation
 
-NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs. Import matches, review checker plays and cube decisions across four engines (**NeonGammon**, **PureTD**, **GNUbg**, and optional **TachiAI**), run local rollouts, and drill mistakes with FSRS flashcards.
-
----
-
-## Choose your path
-
-| Audience | Start here |
-| --- | --- |
-| **Players & Learners** | [Illustrated User Guide](user-guide/README.md) — chapter-by-chapter tour of Playing, Analysis, Study, Library, Extras, Settings, learning paths, shortcuts, and glossary. |
-| **Testers & QA** | [Tester & QA Guide](testing/README.md) — disposable libraries, manual release smoke checklists, opening-book and Anki checks, and [Automated Verification](development/testing.md). |
-| **Developers** | [Architecture & Storage](development/architecture.md) · [Backend Facade & API](development/api.md) · [NeonGammon Engine](neongammon-native.md) · [UI Conventions](ui-navigation.md). |
-
----
+NeonDojo helps you play and study backgammon on an Apple Silicon Mac.
+Start with a single question. **Can your opponent hit a checker after your move?**
 
 ## Getting started on macOS
 
-1. Launch **NeonDojo.app**, open or create your SQLite library (**File → Library File…**), and verify **GNUbg** in **Settings → Engines**. [Installation & Quick Start](https://github.com/HendrikReh/neondojo/blob/main/README.md#quick-start)
-2. Press **⌘O** to import a match and review your first game move by move. [Analyze your first match](https://github.com/HendrikReh/neondojo/blob/main/README.md#analyze-your-first-match)
-3. Turn mistakes into flashcards: in **Analysis → Study cards**, pick or create a deck and click **Add current position**; then open **Study → Flashcards & Anki** and click **Review due cards**. [Study cards](user-guide/analysis.md#study-cards) · [Studying a card](user-guide/study.md#studying-a-card)
-4. Press **⌘N** to start a match against an engine (try **Tutor** or **Coach** mode) or play **Two Humans**. [Playing](user-guide/playing.md)
+[Open the illustrated user guide](user-guide/README.md) to choose your first
+profile and try a [short practice game](user-guide/README.md#your-first-decision).
+The example works with the built-in analysis engine and an empty library.
+Once you have tried the 3–1, use [Pin A, Pin B and Explore](user-guide/analysis.md#trying-two-lines)
+to see the opponent’s reply.
 
----
+## Choose your path
+
+| I want to… | Try this |
+| --- | --- |
+| Play against the computer | [Start a Tutor match](user-guide/playing.md#starting-a-match) and try a second move before asking for the solution. |
+| Understand my last game | [Open a match](user-guide/analysis.md#opening-a-match) and [compare two replies](user-guide/analysis.md#trying-two-lines). |
+| Remember an idea | [Make one card](user-guide/analysis.md#study-cards) and [answer it from memory](user-guide/study.md#studying-a-card). |
+| Find other examples | [Search analyzed decisions](user-guide/library.md#all-analyzed-decisions) or [look for similar boards](user-guide/library.md#similar-positions). |
+| Keep my work safe | [Export a library backup](user-guide/settings-and-extras.md#database-backup). |
+| Understand a number or a report | [Read real examples of equity, ratings, luck and practice results](user-guide/reading-results.md). |
+| Find a control or fix a problem | [Shortcuts, troubleshooting and glossary](user-guide/reference-and-help.md) |
 
 ## Feature reference
 
-Exact behavior, limits, and edge cases for every workspace:
+Use these pages for exact rules and exceptions after trying a task in the guide.
 
-| To… | Open |
+| Question | Reference |
 | --- | --- |
-| Play matches or money sessions against an engine or another human | [Playing](reference/playing.md) |
-| Review moves, compare engines, run rollouts, or analyze matches | [Analysis](reference/analysis.md) |
-| Import matches, find duplicates/positions, or manage players | [Match Library, Positions & Players](reference/library.md) |
-| Drill recurring mistakes, review flashcards, or sync with Anki | [Study & Anki](reference/study.md) |
-| Configure engines, thread budgets, profiles, or board artwork | [Settings, Engines & Profiles](reference/settings.md) |
-| Run benchmarks, engine duels, or SQLite library backups | [Extras & Backup](reference/extras.md) |
-| Compare workflow concepts with HedgeHog | [HedgeHog Comparison](reference/hedgehog-comparison.md) |
-
----
+| What does each feedback mode reveal? | [Playing](reference/playing.md) |
+| How are moves, dice and cube decisions evaluated? | [Analysis](reference/analysis.md) |
+| Which files import and which matches count? | [Match library, positions and players](reference/library.md) |
+| What changes a review date or syncs with Anki? | [Study and Anki](reference/study.md) |
+| Which engines, depths and settings are available? | [Settings, engines and profiles](reference/settings.md) |
+| What happens during a backup, benchmark or duel? | [Extras](reference/extras.md) |
+| Where can I find a familiar HedgeHog workflow? | [HedgeHog comparison](reference/hedgehog-comparison.md) |
 
 ## Testing & development
 
-- **Testers & QA:** Start with the [Tester & QA Guide](testing/README.md), then run automated suites from [Verification & Tests](development/testing.md) or check [Import Corpus Results](import-corpus-results.md).
-- **Developers:** Start with [Architecture & Storage](development/architecture.md), [Backend Facade & API](development/api.md), and [NeonGammon Engine](neongammon-native.md). UI conventions live in [UI Navigation](ui-navigation.md), [Typography](typography.md), and [Action Icons](design/action-icons-proposal.md).
+- **Testers** can follow the [Tester & QA Guide](testing/README.md), [automated verification](development/testing.md) and [import corpus results](import-corpus-results.md).
+- **Developers** can start with [Architecture & Storage](development/architecture.md), [Backend Facade & API](development/api.md) and the [NeonGammon engine](neongammon-native.md). For desktop conventions see [UI navigation](ui-navigation.md), [typography](typography.md) and [action icons](design/action-icons-proposal.md).

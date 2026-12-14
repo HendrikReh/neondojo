@@ -1,6 +1,14 @@
 # Playing
 
-Detailed rules and behavior for live matches against **NeonGammon**, **GNU Backgammon (GNUbg)**, **PureTD**, or **TachiAI**, Two Humans play, manual dice, feedback modes, and game results. For a guided walkthrough, see the [Playing user guide](../user-guide/playing.md).
+For a first game, follow [the Tutor walkthrough](../user-guide/playing.md#starting-a-match).
+You need GNU Backgammon with embedded Python for live rules, even if a different
+engine plays against you. [Check your installation](../user-guide/settings-and-extras.md#engines-on-this-computer).
+
+- Set **playing strength** to change how well the [opponent plays](#neongammon-difficulty-presets).
+- Pick a [feedback mode](#playing-feedback-modes) to decide when you want advice.
+  Start in **Competition** and stay unassisted to keep a bot match eligible for ratings.
+- To try a different move with the current dice, use [Explore in Playing](#layout-and-practice-controls).
+  For the opponent’s next roll, use [Explore in Analysis](analysis.md#exploring-alternatives).
 
 ---
 

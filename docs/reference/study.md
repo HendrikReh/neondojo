@@ -1,6 +1,15 @@
 # Study
 
-Detailed behavior for the **Study** workspace (German: **Lernen**), learning reports, optional AI assessments, recurring-mistake analysis, FSRS flashcards, `.ndeck` exports, third-party Anki packages, and AnkiConnect review sync. For a guided overview, see the [Study & Flashcards user guide](../user-guide/study.md).
+To get started, [make one card](../user-guide/analysis.md#study-cards) and
+[answer it](../user-guide/study.md#studying-a-card). **Study** is **Lernen**
+in the German interface.
+
+| Your goal | What to use |
+| --- | --- |
+| Have the question come back later | [Scheduled review](#native-card-review-and-fsrs-scheduling). Check your move, then submit a rating to set the next review date. |
+| Try an idea without moving any dates | [Practice](../user-guide/study.md#practice-without-changing-review-dates) or [My recurring mistakes](#my-recurring-mistakes). |
+| See what you tried in a game | [Reports](#reports) keeps your first attempts and corrections. |
+| Take cards to another app or Mac | [Choose a deck format or sync method](../user-guide/study.md#exporting-importing-and-syncing-with-anki). |
 
 ---
 
@@ -19,6 +28,8 @@ Detailed behavior for the **Study** workspace (German: **Lernen**), learning rep
 ---
 
 ## Reports
+
+[Read a sample learning report](../user-guide/reading-results.md#reading-a-learning-report) · [Interpret accuracy and improvement](../user-guide/reading-results.md#measuring-practice)
 
 Each completed learning review is stored in the SQLite library as an immutable snapshot with its archived SGF — remaining accessible even if the corresponding library match is deleted.
 
@@ -46,7 +57,7 @@ Groups a selected player's errors by **game plan** and **decision type** (*Check
 
 - **Player scope:** Matches full player names (case- and whitespace-insensitive, both colors), folding aliases of a real profile and all member aliases of a [virtual player profile](library.md#virtual-player-profiles) (including NeonDojo bot matches under platform `neondojo`). A note below coverage counts unanalyzed matches (showing `and N more` beyond 30) and links directly to **Player database → Analyze unrated matches …**.
 - **Displayed analysis & source rules:** Each match contributes only decisions from its **Displayed analysis** (completed native analyses plus validated imported XG, BGBlitz, and GNUbg SGF checker results with comparable normalized/EMG units; MWC, unknown units, placeholders like `-99`, forced moves, deleted matches, and ongoing Competition games are excluded).
-- **Metrics, ranking & Sticky Group Inspector:** Reports **Decisions** (`N`), error count, distinct matches, error rate, **Total normalized equity loss**, loss per 100 evaluable decisions, and **Earlier → recent** error-rate comparison (once each chronological half has ≥ 10 evaluable decisions; matches without a played date fall back to their local import calendar date). Switch ranking between **By impact** and **By loss rate**; small samples (`n < 30`) dim with a caution tooltip. Selecting any group populates the sticky right-hand **Group Inspector** (~360 px on windows ≥ 1,120 px, stacked below on narrower views) with its `#1`–`#20` decisions, live board, match/away/cube context strip, **Showing best** / **Showing played**, **Practice**, **Add to deck**, and **Explore in Positions**. Each table row also provides **Explore in Positions** and **Add to deck**.
+- **Metrics, ranking & Sticky Group Inspector:** Reports **Decisions** (`N`), error count, distinct matches, error rate, **Total normalized equity loss**, loss per 100 evaluable decisions, and **Earlier → recent** error-rate comparison (once each chronological half has ≥ 10 evaluable decisions; matches without a played date fall back to their local import calendar date). In this view **By impact** orders groups by total loss. **By contribution** orders groups with enough data by loss per 100 decisions. Small samples (`n < 30`) follow those groups and show a caution. [Player Insights](library.md#stats-and-insights) has its own ranking options. Selecting any group populates the sticky right-hand **Group Inspector** (~360 px on windows ≥ 1,120 px, stacked below on narrower views) with its `#1`–`#20` decisions, live board, match/away/cube context strip, **Showing best** / **Showing played**, **Practice**, **Add to deck**, and **Explore in Positions**. Each table row also provides **Explore in Positions** and **Add to deck**.
 - **Independent-matches filter:** Tick **Only matches played without learning aids** (shared between Overview and My recurring mistakes) to include only imported matches and Competition bot matches played without hints.
 - **Decision index:** Backed by a maintained derived SQLite index refreshed transactionally as analyses, metadata, or player profiles change (omitted from backups and rebuilt automatically on restore).
 - **Drilling a group:** **Practice** opens up to 20 distinct positions (largest losses first) with the match/away/cube context header and full keyboard shortcuts (**Enter** check/continue, **A** reveal answer, **Z** undo checker step, **N**/**D**/**T**/**P** cube actions, **Space** toggle your move / best play). Missed-double, wrong-take, and wrong-pass rounds mix in up to 10 correct decisions (capped at the error count) from the same scope so answers cannot be guessed from the group name.

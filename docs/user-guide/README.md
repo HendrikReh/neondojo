@@ -1,125 +1,139 @@
 # NeonDojo User Guide
 
-Use NeonDojo on your Apple Silicon Mac to play against strong backgammon engines, analyze matches move by move, and drill decisions from your own games. Everything — matches, analyses, notes, and flashcard history — lives in a local SQLite library on your Mac. The only optional network feature is **AI assessment**, which sends the game and decision data for a requested point-match report to your configured provider ([AI assessment](../reference/study.md#ai-assessment)).
-
-The chapters follow the workspaces in the macOS app. Screenshots show the native app with the **Ocean** interface theme in **Dark** mode and the built-in **Pelagic** board. For exact rules, limits, and engine behavior, see the [Feature Reference](../index.md#feature-reference).
+**What would you play with an opening 3–1?** Try one move, see what the opponent
+can do next, then turn the position into a question you can answer tomorrow.
+You can do this with the practice game below, even with an empty library.
 
 ## Choose your starting point
 
-| Skill level | You are … | Start here |
-| --- | --- | --- |
-| **Novice** | learning rules and basic strategy, or new to engine analysis | [Playing](playing.md), [Play modes](playing.md#play-modes), and the [Glossary](reference-and-help.md#glossary) |
-| **Advanced** | playing online or in tournaments and hunting recurring leaks | [Analysis](analysis.md), [My recurring mistakes](study.md#my-recurring-mistakes), and [Flashcards & Anki](study.md#flashcards--anki) |
-| **Professional** | preparing seriously, comparing engines, or managing a large library | [Compare moves](analysis.md#compare-moves), [Displayed analysis](analysis.md#displayed-analysis-and-new-calculations), [All analyzed decisions](library.md#all-analyzed-decisions), and [Engine duels](settings-and-extras.md#engine-duels) |
-
-Tips for a particular level are marked throughout the guide:
-
-> **Novice:** basic tips for getting started.
->
-> **Advanced:** working more efficiently and drawing better conclusions.
->
-> **Pro:** precise details about sources, search depth, and units.
-
-## Chapters
-
-| Chapter | What it covers |
+| What do you have? | What to do first |
 | --- | --- |
-| [1. Playing](playing.md) | Starting bot or two-human matches, manual dice, difficulty presets, play modes, moving checkers, cube, hints, and resigning |
-| [2. Analysis](analysis.md) | Screen layout, candidate moves, opening books, comparing engines, position rollouts, dice equity, statistics, cube review, notes, and study cards |
-| [3. Study & Flashcards](study.md) | Daily overview, FSRS flashcards, `.ndeck` and Anki packages, AnkiConnect sync, learning reports, AI assessments, recurring mistakes, and practice history |
-| [4. Library, Positions & Players](library.md) | Saved positions, searching all analyzed decisions, similar positions, match collections, importing, duplicate detection, bulk actions, and player profiles |
-| [5. Extras, Profiles & Settings](settings-and-extras.md) | Engine benchmarks, engine duels, database backup and restore, About NeonDojo, configuration profiles, themes, error grades, and engine settings |
-| [6. Learning Paths, Shortcuts & Help](reference-and-help.md) | Structured study paths by skill level, full keyboard reference, troubleshooting, and backgammon glossary |
+| Just the app | [Try the opening 3–1](#your-first-decision) with the example file. |
+| A match file | [Open it and find one decision](analysis.md#opening-a-match). |
+| A board from a book or a match ID and a position ID | [Set up a position](library.md#build-a-position-without-a-match). |
+| Time for a game | [Play a short match with Tutor](playing.md#starting-a-match). |
+| A collection of analyzed games | [Pick a recurring mistake](study.md#my-recurring-mistakes) and try it again. |
+| Numbers I do not understand | [Choose a report or metric](reading-results.md) and work through an example. |
+| An Anki deck | [Preview and import your cards](study.md#exporting-importing-and-syncing-with-anki). |
 
----
+## First launch
+
+1. On an Apple Silicon Mac running macOS 14 or later, open **NeonDojo.app**
+   in Finder. If you have the release ZIP, double-click it to unpack the app first.
+   In **Choose a profile**, keep **Standard** and click **Continue**.
+   A profile here is a group of settings. You can play and study before setting up a player identity.
+2. On **Home**, look for the workspace names across the top. Click the NeonDojo
+   logo or press **⌘0** to come back here. **⌘** means the Command key.
+3. For this lesson, use the built-in **NeonGammon** engine. An engine is the
+   program that evaluates possible plays. You can leave the other engines alone.
+   [Live play and MAT imports](settings-and-extras.md#engines-on-this-computer) also need GNU Backgammon.
+
+[![The profile chooser on first launch with Standard selected and Continue available](images/startup.webp)](images/startup.webp)
+
+NeonDojo creates a **library** on your Mac to hold your matches, analyses,
+notes and cards. The default file is
+`~/Library/Application Support/NeonDojo/library.sqlite3`.
+To keep exercises separate, use **File → Library File…** to create a practice
+library. You can return to your original library from the same menu.
+
+## Your first decision
+
+A **checker** is one of your playing pieces. A **point** is a numbered
+triangle on the board. In this example you play White. Follow the numbers
+along the bottom edge toward 1. [How to read moves](reference-and-help.md#reading-a-move)
+
+**Start with a short recording.** Save [first-game.sgf](first-game.sgf) to
+your Mac. If your browser shows text, use **Save Link As** on the link and
+keep the `.sgf` extension. This invented game contains one checker move,
+a double and a pass. It ends early so you can examine both kinds of decision.
+The recording is deliberately imperfect.
+
+1. In NeonDojo, press **⌘O** and choose `first-game.sgf`. **Analysis** opens.
+   Look for **Lesson White** and **Lesson Black**. Importing the same file
+   again into the same collection opens the existing copy.
+2. Select White’s **3–1** in the move history. Under **Checker**, choose
+   **Initial** to see the board before White moved. Which two checkers would
+   you move to put a pair on point 5?
+3. Click the **Analysis options** gear beside **Analyze**. Choose **NeonGammon**,
+   **2-ply** and **Entire match**, then **Start**. The depth controls how far
+   the engine looks ahead. This shallow search is enough for the exercise.
+4. When the job finishes, choose its result in **Displayed analysis**.
+   In **Checker → Candidate moves**, select **Played**, then **Best**.
+   Use **Final** to count White’s checkers on point 5 after each play.
+
+**Check your answer.** White played `13/10 6/5`. The 3 moved a checker
+from 13 to 10 and the 1 moved another from 6 to 5. Only one checker landed
+on 5. Try `8/5 6/5` instead. Now **two** checkers occupy point 5. Black
+cannot land there. You have found a reason for preferring a move that you
+can recognize on another board.
+
+[![White’s best move with 3–1. Both green arrows point to 5, one from 8 and the other from 6](images/first-move.webp)](images/first-move.webp)
+
+Select **Arrows** to see the paths shown here. The green arrows meet on
+point 5. Switch to **Final** to see the pair there.
+
+**Try the next roll.** Use **Pin A**, **Pin B** and **Explore** to
+[give Black 4–2 on both boards](analysis.md#trying-two-lines).
+Which board leaves a checker open to a hit?
+Then [make a card](analysis.md#study-cards) and [answer it](study.md#studying-a-card)
+without looking at the solution. If you cannot download the file, you can
+[recreate the opening](library.md#build-a-position-without-a-match) and compare
+candidates without a recording.
 
 ## Finding your way around
 
-Open **NeonDojo.app** in Finder. On first launch, NeonDojo creates your local library at `~/Library/Application Support/NeonDojo/library.sqlite3` (use **File → Library File…** at any time to create or switch libraries). **Home** offers quick match import, computer play, and resuming your last analysis.
+[![The workspace tabs on the left and Help, the active profile and Settings on the right](images/header.webp)](images/header.webp)
 
-- To try NeonDojo with a sample match right away, press **⌘O** and import a match file (`.xg`, `.mat`, `.txt`, `.sgf`, `.bgf`, or `.ogxm`). It opens straight in **Analysis**.
-- **NeonGammon** (5.0.0) and **PureTD** (0.1.2) run directly inside the app. Open **Settings → Engines** and click **Check installation** to verify **GNU Backgammon (GNUbg)**, which is needed for GNUbg analysis, MAT conversion, and play rules. Optional **TachiAI** works automatically when BGBlitz is installed in `/Applications/BGBlitz`.
-
-![The NeonDojo header with its seven workspaces, Help, the profile selector and Settings](images/header.webp)
-
-| # | Header item | What you do there |
-| --- | --- | --- |
-| 1 | **Playing** | Play a point match or money session against NeonGammon, GNUbg, PureTD, or TachiAI — or play Two Humans with optional manual dice. |
-| 2 | **Analysis** | Review a match move by move, compare candidates across engines, run rollouts, and inspect cube decisions and statistics. |
-| 3 | **Study** | Review FSRS flashcards, exchange decks with Anki, read learning reports, and drill recurring mistakes. |
-| 4 | **Positions** | Browse bookmarked positions, search every analyzed decision of a player, and find similar boards. |
-| 5 | **Match database** | Import matches or folders, organize collections, filter, detect duplicates, export, and run bulk analyses. |
-| 6 | **Player database** | Track players, merge aliases, create virtual profiles across online platforms, and view PR trends, stats and insights. |
-| 7 | **Extras** | Run engine benchmarks and engine duels, and export or restore database backups. |
-| 8 | **Help** | Open the **NeonDojo manual** or **NeonGammon manual** in your browser. |
-| 9 | **Profile** | Switch configuration profiles and see whether your current settings differ from the saved profile. |
-| 10 | **Settings** (gear) | Configure language, appearance, analysis defaults, playing defaults, board artwork, engines, AI provider, and profiles. |
+This guide uses English labels. **Analysis → Checker** means open Analysis,
+then select its Checker tab. You can change languages under **Settings →
+General**. The pictures use **Ocean** in **Dark** mode with the **Pelagic**
+board. A different theme keeps the same controls.
+Click any screenshot to view it at full size. Use your browser’s Back button
+to return to the instructions.
 
 ### Workspace map
 
-```mermaid
-flowchart LR
-  H["Header"] --> P["Playing"]
-  H --> A["Analysis"]
-  H --> S["Study"]
-  H --> PO["Positions"]
-  H --> M["Match database"]
-  H --> PL["Player database"]
-  H --> E["Extras"]
-  H --> HELP["Help"]
-  H --> SET["Settings"]
-
-  A --> A1["Checker"]
-  A --> A2["Statistics"]
-  A --> A3["Cube"]
-  A --> A4["Notes"]
-  A --> A5["Study cards"]
-  A1 --> A11["Candidate moves"]
-  A1 --> A12["Compare moves"]
-  A1 --> A13["Dice equity"]
-  A1 --> A14["Game rolls"]
-
-  S --> S1["Overview"]
-  S --> S2["Flashcards & Anki"]
-  S --> S3["Reports"]
-  S --> S4["My recurring mistakes"]
-  S --> S5["Practice history"]
-
-  PO --> PO1["Saved positions"]
-  PO --> PO2["All analyzed decisions"]
-
-  E --> E1["Benchmark"]
-  E --> E2["Engine duels"]
-  E --> E3["Database backup"]
-  E --> E4["Versions"]
-
-  SET --> SET1["General · Appearance · Analysis · Playing · Board · Engines · AI provider · Profiles"]
-```
+| English | Deutsch | What you can do there |
+| --- | --- | --- |
+| **Playing** · ⌘1 | Spielen | Play a game and ask for help with a turn. |
+| **Analysis** · ⌘2 | Analyse | Find a mistake and compare two ways to play. |
+| **Study** · ⌘3 | Lernen | Answer saved questions and review your progress. |
+| **Positions** · ⌘4 | Positionen | Return to a board, set one up or find others like it. |
+| **Match database** · ⌘5 | Matchdatenbank | Find a recording, resume a match or import a folder. |
+| **Player database** · ⌘6 | Spielerdatenbank | Bring your accounts together and track results. |
+| **Extras** · ⌘7 | Extras | Back up the library or measure engine speed. |
+| **Help** | Hilfe | Open this guide or the separate NeonGammon manual. |
+| **Profile** | Profil | Switch saved settings. |
+| **Settings** · ⌘, | Einstellungen | Change the language, board, sounds or engines. |
 
 ### Quick navigation tips
 
-- **Shortcuts:** Press **⌘0** (or click the NeonDojo logo) to return **Home**. Press **⌘1** through **⌘7** to jump to the seven workspaces in header order. Press **⌘K** to open the command palette and search for any workspace or action.
-- **Tab bars:** Focus any header or workspace tab and use **Left**/**Right** to move between tabs, or **Home**/**End** for the first and last tab. Press **Tab** from the active workspace tab to reach **Help**, then **Enter** to open or **Escape** to close.
-- **Visual cues:** The active tab uses the theme accent color and a 2 px underline. Icon-only buttons show a tooltip (with their keyboard shortcut, if any) on hover or keyboard focus.
-- **Saved state:** NeonDojo remembers your last match, game, position, window bounds, and table/board widths locally in `~/Library/Application Support/NeonDojo/ui-state.json`. Preferences such as engines, depths, and error thresholds live in configuration profiles inside your library ([Configuration profiles](../reference/settings.md#configuration-profiles)).
+Hover over an icon to read its name. Press **⌘K** to search for a command.
+When a tab has focus, use **←** and **→** to change tabs or **Home** and **End**
+to reach the ends of the row. If a shortcut types a letter, click outside
+the text field first.
 
 ### The typical study loop
 
-Most players follow the same cycle — you can enter it at any step:
+After a game, find one decision you were unsure about. Predict the opponent’s
+reply before looking at **Best**. Write down what you missed, then revisit the
+position later. If the answer feels familiar, [test it on a similar board](library.md#similar-positions).
 
-```mermaid
-flowchart LR
-  I["Import a match<br/>(Match database)"] --> AN["Analyze it<br/>(Analysis options / Bulk analysis)"]
-  PL["Play an engine<br/>(Playing)"] --> AN
-  AN --> R["Review errors<br/>(Analysis: Checker, Cube, Statistics)"]
-  R --> SV["Save positions<br/>and create flashcards"]
-  R --> RM["Find recurring mistakes<br/>(Study)"]
-  SV --> ST["Study due cards<br/>(Study: Flashcards & Anki)"]
-  RM --> PR["Practice a mistake group"]
-  ST --> PL
-  PR --> PL
-```
+## Chapters
 
----
+| Chapter | What you will be able to do |
+| --- | --- |
+| [1. Playing](playing.md) | Finish a turn, respond to a double and retry a choice. |
+| [2. Analysis](analysis.md) | Explain a move, try other rolls and keep a useful question. |
+| [3. Study & Flashcards](study.md) | Check a decision, schedule a review and practice a recurring mistake. |
+| [4. Library, Positions & Players](library.md) | Find a game or position again and combine your player names. |
+| [5. Extras, Profiles & Settings](settings-and-extras.md) | Protect your work, tune the board and choose an engine. |
+| [6. Learning Paths, Shortcuts & Help](reference-and-help.md) | Plan a session, fix a problem or look up a term. |
+| [7. Reading Numbers and Reports](reading-results.md) | Interpret a comparison, see what the numbers leave out and choose a practice topic. |
 
-**Next:** [Playing →](playing.md) · Looking for QA checklists? See the [Tester & QA Guide](../testing/README.md). Building from source? See [Architecture & Storage](../development/architecture.md).
+The [feature reference](../index.md#feature-reference) explains exact limits,
+calculations and exceptions. The exercises work locally. An optional
+[AI assessment](study.md#reports) sends your instructions and game data to
+the provider you choose.
+
+[Next → Play a short match](playing.md)

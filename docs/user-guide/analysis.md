@@ -1,276 +1,412 @@
 # 2. Analysis
 
-**Analysis** is the main workspace for reviewing imported and played matches move by move, comparing engines, running position rollouts, inspecting cube decisions, taking notes, and turning mistakes into flashcards.
+**Start with one move you would like to understand.** You will see what was played,
+try a different move and give the opponent the same dice on both boards.
+You can then save a question for your next study session.
 
-[← Playing](playing.md) · [Next: Study & Flashcards →](study.md) · [Full Analysis reference](../reference/analysis.md)
-
----
+[Open a game](#opening-a-match) · [Read a move](#candidate-moves) · [Pin A, Pin B and Explore](#trying-two-lines) · [Review a double](#cube) · [Make a card](#study-cards)
 
 ## Opening a match
 
-When no match is open, Analysis shows its welcome panel.
+- **No games yet?** Download the [practice game](first-game.sgf) and press
+  **⌘O** to open it. [Your first decision](README.md#your-first-decision)
+  walks through the opening roll.
+- **Have a file?** Drop it on the welcome screen or press **⌘O**.
+  See [Importing](library.md#importing) for formats and warnings.
+- **Already played or imported it?** Open **Match database** and double-click
+  the match row. For an unfinished Competition match, finish playing first.
+- **Only have a diagram?** [Set it up in Positions](library.md#build-a-position-without-a-match).
+  A standalone position has no match history to review.
 
-![The native Analysis welcome panel with a drop area for match files and folders](images/analysis-welcome.webp)
-
-Drop one or more match files or a folder onto the panel, press **⌘O** to pick files, or open any match from the [Match database](library.md#match-database). See [Importing](library.md#importing) for supported formats.
-
----
+[![The Analysis drop area for importing a match from Finder](images/analysis-welcome.webp)](images/analysis-welcome.webp)
 
 ## Screen layout
 
-![The Analysis workspace with numbered areas](images/analysis-checker.webp)
+Read from left to right. In **move history**, choose the player and roll.
+The **board** shows the selected decision. **Candidate moves** lists the ways
+the engine considered playing it. The top row lets you change the game or run
+an analysis.
 
-| # | Area | Purpose |
-| --- | --- | --- |
-| 1 | **Match header** | Players, match ID, length, result, date, event (plus round and venue when present), PR per player when a complete native GNUbg analysis exists, and **Import notes** count if the import recorded irregularities. |
-| 2 | **Displayed analysis** | Selects which saved analysis drives Checker, Cube, Statistics, move colors, and new flashcards. The trash icon deletes the selected analysis after confirmation. |
-| 3 | **Game selector** | Jump to any game or step with the arrows (including cube-only games). Shows starting score, move count, and Crawford status. |
-| 4 | **Analysis tabs** | **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**. |
-| 5 | **Analyze / Analysis options** | Run a new calculation for a game or the entire match; running progress and remaining time appear in the header. |
-| 6 | **Move history** | Every checker move with notation, player marker, dice, and equity loss. Recorded doubles, takes, and passes appear between checker moves. |
-| 7 | **Board views** | **Initial**, **Arrows**, and **Final** show the position before, during, and after the selected move. |
-| 8 | **Save position / Search this position** | Bookmark the decision to [Positions](library.md#saved-positions) or search the library for the exact board. |
-| 9 | **Evaluation pane** | **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** / **Match rolls**. |
-| 10 | **Position ID** | GNUbg's 14-character code for the checker arrangement. |
+[![White’s 3–1 selected on the left, its arrows on the board and ranked alternatives on the right](images/analysis-checker.webp)](images/analysis-checker.webp)
 
 ### Navigating and resizing
 
-- **Stepping through moves and errors:** Use the arrows above the board, or press **←** / **→** unconditionally (even while previewing a candidate) to step to the previous or next position. Press **E** / **Shift+E** to jump to the next or previous error across the match in **Checker** (`Match error i of N`) or across matching decisions in **Cube**.
-- **Board & workspace shortcuts:** Press **V** or **Space** to cycle **Initial**, **Arrows**, and **Final** views (**[** and **]** jump directly to **Initial** and **Final**), **1**–**5** to switch between **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**, **B** to toggle **Save position**, and **⌘S** to save a note draft.
-- **Move history filters:** Combine severity filters (**All moves**, **All errors**, or a single severity grade) with the **All | White | Black** player filter without losing your board selection. A zero loss displays as `0.000`; a dash (`—`) means no evaluation is available. Hover any row for player name, grade, engine, and depth.
-- **Context & game plan:** The strip above the board shows match score, away scores, Crawford status, and score situation without shifting the board layout; **Game plan** below the board classifies each side's structure (*Opening*, *Pure race*, *Racing (contact)*, *Attacking / blitz*, *Priming*, or *Anchoring*).
-- **Resizing the board:** Drag the vertical divider beside the board (or focus it and use **Left**/**Right**, with **Shift** for larger steps, or **Home**/**End** for limits). Double-click the divider, press **Enter** on it, or choose **View → Reset Pane Widths** to restore the default width. Each Analysis tab remembers its own width.
-
-Details: [Analysis workspace](../reference/analysis.md#analysis-workspace)
-
----
-
-## Reviewing a match
-
-Turn on **Loss timeline** and choose **Both**, **White**, or **Black**.
-Changing players here leaves the board selection, move history and
-**Mixed errors** navigation unchanged.
-
-Each row shows the game and decision number, player, roll or cube action, played and
-best decisions, grade and equity loss in EMG. Click anywhere on a row to see
-the position on the board.
-
-To work through both kinds of errors, choose **Mixed errors**. Filter
-by player and severity in move history, then use **E** and **Shift+E** to
-move between errors. **Test yourself** hides the answer until you choose a
-play or select **Reveal**. Mark a decision reviewed, skip it or open **Study
-cards** to save it. Your answers here leave the review schedule unchanged.
-
-For more room, use **Compact history** or hide history with **Focus**.
-
-## Checker
-
-The **Checker** tab places move history on the left, the board in the center, and four evaluation sub-tabs on the right.
-
-### Candidate moves
-
-![Candidate moves table with equity, loss and win, gammon and backgammon chances](images/analysis-candidates.webp)
-
-- The single-row action bar above the table shows the **engine**, **search depth** (for example *3-ply cubeful*), **equity unit**, and **player perspective**, alongside **EMG** / **MWC** unit switching in match play, **Hover preview**, **Rollout (N)** (when saved rollouts exist) / **Roll out selected moves**, quick flashcard save, and **Recalculate position**.
-- Switch between **Played** and **Best** with **⌥B**. Read the changes from left to right. A higher win rate can still cost equity if the play loses more gammons. **Lose G+** includes backgammons.
-- Scroll the five-row list or use **Expand**. Option-Up and Option-Down follow the selected sort order. **Probabilities** shows the detailed columns.
-- **Equity** shows the value of each move. **Loss** shows the signed difference from the best move, with a badge for severity. In match play, hover over either unit for a reminder.
-    - **EMG** (Equivalent Money Game) uses the current cube value as a unit. A single win is worth +1 and a single loss is worth −1. Higher equity is better.
-    - **MWC** (Match Winning Chance) shows the probability of winning the whole match. If the best move gives 60% and another gives 58%, the second move shows a loss of −2 percentage points (pp).
-- **Wins** and **Losses** show an inline win/loss proportion bar alongside total, gammon, and backgammon probabilities (total includes gammons and backgammons; gammon excludes backgammons).
-- Click a candidate row, enable **Hover preview**, or press **Alt+↑** / **Alt+↓** to preview plays on the board. Press **V** / **Space** to cycle **Initial**, **Arrows**, and **Final** (**[** / **]** jump to **Initial** / **Final**); **Reset preview** returns to the recorded move.
-- **What the plays do differently** tags the error with inline **Theme** and **Coach's note** badges and compares the best play and chosen play by counted board facts (hits, opponent shots and their pip cost, points held, primes, buried checkers, stacks, blots, and gammon `(G+BG)` chances). **Terms** explains equity, equity loss, PR, and ply.
-- **Add to “[deck]”** saves the current checker decision as a flashcard while you keep inspecting alternatives.
-
-> **Novice:** You don't need to read every column at first. Compare your move's **Loss** against the grade colors, switch to **Arrows**, and read **What the plays do differently**.
-
-Details: [Candidate comparison and decision review](../reference/analysis.md#candidate-comparison-and-decision-review)
-
-### Opening book
-
-Expand **Opening book** inside **Candidate moves** to inspect an optional **BackgammonDB** or **XG Opening Book 3.70** reference alongside the engine evaluation. Book results never change match PR.
-
-| Status | Meaning |
-| --- | --- |
-| **Available** | A configured book has an entry for this exact board and match context. |
-| **No book entry** | The configured books have no matching entry for this position (for example, late-game or bear-off positions). |
-| **Off** | Opening books are disabled in **Settings → Analysis → Manage opening books**. |
-| **Book unavailable** | NeonDojo could not read an applicable configured book file. Click **Manage opening books** directly on the panel to fix the path. |
-
-Details: [Imported analysis and opening books](../reference/analysis.md#imported-analysis-and-opening-books)
-
-### Compare moves
-
-![Compare moves aligns eXtreme Gammon, GNU Backgammon and NeonGammon candidates by their resulting position](images/analysis-compare.webp)
-
-**Compare moves** aligns saved evaluations from **eXtreme Gammon**, **GNU Backgammon**, **NeonGammon**, **TachiAI**, and **PureTD** on the same position. Plays that reach the same resulting board share one row.
-
-- Each engine column shows rank, equity (default **3 dec** with full 6-decimal tooltip; switch **3 dec** / **6 dec** in the toolbar), and actual search depth; a dash means that analysis omitted the move.
-- Use a column header menu to pick a different saved analysis for that engine.
-- Select a **Reference** engine. Use **Rank changes** to find shared moves ranked differently. **|Δ|** sorts by absolute equity difference from your reference. Arrows mark higher and lower ranks.
-- Click any engine cell to preview that engine's move route on the board.
-
-> **Pro:** Compare moves opens with the deepest saved analysis per engine. Equity differences to the reference are shown only when both analyses share a known, compatible unit.
-
-### Trying two lines
-
-Select **Played** in **Arrows** view and click **Pin A**. Select **Best** and
-click **Pin B**. Open **Explore** and choose **All 21 rolls** on each board
-to compare the opponent's replies. Choose the same dice on both boards to
-play out a continuation. Try the score presets and **Evaluate roll** to
-compare how the score changes the engine's choice. [Exploration details](../reference/analysis.md#exploring-alternatives)
-cover the score and cube rules.
-
-### Position rollouts
-
-When two checker plays or a cube decision are close, run a local rollout or inspect an imported XG rollout:
-
-- **Imported XG rollouts:** Click **Rollout details** beside a checker move or on a cube decision to inspect XG's saved trials, 95% uncertainty, probabilities, settings, and first-roll statistics directly from the stored file.
-- **Checker rollouts:** In **Candidate moves** or **Compare moves**, click **Roll out selected moves**, pick two legal plays (even one omitted by the original analysis), choose **NeonGammon**, **TachiAI**, or **PureTD**, and click **Start rollout**.
-  - Defaults: 1,296 full games per play at 2-ply (up to 20,736 trials; or disable **Full game** to truncate at 1–24 half-moves).
-  - **Too close to call** means the approximate 95% interval for the difference includes zero.
-- **Cube rollouts:** Select a decision in **Cube** and click **Roll out cube decision** (disabled when doubling is illegal, such as with a dead cube). Defaults: 360 trials, 5-ply truncation, 1-ply play (up to 1,296 trials).
-- **Engine notes:**
-  - **NeonGammon:** Runs cubeful rollouts using the bundled bearoff database.
-  - **TachiAI:** Matches BGBlitz bit for bit (cubeless with variance reduction by default; enable **Cubeful trials** for cubeful play without VR). Requires a local BGBlitz install.
-  - **PureTD:** Runs 36 × 36 stratified, variance-reduced cubeful and cubeless rollouts across all physical CPU cores.
-- Close the inspector while a rollout runs and reopen **Saved rollouts** at the same decision to view progress, cancel, or compare previous runs.
-
-Details: [Position rollouts](../reference/analysis.md#position-rollouts)
-
-### Dice equity
-
-Choose **Δ from mean** to see how far each roll lies above or below average.
-**Percentile** gives the percentage of rolls with equal or lower equity. Use
-**Win** or **Lose G+** when probability data is available.
-
-![Dice equity grid with 36 cells, color-coded by the expected equity of each roll](images/analysis-dice.webp)
-
-**Dice equity** evaluates the best play for every possible roll in the current position across a 6 × 6 grid (21 unordered pairs: doubles count 1/36, non-doubles count 2/36).
-
-- **Ø** is the weighted mean equity across all 36 rolls; **σ** is the weighted standard deviation (position volatility).
-- Cells are color-coded symmetrically around **Ø** (green above average, warm amber-red below average). Click **Worst** or **Best** chips to jump straight to the extreme rolls, or click any cell to preview its best play on the board.
-- Opening **Dice equity** automatically uses a saved calculation from your active analysis engine or starts a new one at your profile depth. Use **Recalculate dice equity** to run at another depth or engine, or **Delete dice equity** beside **Ø** to remove a saved result.
-
-> **Advanced:** Use Dice equity to see which rolls help or hurt you — especially when deciding between a safe play and a volatile attacking play.
-
-### Game rolls
-
-Choose **Game rolls** to inspect the actual observed dice frequencies in the current game, or **Match rolls** for totals across the match. Both views split White and Black roll counts per roll alongside an expected-frequency tick, a **Doubles** summary (`exp 16.7%`), and **Avg pips** (`exp 8.17`). These are recorded roll counts, not equity evaluations.
-
-![Game rolls shows the distribution of rolls in the selected game](images/analysis-rolls.webp)
-
----
+- Select a game above the history. Use **←** and **→** to step through
+  positions, even while previewing another move. Select **Initial** to think
+  before seeing the answer, **Arrows** to follow the steps and **Final** to
+  inspect the resulting board. **V** or **Space** cycles through the views.
+- Above the board, **Save position** (**B**) bookmarks this decision in
+  [Saved positions](library.md#saved-positions). The search control looks up
+  the same checker arrangement. Check the dice and score before treating two
+  occurrences as equivalent.
+- Drag the divider to give the board or the table more space. Double-click it
+  or use **View → Reset Pane Widths** to start over. **Compact history** narrows
+  the list. **Focus** hides it. Click again to bring it back.
 
 ## Starting new analyses
 
-![Analysis options with engine, depth, game or match scope, and Start](images/analysis-options.webp)
+Can you already see ranked moves? An imported file may include an evaluation.
+You can [read those moves now](#candidate-moves). If the right side says
+**No candidate moves recorded**, the game is open and still needs an evaluation.
 
-- **Game or match:** Open **Analysis options** (the gear beside **Analyze**), choose the engine (**NeonGammon** 1–4 ply, **GNUbg** 1–5 ply, **PureTD** 1–4 ply with 4-ply cube / 3-ply checker, or **TachiAI** 1–4 ply), set **Analysis scope** (current game or **Entire match**), and click **Start**.
-- **Single position:** Open **Checker → Candidate moves → Recalculate position** (or **Recalculate dice equity** in **Dice equity**).
-- **Multiple matches:** Select matches in the [Match database](library.md#bulk-actions) and use **Analyze selected matches …**.
-- **Background jobs:** Jobs continue while you switch tabs or work elsewhere; progress and remaining-time estimates appear in the header, and **Cancel analysis** stops a queued or running job immediately while keeping already-completed games.
+[![White’s roll is present but the right panel has no evaluation yet](images/analysis-empty.webp)](images/analysis-empty.webp)
 
-NeonDojo uses XG ply numbering for every engine: **1-ply** is the raw neural-network evaluation (what GNUbg calls `0-ply`), so NeonDojo's **3-ply** equals GNUbg's native `2-ply`.
+1. Click the **Analysis options** gear beside **Analyze**. The gear at the far
+   right of the app opens general settings instead.
+2. Choose **NeonGammon** and **2-ply** for a quick first pass. **Ply** describes
+   search depth. A deeper search examines more replies and usually takes longer.
+3. Choose the numbered game for a quick review or **Entire match** to find
+   mistakes across all games. For the practice file choose **Entire match**.
+4. Click **Start**. Keep using the app while it works. When the job finishes,
+   check the engine and depth shown in **Displayed analysis**.
 
-> **Pro:** Every job snapshots its engine version, depth, thread count, and move filter when submitted, so changing Settings mid-run never contaminates an active job.
+[![The options row below Analyze with NeonGammon, 2-ply, Entire match and Start on the far right](images/analysis-options.webp)](images/analysis-options.webp)
 
-Details: [Analysis time estimates](../reference/analysis.md#analysis-time-estimates) · [Analysis jobs](../reference/analysis.md#analysis-jobs) · [Ply convention](../reference/settings.md#ply-convention)
+For just one roll, use **Checker → Candidate moves → Recalculate position**.
+For a folder of games, use [bulk analysis](library.md#bulk-actions).
+**Cancel analysis** keeps completed games. The remaining coverage may be partial.
 
----
+[How estimates work](../reference/analysis.md#analysis-time-estimates) · [Jobs and retries](../reference/analysis.md#analysis-jobs) · [Depth by engine](../reference/settings.md#ply-convention)
 
 ## Displayed analysis and new calculations
 
-A match can hold multiple saved analyses: imported XG, GNUbg SGF, BGBlitz, or HedgeHog evaluations alongside local NeonGammon, GNUbg, PureTD, or TachiAI runs at different depths. **Displayed analysis** chooses **one** of them for Checker, Cube, Statistics, move colors, and new flashcards.
+A match can hold several answers, including results imported from another app
+and calculations you ran locally. **Displayed analysis** selects the source for
+the board, colors, statistics and new cards. Selecting a result costs no calculation
+time. **Analyze** starts a calculation.
 
-```mermaid
-flowchart TD
-  C["Saved analyses of this match<br/>(imported XG / SGF / BGF / OGXM,<br/>local NeonGammon / GNUbg / PureTD / TachiAI)"] --> SEL{"Displayed analysis"}
-  SEL -- "Automatic" --> AUTO["1. complete current whole-match analysis<br/>2. meaningful imported results<br/>3. completed partial analysis"]
-  SEL -- "Explicit choice" --> EXP["that exact saved analysis,<br/>kept across reloads"]
-  AUTO --> USE["Checker & Cube review, move colors,<br/>Statistics, new flashcards"]
-  EXP --> USE
-  NEW["Start a new calculation"] -. "stores result with its<br/>engine, depth and scope" .-> C
-```
+**Automatic** prefers a complete current whole-match result, then useful
+imported results, then a completed partial result. A specific choice stays
+selected across visits. If a new run seems to have made no difference, choose
+it explicitly and check the label above the candidates.
 
-- Decisions missing from the chosen analysis stay **unavailable** (`—` / **Not evaluated**); NeonDojo never silently mixes results from another engine or analysis.
-- **Load more analyses** reveals older saved results; **Delete analysis** permanently deletes a saved result (deleting imported analysis never touches the stored original match file).
+A dash or **Not evaluated** means this source has no value here. It never means
+zero loss. Use **Load more analyses** for older runs. **Delete analysis** permanently
+removes the selected result. You can switch results without deleting any of them.
 
-Details: [Imported analysis and opening books](../reference/analysis.md#imported-analysis-and-opening-books)
+[How NeonDojo chooses a saved result](../reference/analysis.md#displayed-analysis)
 
----
+## Checker
+
+A **checker decision** asks how to use the dice already rolled. In the example
+select the row with **3–1**. The rows for **Double** and **Pass** ask different
+questions, covered under [Cube](#cube).
+
+### Candidate moves
+
+1. Choose **Played** to see the recording. Read `13/10 6/5` as “move one
+   checker from 13 to 10 and another from 6 to 5.” An asterisk marks a hit.
+2. Choose **Best**. With the opening 3–1, `8/5 6/5` brings both checkers to
+   the same point. Press **⌥B** to switch back and forth. With **Final**
+   selected, look for a point you now block or a lone checker you now expose.
+3. Return to **Played** and read **What the plays do differently** when available.
+   Pick one line you can verify on the board. In this example, how many opposing
+   rolls could hit a single checker?
+
+[![Candidate moves for 3–1 with the two plays, equity gap, winning chances and the count of hitting rolls](images/analysis-candidates.webp)](images/analysis-candidates.webp)
+
+In the pictured run, **18 of 36** opposing rolls can hit after White’s play.
+After the recommended move the count is **0 of 36**. These are opportunities
+to hit. Black can still choose a different legal move.
+
+#### Read the numbers
+
+| Column or label | How to use it |
+| --- | --- |
+| **Rank** and **Equity** | The engine puts its preferred play first. Higher equity is better for the named player. It accounts for the value of the outcomes, including games worth more than one point. |
+| **Loss** | The cost relative to the best play. A row at −0.030 gives up 0.030 in the displayed unit. A gap of 0.003 is much smaller. Look at the size even if both rows have the same color. |
+| **Win** and **Lose G+** | Compare the chance of winning with the risk of losing a gammon or backgammon. More wins can still be worth less if the losses cost more. |
+| **EMG** | Equivalent money game equity. At a cube of 1 in money play, +0.200 means an expected gain of 0.2 points per game. It does not mean a 20% chance to win. |
+| **MWC** | Chance of winning the whole match. Falling from 55% to 54% costs one percentage point. Compare differences in the same unit. |
+
+Select any row to preview another route. **Hover preview** follows the pointer.
+**Expand** shows up to fourteen rows, **Probabilities** separates the outcomes
+and **Reset preview** returns to the recording. Use **⌥↑** and **⌥↓** to
+step through the current sort order.
+
+[Work through these two rows, including the 0.253 loss](reading-results.md#one-move) · [Candidate details and grading](../reference/analysis.md#candidate-comparison-and-decision-review) · [Error colors](settings-and-extras.md#error-grades)
+
+### Trying two lines
+
+**Pin A** and **Pin B** each keep a temporary board. **Explore** opens those
+boards so you can choose dice and play on. One pin is enough. Use two when
+you want to change just one thing and see what happens. In German look for
+**Fixieren A**, **Fixieren B** and **Varianten**. The letters are labels.
+You decide what goes in each slot. In [Playing](playing.md#practise-and-review),
+Explore lets you try another way to use the current roll.
+
+#### Pin A, Pin B and Explore
+
+1. Select the [practice game](README.md#your-first-decision), White’s **3–1**
+   and **Checker → Candidate moves**. Choose **Arrows** under the board.
+2. Click **Played** (`13/10 6/5`), then **Pin A** above the history and board.
+3. Click **Best** (`8/5 6/5`), then **Pin B**. Click **Explore**, which appears
+   beside the pins after the first pin is set.
+
+[![The toolbar with Pin A and Pin B active and Explore immediately to their right](images/analysis-pins.webp)](images/analysis-pins.webp)
+
+**Check the view before pinning.** With **Initial**, you keep the position
+*before* the move, with the original dice. With **Arrows** or **Final**,
+you keep the position *after* the selected play. In the exercise, both
+boards should now say **On roll · Lesson Black**. If they look identical,
+choose **Back to analysis**, check the view and replace each pin by clicking
+it again with the intended play selected.
+
+#### Give Black the same roll
+
+Choose **2–4** under **Choose next roll** on **each** board. That is the same
+roll as 4–2. Click **Evaluate roll** on each side. Scroll inside a column
+if its results are below the board.
+
+[![Black has 2–4 on both Pelagic boards. White has one checker on Black’s 20-point on A and two on B](images/analysis-explore.webp)](images/analysis-explore.webp)
+
+On A, read the first reply, **`24/20* 13/11`**. Black uses the 4 to hit
+and the 2 to move from 13 to 11. On B, the first reply is **`8/4 6/4`**.
+Black’s point 20 is White’s point 5 because each player counts in their own
+direction. On B, White owns that point and Black cannot land there.
+
+**Read the sign from Black’s side.** In this example the top reply is worth
+about +0.182 on A and −0.168 on B. The larger value favors Black.
+White gave Black a stronger reply on A. The example uses NeonGammon at
+3-ply in Explore. This calculation can use a different depth from your saved
+2-ply analysis.
+
+**Play on if you like.** Choose a legal move from the buttons below the
+evaluation to advance that board. You can now choose White’s next roll.
+**Undo** that reply before comparing all of Black’s rolls.
+
+#### Check all replies
+
+Choose **All 21 rolls** separately on both boards. Compare the **numbers**
+in the same cell and the average **Ø** above each grid. The colors on each
+side use that side’s own average. Clicking a cell chooses its dice for the
+next step. Changing a roll, move or score clears the old result.
+The picture shows the first four rows. Scroll to see the rest.
+
+[![Two independently centered grids showing the highlighted 2–4 and 4–2 replies and Black’s average equity](images/analysis-replies.webp)](images/analysis-replies.webp)
+
+Look at the averages in the example. Black gets **+0.021** on A and
+**−0.220** on B. The best move for White still looks better when we
+consider all rolls. [Why 21 rolls cover 36 possible results](#dice-equity)
+
+#### Change only the match score
+
+Go **Back to analysis** and pin the **same Initial position** to A and B.
+In **Explore**, pick **2–4** and **4–2** in the **Away W/B** row, leaving
+the dice alone. Here the numbers mean points still needed by White and Black.
+On A White needs two points, on B White needs four. Click **Evaluate roll**
+on each side. Did the preferred play change, or just its value? Try a close
+decision from your own games if both sides still make the 5-point.
+
+| To… | Choose |
+| --- | --- |
+| Back up one play on one board | **Undo**. The move used to pin a resulting board counts as a play. |
+| Keep the moves and restore the recorded score | **Original score** |
+| Return one board to the recorded decision before the move | **Reset line**. This also resets its score and dice. |
+| Leave the boards available while reviewing the position | **Back to analysis** |
+| Discard both experiments | **Clear pins** |
+
+These experiments leave the match, its saved evaluations, performance rating
+and flashcards unchanged. Keep your conclusion in [Notes](#notes) or save a
+[separate position](library.md#build-a-position-without-a-match) for later.
+[Score presets and engine behavior](../reference/analysis.md#exploring-alternatives)
+
+**Using the German interface?** Start in **Analyse → Checkerzug →
+Zugkandidaten**. Choose **Pfeile**, then **Gespielt → Fixieren A** and
+**Bester → Fixieren B**. In **Varianten**, use **Nächsten Wurf wählen**
+and **Wurf bewerten** on each board. **Alle 21 Würfe** compares the
+full range of rolls. **Zur Analyse** takes you back. **Fixierungen löschen**
+discards both lines.
+
+### Dice equity
+
+**Which rolls would have helped the player about to move?** Open **Checker →
+Dice equity**. The app looks for a saved calculation from the configured engine
+and starts one if needed. This grid uses the position before the selected move.
+For the opponent’s replies after a move, use [Explore](#trying-two-lines).
+
+[![Dice equity for White before the opening move with both orders of 3–1 outlined and the mean shown above](images/analysis-dice.webp)](images/analysis-dice.webp)
+
+Find the outlined roll, then compare it with **Ø**, the average. Select
+**Δ from mean** to see how far above or below average it falls. **Percentile**
+counts the share of rolls at least as poor as this one, including ties.
+**Win** and **Lose G+** show chances when available. **σ** is the spread of
+values. A larger spread means the roll makes more difference.
+
+There are 36 equally likely ordered dice results but just 21 distinct pairs.
+Each non-double occurs twice, each double once. The grid evaluates all of
+them, including forced passes. It models an ordinary roll even when you use
+the starting board. An actual opening roll cannot be a double.
+
+Click a cell or **Worst** or **Best** to preview a move. **Reset preview**
+returns to the recorded dice. **Recalculate dice equity** runs a new calculation.
+[Read Ø, Δ, percentile and σ in this example](reading-results.md#dice-equity) · [How the grid is calculated](../reference/analysis.md#dice-equity)
+
+### Game rolls
+
+**What did we actually roll?** Choose **Game rolls** for this game or
+**Match rolls** for the whole recording. Compare each player’s counts with
+the expected marks. A short game can show very uneven counts. To investigate
+whether a particular roll helped, return to **Dice equity**.
+
+[![Recorded rolls split by player with expected frequencies, doubles and average pips](images/analysis-rolls.webp)](images/analysis-rolls.webp)
+
+### Opening book
+
+Expand **Opening book** to compare early moves with a published table.
+**Available** means the book recognizes this board and context.
+**No book entry** means it has no answer for this case. If the panel says
+**Off** or **Book unavailable**, open **Settings → Analysis → Manage opening books**
+and check the selection and file location. The exercise works without a book.
+A book result leaves your performance rating alone.
+
+[Supported books and setup](../reference/analysis.md#opening-books)
+
+### Compare moves
+
+**Do two engines prefer the same resulting board?** Choose a match that
+already has an analysis, then [run another](#starting-new-analyses) with a
+different engine. Open **Checker → Compare moves**. Choose the saved result
+at the top of each column and read across the first row.
+
+[![Compare moves lines up the same resulting board across saved engine columns](images/analysis-compare.webp)](images/analysis-compare.webp)
+
+Different routes to the same board share a row. A dash means that result
+omitted the move. Choose a **Reference** engine, sort by **|Δ|** to find
+large differences in comparable units, or use **Rank changes** to look for
+disagreements about order. Click a value to see the route. Two engines
+can swap the first two moves while differing very little in value.
+Check the gap before spending time on a rollout.
+
+### Position rollouts
+
+A rollout plays out a position many times with different dice. Try one when
+two moves look close and you want to test how often each succeeds.
+
+1. In **Candidate moves** or **Compare moves**, click **Roll out selected moves**.
+   Choose two different legal plays. For a cube question, start with
+   **Roll out cube decision** on the **Cube** tab.
+2. Select **NeonGammon**, **TachiAI** or **PureTD**. For a first run leave
+   the proposed settings alone. Checker trials normally play to the end.
+   A truncated trial stops early and evaluates the remaining position.
+3. Click **Start rollout**. You can close the panel and return via the
+   **Rollout** badge or **Saved rollouts**. Compare the equity gap and its
+   95% interval. If the interval includes zero, the trials have not clearly
+   separated the choices. **Too close to call** is a useful result.
+
+Imported XG trials open via **Rollout details**. Local trials require known
+cube rules. Rollouts stay separate from the match rating and card grades.
+[Compare ranks and read a 95% interval](reading-results.md#comparing-analyses-and-rollouts) · [Trial limits, engines and saved results](../reference/analysis.md#position-rollouts)
+
+## Reviewing a match
+
+Look for a decision you could recognize next time. Use **Loss timeline** to
+see the mistakes in order. Select your side beside the timeline. A circle marks a
+checker play and a diamond marks a cube decision. Click a row to inspect it.
+Bars stop growing at 0.200. Read the number for larger errors.
+
+[![Loss timeline separating White’s checker play, Black’s double and White’s pass in the example game](images/analysis-timeline.webp)](images/analysis-timeline.webp)
+
+Choose **Mixed errors** to step through both kinds of decision with **E**
+and **Shift+E**. These use the player and severity filters in move history.
+The timeline has its own player selector. If you get no matches, start with
+both players and a wider range of grades.
+
+**Test yourself** hides the recording and rankings. Choose a legal play or
+a cube action, or **Reveal** if you are stuck. A legal move absent from the
+saved results may have no grade. **Mark reviewed** and **Skip** track this
+review session. To schedule another attempt, [make a card](#study-cards).
 
 ## Statistics
 
-![Statistics tab with decisions, normalized equity loss, native PR and an error breakdown per player](images/analysis-statistics.webp)
+[![Statistics for the practice file with two errors for Lesson White and one for Lesson Black](images/analysis-statistics.webp)](images/analysis-statistics.webp)
 
-The **Statistics** tab summarizes the displayed analysis for each player:
+Open **Statistics** to decide where to spend your time. Compare **Checker** and
+**Cube** for your player. Click a nonzero error count to go to those decisions.
+A game row narrows the review to that game. **Inaccuracies** combines all four
+[error grades](settings-and-extras.md#error-grades).
 
-- Rated **decisions** (split into checker and cube)
-- **Normalized equity loss**
-- **Native PR** (requires a complete native GNUbg analysis; partial analyses, such as a TachiAI or PureTD run that leaves a dead-cube double unevaluated, show **Partial coverage** with no PR)
-- **Match luck** KPIs per player (click **Calculate luck** if luck has not been calculated for the match yet)
-- **Error breakdown** by grade (**Total / Checker / Cube**) and a per-game breakdown with **Result**, **Moves**, **Luck W**, **Luck B**, and color-coded **PR**
+**PR** means performance rating. Lower means less equity lost per rated decision.
+In the lesson you can see individual losses even though the PR field is blank.
+A calculated native PR requires a complete GNU Backgammon whole-match analysis.
+**Partial coverage** means some decisions are missing. Check coverage before
+comparing totals. [Why a PR can be missing](reference-and-help.md#troubleshooting)
 
-Click any error count to jump straight to those decisions in **Checker** (jumping to the first matching game) or **Cube** (clicking inside a game row scopes to that game). Use **Compare saved analyses** to place any two saved analyses side by side without changing **Displayed analysis**.
+**Calculate luck** estimates how favorable the rolls were. Separate this from
+how well you used them. **Compare saved analyses** lets you inspect two runs
+side by side while leaving the displayed result in place.
 
-> **Pro:** GNUbg counts decisions differently from XG, so compare PR values only within the same source.
-
-Details: [Checker and cube error statistics](../reference/analysis.md#checker-and-cube-error-statistics)
-
----
+[Read the two losses in the picture](reading-results.md#one-match) · [How PR works](reading-results.md#player-statistics) · [What Luck measures](reading-results.md#luck-and-the-dice-chart)
 
 ## Cube
 
-![Cube tab reviewing a doubling decision with the cube evaluation on the right](images/analysis-cube.webp)
+A double creates **two decisions**. Should the player offer it? If offered,
+should the opponent accept it? The [practice game](first-game.sgf) shows
+why both players can make a mistake even when one wins.
 
-The **Cube** tab focuses exclusively on doubling decisions (missed doubles, doubles, takes, and passes). Step through matching decisions with **Next error** (**E**) and **Previous error** (**Shift+E**). Filter by player, severity, game (or **All games in this analysis**), and **Inaccuracies only** in the compact two-row filter bar; click **Reset filters** to restore defaults. Long lists paginate with `Showing X of Y` and **Load more**.
+[![Black doubled and White passed. The best offer decision was No double and the best response was Take](images/analysis-cube.webp)](images/analysis-cube.webp)
 
-Each decision displays:
+1. Select **Lesson Black · Double** in the history. Check the named perspective
+   and the cube value. **No double** keeps play going at the current stakes.
+   **Double / take** continues at twice the stakes. **Double / pass** ends
+   the game at the old value.
+2. Compare **Played** with **Best**. Black won a point because White passed.
+   The engine evaluates Black’s offer assuming White chooses the best reply.
+   In this example it recommends **No double**.
+3. Select White’s **Pass** separately. White could have chosen **Take**.
+   The cost of the pass belongs to White. Use **Back to the checker move**
+   to revisit the board.
 
-- **Played** and **Best** actions, equity loss (`Loss (Δ)`), and analysis source (or **Not evaluated** if the engine left a dead-cube double unevaluated)
-- **Cube context** in plain language: match length or money rules, away scores, Crawford status, match **score situation** (*Money game*, *DMP*, *Gammon-Go*, *Gammon-Save*, *Trailing*, *Even*, or *Leading*), cube value, and owner or pending offer
-- **Cube outcomes** (*No double*, *Double / take*, *Double / pass*, or *Take* / *Pass*) with **Played** badges, an **EMG** / **MWC** unit toggle in match play, perspective, and labels such as *Too good to double*
-- **Take point & gammon values**: 25% take point in money play, or Kazaross-XG2 take point plus **Doubler** and **Taker gammon values** in match play (up to 25-away)
-- **Cubeless winning chances** (or **Calculate winning chances** for older analyses that didn't store them)
-- **Cube details** for imported decisions, and **Back to the checker move** to return to the related checker play
+For another match, turn off **Inaccuracies only** to include good decisions.
+Use the player, game and grade filters, **E** and **Shift+E**, **Load more**
+or **Reset filters** to work through the list.
 
-> **Advanced:** Compare the taker's game winning chance against the take point as a starting benchmark, then check the engine equities to account for gammons and cube recube value.
+The **take point** is a break-even guide. In a simple money game with no
+gammons or further doubles, winning one game in four suffices. Match score,
+gammons and the chance to double again change the decision. Check the engine
+outcomes as well as the raw winning chances. **Calculate winning chances**
+fills in missing probabilities on demand. **Too good to double** means
+playing on is worth more than cashing in a pass.
 
-Details: [Cube context, take point and move explanations](../reference/analysis.md#cube-context-take-point-and-move-explanations)
-
----
+[Why Black’s double cost 0.398 despite winning](reading-results.md#a-double-and-a-reply) · [Score and cube calculations](../reference/analysis.md#cube-context-take-point-and-move-explanations)
 
 ## Notes
 
-![Notes tab with Match, Game and Position scopes, tags and a comment field](images/analysis-notes.webp)
+[![A question saved on the position so it can be found during the next review](images/analysis-notes.webp)](images/analysis-notes.webp)
 
-Select **Match**, **Game**, or **Position** to attach tags (up to 30 per note, 64 characters each, using the unified tag input and filter cloud) and comments (up to 20,000 characters). Press **Enter** or **Add tag** after each tag, and click **Save notes** or press **⌘S** to commit.
+Select the decision first. Open **Notes → Position** and write a question
+such as “Which reply hits my loose checker on point 5?” Add a tag such as
+`opening` with **Enter** or **Add tag**, then click **Save notes** or press
+**⌘S**. To find it later, search for `loose checker` under
+[Match database → Notes](library.md#search-and-filters).
 
-- Drafts survive tab switches; quitting, closing the window, switching libraries, or restoring a backup with unsaved notes prompts to **Save**, **Don't Save**, or **Cancel**.
-- **Cube and move notes** opens game notes and recorded actions (doubles, takes, passes, accepted resignations) with the board immediately before each action.
-- **Import notes** appear read-only above match or game comments when an import recorded irregularities.
-- Search all annotations from [Match database → Notes](library.md#search-and-filters).
-
-Details: [Tags and comments](../reference/analysis.md#tags-and-comments)
-
----
+Use **Game** for an idea spanning several turns or **Match** for a general
+reminder. **Cube and move notes** shows the board before recorded actions.
+**Import notes** are read-only warnings from the importer.
+Drafts survive tab switches. Save before changing libraries or quitting.
+[Limits and draft recovery](../reference/analysis.md#tags-and-comments)
 
 ## Study cards
 
-![Study cards tab with deck controls, Add current position, Add match errors, and suggested positions](images/analysis-study-cards.webp)
+A bookmark takes you back to a position. A card asks you to solve it again.
 
-Turn analyzed positions directly into spaced-repetition flashcards:
+1. In **Checker**, select the recorded 3–1 again. Open **Study cards**.
+   For a cube card, select the evaluated offer or reply you want to practice first.
+2. Type `Openings` into **New deck name** and click **Create deck**, or select
+   an existing deck. Check the game, move and dice above **Choose deck**.
+3. Click **Add current position**. Look for the confirmation and the new card
+   count. The question uses the original decision even if you previewed an alternative.
 
-1. Select an existing deck or click **Create deck**.
-2. Click **Add current position** to save the selected decision, or **Add match errors** to collect errors across the game/match.
-3. Click **Suggest positions** to preview up to 10 decisions from the match — up to 3 from mistake groups that recur for that player in other matches, plus the largest losses — toggle **Hide already in deck** to skip duplicates, click **Open on board** to inspect any suggestion in context, and pick which ones to add.
-4. Optionally add hierarchical **Topic tags** using `::` (for example `cube::take-point`).
+[![The Openings deck now contains one card and Added to “Openings” confirms the save](images/analysis-study-cards.webp)](images/analysis-study-cards.webp)
 
-A card is identified by its board, full match context, and question type. Adding the same decision to another deck reuses the card and preserves its FSRS review history.
+Open [Study → Overview](study.md#overview) and try the question. If you just
+want to rehearse it once, use [Practice this card](study.md#organizing-and-searching-cards).
 
-Details: [Create and manage decks](../reference/study.md#create-and-manage-decks)
+Later, use **Add match errors** to collect several mistakes or **Suggest
+positions** to inspect up to ten recommendations. **Refresh** updates the
+list. Choose **Open on board** to check a suggestion, **Hide already in deck**
+to avoid repeats, then add your selection. Use topic tags such as
+`cube::take-point` to group related cards. The same decision can appear in
+several decks and still have just one review date.
 
----
-
-[← Playing](playing.md) · [Next: Study & Flashcards →](study.md)
+[← Playing](playing.md) · [Next → Study & Flashcards](study.md) · [Analysis reference](../reference/analysis.md)

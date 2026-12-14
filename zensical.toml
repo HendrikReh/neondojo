@@ -22,6 +22,7 @@ nav = [
     { "4. Library, Positions & Players" = "user-guide/library.md" },
     { "5. Extras, Profiles & Settings" = "user-guide/settings-and-extras.md" },
     { "6. Learning Paths, Shortcuts & Help" = "user-guide/reference-and-help.md" },
+    { "7. Reading Numbers and Reports" = "user-guide/reading-results.md" },
   ] },
   { "Feature Reference" = [
     { "Playing" = "reference/playing.md" },

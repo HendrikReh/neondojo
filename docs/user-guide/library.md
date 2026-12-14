@@ -1,204 +1,344 @@
 # 4. Library, Positions & Players
 
-Manage all your matches in **Match database**, bookmark or query individual decisions in **Positions**, and track performance trends across online accounts and bot games in **Player database**.
+Where did that interesting roll go? Start with what you remember.
 
-[← Study & Flashcards](study.md) · [Next: Extras, Profiles & Settings →](settings-and-extras.md) · [Full Library, Positions & Players reference](../reference/library.md)
+| I remember… | Open |
+| --- | --- |
+| A filename, opponent, tournament or note | [Match database](#match-database) |
+| The board I bookmarked | [Saved positions](#saved-positions) |
+| Making a mistake but forgetting to save it | [All analyzed decisions](#all-analyzed-decisions) |
+| A position from a diagram | [Position editor](#build-a-position-without-a-match) |
+| The shape of a similar board | [Similar positions](#similar-positions) |
+| An online name I used | [Player database](#player-database) |
 
----
-
-## Positions
-
-**Positions** offers three sub-views at the top of the workspace — **Saved positions** (`1`), **All analyzed decisions** (`2`), and **Similar positions** (`3`) — with **New position** (`N`) in the header bar and a shared draggable right-hand preview splitter (persisted locally and resettable via **View → Reset Pane Widths**). Navigate rows with **j** / **k** or **↑** / **↓**, toggle row selection with **Space**, open in **Analysis** with **Enter** or double-click, bookmark with **B**, and refresh with **R** / **⌘R**.
-
-### Saved positions
-
-![Saved positions with filters, the results table and a board preview](images/positions-saved.webp)
-
-Your personal collection of bookmarked decisions added via **Save position** (**B**) in Analysis. Bookmarked positions retain their full match context, notes, and position analyses even if you later delete the source match.
-
-- **New position (`N`) & Position editor:** Opens the [position editor](../reference/library.md#position-editor) with an empty board. Paste a 14-character **GNUbg Position ID**, **`PositionID:MatchID`**, or **`XGID=…`** (and **Copy GNUbg ID** / **Copy XGID**), use **Undo** (`⌘Z`) / **Redo** (`⌘⇧Z`), tool hotkeys (**1**/**W** White, **2**/**B** Black, **3**/**X** Remove), **Swap colors**, quick **Templates** (**Bearoff**, **Holding**, **Backgame**), and **Save & stay** or **Save & open**. Use **Edit position** in any preview to save a variant.
-- **Search & Saved searches:** Compact single-row filter bar for text, player on roll, database, and **Saved searches** (hidden when empty; use **⋯** to save, delete, or reload searches; press **Enter** to apply).
-- **More filters:** Grouped into **Match**, **Position**, **Analysis**, and **Tags and comments** (position ID, dice — one die matches either die, a pair matches in either order — **Raw score** / **Away score** toggle with **Player away** / **Opponent away**, Crawford, cube, game plan, local analysis, and equity loss). Applied filters appear as removable chips.
-- **Show played moves:** Off by default so recorded answers stay hidden while studying.
-- **Preview & similar positions:** Select a row for a resizable preview with equity loss, decks, inline **Edit position tags**, and notes (with localized **Match** / **Game** / **Position** scopes). Press **Enter**, double-click, or click **Open analysis** to jump to the exact occurrence. Click **Find similar positions** (or open **Similar positions** directly and paste a GNUbg Position ID or `PositionID:MatchID` via **Paste Position ID**) to browse the 50 nearest checker boards, toggle **Match** / **Target** in the preview, bookmark or **Add to deck**, and drill them with **Practice results** ([Similar positions](../reference/library.md#similar-positions)).
-- **Batch actions:** Select up to 200 rows (with checkboxes or **Space**) to **Add to deck** or **Remove from collection** (with **Undo**).
-
-### All analyzed decisions
-
-![All analyzed decisions for one player, sorted by equity loss, with a checker-play preview](images/positions-decisions.webp)
-
-Search **every** checker and cube decision across displayed analyses — for a specific player or **All players** — whether or not you bookmarked the position:
-
-1. Select a **Player** (pre-filled and searched immediately if **My player profile** is set in Settings, or leave on **All players**; jumping from **Players → Insights** or **Study → My recurring mistakes** carries every active filter across automatically). Combine database, decision/error kind, quick equity-loss chips (**All ≥ 0**, **Error ≥ …**, **Blunder ≥ …**), and **More filters** (**Game plan**, **Theme** including **Bearoff**, **Coach's note**, **Score situation**, **Cube stage**, **Period**, **Crawford**, **Only matches played without learning aids**, away scores, cube value, and cube owner).
-2. Press **Enter** or click **Search decisions** to apply edits, and save reusable filter sets under **Saved searches**. Results start with the largest equity loss (click **Loss**, **Game plan**, **Theme**, or **Played on** to sort; toggle optional columns under **Columns**).
-3. Select **Hide answers** for self-testing, or select **Pin** (**C**) and then **Compare** to check two boards. Use **Practice one** (**P**) for the highlighted row. [Review and practice controls](../reference/library.md#review-and-practice-controls) also cover saved searches, study history and batch analysis.
-4. Select a row to inspect the board with **Showing best** / **Showing played** arrows, **Initial** / **Arrows** / **Final** views, theme/coach's-note badges, **Find similar positions**, and **Edit position**; press **Enter**, double-click, or click **Open in Analysis** to jump directly to the checker or cube decision.
-5. Select up to 200 rows for **Practice selected (N)** or **Add selected (N)**, or use **Practice results** (up to 20 errors on the page) and **Add page to deck** to convert decisions (including cube decisions) into flashcards.
-
-> **Pro:** Combine **More filters** with away scores (for example *2-away / 4-away*) and cube state to build focused drill decks for double-match-point, post-Crawford, or high-cube situations.
-
-Details: [Saved positions and searches](../reference/library.md#saved-positions-and-searches)
-
----
+A **library** is the file containing your work. The **databases** in the sidebar
+are collections inside that file. You can organize games into collections
+without switching libraries.
 
 ## Match database
 
-**Match database** stores your matches in named collections inside the active SQLite library.
+Press **⌘5**. Choose **All databases** on the left. If you did the
+[opening exercise](README.md#your-first-decision), type `Lesson White` in
+the search box and press **Enter**. Double-click the row or click its match
+number to reopen it. Clicking a **player name** opens that person’s history.
 
-![Match database with numbered areas](images/database-list.webp)
+[![Match database with the import result at the top, collections on the left and the practice game in the table](images/database-list.webp)](images/database-list.webp)
 
-| # | Area | Purpose |
-| --- | --- | --- |
-| 1 | **Import match**, **Import folder** & destination | Import individual files or an entire directory tree recursively into the collection selected beside **Into:**, or launch **Analyze N unanalyzed…** for the active database. |
-| 2 | **Databases sidebar** | Resizable grouped sidebar (**All databases**, **Smart collections**, **Collections**, **System**) with `analyzed/total` cues. Click **+** to create a new collection. |
-| 3 | **Search & quick filters** | Quick search by player, filename, display name, event, round, tags, or comments, plus one-click pills (**Not analysed**, **With warnings**, **PR ≥ 8.0**) and **Save filter…** for Smart collections. |
-| 4 | **Filters / Notes / Position ID / Duplicates** | Expandable panels for advanced filters, annotation search, exact GNUbg Position ID search, and duplicate detection. |
-| 5 | **Toolbar & Match inspector** | Column chooser, **Manage Tags**, **Bulk analysis** queue popover, and the toggleable right-hand **Match inspector** (**I**). Selection batch actions dock cleanly at the bottom of the list. |
-| 6 | **Match table** | Sortable, resizable, customizable columns with clickable **White** and **Black** player links, PR with profile tooltips, scores, dates, analysis status, **Study report** badges, optional **Format** / **Round** / **Games** / **Match name** / **Luck**, and tags. |
+Select a row and press **I** to see the **Match inspector**. Check the game
+scores, import warnings and analysis status. Select a game or one of the
+listed mistakes to open that decision. Press **I** again to free up space.
 
 ### System and custom databases
 
-NeonDojo automatically provides four protected system databases under **System** in the sidebar:
-
-| Database | Contents |
+| Look in… | For… |
 | --- | --- |
-| **Unsorted** | Imports without another target, plus Two Humans matches |
-| **Bot Matches** | Matches played against an engine in **Playing** |
-| **Paused Matches** | Paused play sessions ready to resume |
-| **Engine Duels** | Completed matches and cubeless money blocks from [Engine duels](settings-and-extras.md#engine-duels) (read-only membership: matches cannot be imported, copied, or moved in or out, though **Delete** and **Empty database** remain available) |
+| **Unsorted** | Imports without a different destination and local Two Humans games |
+| **Bot Matches** | Games against the computer |
+| **Paused Matches** | Sessions waiting for **Resume match** |
+| **Engine Duels** | Archived games between engines. You cannot import, copy or move games into or out of this collection. |
 
-Create, rename, describe, or delete your own databases under **Collections**, or save reusable filter views under **Smart collections** (**Save filter…**). **Empty database** clears *Unsorted*, *Bot Matches*, or *Engine Duels* after confirmation while preserving bookmarked positions, flashcards, and review history.
+To organize a season, click **+** and create a collection such as `Club games`.
+Choose it beside **Into** before importing. If you only need a changing
+list of games that need attention, [save a filter](#search-and-filters).
 
 ### Importing
 
-Import via **Import match**, **Import folder** (⌘⇧O, scans subfolders in the background), **⌘O**, an empty database's **Import** button, or by dragging files/folders onto the Analysis welcome screen or Library window. After multi-file imports, filter results with **All**, **Failed**, **Warnings**, or **Duplicates** and click **Analyze imported (N)** to queue analysis immediately.
+1. Try **Import match** with one file. Confirm the players, first roll and
+   score in Analysis before importing a large folder.
+2. Return to **Match database**. Check the destination, then use **Import
+   folder** (**⌘⇧O**). Subfolders are included. You can keep working while
+   NeonDojo scans. **Stop import** finishes the current file.
+3. Check **Failed**, **Warnings** and **Duplicates** in the results. A warning
+   means the game was accepted with something to inspect. Read **Analysis →
+   Notes → Import notes** for issues such as an unfinished game or a
+   transcription error.
+4. Choose **Analyze imported** if you want to calculate results for these
+   games. Where an imported evaluation already exists, you can inspect it
+   first under **Displayed analysis**.
 
-- **Supported formats** (up to 16 MiB per file): **XG** (eXtreme Gammon XG2 v24–40), **MAT** and `.txt` match transcripts (converted via GNUbg), **SGF** (GNUbg), **BGF** (BGBlitz 1.0), and **OGXM** (HedgeHog v2).
-- **Imported analyses:** Existing XG, GNUbg SGF, BGBlitz, and OGXM evaluations are preserved as *imported analysis* with their original units and depths.
-- **Irregularities & import notes:** Transcribed XG and MAT files with recoverable issues (such as a MAT illegal move, score mismatch, unfinished game, or mid-game XG start) are imported with read-only **Import notes** recorded on the match and a warning icon next to PR in the match list.
+| File | What to know before opening |
+| --- | --- |
+| `.sgf` | A GNU Backgammon recording. The example uses this format. |
+| `.mat` or `.txt` | A match transcript. Conversion needs GNUbg. A plain text note is not a match transcript. |
+| `.xg` | eXtreme Gammon XG2, versions 24–40. The importer can keep evaluations and rollouts. |
+| `.bgf` | BGBlitz 1.0, including supported saved evaluations. |
+| `.ogxm` | HedgeHog v2. Stream files with the `.ogxms` extension are unsupported. |
 
-Details: [Import formats](../reference/library.md#import-formats)
+The file limit is 16 MiB per match. A byte-for-byte repeat in the same
+collection opens the existing match on single import. Different exports of
+the same game can still create copies. [Formats and recoverable errors](../reference/library.md#import-formats)
 
 ### Search and filters
 
-![Match database with the advanced filter panel expanded](images/database-filters.webp)
+[![The filter panel for narrowing results by player, event, dates, status and other criteria](images/database-filters.webp)](images/database-filters.webp)
 
-- **Quick pills & Filters:** Toggle **Not analysed**, **With warnings**, or **PR ≥ 8.0** right in the toolbar, or expand **Filters** to combine player, match name, event, round, played/import date range (`YYYY-MM-DD`, German `D.M.YYYY`, or English `M/D/YYYY`), tag, comment, match/money type, result, match length range, **Analysis** status, **Warnings**, **Format** (`XG` / `MAT` / `SGF` / `BGF`), and **Min PR** / **Max PR**. Unapplied edits show an **Unapplied changes** badge until you click **Search matches**; click **Save filter…** to pin the filter as a **Smart collection**.
-- **Notes:** Search tags and comments (free text 3–200 characters) across all notes, matches, or positions.
-- **Position ID:** Lists every exact occurrence of a 14-character GNUbg Position ID with **Database**, **Game**, and **Move** columns. Click a move number to open that exact occurrence.
-- **Duplicates:** Finds matches with the same played record across formats, filenames, or swapped colors (**Identical files** vs **Same moves**), showing each copy's analysis status, PR, tags, comment, and warnings. Use **Select copies** (keeps oldest) or **Keep best copy** (replaces the selection with the remaining copies on this page). Check **Selection & study** before deleting. Selected copies can contain analysis and notes.
-- **Review a set of matches.** Choose **My profile** or right-click a row to filter by a player. Select **Revisit** in the inspector, then filter by that review state and save the filter as a smart collection. **Insights** shows how many distinct matches have each analysis status.
-- **Study a selection.** Check matches across pages and open **Selection & study**. Compare their scores and ratings, remove any unwanted matches and enter a new deck name. **Create deck** adds qualifying native mistakes from both players. See the [review workflow](../reference/library.md#review-workflow) for limits and behavior.
-- **Table customization & Match inspector:** Click column headers to sort, drag header edges to resize, and open **Columns** to toggle optional **Match name**, **Games**, **Format**, **Round**, **Event**, **Location**, **Luck**, **Mode**, or **Comment** columns. Press **I** (or click **Match inspector**) to toggle the resizable right-hand inspector showing metadata, tags, full comment, PR profile, net luck, game-by-game scores, import warnings, and quick actions.
-- **Keyboard navigation:** Outside text inputs and modals, use **j** / **k** (or **↓** / **↑**) to focus rows, **Space** to select, **Enter** or double-click to open a match, **⌘A** to select the page, **R** / **⌘R** to refresh, **I** to toggle **Match inspector**, and **Esc** to close panels or clear selection.
+**Build a list to review later.** Select a match, open its inspector and mark
+it **Revisit**. Set **Review** to **Revisit** in the filters. Run **Search
+matches** and choose **Save filter…**. Name it `Weekend review`. Find it under
+**Smart collections**. When you change a match to **Reviewed**, run the
+saved filter again and it drops out of the list.
+
+- **Quick search** accepts a name, filename, event, tag or comment.
+  **Filters** also covers dates, match length, result, analysis, rating and
+  warnings. Use dates such as `2026-03-15`. **Unapplied changes** means you
+  still need **Search matches**. Remove filter chips to widen the results.
+- **Notes** searches annotations by exact tag or 3–200 characters of text.
+  **Manage Tags** maintains the shared catalog used for matches and positions.
+- **Position ID** takes a 14-character checker arrangement such as
+  `4HPwATDgc/ABMA`, the starting board. Each game may have its own result.
+  Click the move number to reopen the exact occurrence. The same board can
+  occur with completely different dice and stakes.
+- **Insights** summarizes the full search, even if the table has several
+  pages. Use **Columns** to show dates, format, comments or luck. Click a
+  heading to sort, drag its edge to resize it and use **Rows per page** to
+  change how many results you see.
+
+### Check duplicates before removing anything
+
+Open **Duplicates**. **Identical files** means the bytes match. **Same moves**
+can mean two formats or opposite color labels describe the same play.
+Compare notes, warnings and analysis on each copy. **Select copies** leaves
+the oldest unchecked. **Keep best copy** selects the *other* copies on the
+current page. Neither action combines their notes.
+
+Review the checked rows under **Selection & study**. If in doubt, keep both.
+[Export a backup](settings-and-extras.md#database-backup) before removing
+unique work. **Empty database** deletes the matches in that collection.
+To see an unfiltered table, clear the filters instead.
 
 ### Bulk actions
 
-| Action | Selection | Notes |
-| --- | --- | --- |
-| **Open match** | 1 match | Opens in Analysis (**Enter**, double-click, or clicking `#id`). |
-| **Resume match** | 1 paused/unfinished bot match | Continues the match in Playing. |
-| **Edit match details** | 1 match | Edit players, match name, played date, event, round, location, result, scores, PR, comment, and tags. |
-| **Edit selected matches** | 2 to 100 matches | Check the fields you want to apply to every selected match. You can also add or remove tags. |
-| **Analyze selected matches …** | 1 or more | Queues background analysis with one engine and depth (single-match dialogs offer **Open match when finished** vs **Run in background**); click **Bulk analysis** to open the queue popover with progress, errors, **Cancel job**, **Cancel all**, and **Retry**. |
-| **Copy** / **Move** | up to 100 | Copies receive new IDs and retain notes and completed analyses; moves keep IDs (disabled for Engine Duels matches). |
-| **Tags** | up to 100 | Batch edit tags across selected matches. |
-| **Export** | up to 50 | Export **Original files**, **SGF**, or **XG** (multiple matches download as a ZIP). |
-| **Delete** | up to 100 | Skips matches with active analysis jobs; saved positions and flashcards survive. |
+Check a box or press **Space** on a row. **⌘A** selects the page. Verify the
+count across pages before using the action bar.
 
-> **Novice:** After importing a match, click **Analyze imported (N)** (or **Analyze N unanalyzed…** in the database header) at the default 3-ply. For a single match, choose **Open match when finished** to jump straight to **Statistics**, or **Run in background** and watch progress in the **Bulk analysis** queue popover.
->
-> **Pro:** The **ID** column is a stable match number that survives renames and moves. Combine **Position ID** search with **Database**, **Game**, and **Move** to check how often a reference position has appeared across your archive.
+| Task | Steps and result |
+| --- | --- |
+| Analyze a few games | **Analyze selected matches …** → choose one engine and depth. Follow progress under **Bulk analysis**. Use **Retry** on failed jobs. **Cancel job** stops a job. |
+| Find games that still need analysis | **Analyze N unanalyzed…** or **Analyze eligible results…** prepares eligible matches across pages. Check the count. Imported evaluations and jobs already in progress can explain exclusions. |
+| Compare a group | **Selection & study → Compare losses** shows which results have complete coverage. Enter a new deck name and use **Create deck** to collect eligible mistakes from both players. Check the added and skipped counts. A new deck can be empty. |
+| Correct metadata | **Edit match details** changes one match. **Edit selected matches** applies checked fields to 2–100 matches. A checked blank field clears the value. **Tags** adds or removes tags in bulk. |
+| Reorganize games | **Move** keeps the ID. **Copy** gives an independent ID and keeps notes and completed analyses. Check up to 100 matches. |
+| Share games | **Export** supports up to 50 matches and 64 MiB combined. **Original files** preserves original data. **SGF** is useful for replay. A new **XG** export omits analysis and notes. Multiple files form a ZIP. |
+| Delete unwanted copies | **Delete** asks for confirmation, skips active jobs and handles up to 100 matches. Bookmarks and cards survive. The full recording and original export require the source. |
 
-Details: [Match databases](../reference/library.md#match-databases) · [Bulk actions and exports](../reference/library.md#bulk-actions-and-exports)
+[Queue rules, exports and recovery after an interruption](../reference/library.md#bulk-actions-and-exports)
 
----
+## Positions
+
+Press **⌘4**. Start with **Saved positions** (1), **All analyzed decisions**
+(2) or **Similar positions** (3). Use **↑** and **↓** to change the preview.
+**Enter** opens the selected occurrence in Analysis. Drag the divider to
+enlarge the preview.
+
+### Saved positions
+
+1. In **Analysis → Checker**, select the 3–1 and click the bookmark above
+   the board or press **B**. If already highlighted, leave it on.
+2. Open **Positions → Saved positions** and select `first-game.sgf`.
+   Check the dice, deck and any notes in the preview.
+3. Turn on **Hide answers** before solving it. **Reveal this decision**
+   shows one answer. Change rows to hide it again. **Practice one** (**P**)
+   starts a drill for the highlighted decision.
+4. Open **Review history** to see whether you have rated this question,
+   when it is due and how previous reviews went. A bookmark alone has no schedule.
+
+[![The bookmarked opening with a preview of the board, Openings deck and saved question](images/positions-saved.webp)](images/positions-saved.webp)
+
+**More filters** can narrow the list by dice, player, cube, game plan, loss
+and notes. A single die matches either die. A pair matches in either order.
+**Raw score** means points already earned. **Away score** means points still
+needed. At 3–1 in a five-point match the same players are 2-away and 4-away.
+
+Save a search you use often. **Collections** reopens searches from saved
+positions or analyzed decisions. Check multiple rows to **Add to deck** or
+**Remove from collection**. The latter offers **Undo**. A saved decision
+retains its position details and notes if you later remove the source match.
+
+### Build a position without a match
+
+1. Open **Positions → New position** (**N**). Choose **Starting position**,
+   **White** under **On roll** and enter `3 1` in **Dice**.
+2. To reproduce the exercise, choose **Money**, scores 0–0, cube enabled
+   at 1 and centered, with Jacoby on. For a position from a book, copy its
+   actual scores, cube owner and dice. Leave dice blank for a pre-roll board.
+3. Name the position and choose **Save and open**. In **Analysis → Checker**
+   use **Recalculate position**. Look for `8/5 6/5` in the results. Since
+   you created a position, there is no recorded opponent reply.
+4. To keep the original and change just the score, choose **Edit position**
+   in the preview or the pencil in Analysis. Use **Save variant and open**.
+
+[![Edit position with the starting board, 3 1 dice and money settings. Save variant and open keeps the source](images/positions-editor.webp)](images/positions-editor.webp)
+
+To set up another board, choose a **Template** such as **Bearoff**, then drag
+checkers among points, the bar and the tray. Choose **White**, **Black** or
+**Remove** to edit by clicking. **⌘Z** undoes a change, **⌘⇧Z** restores it.
+**Save & stay** keeps the editor open for another setup.
+
+**Have an ID?** Select the player on roll before loading a GNUbg Position ID.
+A combined `PositionID:MatchID` or an `XGID=…` can also set the dice, score
+and cube. Paste it and choose **Load board**. Check the result before saving.
+Use **Copy GNUbg ID** or **Copy XGID** to share the setup.
+
+### All analyzed decisions
+
+Find a decision even if you never saved it. Start with a simple search.
+
+1. Choose **All players** or your name. Select **Checker play** and an
+   **Error** loss cutoff. Click **Search decisions**. Each match contributes
+   its selected analysis. If there are no results, widen the cutoff to
+   **All**, clear filters and check that the match has been analyzed.
+2. Choose a row. Compare **Showing played** and **Showing best**. Use
+   **Changed points** to see where checkers moved. **Hide answers** lets
+   you try the next one without seeing its evaluation.
+3. Try **More filters → Theme → Making points** to find moves like the
+   opening exercise. For cube practice, choose a cube decision and filter
+   by score situation, cube stage or ownership instead. Run the search again.
+4. Use **Practice results** for up to 20 eligible decisions, or check rows
+   for **Practice selected** or **Add selected**. **Patterns** becomes
+   available after you run a search for one player. [Read the pattern counts](reading-results.md#comparing-groups-of-matches).
+
+[![Analyzed checker and cube decisions in loss order with their sources and the selected board on the right](images/positions-decisions.webp)](images/positions-decisions.webp)
+
+Check up to 200 rows across pages. Changing the search clears that selection.
+**Analyze selected** counts distinct checker positions with a roll. Confirm
+the engine and depth. **Stop analysis** leaves completed results available.
+
+### Similar positions
+
+Select the saved opening and use **Find similar positions** (**S**).
+With other matches in the library, the first few results may look identical
+because many games start from the same board. **Distance 0** describes the
+checker arrangement from the mover’s side. Compare dice, score and cube separately.
+
+[![Several games start from the same board. The rolls and scores vary despite a distance of zero](images/positions-similar.webp)](images/positions-similar.webp)
+
+Select **Same dice** to hold the roll constant. Add **Same match score** or
+**Same cube value and owner** one at a time. If nothing remains, remove a
+filter or try **Include current match**. The source and its copies are
+normally excluded. **Search by ID** also accepts a target you have never
+saved. **Practice results** lets you try eligible rolls among the nearest
+50 boards. Check at least one move to record a practice summary.
+
+**Compare two starting boards.** Select a row, choose **Pin** (**C**), then
+select a different row in any Positions tab. Choose **Compare**. Rings mark
+changed points. Check the context under the boards, then use **Unpin** to
+clear the reference. To play out different replies from one decision,
+use [Analysis → Explore](analysis.md#trying-two-lines).
+
+[![Compare marks changes between the pinned opening and another decision while listing dice and score separately](images/positions-compare.webp)](images/positions-compare.webp)
+
+[How similarity works](../reference/library.md#similar-positions) · [Practice and review controls](../reference/library.md#review-and-practice-controls)
 
 ## Player database
 
-![Player database with the result table and a selected player profile](images/players.webp)
+Click your name in a match or press **⌘6** and search for it. Open **Profile**
+and check the aliases and matches. You can use a single player entry
+immediately. A name from a bot match appears under **NeonDojo**. The bot
+itself has no personal profile.
 
-**Player database** catalogues players from your imported matches and the human side of NeonDojo bot matches. The **Profile** button in the header opens your saved settings presets. [Configuration profiles](settings-and-extras.md#configuration-profiles)
-
-- **Resizable sidebar, search & sort.** Drag the vertical divider to resize the player list (NeonDojo remembers its width). Search by display name or alias, sort by **Player**, **Matches**, or **Games**, or click **New virtual** to create a virtual profile. Duplicate names across platforms display their platform badges underneath. Once you have at least one virtual profile, a **Virtual profiles** strip appears at the top for one-click access.
-- **Sticky header & shortcuts:** The selected profile's header stays pinned while you scroll. Use **Back** / **Forward** (`⌘[` / `⌘]`) to revisit players you opened, `1` / `2` / `3` to switch between **Profile**, **Stats**, and **Insights**, and **Refresh** (`R` / `⌘R`) to reload. Quick actions let you click **Set as my profile** on a virtual profile or **Add to virtual profile …** on an unassigned real profile.
-- **Profile tab:** Shows known aliases or included members, overall/checker/cube **PR** per analysis profile, and the paginated match history.
-- **Jump from anywhere:** Click either player's name in the **Analysis** header, either **White** or **Black** in **Match database**, either player in the preview in **Positions → All analyzed decisions**, or **Open player profile** in **Study → My recurring mistakes** to open that player directly.
-- In **Edit profile**, rename the player, choose a country by name or three-letter code, and enter a year of birth, **Profile PR**, comment, or tags (one per line). The country flag appears next to the player in the directory. Enter Profile PR manually.
-- **Analyze unrated matches …:** Finds every eligible match of the player that still lacks a PR and opens the batch analysis dialog right inside **Player database**.
-
-### Stats and Insights
-
-![Stats for one player with the record, PR over time, results by match length, rivals, luck and dice](images/players-stats.webp)
-
-![Insights with the radar of loss rates against opponents and the strengths and weaknesses list](images/players-insights.webp)
-
-Open a player or virtual profile and choose **Stats** (`2`) or **Insights** (`3`). Both tabs share one filter bar. Use **Filters** to expand the database, eligibility and format options. The available choices include **period** (**All time**, **12 months**, **90 days**, **30 days**), **Only matches played without learning aids**, **Database**, **Format** (**All formats**, **Match play**, **Money game**), and **All** / **Last 25** / **Last 50** matches. NeonDojo remembers these choices on this Mac. If the displayed analyses mix native and imported results, a warning badge shows the native/imported split.
-
-#### Check your progress in Stats
-
-Choose **Last 25** to see how many of those matches have a performance rating. The chart skips unrated matches and leaves older results outside the window. Choose an analysis profile to see its recent and all-time PR. With 20 rated matches you can compare the latest ten to the previous ten. Lower PR means less loss.
-
-Click a trend point to pin it. Double-click or press **Enter** to open that match. Select a length or **Head-to-head** beside a rival to narrow the selection. **All rivals** expands the list. Check the coverage before reading the luck results. Dice includes opening rolls.
-
-#### Choose what to practice in Insights
-
-1. Sort **Decision groups** by contribution to find where you lose the most equity overall. Switch to loss rate for cost per decision or impact for a comparison. Check both sample sizes before drawing conclusions. Loss rate includes all analyzed decisions, so it can differ from PR.
-2. Choose **Previous window** with **Last 25** or **Last 50** to compare consecutive samples. To compare profiles, search the sidebar by name or alias and use **Compare**. **Radar** shows the shape of the differences.
-3. Select a group, theme, coach's note, score situation or cube stage. The inspector shows the 20 largest losses at most. Use the arrow keys in the ranked list or inspector, **Space** for played and best checker moves, and **Enter** in the inspector to open Analysis. **Explore in Positions** finds all matching positive losses.
-4. Save the training view. Practice the largest playable errors or choose **Practice one per game** for more variety. Use **Add to deck** to revisit a decision in Study.
-5. After adding more matches, choose **Added since save**. Compare the contribution to loss rate and decision count with the saved sample. Use **Recall view** to return to the original filters. Saving again replaces this player's baseline.
+[![A player profile with its alias, separate checker and cube ratings and the match that contributed them](images/players.webp)](images/players.webp)
 
 ### Aliases, merges, and virtual profiles
 
-A **player profile** is one entry in the player list. It can hold several **aliases**, each with a name and a platform. A **virtual player profile** groups whole player entries and shows their combined match history and performance rating (PR).
-
-The **Aliases** section of a player profile shows the name and platform for each alias. On a virtual profile, **Included player profiles** shows each member with its own aliases underneath.
-
-- Use **Edit profile → Add alias** to register a name and platform for that player. For bot matches, use the NeonDojo platform and the name you play under. If an alias already belongs to another player entry, merge the two entries or add both to a virtual profile.
-- Use **Edit profile → Merge player profiles** when two entries should become one. The profile you keep receives the other entry's aliases and matches.
-- Use **New virtual profile … → Add member …** to group player entries. Add a player profile once to include all its aliases. If your accounts have separate player entries, you can add each of them as a member. A member's **Part of** link opens its virtual profile.
+| Situation | What to do |
+| --- | --- |
+| One player also uses another name | **Edit → Add alias** records the name and its platform. |
+| You already have several player entries and want a combined view | **New virtual** creates a group. Use **Add member …** to include the entries. They remain individually accessible. |
+| You confirmed that two entries represent the same person and want a single permanent entry | Back up first. Open the entry to keep and use **Merge …**. The other entry is removed and its aliases and history move to the retained player. |
+| You want to store biographical details | **Edit** can set a display name, country, birth year, tags, comments and a manual **Profile PR**. This entered rating is separate from calculated match ratings. |
 
 ### A worked example
 
-Alex Rivera is a fictional player. Alex already has one player profile, one virtual player profile, and two saved configuration profiles in the same library.
+Alex uses `Alex` against the NeonDojo bot and `rivera24` on both OpenGammon
+and BackgammonGalaxy. A name and platform together form an alias. Check the
+platform before grouping names that happen to match.
 
 #### One player entry with three aliases
 
-The player list has an entry named **Alex Rivera**. Its aliases identify the names used in individual matches.
-
-| Platform | Alias | Matches in Alex's library |
-|---|---|---:|
-| NeonDojo | `Alex` | 0 |
-| OpenGammon | `rivera24` | 21 |
-| BackgammonGalaxy | `rivera24` | 62 |
-| **Total** | | **83** |
-
-Alex uses the same spelling, `rivera24`, on both sites. NeonDojo uses the name and the platform together, so an imported OpenGammon match goes under the OpenGammon alias and a Galaxy match goes under the Galaxy alias. Both aliases point to the same **Alex Rivera** player entry. The **NeonDojo** alias is already registered for future games against the bot. It currently has zero matches.
+If all three aliases already appear in the same **Profile**, check the
+match list there. You can group that single entry to make it selectable
+under **My player profile**. If the names belong to separate player entries,
+you can group those without merging anything.
 
 #### A virtual profile with the same name
 
-The **Virtual profiles** section has another entry named **Alex Rivera**. Its member list contains just one player profile, also called **Alex Rivera**. That member brings all three aliases with it, so both entries show the same **83 matches**. The regular entry shows the aliases and has a **Part of** link. The virtual entry shows the member and has the **My profile** badge because Alex selected it under **Settings → General → My player profile**.
+The virtual profile can have the same display name as a member. Look at
+the list of members to identify the group.
+
+1. Search for `Alex` and confirm which entry contains the bot match.
+2. Choose **New virtual**, name it `Alex Rivera` and click **Create**.
+   An empty group initially has no games. Use **Add member …** to add Alex.
+3. Check **Included player profiles**. If the two online aliases already
+   belong to one member, add that member once. If they belong to separate
+   entries, add both. For 21 OpenGammon matches and 62 distinct Galaxy
+   matches you would see 83 online matches, plus the bot games.
+
+[![Alex Rivera is a virtual group. The first member Alex brings a NeonDojo alias and one bot match](images/players-virtual.webp)](images/players-virtual.webp)
+
+Each player can belong to one virtual profile at a time. Follow **Part of**
+to find its group. Removing a member changes the combined view and leaves
+that player’s own matches intact.
 
 #### The settings preset named Alex
 
-The **Profile** button in the header shows **Alex**, the active configuration preset. In this example, the library has these two presets.
-
-| Configuration profile | Default **Player name** | Analysis engine and depth | Bot engine and depth |
-|---|---|---|---|
-| **Alex** (active) | `Alex` | GNUbg, 3-ply | NeonGammon, 1-ply |
-| **Standard** | Blank | GNUbg, 3-ply | GNUbg, 1-ply |
-
-Under **Alex**, new games start with `Alex` as the default human name. A bot match played with that name is catalogued under the **NeonDojo** alias `Alex` and appears in both **Alex Rivera** entries. The **My player profile** selection is shared by the two presets. With either preset, **My recurring mistakes** in Study and **All analyzed decisions** in Positions preselect the virtual **Alex Rivera**.
+Suppose the header also says **Alex**. That is a saved set of preferences.
+Changing its board or analysis depth leaves the group’s membership alone.
 
 ### Set My player profile
 
-Select your virtual profile under **Settings → General → My player profile**. Its included players and aliases appear below the choices so you can check the group before clicking **Apply**. The Player database opens the saved virtual profile first, and Study, **My recurring mistakes**, and **All analyzed decisions** start with your player selected.
+Open **Settings → General → My player profile**, select the virtual profile,
+check its included names and click **Apply**. Alternatively use **Set as my
+profile** on the virtual profile. Look for your name the next time you open
+**Study → My recurring mistakes** or **Positions → All analyzed decisions**.
 
-Completed bot matches count toward PR when played in **Competition** mode without learning aids.
+This selection is shared by the library’s configuration profiles.
+**Player name** fills in the name for new games. **Profile** in the main
+header [switches settings](settings-and-extras.md#configuration-profiles).
 
-[Player database reference](../reference/library.md#player-database) · [Virtual player profiles reference](../reference/library.md#virtual-player-profiles)
+### Stats and Insights
 
----
+#### Check your progress in Stats
 
-[← Study & Flashcards](study.md) · [Next: Extras, Profiles & Settings →](settings-and-extras.md)
+[Why PR 8.1 and loss rate 4.8 both appear here](reading-results.md#player-statistics) · [Read the Luck and Dice charts](reading-results.md#luck-and-the-dice-chart)
+
+Choose **Stats → Last 25**. Read the count of rated matches first. If only
+14 have ratings, there are 14 points in the chart. The example below has a
+single rated match, enough to inspect a result but too little to show a trend.
+
+[![Stats shows one rated match, its result by length, the opponent, luck and dice](images/players-stats.webp)](images/players-stats.webp)
+
+- Use the same analysis profile over time. **Recent PR** weights up to
+  ten rated matches by decision count. With 20 you can compare two groups
+  of ten. A lower PR means less value lost per rated decision.
+- Click a chart point to highlight it, then **Enter** or double-click to
+  open the match. Choose a match length or **Head-to-head** for a rival
+  to narrow both tabs. Check luck coverage and separate opening rolls
+  from ordinary dice before comparing them.
+- Use **Analyze selection** for the filtered group. **Analyze unrated
+  matches …** looks across the player’s eligible history for matches without
+  an analysis. For a calculated PR choose GNUbg and the whole match.
+  Assisted or running bot games still appear in the list without contributing to PR.
+
+#### Choose what to practice in Insights
+
+[Work through the Doubling row](reading-results.md#choosing-a-practice-topic) · [Read the radar, themes and cube chart](reading-results.md#reading-the-other-insights-panels)
+
+[![Decision groups ordered by contribution, with checker themes and an inspector for the largest losses](images/players-insights.webp)](images/players-insights.webp)
+
+1. Choose **By contribution** to see which groups account for the most
+   loss. **By loss rate** compares cost per analyzed decision within each
+   group. **By impact** compares against a reference and accounts for how
+   often the group occurs. A star warns of a small sample.
+2. Select a group, theme or coach’s note such as **Missed point**. Inspect
+   a few of the largest mistakes. Press **Space** to compare checker plays.
+   Try **Practice one per game** for variety or **Explore in Positions**
+   to see all matching losses.
+3. Choose **Save training view**. After importing more matches, select
+   **Added since save**. Compare counts and contribution before drawing
+   conclusions. Reanalyzing an existing game does not add a new match.
+4. Use **Recall view** to return to the saved filters. Saving again replaces
+   that player’s baseline. **Previous window** compares consecutive groups
+   of 25 or 50. To compare another player instead, use **Compare** beside
+   their name and inspect the **Radar** chart.
+
+[← Study](study.md) · [Next → Extras, Profiles & Settings](settings-and-extras.md) · [Library reference](../reference/library.md)

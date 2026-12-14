@@ -1,165 +1,268 @@
 # 5. Extras, Profiles & Settings
 
-Measure engine speed, run paired engine duels, back up or restore your library, switch configuration profiles, and customize engines, themes, error thresholds, and languages.
+You can [try the opening lesson](README.md#your-first-decision) with the
+defaults. Come back here when you want to keep your work safe, change how
+the board looks or choose how much help to get.
 
-[← Library, Positions & Players](library.md) · [Next: Learning Paths, Shortcuts & Help →](reference-and-help.md) · [Extras reference](../reference/extras.md) · [Settings reference](../reference/settings.md)
-
----
+| I want to… | Go to |
+| --- | --- |
+| Move my games and cards to another Mac | [Database backup](#database-backup) |
+| Use the colors in these pictures | [Appearance](#appearance) and [Board](#board) |
+| Keep two different sets of preferences | [Configuration profiles](#configuration-profiles) |
+| Tell NeonDojo which games are mine | [General](#general) |
+| Get fewer warnings | [Playing](#playing) and [Error grades](#error-grades) |
+| Start playing or check a missing engine | [Engines on this computer](#engines-on-this-computer) |
+| Find out how long deeper analysis takes | [Benchmark](#benchmark) |
 
 ## Extras
 
+### Database backup
+
+**Make a copy before a large import, a cleanup or a move to a new Mac.**
+A library backup includes all your match databases, analyses, notes, profiles,
+cards and study history. To share just one game, use a [match export](library.md#bulk-actions).
+
+[![Database backup has separate controls to export a copy and choose a file to restore](images/extras-backup.webp)](images/extras-backup.webp)
+
+1. Press **⌘7** and open **Database backup**. Check that the library you
+   want to copy is open. Save any unfinished notes.
+2. Choose **Export backup**. Give the file a date and keep the
+   `.neondojo-sqlite` ending. Save a copy on a separate drive you control.
+3. Wait for the export to finish. In Finder, check that you can locate the
+   new file. You can continue working in the original library.
+
+**Restoring replaces the active library.** Export the current library first
+if it contains anything you want to keep. To combine matches from two
+libraries, use [export and import](library.md#importing) instead.
+
+1. Finish any benchmark, engine duel, AI assessment or Anki sync. Under
+   **Restore backup**, click **Choose backup file**. Choose the snapshot.
+2. In the preview, compare the date and counts of matches, positions and
+   cards with what you expected. If anything looks wrong, cancel here.
+3. Choose **Review database replacement** and compare both libraries. Only
+   choose **Replace database** if you want to replace the current one.
+   Wait for the workspaces to reload. Open a familiar match and check a deck.
+4. To go back, use **Switch to Previous Library**. The library you leave
+   becomes the previous one. Keep the exported file for long-term storage.
+
+The receiving Mac keeps its own engine paths, CPU settings and opening-book
+paths. Check these on the new Mac and opt back into automatic Anki sync if
+you use it. [Backup compatibility, space and size limits](../reference/extras.md#database-backup)
+
 ### Benchmark
 
-![Engine benchmark with engine, measurement type, depths, comparison and history](images/extras-benchmark.webp)
+An engine is the program that evaluates decisions. A benchmark times it
+on the same sample every time. Try this before analyzing a large folder.
 
-Measure how fast your Mac runs each engine on the bundled **WC2014 v1** reference match (Yazawa vs. Mayfield, 11 points, 10 games, 460 checker moves):
+1. With no game in progress, open **Extras → Benchmark**. Choose
+   **NeonGammon**, **Match analysis** and one shallow depth, for example
+   **2-ply**. Click **Start benchmark**.
+2. Look for a completed row in **History**. Read the total time for the
+   built-in WC2014 match and the average time per move. The average covers
+   460 checker moves across ten games. Your own games will vary.
+3. Repeat with **3-ply**. Is the extra wait worth it for the whole folder?
+   You can analyze at the quicker depth and revisit a close choice later.
+   Matching runs also help NeonDojo [estimate analysis time](../reference/analysis.md#analysis-time-estimates).
 
-1. Choose **Benchmark engine**: **NeonGammon**, **GNUbg**, **PureTD**, or **TachiAI**.
-2. Choose **Match analysis** (calibrated across the 460 moves) or **Play-turn latency** (11 representative checker turns).
-3. Select one or more supported depths and click **Start benchmark** (or **Measure play-turn latency**). Depths run from lowest to highest in the background; other NeonDojo engine work waits until the benchmark finishes or is cancelled.
-4. **Comparison** shows the median and range once three runs share the same machine, engine, and protocol. NeonDojo uses completed match-analysis benchmarks to calibrate [analysis time estimates](../reference/analysis.md#analysis-time-estimates). Sort **History** by any column or delete finished runs permanently.
+[![Benchmark with the measurement and depth controls above a completed run in History](images/extras-benchmark.webp)](images/extras-benchmark.webp)
 
-Details: [Engine benchmark](../reference/extras.md#engine-benchmark)
+For the delay between your move and the bot’s response, choose **Play-turn
+latency** and **Measure play-turn latency**. This times eleven sample turns.
+**Comparison** shows the median and range after three comparable runs.
+Deleting a finished run removes it from future comparisons.
+
+Other engine work waits during a benchmark. **Cancel run** frees the engines
+if you need to play. [What the timers include](../reference/extras.md#engine-benchmark)
 
 ### Engine duels
 
-![Engine duels with the series list and the results of a completed series](images/extras-duels.webp)
+Use a duel to find a game in which two computer players chose different
+moves. You can review it even if you have no matches of your own.
 
-Pit two engine configurations against each other over many matches or cubeless money blocks:
+1. In **Extras → Engine duels → New series**, choose a playing strength for
+   **Engine A** and **Engine B**. Try the same engine at two depths.
+2. Choose **Point match**, five points, one pair and **Paired with sides
+   swapped**. Click **Start series**. Each side gets a turn with the same
+   dice sequence. Different moves can lead to different games.
+3. Open **Analysis** on a completed match. Compare one decision with the
+   corresponding one in the other game if they reached the same position.
 
-- **New series:** Pick the engine and playing strength for **Engine A** and **Engine B** (**NeonGammon** 1–4 ply, **GNUbg** 1–5 ply, **PureTD** 1–3 ply, **TachiAI** 1–4 ply), **Format** (point match 1–25 points, or **Money games without cube** in blocks of 1–1,000 games), and count (up to 1,000 matches, blocks, or pairs).
-- **Paired with sides swapped** *(default)* plays each dice sequence twice with sides reversed, dramatically reducing luck variance.
-- **Progress & resumption:** Live progress tracks the current match/block, game, score, and remaining time. Cancelled or interrupted series resume cleanly from the last verified game via **Resume series**; **Delete series** removes the series entry while keeping completed games in **Match database → Engine Duels**.
-- **Results:** Displays win rate (or points per game), **CPU time per move** (and elapsed time), and a **95% confidence interval** once at least 20 complete pairs/blocks finish. Click **Analysis** on any match row to inspect it directly, or **Repeat series …** to reuse settings and seed.
+[![New series with two playing strengths, a five-point match and one pair with sides swapped](images/extras-duels.webp)](images/extras-duels.webp)
 
-Details: [Engine duels](../reference/extras.md#engine-duels)
+A single pair gives you games to inspect. To estimate strength, run more
+pairs and look at the win rate and its uncertainty. A wide **95% confidence
+interval** means the estimate is still imprecise. For **Money games without
+cube**, also look at points per game. Compare **CPU time per move** to see
+what the extra search cost.
 
-### Database backup
-
-Keep portable `.neondojo-sqlite` snapshots of your entire library (matches, analyses, notes, profiles, and study history):
-
-- **Export backup:** Saves a verified `.neondojo-sqlite` snapshot (within the 16 GiB restore limit).
-- **Restore backup:** Choose a compatible snapshot to preview counts, compare against your current library, and replace the active library. Your Mac keeps its local GNUbg path, engine thread counts, opening-book paths, and benchmark machine identity. Finish active benchmarks, duels, AI assessments, or Anki syncs before restoring.
-- **Switch to Previous Library:** After any restore, toggle back to the retained previous copy in one click.
-
-```mermaid
-sequenceDiagram
-  participant U as You
-  participant B as NeonDojo
-  U->>B: Choose backup file
-  B->>B: Verify SQLite snapshot and schema
-  B-->>U: Preview: creation time, matches, positions, flashcards
-  U->>B: Review database replacement
-  B-->>U: Compare backup counts with current library
-  U->>B: Replace database
-  B->>B: Stage and activate restored library generation
-  B-->>U: Success — reload NeonDojo
-```
-
-> **Novice:** Export a backup regularly — and always before restoring another snapshot or moving to a new Mac.
-
-Details: [Database backup](../reference/extras.md#database-backup)
+**Resume series** starts again after the last verified game. **Repeat series …**
+reuses settings and the starting number for the dice sequence. **Delete
+series** leaves the archived games under **Match database → Engine Duels**.
+[How to compare speed and strength](reading-results.md#speed-and-engine-comparisons) · [Formats, limits and result calculations](../reference/extras.md#engine-duels)
 
 ### About NeonDojo (Versions)
 
-![About NeonDojo shows the NeonDojo version and the availability of GNU Backgammon, NeonGammon, TachiAI and PureTD](images/extras-versions.webp)
+If an engine is missing or your screen differs from the guide, open
+**NeonDojo → About NeonDojo** in the Mac menu bar. Check the version at
+the top and the availability of the engine you chose. Expand **Technical
+details** for more information. Use **Copy version information** when
+reporting a problem. Review the copied text for personal paths before sharing it.
 
-Open **NeonDojo → About NeonDojo** in the macOS menu bar to inspect the running version and build commit, license notice, and availability/versions of **NeonGammon**, **PureTD**, **GNU Backgammon**, and **TachiAI** (including BGBlitz version and weight set). Expand **Technical details** for full commit hashes and engine outputs, or click **Copy version information** when reporting a bug.
-
-Details: [Version information](../reference/extras.md#version-information)
-
----
+[![About NeonDojo lists the app version and availability of GNU Backgammon, NeonGammon, TachiAI and PureTD](images/extras-versions.webp)](images/extras-versions.webp)
 
 ## Profiles and Settings
 
 ### Configuration profiles
 
-The **Profile** button in the header switches between **configuration profiles**, your saved presets for analysis, play, and appearance. Player identities and match history are managed in the **Player database**. [Aliases, merges, and virtual profiles](library.md#aliases-merges-and-virtual-profiles)
+A **configuration profile** remembers how you want the app to behave. A
+**player profile** groups the games you played. Changing the board for your
+evening practice leaves your games and cards in the same library.
 
-On every launch, **Choose a profile** opens first with your last-used profile preselected so you can confirm with **Continue**, switch profiles, create a new named profile from NeonDojo's defaults (**Create profile…**), or choose **Quit NeonDojo** before entering the workspace.
+Try keeping a dark board for the evening while preserving your usual setup.
 
-The header shows your active configuration profile and flags it *modified* whenever settings diverge from saved values. Use the **Profile** menu for these actions.
+1. On launch choose **Standard → Continue**. The last profile you used is
+   selected next time. **Create profile…** starts from the built-in defaults.
+2. Open **Settings** with **⌘,**. Make the [Appearance](#appearance) and
+   [Board](#board) changes below and click **Apply**.
+3. Look for **modified** next to the profile in the header. **Apply** made
+   those settings active. The saved preset still has the old values.
+4. Open **Settings → Profiles**, enter `Evening` as the profile name and
+   choose **Save as new profile**. Switch between your saved setups in the
+   **Profile** menu. Check the name in the header.
 
-- Switch profiles (with **Save and switch** or **Discard and switch** if modified)
-- Choose **Show changes** to inspect every modified field and revert individual settings
-- Choose **Manage profiles** to jump to **Settings → Profiles**
-
-Configuration profiles store engines, default depths, error thresholds, playing defaults, your default player name, language, sound, interface and board appearance, and opening-book references. Machine-specific engine paths and local window/table widths stay on this Mac.
-
-[Configuration profiles reference](../reference/settings.md#configuration-profiles)
+With unsaved profile changes, **Show changes** lets you inspect and revert
+individual settings. **Save and switch** updates the profile you are leaving.
+**Discard and switch** leaves its saved version intact.
 
 ### Settings categories
 
-Click the gear icon in the header (or press **⌘,**) to open Settings. Use **Up**/**Down** and **Home**/**End** to switch categories. Click **Apply** to save while keeping Settings open; closing with unsaved edits prompts to **Apply**, **Discard draft**, or **Keep editing**.
+Click the gear in the header or press **⌘,**. Choose a category on the left.
+**Apply** saves your edits and leaves Settings open. When you close with edits
+pending, choose **Apply**, **Discard draft** or **Keep editing**.
 
 #### General
 
-![Settings: General](images/settings-general.webp)
+Choose **English** or **Deutsch**. Under **Player name**, enter the name you
+want to see in new games. Use the same spelling to find your bot matches later.
 
-Choose the interface language (**English** or **Deutsch**) and set the two player fields under **General**.
+[![Alex is the name for new games. The selected virtual profile below includes the Alex account from NeonDojo](images/settings-general.webp)](images/settings-general.webp)
 
-- **Player name** fills in your name when you start a new game. It belongs to the active configuration profile. For bot matches, the name you play under identifies your NeonDojo alias in the Player database.
-- **My player profile** selects the virtual player profile that represents you in the Player database, Study, and Positions. **Included player profiles** previews the players and their aliases for the current choice. All configuration profiles in the library share the selection you apply. [A worked example](library.md#a-worked-example) · [Set My player profile](library.md#set-my-player-profile)
+If you also play online, [group your names](library.md#a-worked-example).
+Choose that group under **My player profile** and check **Included player
+profiles** before applying. This tells Study and Positions whose decisions
+to find. It applies to every configuration profile in this library.
 
 #### Appearance
 
-![Settings: Appearance](images/settings-appearance.webp)
+Choose **Ocean** under **Interface theme** and **Dark** under **Display mode**
+for the menus and panels in these pictures. Check the preview and click
+**Apply**. **System** follows your Mac when it switches between light and dark.
 
-Choose **Graphite**, **Club**, **Paper**, **Ocean**, or **Leonie** in **Light**, **Dark**, or **System** mode with an instant live preview. Ocean uses pale blue surfaces in Light mode and deep navy in Dark mode. Leonie pairs blush pink in Light mode with deep plum and pink accents in Dark mode.
+[![The Appearance preview shows Ocean and Dark selected, with window size limits below](images/settings-appearance.webp)](images/settings-appearance.webp)
 
-Scroll to **Window size** to limit the main window on this Mac. Choose a [display preset](../reference/settings.md#window-size) or resize the window as you like and select **Use current window size**. To constrain just the width, check **Unlimited** beside **Maximum height**. Select **Apply** to save. **Window → Zoom** centers the largest window that fits your limits. **Reset to Unlimited** followed by **Apply** removes both limits.
-
-#### Analysis
-
-![Settings: Analysis](images/settings-analysis.webp)
-
-Select the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, the four **Error thresholds**, opening books (**Manage opening books**), and a shortcut to **Benchmark**.
-
-#### Playing
-
-![Settings: Playing](images/settings-playing.webp)
-
-Select the default **Engine for future games**, playing strength (including **2-ply + Top-2 (10 mEq)** for NeonGammon), default match length, checker color, default play mode, **Open training analysis automatically**, **Game sounds**, and **Bear-off direction** (**Left** or **Right**).
+To leave space for another window, resize NeonDojo, choose **Use current
+window size** and apply. **Window → Zoom** now fits those limits.
+**Reset to Unlimited** and **Apply** remove them. [Window sizes](../reference/settings.md#window-size)
 
 #### Board
 
-![Settings: Board](images/settings-board.webp)
+Select **Pelagic**. Set **Checker set**, **Doubling cube** and **Dice** to
+**Match board**. Check the preview and click **Apply**. If the arrows blend
+into a point, change their color or opacity and check again.
 
-Choose from eleven built-in boards — including the pink **Leonie** board with a subtle unicorn silhouette and the turquoise-and-coral **Miami** briefcase — or import third-party archives via **Import theme ZIPs…**. Mix and match **Playing surface**, **Checker set**, **Doubling cube**, and **Dice** independently (**Match board** follows the board; **Match checkers** follows the checker set), customize **Move preview arrows** color and opacity, and save combinations with **Save theme…**.
+[![The selected Pelagic tile, matching pieces and an orange move arrow in the board preview](images/settings-board.webp)](images/settings-board.webp)
+
+You can mix pieces from different boards. **Match checkers** follows the chosen
+set. Keep a combination with **Save theme…** or use **Import theme ZIPs…**
+for a compatible archive. [Boards and imported artwork](../reference/settings.md#board-artwork)
+
+#### Analysis
+
+For the [opening lesson](README.md#your-first-decision), choose **NeonGammon**
+and **2-ply**. Set **Analysis scope** to **Entire match** if you usually
+want to review every game. Choose **Game analysis** for a quick look. Check the
+scope again under **Analysis options** before starting a long job.
+
+[![The saved 3-ply and Game analysis defaults can be changed to 2-ply and Entire match for the exercise](images/settings-analysis.webp)](images/settings-analysis.webp)
+
+Keep the thresholds unchanged for the first few games. **Manage opening
+books** lets you add [a reference for early moves](analysis.md#opening-book).
+
+#### Playing
+
+For regular practice choose your **Engine for future games**, strength,
+**Tutor**, three points and your preferred color. The picture shows the
+settings before switching from Coach and seven points. If the board faces the
+wrong way, change **Bear-off direction**. Try one new match to check the
+defaults. An existing match keeps the choices it started with.
+
+[![Playing preferences with Coach and seven points selected. Choose Tutor and three points for the exercise](images/settings-playing.webp)](images/settings-playing.webp)
+
+For fewer interruptions adjust the warning level or [change feedback mode](playing.md#play-modes).
+In Training, turn off **Open training analysis automatically** to ask for
+help only when you want it. **Game sounds** controls audio.
+
+#### Engines
+
+Click an engine indicator in the footer to jump here. See [which engine you need](#engines-on-this-computer)
+before changing paths or computing resources.
+
+#### AI provider
+
+You can read reports and practice locally without setting this up. For an
+optional assessment, read [what gets sent](../reference/study.md#ai-assessment)
+first. Enter your provider details in **Connection** and choose **Quick
+review** for a short response. **Assessment prompt** contains the instructions
+sent with your data. Keep passwords and private notes out of them. The prompt
+selection is shared across libraries on this Mac. [Provider setup](../reference/settings.md#ai-provider)
 
 #### Profiles
 
-![Settings: Profiles](images/settings-profiles.webp)
+Select a preset to compare its saved values with the current settings.
+In the picture, the board, display mode and interface theme have changed.
+Use **Save in profile** to update the selected preset or **Save as new profile**
+to keep both. **Restore saved profile** brings back its saved values.
+**Profile actions** includes rename and delete for inactive profiles.
 
-Compare saved profiles against current settings, use **Save in profile** or **Save as new profile**, or rename and delete profiles under **Profile actions**.
+[![Standard compared with the current Pelagic board, Dark mode and Ocean interface](images/settings-profiles.webp)](images/settings-profiles.webp)
 
-Details: [Settings and engines](../reference/settings.md#settings-and-engines) · [Themes and language](../reference/settings.md#themes-and-language)
+[What stays on this Mac when you switch profiles](../reference/settings.md#configuration-profiles)
 
 ### Error grades
 
-The four inclusive lower bounds in **Settings → Analysis** (in normalized equity loss) control severity colors in Analysis, Statistics, Cube review, Coach/Tutor feedback, and Study practice grading:
+A grade describes the value given up compared with the engine’s best choice.
+A loss of `0.030` falls between `0.020` and `0.080`, so it counts as an
+**Error**. It does not mean you lost three percentage points of winning chances.
 
-| Grade | Default lower bound |
+| Grade | Loss starting at the default threshold |
 | --- | ---: |
-| **Questionable** | `0.005` |
-| **Error** | `0.020` |
-| **Blunder** | `0.080` |
-| **Large Blunder** | `0.120` |
+| Questionable | `0.005` |
+| Error | `0.020` |
+| Blunder | `0.080` |
+| Large Blunder | `0.120` |
 
-Values must be strictly increasing between `0` and `1`. Changing thresholds immediately reclassifies existing analyses from their stored equity losses. **Inaccuracies** in Statistics sums all four grades.
+The four values in **Settings → Analysis** must be greater than zero,
+in strictly increasing order and at most 1. Changing them can recolor past moves, change error counts, affect
+practice grading and alter feedback. The original losses remain the same.
+**Inaccuracies** in Statistics counts all four grades.
 
 ### Engines on this computer
 
-The footer shows the availability of GNUbg, NeonGammon, PureTD and TachiAI. Click any engine indicator to open **Settings → Engines**, where you can inspect engine status and tune CPU usage.
+| Your task | What you need |
+| --- | --- |
+| Analyze the example or compare replies | **NeonGammon** comes with the app. No separate setup is needed. |
+| Play a live game, including Two Humans | **GNU Backgammon** (GNUbg) handles the rules and needs its embedded Python support. You can choose a different computer opponent. |
+| Import MAT, run GNUbg analysis or calculate a native match PR | A working **GNUbg** installation with weights. For PR, analyze the entire eligible match. |
+| Get a second opinion | **PureTD** uses bundled files. **TachiAI** needs a separate BGBlitz installation. |
 
-- **NeonGammon:** Built into `NeonDojo.app`; needs no setup. Default threads: **4** for analysis/duels, **2** for playing (configurable from 2 up to logical CPUs).
-- **PureTD:** Embedded in process (1–4 ply analysis, 1–3 ply play/duels, all-core rollouts). Uses bundled weights or `NEONDOJO_PURETD_HOME` / `local-data/puretd`.
-- **GNUbg:** Enter or confirm the executable path and click **Check installation** to validate its version and weights on a real position. Default threads: **1** for analysis and playing. Required for GNUbg analysis, MAT conversion, and play rules (playing also requires GNUbg's embedded Python module).
-- **TachiAI:** Automatically available when BGBlitz is installed in `/Applications/BGBlitz` (or `NEONDOJO_BGBLITZ_HOME`). Uses fixed thread counts (4 for analysis/duels, 2 for playing).
-- **Simultaneous analysis jobs:** Run 1–8 analysis jobs concurrently (**Default (1)**). Engines share a single host CPU budget so interactive playing, hints, and Study answers stay responsive while background analyses run.
+To check GNUbg, open **Settings → Engines**. Enter the path to the GNUbg
+executable if needed, click **Check installation** and apply a successful
+change. The check evaluates a real position. If the selected engine fails,
+NeonDojo shows the problem. You can select a different available engine for
+a new analysis yourself.
 
-NeonDojo never silently substitutes another engine if the selected one is unavailable.
+Leave **Simultaneous analysis jobs** at its default of one while learning.
+If you process folders regularly, try two and compare total time. The engines
+share the Mac’s processing capacity. [Depths, CPU settings and installation details](../reference/settings.md#engine-capabilities-at-a-glance)
 
----
-
-[← Library, Positions & Players](library.md) · [Next: Learning Paths, Shortcuts & Help →](reference-and-help.md)
+[← Library, Positions & Players](library.md) · [Next → Learning Paths, Shortcuts & Help](reference-and-help.md)

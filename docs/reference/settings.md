@@ -1,6 +1,16 @@
 # Settings, engines and profiles
 
-Detailed behavior for application settings, engine installations and thread budgets, configuration profiles, board artwork, and interface themes/languages. For a guided overview, see the [Extras, Profiles & Settings user guide](../user-guide/settings-and-extras.md).
+To reproduce the guide, select [Ocean and Dark](../user-guide/settings-and-extras.md#appearance)
+for the interface and [Pelagic](../user-guide/settings-and-extras.md#board)
+for the board. To keep these choices together, save a [configuration profile](#configuration-profiles).
+
+**Player name** fills in the name for new games. **My player profile**
+tells Study and Positions which games belong to you. See the [example with
+several accounts](../user-guide/library.md#a-worked-example).
+
+Start with the [engine table](#engine-capabilities-at-a-glance) to check
+whether a particular task needs extra software. The [ply convention](#ply-convention)
+explains why the same search can have different depth labels.
 
 ---
 

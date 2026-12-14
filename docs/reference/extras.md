@@ -1,6 +1,13 @@
 # Extras
 
-Detailed behavior for version information, engine benchmarks, engine duels, and database backups. For a guided overview, see the [Extras, Profiles & Settings user guide](../user-guide/settings-and-extras.md).
+Open **Extras** with **⌘7**. To protect your library, follow the
+[backup walkthrough](../user-guide/settings-and-extras.md#database-backup)
+before making changes. The [restore rules](#database-backup) explain which
+settings travel to another Mac.
+
+To measure **time**, use a [benchmark](#engine-benchmark). To compare
+**results** over many games, use [engine duels](#engine-duels). When comparing
+runs, check the [engine versions](#version-information) as well as the depth.
 
 ---
 

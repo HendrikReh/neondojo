@@ -64,11 +64,14 @@ After launching:
 
 ## Analyze your first match
 
-1. Press **⌘O** and select the included [WC2014.xg](backend/tests/fixtures/WC2014.xg) (Akiko Yazawa vs. Douglas Mayfield, 10 games, 460 positions) or [tutorial.mat](backend/tests/fixtures/tutorial.mat). It opens directly in **Analysis**.
-2. Pick a game in the header (for example **Game 1/10 (0–0)**) and select a checker move in the move history to view the pre-move board and **Checker → Candidate moves**.
-3. Open **Analysis options** (the gear beside **Analyze**), choose **NeonGammon**, **PureTD**, **GNUbg**, or **TachiAI**, pick a depth and scope (current game or **Entire match**), and click **Start**. Progress and remaining time update live in the header.
-4. Once finished, select the saved result under **Displayed analysis** in the header (initially **Automatic**), inspect candidate moves or **Compare moves**, or switch to **Cube** to review doubling decisions ([Analysis guide](docs/user-guide/analysis.md)).
-5. Open **Study cards**, pick or create a deck, and click **Add current position**. Then open **Study → Flashcards & Anki**, click **Review due cards**, play your answer on the board, and submit an FSRS rating ([Studying a card](docs/user-guide/study.md#studying-a-card)).
+Start with [first-game.sgf](docs/user-guide/first-game.sgf). This short practice game works with the bundled NeonGammon engine.
+
+1. Choose **Standard → Continue**. Press **⌘O** and open the file. Select White’s 3–1.
+2. Open **Analysis options** beside **Analyze**. Choose **NeonGammon**, **2-ply**, **Entire match** and **Start**.
+3. Under **Checker → Candidate moves**, choose **Arrows**. Select **Played** and click **Pin A**, then **Best** and **Pin B**.
+4. Choose **Explore** and give Black 4–2 on both boards. Where can Black hit? [Compare the replies](docs/user-guide/analysis.md#trying-two-lines) and [save the question as a card](docs/user-guide/analysis.md#study-cards).
+
+For a longer match try [WC2014.xg](backend/tests/fixtures/WC2014.xg) or, with GNUbg installed, [tutorial.mat](backend/tests/fixtures/tutorial.mat). The [illustrated lesson](docs/user-guide/README.md#your-first-decision) walks through the controls.
 
 ---
 
@@ -127,6 +130,7 @@ Browse the [Documentation Home](docs/index.md) or jump straight to the track for
 | [4. Library, Positions & Players](docs/user-guide/library.md) | Saved positions, all analyzed decisions, match collections, imports, duplicates, and player profiles |
 | [5. Extras, Profiles & Settings](docs/user-guide/settings-and-extras.md) | Benchmarks, engine duels, database backups, configuration profiles, themes, error grades, and engines |
 | [6. Learning Paths, Shortcuts & Help](docs/user-guide/reference-and-help.md) | Study plans (Novice / Advanced / Pro), full keyboard reference, troubleshooting, and glossary |
+| [7. Reading Numbers and Reports](docs/user-guide/reading-results.md) | Worked examples for equity and win chances, ratings, luck, comparisons, uncertainty and practice results |
 | [Feature Reference](docs/index.md#feature-reference) | Exact rules, limits, and edge cases for [Playing](docs/reference/playing.md), [Analysis](docs/reference/analysis.md), [Library & Positions](docs/reference/library.md), [Study & Anki](docs/reference/study.md), [Settings & Engines](docs/reference/settings.md), [Extras](docs/reference/extras.md), and [HedgeHog comparison](docs/reference/hedgehog-comparison.md) |
 
 ### For Testers & QA

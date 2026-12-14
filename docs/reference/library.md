@@ -1,6 +1,17 @@
 # Match library, positions and players
 
-Detailed behavior for match collections, duplicate detection, import formats, saved positions, analyzed-decision search, similar-position practice, and player profiles. For a guided overview, see the [Library, Positions & Players user guide](../user-guide/library.md).
+Start with [the library walkthrough](../user-guide/library.md) if you have
+a file or a diagram. Three searches answer different questions.
+
+| I am looking for… | Where to look |
+| --- | --- |
+| A recorded game | [Match database](#filtering-and-navigating-matches) searches recordings, including those without analysis. |
+| A board I kept or created | [Saved positions](#saved-positions-bookmarked-collection) includes bookmarks and setups from the [position editor](#position-editor). |
+| A decision I never bookmarked | [All analyzed decisions](#all-analyzed-decisions) searches evaluated games. Use [Similar positions](#similar-positions) for boards with a related structure. |
+
+Keep both the checker layout and the game context when comparing positions.
+The same board can call for different plays at different scores. If your
+games appear under several names, [combine them in a virtual profile](#virtual-player-profiles).
 
 In every desktop table, click column headings to sort/reverse, drag header right edges to resize, and customize visible columns under **Columns** — NeonDojo persists column widths and sort orders locally on this Mac.
 
@@ -132,7 +143,7 @@ Bookmark checker decisions with **Save position** (**B**) in Analysis. Bookmarke
 
 Use **New position** (**N**) in the **Positions** header bar to start with an empty board. Drag a checker to an empty point, a stack of the same color, its half of the bar, or its bear-off tray. Drag from the tray to put a checker back on the board. Choose **White** (**1** / **W**), **Black** (**2** / **B**), or **Remove** (**3** / **X**, or right-click) to edit points or the bar. Use **Starting position**, **Swap colors**, quick study **Templates** (**Bearoff**, **Holding**, **Backgame**), **Undo** (`⌘Z`), or **Redo** (`⌘⇧Z`) to build setups rapidly.
 
-Set the player on roll, dice, match length and scores, and cube rules for the position. Enter `0` for the match length for money play. Leave the dice field blank for a position before the roll. **Save & open** adds the result to **Saved Positions** and opens it in **Analysis**; **Save & stay** saves the entry and keeps the editor open for creating multiple setups.
+Set the player on roll, dice, match length and scores, and cube rules for the position. Enter `0` for the match length for money play. Leave the dice field blank for a position before the roll. **Save and open** adds the result to **Saved positions** and opens it in **Analysis**. **Save & stay** saves the entry and keeps the editor open for creating multiple setups.
 
 To load or copy standard IDs, paste a 14-character **GNUbg Position ID** (choosing the player **On roll** first), a combined **`PositionID:MatchID`**, or an **`XGID=…`** string and click **Load board** or press **Enter**. **Copy GNUbg ID** and **Copy XGID** export the current setup in either format. **Undo** restores the previous board.
 
@@ -208,6 +219,8 @@ Both tabs work for a player profile and a virtual profile and share a pinned fil
 - **Recent window:** **All**, **Last 25**, or **Last 50** most recent matches matching the other filters.
 - **Mixed-sources indicator:** When the displayed analyses combine native and imported results, a warning badge shows `native/imported` match counts with a tooltip noting that engines or depths differ.
 - **Preferences** on this Mac include the detail tab, sidebar width, period, eligibility, database, format, recent window, dice phase, luck mode, ranking mode and radar scale. Head-to-head and follow-up filters apply to the selected player. Use **Reset** to clear the selection.
+
+[Read the Stats chart](../user-guide/reading-results.md#player-statistics) or [compare the three rankings in Insights](../user-guide/reading-results.md#choosing-a-practice-topic) using a worked example.
 
 A **loss rate** is 500 times the average normalized equity loss per analyzed decision. It includes forced-looking checker plays, trivial cube turns and imported analysis. PR has its own eligibility and decision rules. A match between two members of a virtual profile counts in the record and has no opponent comparison.
 

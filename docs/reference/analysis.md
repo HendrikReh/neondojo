@@ -1,6 +1,17 @@
 # Analysis
 
-Detailed behavior for the **Analysis** workspace, saved and imported analyses, position rollouts, opening books, game plans, error statistics, notes, time estimates, and background analysis jobs. For a guided walkthrough, see the [Analysis user guide](../user-guide/analysis.md).
+To answer “Why was this move worse?”, start with the [illustrated 3–1 lesson](../user-guide/README.md#your-first-decision).
+For help interpreting values, [work through two rows with real numbers](../user-guide/reading-results.md#one-move).
+Then choose the kind of comparison you need.
+
+| Question | Open |
+| --- | --- |
+| Which move was better with those dice? | [Candidate moves](#candidate-comparison-and-decision-review) |
+| Could the opponent have hit me? | [Pin A, Pin B and Explore](#exploring-alternatives) |
+| How good was my own roll? | [Dice equity](#dice-equity) |
+| How much does a close decision depend on the calculation? | [Position rollouts](#position-rollouts) |
+| Should I double, take or pass? | [Cube review](#cube-context-take-point-and-move-explanations) |
+| Where did this evaluation come from? | [Displayed analysis](#displayed-analysis) |
 
 ---
 
@@ -51,25 +62,39 @@ the last manually selected preview mode when stepping between checker decisions.
 
 ### Exploring alternatives
 
-Use **Pin A** and **Pin B** on checker decisions, then **Explore**. **Initial**
-pins the board before the move. **Arrows** and **Final** pin the board after
-the selected play. To compare opponent rolls, pin **Played** and **Best** in
-Arrows mode and choose **All 21 rolls** separately for each side. Each grid
-centers its colors on its own mean. Compare the numbers for the same roll,
-or click a cell to continue from that roll. The values
-are from the perspective of the player on roll. Compare like scores, cube
-rules, depths and engines. A higher opponent equity is worse for the original
-mover.
+[Try the opening 3–1 example](../user-guide/analysis.md#trying-two-lines).
+In **Analysis → Checker**, **Pin A** and **Pin B** each store one temporary
+line from the selected decision. Choose a recorded checker turn and leave
+any dice preview first. One pin makes **Explore** available. Clicking a pin
+again replaces its contents with the current selection.
 
-Choose dice and a legal continuation to advance one turn. **Undo** backs up
-one turn. **Reset line** returns to the original occurrence. The score controls
-use White and Black points remaining, with non-Crawford presets of 2–4, 3–3
-and 4–2. A preset retains the cube value and owner and uses a match long
-enough for both scores. **Original score** restores the original rules and
-score. **Evaluate roll** and **All 21 rolls** explicitly run the selected
-engine at the configured depth. Editing a line clears its result. These
-temporary lines do not change a match, PR, saved analyses or study cards.
-**Clear pins** discards both lines.
+| View when pinning | Starting point in Explore | Useful for |
+| --- | --- | --- |
+| **Initial** | The recorded board and dice before the move | Test the same decision at different scores. |
+| **Arrows** or **Final** | The board after the selected play, with the opponent on roll | Give the opponent the same roll after **Played** on A and **Best** on B. |
+
+**Evaluate roll** evaluates the chosen dice. **All 21 rolls** evaluates
+the full distribution on that board. Request each calculation separately
+on each side. The selected engine and depth are shown with the result.
+Check that the player on roll, dice, score, cube and analysis settings agree
+before comparing two plays. Higher opponent equity favors the opponent.
+Each grid centers its colors on its own weighted mean, so compare numbers
+for the same roll. Click a cell to choose its dice.
+
+**Away W/B** uses points remaining for White and Black. Presets of 2–4,
+3–3 and 4–2 use non-Crawford rules and a match long enough for both scores.
+They retain the cube value and owner. **Original score** restores the
+recorded rules and score. Changing a line clears its result.
+
+- Choose a legal continuation to advance one turn. **Undo** backs up one
+  turn, including the move used to pin a resulting board.
+- **Reset line** returns that board to the recorded decision before the move.
+- **Back to analysis** closes the comparison. **Clear pins** discards both
+  lines. Use [Notes](#tags-and-comments) to keep an observation.
+
+These experiments leave the match, its PR, saved analyses and cards unchanged.
+[Playing → Explore](playing.md#layout-and-practice-controls) has a different
+purpose. It lets you try the current roll again before confirming a live turn.
 
 ### Dice equity
 
