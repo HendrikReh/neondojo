@@ -66,7 +66,7 @@ pub static SCHEMA: Schema = Schema {
     ],
     functions: functions::register,
     // Released schemas are immutable. Add future changes in a new step.
-    latest_unreleased: true,
+    latest_unreleased: false,
 };
 
 /// Canonical JSON of the seeded `'Standard'` profile. Empty opening-book paths
