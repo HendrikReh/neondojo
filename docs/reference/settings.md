@@ -1,6 +1,16 @@
 # Settings, engines and profiles
 
-Detailed behavior for application settings, engine installations and thread budgets, configuration profiles, board artwork, and interface themes/languages. For a guided overview, see the [Extras, Profiles & Settings user guide](../user-guide/settings-and-extras.md).
+To reproduce the guide, select [Ocean and Dark](../user-guide/settings-and-extras.md#appearance)
+for the interface and [Pelagic](../user-guide/settings-and-extras.md#board)
+for the board. To keep these choices together, save a [configuration profile](#configuration-profiles).
+
+**Player name** fills in the name for new games. **My player profile**
+tells Study and Positions which games belong to you. See the [example with
+several accounts](../user-guide/library.md#a-worked-example).
+
+Start with the [engine table](#engine-capabilities-at-a-glance) to check
+whether a particular task needs extra software. The [ply convention](#ply-convention)
+explains why the same search can have different depth labels.
 
 ---
 
@@ -9,9 +19,22 @@ Detailed behavior for application settings, engine installations and thread budg
 Open **Settings** (**⌘,**) to access eight categories: **General**, **Appearance**, **Analysis**, **Playing**, **Board**, **Engines**, **AI provider**, and **Profiles**. Navigate categories with **Up**/**Down** and **Home**/**End**.
 
 - **Apply** saves the draft while keeping the current category open; **Close** or **Escape** returns to the workspace (prompting **Apply**, **Discard draft**, or **Keep editing** if changes remain unsaved).
-- **General** sets the interface language (**English** or **Deutsch**, default **English**) and **Player name** for new games in the active configuration profile. **My player profile** selects the virtual player profile used for personal study and match history across all configuration profiles in the library. [Virtual player profiles](library.md#virtual-player-profiles)
+- **General** sets the interface language (English by default) and **Player name** for new games in the active configuration profile. **My player profile** selects the virtual player profile used for personal study and match history across all configuration profiles in the library. [Virtual player profiles](library.md#virtual-player-profiles)
 - **Analysis** configures the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, the four **Error thresholds**, opening books (**Manage opening books**), and a direct link to **Benchmark**.
 - **Playing** configures the default **Engine for future games**, playing strength, default match length (**Money game** or 3, 5, 7, 9, 11 points), checker color, default play mode (**Competition**, **Training**, **Coach**, **Tutor**), **Open training analysis automatically**, **Game sounds**, and **Bear-off direction** (**Left** or **Right**).
+
+### AI provider
+
+Under **Settings → AI provider → Connection**, save your endpoint, model, reasoning effort and key. **Assessment prompt** shows the prompt currently active on this Mac. The selection and library are shared across settings profiles and match libraries, even when you use a key from the environment.
+
+1. Choose **Match coach** for the original detailed assessment, **Quick review** for a short debrief, or **Practice plan** for drills. Type in the picker to search by name.
+2. Edit the selected name and text directly, choose **Duplicate** to keep the original, or choose **New** to start with a blank prompt. Each name must be unique (up to 80 characters). The instructions can span multiple lines (up to 16,000 characters).
+3. Use **Apply** to save all edits and make the displayed prompt active. Switching tabs keeps the draft. Closing Settings lets you discard it.
+4. **Delete…** asks for confirmation. Deleting the last prompt disables new assessments after you apply the change. **Restore missing examples** adds missing starter texts and keeps your edited versions.
+
+NeonDojo sends your instructions to the provider with the [assessment data](study.md#ai-assessment). Keep private details and credentials out of the text. Duplicate an example to keep the report requirements while changing the coaching style. The app supplies the JSON format and checks the ten topics, decision references and exercise counts.
+
+The prompt library is stored in `~/Library/Application Support/NeonDojo/assessment-prompts.json`, separately from the API key. Removing the saved key leaves the prompts in place. Each queued job keeps its own copy of the selected text in the match library until it completes or fails. Changing the prompt leaves saved assessments available and does not send another request. Retrying a failed assessment uses the current selection.
 
 ### Window size
 
@@ -86,7 +109,7 @@ NeonDojo computes BGBlitz's default match equity table internally (no `.met` fil
 
 ### PureTD
 
-**PureTD** (`puretd`, version `0.1.4`) is an embedded Apple Silicon self-play reinforcement-learning engine (`puretd-search` / `puretd-nn`). It reads three binary files:
+**PureTD** (`puretd`, version `0.1.5`) is an embedded Apple Silicon self-play reinforcement-learning engine (`puretd-search` / `puretd-nn`). It reads three binary files:
 
 - `cubeful_money_768_768_512_256_256.bin` (BGNV v2 5L-Wide cubeful money network)
 - `cubeless_prob5_768_768_512_256_256.bin` (BGNV v2 5L-Wide 5-outcome cubeless network)
@@ -102,7 +125,7 @@ A packaged app looks nowhere else. Debug builds and tests also use `local-data/p
 
 - **Capabilities:** 1–4 ply analysis (PureTD's native 0–3 ply: at 4-ply, cube decisions run threshold-gated native 3-ply `Analysis3PlyCube` while checker plays cap at 3-ply / native 2-ply, recorded as 3-ply on each candidate), 1–3 ply bot play (`play-2ply` at 3-ply) and engine duels, practice grading (capped at 3-ply), play feedback, benchmarks, and all-core stratified variance-reduced [PureTD rollouts](analysis.md#puretd-rollouts).
 - **Money vs match evaluation:** Cubeful money games use `cubeful_money` for equity and `cubeless_prob5` for the six outcome probabilities. Match play (up to 25-away) and cubeless games use `cubeless_prob5` with the Kazaross-XG2 match equity table and recursive match Janowski conversion.
-- **Integrity:** Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. **About NeonDojo** lists PureTD and its version when assets are available.
+- **Integrity:** Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. **About NeonDojo** lists PureTD and its version when assets are available. Profiles saved with 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.
 
 ### Ply convention
 
@@ -142,8 +165,7 @@ NeonDojo ships with eleven built-in boards: **Forest**, **Walnut**, **Slate**, *
 ### Interface appearance and language
 
 - **Appearance:** Under **Settings → Appearance**, pick **Graphite**, **Club**, **Paper**, **Ocean**, or **Leonie** in **Light**, **Dark**, or **System** mode with a live preview.
-- **Language:** Switch between **English** and **Deutsch** under **Settings → General**. Applying a change updates menus, dialogs, status messages, error texts, and locale-aware number/date formats while preserving stored analyses, player names, filenames, and GNUbg move notation. Untranslated backend details show a localized German summary sentence followed by the original English detail.
-- **German terminology standard:** The German UI uses one consistent term per concept: **Doppler** (*Dopplerentscheidung*, *Equity mit Doppler*, *Dopplerbesitz*, *Mit Doppler* / *Ohne Doppler*), **Checker** and **Checkerzug**, **3-Ply**, **annehmen** / **passen**, and **Moneygame** / **Rennen** / **Auswürfeln** (*Dopplerwürfel* is reserved for cube artwork). Automated i18n tests guard key parity, placeholders, ICU plurals (`crates/neondojo-i18n/src/icu.rs`), and German terminology.
+- **Language** is under **Settings → General**. Select **English** to follow the screenshots. NeonDojo also supports German. Applying a change updates menus, dialogs, status messages, errors, numbers and dates. Saved analyses, player names, filenames and GNUbg move notation stay unchanged. When a technical message is available only in English, the app can show a translated summary followed by the original detail.
 
 ### Action icons and tooltips
 

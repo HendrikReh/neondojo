@@ -3,7 +3,7 @@
 # NeonDojo
 
 <!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
-[![NeonDojo 2.9.0 release notes](https://img.shields.io/badge/release-2.9.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.9.0)
+[![NeonDojo 2.10.1 release notes](https://img.shields.io/badge/release-2.10.1-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.10.1)
 [![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
 [![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
 [![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)
@@ -33,10 +33,10 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 
 - **Mac:** Apple Silicon Mac running macOS 14 or later.
 - **NeonGammon (5.0.0) — built in:** Default analysis and playing engine for new installations. Runs in process (`crates/neongammon-engine`) with bundled `stage11r` networks and bearoff database, requiring no Python setup. Supports 1–4 ply analysis, 1–2 ply play, **2-ply + Top-2 (10 mEq)**, four calibrated difficulty presets (including Full Strength at 3-ply checker / 2-ply cube), rollouts, benchmarks, and duels. When building from source, extract the pinned 5.0.0 wheel's assets under `local-data/` ([developer setup](docs/neongammon-native.md#developer-setup)).
-- **PureTD (0.1.4) — embedded:** Self-play reinforcement-learning Rust engine (`puretd-search` / `puretd-nn`) supporting 1–4 ply analysis (4-ply cube, 3-ply checker), 1–3 ply play and duels, practice grading, benchmarks, and all-core stratified variance-reduced rollouts. App bundles include its two production networks and `bg_bearoff_c.bin` (the published 2.3.0, 2.4.0, 2.4.1 and 2.5.0 archives lack them; set `NEONDOJO_PURETD_HOME` there); source builds bundle them from `local-data/puretd`, `NEONDOJO_PURETD_HOME`, or a sibling `../puretd/local-exports` directory ([PureTD](docs/reference/settings.md#puretd)).
+- **PureTD (0.1.5) — embedded:** Self-play reinforcement-learning Rust engine (`puretd-search` / `puretd-nn`) supporting 1–4 ply analysis (4-ply cube, 3-ply checker), 1–3 ply play and duels, practice grading, benchmarks, and all-core stratified variance-reduced rollouts. App bundles include its two 5L-Wide networks and `bg_bearoff_c.bin` (the published 2.3.0, 2.4.0, 2.4.1 and 2.5.0 archives lack them; set `NEONDOJO_PURETD_HOME` there); source builds bundle them from `local-data/puretd`, `NEONDOJO_PURETD_HOME`, or a sibling `../puretd/local-exports` directory ([PureTD](docs/reference/settings.md#puretd)).
 - **GNUbg — required for GNUbg analysis, MAT imports, and play rules:** Supports 1–5 ply analysis and 1–3 ply play; playing against any engine also requires GNUbg's embedded Python module for rules and scoring. Tested with GNUbg 1.08.003.
 - **TachiAI — optional:** Native Rust port of BGBlitz's evaluator (`crates/neondojo-tachiai`) for 1–4 ply analysis, play, duels, benchmarks, and bit-exact rollouts. NeonDojo never ships BGBlitz's weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) to read its `v6_192_nf` networks and Bebop bearoff database ([TachiAI](docs/reference/settings.md#tachiai)).
-- **Building from source:** Rust (tested with 1.100.1), Xcode with the Metal toolchain (`xcrun -f metal`), the sibling `../puretd` checkout (referenced as path crates in `backend/Cargo.toml`), and extracted NeonGammon 5.0.0 assets under `local-data/`.
+- **Building from source:** Rust (tested with 1.100.1), Xcode with the Metal toolchain (`xcrun -f metal`), the sibling `../puretd` checkout at [v0.1.5](https://github.com/HendrikReh/puretd/releases/tag/v0.1.5) (referenced as path crates in `backend/Cargo.toml`), and extracted NeonGammon 5.0.0 assets under `local-data/`.
 
 ### Library storage
 
@@ -64,11 +64,14 @@ After launching:
 
 ## Analyze your first match
 
-1. Press **⌘O** and select the included [WC2014.xg](backend/tests/fixtures/WC2014.xg) (Akiko Yazawa vs. Douglas Mayfield, 10 games, 460 positions) or [tutorial.mat](backend/tests/fixtures/tutorial.mat). It opens directly in **Analysis**.
-2. Pick a game in the header (for example **Game 1/10 (0–0)**) and select a checker move in the move history to view the pre-move board and **Checker → Candidate moves**.
-3. Open **Analysis options** (the gear beside **Analyze**), choose **NeonGammon**, **PureTD**, **GNUbg**, or **TachiAI**, pick a depth and scope (current game or **Entire match**), and click **Start**. Progress and remaining time update live in the header.
-4. Once finished, select the saved result under **Displayed analysis** in the header (initially **Automatic**), inspect candidate moves or **Compare moves**, or switch to **Cube** to review doubling decisions ([Analysis guide](docs/user-guide/analysis.md)).
-5. Open **Study cards**, pick or create a deck, and click **Add current position**. Then open **Study → Flashcards & Anki**, click **Review due cards**, play your answer on the board, and submit an FSRS rating ([Studying a card](docs/user-guide/study.md#studying-a-card)).
+Start with [first-game.sgf](docs/user-guide/first-game.sgf). This short practice game works with the bundled NeonGammon engine.
+
+1. Choose **Standard → Continue**. Press **⌘O** and open the file. Select White’s 3–1.
+2. Open **Analysis options** beside **Analyze**. Choose **NeonGammon**, **2-ply**, **Entire match** and **Start**.
+3. Under **Checker → Candidate moves**, choose **Arrows**. Select **Played** and click **Pin A**, then **Best** and **Pin B**.
+4. Choose **Explore** and give Black 4–2 on both boards. Where can Black hit? [Compare the replies](docs/user-guide/analysis.md#trying-two-lines) and [save the question as a card](docs/user-guide/analysis.md#study-cards).
+
+For a longer match try [WC2014.xg](backend/tests/fixtures/WC2014.xg) or, with GNUbg installed, [tutorial.mat](backend/tests/fixtures/tutorial.mat). The [illustrated lesson](docs/user-guide/README.md#your-first-decision) walks through the controls.
 
 ---
 
@@ -127,6 +130,7 @@ Browse the [Documentation Home](docs/index.md) or jump straight to the track for
 | [4. Library, Positions & Players](docs/user-guide/library.md) | Saved positions, all analyzed decisions, match collections, imports, duplicates, and player profiles |
 | [5. Extras, Profiles & Settings](docs/user-guide/settings-and-extras.md) | Benchmarks, engine duels, database backups, configuration profiles, themes, error grades, and engines |
 | [6. Learning Paths, Shortcuts & Help](docs/user-guide/reference-and-help.md) | Study plans (Novice / Advanced / Pro), full keyboard reference, troubleshooting, and glossary |
+| [7. Reading Numbers and Reports](docs/user-guide/reading-results.md) | Worked examples for equity and win chances, ratings, luck, comparisons, uncertainty and practice results |
 | [Feature Reference](docs/index.md#feature-reference) | Exact rules, limits, and edge cases for [Playing](docs/reference/playing.md), [Analysis](docs/reference/analysis.md), [Library & Positions](docs/reference/library.md), [Study & Anki](docs/reference/study.md), [Settings & Engines](docs/reference/settings.md), [Extras](docs/reference/extras.md), and [HedgeHog comparison](docs/reference/hedgehog-comparison.md) |
 
 ### For Testers & QA

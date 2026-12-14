@@ -238,6 +238,30 @@ impl BackendFacade {
         })
     }
 
+    pub fn similar_occurrences(
+        &self,
+        pid: String,
+        mid: Option<String>,
+        after: Option<Uuid>,
+    ) -> FacadeFuture<'_, similar_positions::Occurrences> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            similar_positions::sqlite::occurrences(self.state.library(), pid, mid, after).await
+        })
+    }
+
+    /// Rank against a transient board without writing a match or a bookmark.
+    pub fn find_similar_setup(
+        &self,
+        setup: PositionSetup,
+        query: SimilarQuery,
+    ) -> FacadeFuture<'_, SimilarPositions> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            similar_positions::find_external(&self.state, setup, query).await
+        })
+    }
+
     pub fn reveal_similar_practice_answer(
         &self,
         position_id: Uuid,

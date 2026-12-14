@@ -1,106 +1,193 @@
 # 1. Playing
 
-**Playing** lets you play point matches or money sessions against **NeonGammon**, **GNU Backgammon (GNUbg)**, **PureTD**, or **TachiAI** — or play **Two Humans** on the same Mac (with optional **Manual** dice for transcribing live games). Depending on the play mode, NeonDojo stays silent, explains errors afterwards, or stops you before you commit a mistake.
+Try a three-point match. Your first goal is to **finish a turn, reconsider
+one choice and find that turn again**. The computer can warn you before you
+commit a costly move.
 
-[← Overview](README.md) · [Next: Analysis →](analysis.md) · [Full Playing reference](../reference/playing.md)
-
----
+[First turn](#moving-checkers) · [Tutor and Coach](#play-modes) · [Doubling](#the-doubling-cube) · [Pause and resume](#hints-resigning-pausing-and-forfeiting)
 
 ## Starting a match
 
-![The New match form with color, match length and play mode](images/playing-setup.webp)
+**Before playing**, open **Settings → Engines** and use **Check installation**
+for GNU Backgammon (GNUbg). It handles legal moves, dice and scoring in live
+games, even with a different opponent. Playing needs GNUbg with its embedded
+Python support. If it is unavailable, you can still [try the analysis lesson](README.md#your-first-decision).
 
-Press **⌘N** or click **New match** to open setup over the board (any current match remains visible behind it).
+1. Press **⌘N** or open **Playing → New match**. Choose **vs Bot**, enter
+   your name and choose **White**. Use the same name next time to keep your games together.
+2. Select **NeonGammon → Beginner**. This adjusts how strongly the computer
+   plays. The separate analysis engine can still give strong advice.
+3. Choose **3 points**, **Automatic** dice and **Tutor**. The first player to
+   reach three points wins the match. A match can take several games.
+4. Click **Start match** or press **⌘Enter**. Wait for the opening dice.
+   The player with the higher die uses both numbers. The bot may move first.
 
-1. **Matchup:** Choose **vs Bot** or **Two Humans**.
-   - In **Two Humans**, enter names for **White player** and **Black player**. The board keeps White at the bottom and Black at the top while point numbers follow the player on roll, and the match archives to **Unsorted**.
-2. **Dice:** Choose **Automatic** or **Manual**.
-   - With **Manual** dice, enter the opening roll and each turn's dice in the turn panel (click `1`–`6` or type two digits and press **Enter**; **Backspace** clears). In Human vs Bot matches, the bot evaluates cube decisions before its turn and pauses so you can enter its dice.
-   - In **Two Humans** and **Manual** dice matches, **Take back** in the match bar steps back one committed roll, move, cube action, resignation, forfeit, or next-game transition at a time.
-3. **Bot engine and playing strength** *(vs Bot)*: Starts from your saved defaults in **Settings → Playing** and applies only to this match.
-   - **NeonGammon:** 1-ply, 2-ply (default when switching to NeonGammon), **2-ply + Top-2 (10 mEq)**, or four calibrated **Difficulty presets** (**Beginner** ≈ 20.3 PR, **Casual** ≈ 15.8 PR, **Intermediate** ≈ 9.3 PR, **Full Strength** ≈ 1.0 PR on 5-point matches). Full Strength plays 3-ply checker moves and 2-ply cube decisions. **2-ply + Top-2** re-evaluates the top two checker plays at 3-ply in contact positions when they are within 0.010 equity at 2-ply.
-   - **GNUbg:** 1–3 ply.
-   - **PureTD:** 1–3 ply (embedded Apple Silicon self-play engine).
-   - **TachiAI:** 1–4 ply (requires a local BGBlitz install in `/Applications/BGBlitz`).
-4. **Your checkers:** Choose **White** (light checkers) or **Black** (dark checkers). Your checkers always appear at the bottom of the board in bot matches.
-5. **Match length:** Choose **Money game** or a match of 1, 3, 5, 7, 9, 11, 15, 21, or 25 points.
-6. **Play mode:** Choose **Competition**, **Training**, **Coach**, or **Tutor** (see below).
-7. Click **Start match** or press **⌘Enter**.
+[![New match with Alex playing White against NeonGammon Beginner, automatic dice, three points and Tutor](images/playing-setup.webp)](images/playing-setup.webp)
 
-The line above **Start match** shows the active **Analysis engine** (for hints and feedback) and **Rules engine** (GNUbg runs legal moves, dice, and scoring). Click the gear beside it to change saved defaults in **Settings → Playing**. A match keeps the engine settings it started with.
-
-**Paused Matches** in setup, above the empty board, or in the **⋯** menu opens paused sessions in the Match database so you can resume any of them.
-
-Details: [NeonGammon difficulty presets](../reference/playing.md#neongammon-difficulty-presets) · [Starting, resuming, or ending a match](../reference/playing.md#start-resume-or-end-a-match)
-
----
-
-## Play modes
-
-| Mode | Feedback during the game | Best for |
-| --- | --- | --- |
-| **Competition** | Hides analysis, pip counts, error marks, and PR until the match or money game ends. | Testing yourself under realistic conditions. |
-| **Training** | Shows full equities and win, gammon, and backgammon chances after decisions. | Studying why one play outperforms another. |
-| **Coach** *(default)* | Compact feedback with equity differences and move-history severity colors. | Everyday practice. |
-| **Tutor** | Warns **before** you commit a checker or cube decision at or above the warning threshold. | Novices, and anyone drilling a specific weakness. |
-
-Each new match captures the **Error** threshold from **Settings → Analysis** (`0.020` by default). Coach uses it for checker moves and missed doubles; your own doubles, takes, and passes always receive Coach feedback. Tutor uses it as the starting **Tutor warning threshold**, which you can adjust live beside **Play mode** in the match bar. You can also switch modes mid-match without losing your position or unconfirmed steps.
-
-```mermaid
-flowchart TD
-  D["You choose a move<br/>or a cube action"] --> Q{"Equity loss at or above<br/>the threshold?"}
-  Q -- "No" --> OK["Played immediately<br/>and rated in the move history"]
-  Q -- "Yes, Coach" --> C["Feedback appears beside the board.<br/>Click your dice again or press Enter to play it,<br/>or open Details and choose Try again."]
-  Q -- "Yes, Tutor" --> T["Warning dialog:<br/>Try again · Show solution · Play anyway"]
-  T --> K["Your first attempt is kept<br/>for the learning review"]
-  C --> K
-```
-
-> **Novice:** Start with **Tutor** in short 3- or 5-point matches. Every warning is an immediate lesson, and the learning review preserves your first attempt alongside the best play.
->
-> **Advanced:** Use **Coach** for regular practice and play occasional **Competition** matches. Enable **Only matches played without learning aids** in Study to measure yourself on unassisted games alone.
-
-Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes)
-
----
+These choices apply to this match. Change [Playing defaults](settings-and-extras.md#playing)
+to reuse them. A paused game keeps its original engines and playing strength.
 
 ## The match screen
 
-![A match in progress in Coach mode with the match bar, move history, board and action panel](images/playing-match.webp)
+[![White’s turn in Tutor with a 6–1 roll, legal steps from point 8 and the turn controls on the right](images/playing-match.webp)](images/playing-match.webp)
 
-- **Match bar (top):** **Play mode**, **Sounds** mute toggle, **Resign game**, **Pause match**, and the **⋯** menu (**Forfeit match**, **New match**, **Paused Matches**). Hover over the bot engine badge to inspect its version, playing strength, and bear-off direction.
-- **Move history (left):** Recorded moves with notation, dice, and severity colors. Click any past move to inspect it (**Initial**, **Arrows**, **Final**) — an accent frame and **Return to game** show that you are viewing history. **Download SGF** exports the match at any time. **Collapse move history** (beside the move count) shrinks the panel to a slim rail with the move count so the board gets more room; **Expand move history** brings it back at the newest move. NeonDojo remembers your choice.
-- **Board (center):** Your checkers sit at the bottom. Hover a checker to preview its legal steps as curved arrows (color and opacity are configurable in **Settings → Board**).
-- **Info & action column (right):** Fixed width beside the board so the board never resizes mid-game. The opponent's card sits at the top and yours at the bottom (showing checker color, name, pip count, and borne-off count; pip counts hide in Competition). Between them, the scoreboard shows your score on the left and the opponent's on the right, with the match length in the middle (**Match to**). Under each score, **needs** tells how many points that player still lacks to win the match. The game number and a **Crawford game** or **Post-Crawford** badge appear underneath. In a money game the middle reads **Money game** and the tiles count points won. Turn controls (**Roll dice**, **Confirm turn**, **Pass**, **Double**, **Hint**, **Undo step**) or Coach feedback sit centered between the cards.
+- **Middle** · Your checkers are at the bottom in a bot match. Follow the
+  point numbers from 24 toward 1. Hover over a checker to preview its legal steps.
+- **Right** · Check whose turn it is and which action is available. In
+  **Classic**, your score is on the left. **Needs** tells you how many
+  more points each player needs. A pip count is the remaining distance
+  to bring that side’s checkers off. A smaller number means less distance.
+- **Left** · The history records the moves. Click an earlier turn to inspect
+  it. If the board seems stuck, look for **Return to game** or press **Escape**.
+- **Top** · Change feedback, animation speed, sound and layout or pause the match.
 
 ### Moving checkers
 
-1. Click the dice (or the gap between them) or press **Enter** to roll.
-2. Hover a checker to preview its move, then click to move one step. When both dice can move that checker, the first die goes first. Click the dice before moving — or press **Space** — to swap dice order.
-3. Press **Z** (or right-click the board, or click **Undo step**) to undo one unconfirmed step.
-4. Click **Confirm turn**, press **Enter**, or click the dice pair to finish the turn. If you have no legal move, click **Pass** or press **Enter**.
-5. **Keyboard-only play:** Tab to **Choose a checker move**, press **Return**, pick each step with the arrow keys and **Return**, then confirm the turn.
+1. **Look at the dice.** If the dice are already rolled, start moving. When
+   **Roll dice** is available, click it or press **Enter**.
+2. Hover over a checker and follow the numbered arrows. One click moves it
+   one step. If either die works, the first die has priority. Press **Space**
+   or click the dice before moving to swap them.
+3. Try a step, then press **Z**, right-click the board or choose **Undo step**.
+   The checker returns and the die becomes available again. Play your full turn.
+4. Click **Confirm turn**, click the dice pair or press **Enter**. If Tutor
+   pauses, [review the warning](#play-modes). If nothing is playable, choose
+   **Pass**. Once confirmed, find your move in the history.
 
-### The doubling cube
+**Example from the picture.** On 6–1, clicking point 8 uses the 6 to reach
+point 2. Clicking that checker again uses the 1 to hit on point 1. The
+asterisk in `8/1*` marks the hit. That sequence is legal. Tutor will show
+why another play is preferable here. Your own opening roll will vary.
 
-- Click the cube, or click **Double** (**D**), before rolling when doubling is legal (an eligible cube lifts on hover). When doubling is unavailable, **Double** stays visible and explains why (Crawford, opponent ownership, or dead cube).
-- When the bot doubles, a movable dialog asks you to **Take double** or **Pass double** (drag its title bar to inspect the board underneath).
+**Prefer the keyboard?** Tab to **Choose a checker move**, press **Return**,
+choose a step with the arrow keys and press **Return** again. Repeat and
+confirm. VoiceOver can read the board, dice, cube, score and checker counts.
 
-### Hints, resigning, pausing, and forfeiting
+#### When a checker will not move
 
-- **Hint (H):** Opens a movable dialog with ranked suggestions and a read-only preview board (**Initial**, **Arrows**, **Final**). Unavailable in Competition mode; requesting a hint marks the match as using learning aids.
-- **Resign game:** Offer a **Single game**, **Gammon**, or **Backgammon** resignation before rolling or while moving. The dialog previews the points awarded and resulting score; the bot engine decides whether to accept.
-- **Pause match:** Saves the last confirmed checkpoint and moves the match to **Match database → Paused Matches** so you can resume later.
-- **Forfeit match** *(in the **⋯** menu)*: Concedes an unfinished point match after confirmation.
+| What you see | What to try |
+| --- | --- |
+| A checker on the bar in the center | Enter that checker in the opponent’s home board first. For example, a 1 enters on your 24-point if it is open. |
+| Two or more opposing checkers on the destination | That point is blocked. A lone opposing checker can be hit and sent to the bar. |
+| Only some steps are offered | You must use both dice when possible. If only one can be used, the higher one has priority when either could be played alone. Undo and try a different order. |
+| Two equal dice | A double gives four steps of that number. Play as many as are legal. |
+| You want to take a checker off | Bring all your checkers into points 1–6 first. Hover to see legal bear-offs. The first player to bear off all 15 wins the game. |
 
-### After a game or match
+### Set up your view
 
-- A result dialog shows the winner, points won, and the calculation (for example, *Gammon (2) × Cube 2 = 4 points*).
-- In a **money session**, each completed game automatically saves a learning review under [Study → Reports](study.md#reports). Choose **Next game**, **Pause match**, or **End session**.
-- Every bot match is automatically archived in **Match database → Bot Matches**, where you can analyze, tag, export, or copy it like any imported match.
+Use **Moves** for your checkers and **⋯ → Bot moves** for the computer.
+Slow the bot down if you keep missing its last step. **S** skips playback.
+**Replay last turn** shows it again. In learning modes, **⋯ → Legal sources**
+marks checkers you can move.
 
-> **Pro:** The bot's playing strength is independent of the analysis depth used for feedback. Learning reviews compute a *first-attempt PR* from your original choices at the positions actually reached; this requires GNUbg as the analysis engine because it uses GNUbg's decision statistics.
+**Layout** cycles from **Classic** to **Compact** to **Focus** and back.
+Focus hides history. You can also collapse just the history panel.
+**⋯ → Practice clock** adds a reserve and a delay per turn. If you run
+overtime, play continues and the score stays the same.
 
----
+## Play modes
 
-[← Overview](README.md) · [Next: Analysis →](analysis.md)
+| What you want | Choose | What to do next |
+| --- | --- | --- |
+| A second chance before a mistake counts | **Tutor** | Choose **Try again** and find a different move. Use **Show solution** if stuck or **Play anyway** to keep your choice. |
+| Brief interruptions | **Coach** (default) | **Explain** (**E**) shows alternatives. **R** retries and **Enter** continues. Under **⋯ → Coach**, focus feedback on checker play, cube decisions or races. |
+| Detailed numbers | **Training** | Compare winning chances and the cost of each play. Use **Hint** on demand if automatic analysis is off. |
+| A test without assistance | **Competition** | Finish before reviewing. During play, the app hides hints, pip counts, error marks and performance ratings. |
+
+[![Tutor shows the cost of 8/1* with Try again and Play anyway next to the solution](images/playing-tutor.webp)](images/playing-tutor.webp)
+
+In the example, look at the two green arrows. The suggested `24/18* 6/5*`
+hits two opposing checkers. Compare that with the single hit you made.
+When you retry, the learning review keeps the first attempt so you can see
+what changed.
+
+The **Error** setting starts at 0.020 in normalized equity, a measure of
+how much value a decision gives up. Tutor starts with this warning level.
+Lower it to catch smaller differences or raise it for fewer interruptions.
+Coach also discusses explicit doubles, takes and passes by default.
+
+You can switch modes without losing your current steps. **Leaving unassisted
+Competition affects rating eligibility.** Switching back later cannot remove
+assistance already used. For a clean test, start a fresh Competition match.
+
+### Practise and review
+
+- In a learning mode, try **⋯ → Explore** while composing a move. Try another
+  way to use the **same roll**, then press **Escape** or **Return to draft**.
+  Your earlier steps and dice order return. To commit the alternative, play
+  it on the live board. To test **future rolls** on two boards, use
+  [Analysis → Pin A, Pin B and Explore](analysis.md#trying-two-lines).
+- Press **M** or **Mark for study** on a doubtful turn. Cycle the history
+  filter to **Marked**, select a turn and use **↑** and **↓** to review.
+  A mark helps you find the turn in this session. A [study card](analysis.md#study-cards)
+  will ask you the question again later.
+
+## The doubling cube
+
+Before rolling, you may be able to raise the stakes. Click the cube,
+**Double** or **D**. If the bot offers a double, move the dialog by its title
+bar to see the board and decide whether to accept.
+
+[![Alex can take the offered cube at 2 or pass at its current value of 1 in a Two Humans game](images/playing-double.webp)](images/playing-double.webp)
+
+In this **Two Humans** example Alex has received an offer. Which number
+matters if Alex passes? Read **Current cube** first.
+
+| With the cube currently worth 1 | Consequence |
+| --- | --- |
+| **Take double** | The game continues at 2. The player who accepted owns the cube and can offer the next double. |
+| **Pass double** | The game ends. The player who offered earns 1, the value before the offer. |
+
+A **Pass** because you cannot move simply ends your turn. **Pass double**
+concedes the game. When **Double** is disabled, read the explanation.
+The opponent may own the cube, doubling may no longer affect the outcome,
+or this may be the **Crawford game**, when doubling is barred.
+
+[Try both sides of an offer in Analysis](analysis.md#cube)
+
+## Hints, resigning, pausing, and forfeiting
+
+- **Hint** (**H**) opens a separate preview in learning modes. Predict a move
+  first, then compare the top suggestion with your idea. Close the preview
+  to play your choice. Asking for a hint counts as assistance.
+- **Pause match** keeps the last confirmed state. If you have unfinished
+  steps, choose whether to continue playing or discard them. Resume under
+  **Match database → Paused Matches → Resume match**.
+- **⋯ → Resign game** offers a single, gammon or backgammon loss.
+  Read the proposed score before offering. The bot can decline.
+  **⋯ → Forfeit match** ends the entire unfinished point match after confirmation.
+
+## After a game or match
+
+Check the result calculation. A gammon at cube 2 scores **2 × 2 = 4** points.
+In a point match, start the next game if neither player has reached the target.
+
+Open **Learning review** to see the largest evaluated losses and marked
+turns. Compare your first attempt with the play you eventually made.
+Choose **Open in Analysis** to [investigate one mistake](analysis.md#reviewing-a-match).
+You can find saved reviews in [Study → Reports](study.md#reports).
+[Read the attempts, arrows and rating in a sample report](reading-results.md#reading-a-learning-report).
+
+**Rematch** starts again with the same settings or swapped colors.
+Bot games are archived in **Match database → Bot Matches**.
+**Download SGF** exports a recording for later use.
+
+## Other ways to play
+
+- **Two Humans** lets two people share the Mac. Enter both names. White
+  stays at the bottom as the point numbers change with the player on roll.
+  Find these games under **Unsorted**.
+- **Manual** dice let you record a real board game. Enter two digits from
+  1 to 6 and press **Enter**. **Backspace** clears them. The opening dice must
+  differ. With a bot, enter its dice too. In Two Humans or Manual games,
+  **Take back** reverses one committed action at a time, including a roll.
+- **Money game** keeps a running point total without a target. The Jacoby
+  rule applies. Each finished game creates a report. **Next game** carries
+  the points forward, **Pause match** lets you return, and **End session**
+  closes the session while keeping the games.
+- **Playing strength** can use a fixed depth or a NeonGammon preset.
+  Try **Casual** after **Beginner**. **2-ply + Top-2** looks deeper at the
+  two leading checker moves in close contact positions.
+  [Depths and difficulty estimates](../reference/playing.md#neongammon-difficulty-presets)
+
+[← Quick start](README.md) · [Next → Analysis](analysis.md) · [Playing reference](../reference/playing.md)

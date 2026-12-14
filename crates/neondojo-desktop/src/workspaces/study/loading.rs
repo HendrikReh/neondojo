@@ -68,6 +68,7 @@ impl StudyWorkspace {
                 mistakes,
                 recent_reports,
                 recent_practice,
+                facade.transfer_practice_history().await,
             )
         });
 
@@ -79,19 +80,27 @@ impl StudyWorkspace {
                     overview.summary_loading = false;
                     overview.mistakes_loading = false;
                 }
-                let (summary, prefs, cfg_player, mistakes, recent_reports, recent_practice) =
-                    match result {
-                        Ok(data) => data,
-                        Err(error) => {
-                            let message = format_task_interruption(locale, &error);
-                            let mut overview = ws.overview.as_mut(cx);
-                            overview.summary_error = Some(message.clone());
-                            overview.mistakes_error = Some(message);
-                            drop(overview);
-                            cx.notify();
-                            return;
-                        }
-                    };
+                let (
+                    summary,
+                    prefs,
+                    cfg_player,
+                    mistakes,
+                    recent_reports,
+                    recent_practice,
+                    transfers,
+                ) = match result {
+                    Ok(data) => data,
+                    Err(error) => {
+                        let message = format_task_interruption(locale, &error);
+                        let mut overview = ws.overview.as_mut(cx);
+                        overview.summary_error = Some(message.clone());
+                        overview.mistakes_error = Some(message);
+                        drop(overview);
+                        cx.notify();
+                        return;
+                    }
+                };
+                ws.overview.as_mut(cx).transfers = transfers.unwrap_or_default();
                 if !cfg_player.is_empty() {
                     ws.configured_player = cfg_player.clone();
                 }
@@ -146,6 +155,32 @@ impl StudyWorkspace {
                             Some(format_domain_error(locale, &err));
                     }
                 }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Reconcile the collection badge after leaving a deck, without fetching reports or mistakes.
+    pub(super) fn refresh_study_counts(&mut self, cx: &mut Context<Self>) {
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        let locale = current_locale(cx);
+        let read = TokioBridge::read(cx, move || async move { facade.study_overview().await });
+        self.overview_read = Some(cx.spawn(async move |this, cx| {
+            let res = format_facade_task_result(locale, read.await);
+            let _ = this.update(cx, |ws, cx| {
+                let mut ov = ws.overview.as_mut(cx);
+                ov.summary_loading = false;
+                ov.mistakes_loading = false;
+                match res {
+                    Ok(summary) => {
+                        ov.summary = Some(summary);
+                        ov.summary_error = None;
+                    }
+                    Err(err) => ov.summary_error = Some(err),
+                }
+                drop(ov);
                 cx.notify();
             });
         }));
@@ -313,6 +348,10 @@ impl StudyWorkspace {
     }
 
     pub(super) fn load_cards_only(&mut self, cx: &mut Context<Self>) {
+        self.load_card_page(false, cx);
+    }
+
+    pub(super) fn load_card_page(&mut self, reuse_count: bool, cx: &mut Context<Self>) {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
@@ -321,6 +360,7 @@ impl StudyWorkspace {
             flashcards.cards_loading = true;
             flashcards.cards_error = None;
         }
+        self.card_count_task = None;
         self.cards_load_gen = self.cards_load_gen.wrapping_add(1);
         let seq = self.cards_load_gen;
         let locale = current_locale(cx);
@@ -330,7 +370,21 @@ impl StudyWorkspace {
             cards.page,
             Some(cards.page_size as i64),
         );
-        let deck_uuid = cards.selected_deck_uuid();
+        let scope = (cards.selected_deck.clone(), cards.filters.clone());
+        let cached = cards
+            .card_page
+            .as_ref()
+            .filter(|_| {
+                reuse_count
+                    && !cards.counting
+                    && cards.filters.status.is_none()
+                    && cards.count_scope.as_ref() == Some(&scope)
+            })
+            .map(|page| page.total);
+        let end = (cards.page * cards.page_size) as i64;
+        let paged = cards.page > 1;
+        let count_facade = facade.clone();
+        let count_query = query.clone();
 
         let order = crate::ui::table::Layout::new("study-card-browser-table", cx).sort();
         let sort = order.and_then(|(column, descending)| {
@@ -343,9 +397,10 @@ impl StudyWorkspace {
                 _ => None,
             }
         });
-        let read = TokioBridge::read(cx, move || async move {
-            facade.search_cards_sorted(deck_uuid, query, sort).await
-        });
+        let read = TokioBridge::read(
+            cx,
+            move || async move { facade.card_window(query, sort).await },
+        );
         self.cards_load_task = Some(cx.spawn(async move |this, cx| {
             let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
@@ -353,13 +408,29 @@ impl StudyWorkspace {
                     return;
                 }
                 ws.flashcards.as_mut(cx).cards_loading = false;
+                ws.flashcards.as_mut(cx).counting = false;
                 match res {
-                    Ok(page) => {
+                    Ok(mut page) => {
+                        if paged && page.items.is_empty() {
+                            ws.flashcards.as_mut(cx).page = 1;
+                            ws.load_cards_only(cx);
+                            cx.notify();
+                            return;
+                        }
+                        if page.total > end {
+                            if let Some(total) = cached.filter(|&n| n >= page.total) {
+                                page.total = total;
+                            } else {
+                                ws.flashcards.as_mut(cx).counting = true;
+                                ws.count_matches(count_facade, count_query, seq, cx);
+                            }
+                        }
                         ws.flashcards
                             .as_mut(cx)
                             .selection
                             .refresh_from_page(&page.items);
-                        ws.flashcards.as_mut(cx).card_page = Some(page);
+                        ws.flashcards.as_mut(cx).count_scope = Some(scope);
+                        ws.flashcards.as_mut(cx).set_page(page);
                     }
                     Err(err) => {
                         ws.flashcards.as_mut(cx).cards_error = Some(err);
@@ -373,6 +444,40 @@ impl StudyWorkspace {
                         cx,
                     )
                 });
+                cx.notify();
+            });
+        }));
+    }
+
+    fn count_matches(
+        &mut self,
+        facade: BackendFacade,
+        query: neondojo::learning::CardQuery,
+        seq: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = current_locale(cx);
+        let read = TokioBridge::read(cx, move || async move { facade.count_cards(query).await });
+        self.card_count_task = Some(cx.spawn(async move |this, cx| {
+            let result = format_facade_task_result(locale, read.await);
+            let _ = this.update(cx, |ws, cx| {
+                if seq != ws.cards_load_gen {
+                    return;
+                }
+                let mut cards = ws.flashcards.as_mut(cx);
+                cards.counting = false;
+                match result {
+                    Ok(n) => {
+                        if let Some(page) = &mut cards.card_page {
+                            page.total = n;
+                        }
+                    }
+                    Err(message) => {
+                        cards.count_scope = None;
+                        cards.transfer_error = Some(message);
+                    }
+                }
+                drop(cards);
                 cx.notify();
             });
         }));

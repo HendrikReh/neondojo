@@ -105,8 +105,19 @@ impl Render for SavedPositionsTableHost {
 impl SavedPositionsView {
     pub(super) fn sync_table(&self, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
-        let sort = self.definition.sort;
-        let direction = effective_sort_direction(self.definition.sort, self.definition.direction);
+        let sort = if self.blind {
+            PositionBrowserSort::Match
+        } else {
+            self.definition.sort
+        };
+        let direction = effective_sort_direction(
+            sort,
+            if self.blind {
+                None
+            } else {
+                self.definition.direction
+            },
+        );
         let columns: Vec<SavedColumnSpec> = self
             .table_layout
             .active_columns()
@@ -257,6 +268,10 @@ impl TableDelegate for SavedPositionsGrid {
             let is_active_sort = self.sort == sort_key;
             let owner_sort = owner.clone();
             let label = sort_field_label(locale, sort_key);
+            if ws.blind {
+                sort_buttons = sort_buttons.child(label);
+                continue;
+            }
             sort_buttons = sort_buttons.child(
                 gpui_kit::base::Button::new(SharedString::from(format!("saved-sort-{sort_key:?}")))
                     .accessibility_label(label)
@@ -355,6 +370,17 @@ impl TableDelegate for SavedPositionsGrid {
             cell = cell.justify_end().tabular_nums();
         }
 
+        if ws.blind
+            && matches!(
+                col,
+                SavedPositionColumn::Loss
+                    | SavedPositionColumn::PlayedMove
+                    | SavedPositionColumn::Decks
+                    | SavedPositionColumn::Notes
+            )
+        {
+            return cell.child("—").into_any_element();
+        }
         match col {
             SavedPositionColumn::Select => {
                 let is_selected = ws.selected_ids().contains(&hit_id);
@@ -447,16 +473,19 @@ impl TableDelegate for SavedPositionsGrid {
             SavedPositionColumn::Loss => {
                 if let Some(ne) = &hit.native_error {
                     let sev = SeverityStyle::resolve(ne.severity, &p);
-                    cell = cell.gap(px(4.0)).child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(sev.bg)
-                            .text_color(sev.fg)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format_decimal(locale, ne.equity_loss, 3, 3)),
-                    );
+                    cell = cell
+                        .gap(px(4.0))
+                        .child(super::loss_bar(ne.equity_loss, &sev))
+                        .child(
+                            div()
+                                .px(px(5.0))
+                                .py(px(1.0))
+                                .rounded(px(4.0))
+                                .bg(sev.bg)
+                                .text_color(sev.fg)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format_decimal(locale, ne.equity_loss, 3, 3)),
+                        );
                 } else {
                     cell = cell.text_color(p.muted).child(I18n::t(
                         locale,

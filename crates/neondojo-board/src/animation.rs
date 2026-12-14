@@ -377,6 +377,7 @@ pub struct BoardAnimationState {
     current: Option<RunningFrame>,
     pending_roll_started: Option<Instant>,
     reduced_motion: bool,
+    checker_ms: u64,
     generation: u64,
 }
 
@@ -393,12 +394,18 @@ impl BoardAnimationState {
             current: None,
             pending_roll_started: None,
             reduced_motion,
+            checker_ms: CHECKER_FLIGHT_MS + CHECKER_PAUSE_MS,
             generation: 0,
         }
     }
 
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced_motion = reduced;
+    }
+
+    /// Total checker animation budget, including the pause. Zero settles immediately.
+    pub fn set_checker_duration(&mut self, millis: u64) {
+        self.checker_ms = millis;
     }
 
     pub fn reduced_motion(&self) -> bool {
@@ -463,7 +470,17 @@ impl BoardAnimationState {
                     sounds.push(sound);
                 }
             }
-            let total_dur = frame_total_duration(&running.frame, self.reduced_motion);
+            let normal = frame_total_duration(&running.frame, self.reduced_motion);
+            let total_dur = if matches!(running.frame, PlayFrame::Checker(_)) {
+                let configured = Duration::from_millis(self.checker_ms);
+                if self.reduced_motion {
+                    configured.min(normal)
+                } else {
+                    configured
+                }
+            } else {
+                normal
+            };
             let elapsed = now.saturating_duration_since(running.started_at);
             if elapsed >= total_dur {
                 let next_start = running.started_at + total_dur;
@@ -471,6 +488,12 @@ impl BoardAnimationState {
                 self.advance_locked(next_start.min(now));
                 continue;
             }
+            // Scale both flight and pause while preserving the original easing curve.
+            let elapsed = if total_dur == normal {
+                elapsed
+            } else {
+                normal.mul_f64(elapsed.as_secs_f64() / total_dur.as_secs_f64())
+            };
             let visual = evaluate_frame(&running.frame, elapsed, self.reduced_motion);
             return AnimationTick {
                 visual: Some(visual),
@@ -646,6 +669,32 @@ fn evaluate_frame(frame: &PlayFrame, elapsed: Duration, reduced: bool) -> Active
 mod tests {
     use super::*;
 
+    #[test]
+    fn checker_speed_scales_the_entire_step_and_zero_still_emits_the_cue() {
+        let now = Instant::now();
+        let mut board = [0; 26];
+        board[8] = 1;
+        let frame = checker_frame(&board, 8, 5, 0, vec![3, 1]);
+        let mut state = BoardAnimationState::default();
+        state.set_checker_duration(100);
+        state.enqueue(vec![PlayFrame::Checker(frame.clone())], now);
+        assert!(
+            state
+                .sample(now + Duration::from_millis(99))
+                .needs_next_frame
+        );
+        assert!(
+            !state
+                .sample(now + Duration::from_millis(100))
+                .needs_next_frame
+        );
+        state.set_checker_duration(0);
+        state.enqueue(vec![PlayFrame::Checker(frame)], now);
+        let tick = state.sample(now);
+        assert!(!tick.needs_next_frame && tick.visual.is_none());
+        assert_eq!(tick.sounds.len(), 1);
+        assert!(state.sample(now).sounds.is_empty());
+    }
     #[test]
     fn die_usage_halves_round_trip() {
         for usage in [

@@ -384,7 +384,20 @@ pub fn render_play_setup_form(
         "play-setup-strength-group",
         strengths,
         selected,
-        |strength| strength.label(locale, choices.match_length()),
+        |strength| {
+            let radio = Radio::from(strength.label(locale, choices.match_length()));
+            match strength {
+                MatchStrength::Depth(_) => radio,
+                MatchStrength::Preset(preset) => {
+                    let radio = radio.text_color(p.accent);
+                    if preset == NeonGammonDifficulty::Beginner {
+                        radio.border_l_1().border_color(p.border_strong).pl(px(10.))
+                    } else {
+                        radio
+                    }
+                }
+            }
+        },
         move |strength, window, cx| (cb.on_strength)(strength, window, cx),
     )
     .disabled(busy);
@@ -400,6 +413,7 @@ pub fn render_play_setup_form(
     let length_row = match_length_radios(
         "play-setup-length-group",
         SETUP_MATCH_LENGTHS,
+        &[0, 3, 5, 7],
         choices.saved.map(|s| s.match_length),
         choices.match_length(),
         locale,
@@ -502,6 +516,16 @@ pub fn render_play_setup_form(
                             .child(I18n::t(locale, "play", "strength")),
                     )
                     .child(strength_row)
+                    .when(
+                        choices.bot_engine == MatchAnalysisEngine::NeonGammonNative,
+                        |row| {
+                            row.child(div().text_meta().text_color(p.muted).child(I18n::t(
+                                locale,
+                                "play",
+                                "strengthHelp",
+                            )))
+                        },
+                    )
                     .when_some(preset_explanation, |el, explanation| {
                         el.child(
                             div()
@@ -639,12 +663,11 @@ pub fn render_play_setup_form(
         .gap(px(12.0))
         .when_some(error_banner, |this, err| this.child(err))
         .when(busy, |this| {
-            this.child(
-                div()
-                    .text_meta()
-                    .text_color(p.accent)
-                    .child(I18n::t(locale, "play", "thinking")),
-            )
+            this.child(div().text_meta().text_color(p.accent).child(I18n::t(
+                locale,
+                "play",
+                "preparing",
+            )))
         })
         .child(
             div()

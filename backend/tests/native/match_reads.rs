@@ -61,6 +61,23 @@ async fn source_games_warnings_positions_and_rolls_share_the_imported_match() {
     };
     let first = facade.list_positions(game_slice(None, 1)).await.unwrap();
     let first_id = first.items[0].id;
+    let marks = facade.history_marks(id, 1).await.unwrap();
+    assert!(!marks[&first_id].bookmark);
+    facade.bookmark_position(first_id).await.unwrap();
+    assert!(facade.history_marks(id, 1).await.unwrap()[&first_id].bookmark);
+    facade.unbookmark_position(first_id).await.unwrap();
+    assert_eq!(
+        facade
+            .rollout_summary(neondojo::position_rollouts::RolloutTargetQuery {
+                position_id: Some(first_id),
+                move_id: None,
+                subject: None
+            })
+            .await
+            .unwrap()
+            .count,
+        0
+    );
     let pos_id = first.items[0].position_id.clone();
     assert_eq!(first.next_cursor, Some(first_id));
     let rest = facade
@@ -451,4 +468,199 @@ fn source_metadata_uses_explicit_sgf_context_and_rejects_guesses() {
     assert!(m.played_on.is_none());
     assert_eq!(m.result_state, "unknown");
     assert!(m.white_score.is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires the NeonGammon assets"]
+async fn temporary_lines_analyze_one_or_all_rolls_without_saving_a_job() {
+    use neondojo::{
+        api::MatchAnalysisEngine,
+        variation::{Evaluation, Line, Request},
+    };
+    let (_directory, _library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game-results-match.sgf");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let source = facade
+        .list_positions(PositionQuery {
+            match_id: Some(id),
+            game_no: Some(1),
+            limit: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .remove(0);
+    let query = |all_rolls| Request {
+        line: Line {
+            origin: source.id,
+            turns: Vec::new(),
+            dice: [3, 1],
+            away: Some([2, 4]),
+        },
+        engine: MatchAnalysisEngine::NeonGammonNative,
+        all_rolls,
+    };
+    let Evaluation::Checker(analysis) = facade.evaluate_variation(query(false)).await.unwrap()
+    else {
+        panic!("expected a checker evaluation");
+    };
+    let Evaluation::Rolls(rolls) = facade.evaluate_variation(query(true)).await.unwrap() else {
+        panic!("expected a roll distribution");
+    };
+    assert_eq!(rolls.rolls.len(), 21);
+    assert_eq!(rolls.rolls.iter().map(|r| r.weight).sum::<i32>(), 36);
+    let single = &analysis.candidates[0];
+    let paired = &rolls.rolls.iter().find(|r| r.dice == [1, 3]).unwrap().best;
+    assert_eq!(single.notation, paired.notation);
+    assert!((single.equity - paired.equity).abs() < 1e-6);
+    let stored = facade.get_position(source.id).await.unwrap();
+    assert_eq!(stored.gnubg_match_id, source.gnubg_match_id);
+    assert_eq!(stored.board, source.board);
+    assert!(
+        facade
+            .list_position_jobs(source.id, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn player_report_keeps_the_same_side_and_window_in_positions() {
+    use neondojo::player_insights::{
+        InsightFocus, InsightPlayer, MatchFormatFilter, PlayerStatsQuery,
+    };
+    use neondojo::recurring_mistakes::{CubeStage, DecisionSearchQuery};
+
+    let (_dir, library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let db = facade
+        .create_database(DatabaseWrite {
+            name: "Second".into(),
+            description: String::new(),
+            version: None,
+        })
+        .await
+        .unwrap();
+    let second = facade
+        .import_match_path(&path, Some(db.id))
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let profiles = library
+        .store()
+        .read(move |db| -> anyhow::Result<Vec<Uuid>> {
+            let mut statement = db.prepare(
+                "SELECT a.profile_id FROM match_players mp
+                 JOIN player_aliases a ON a.id = mp.alias_id
+                 WHERE mp.match_id = ?1 ORDER BY mp.side",
+            )?;
+            let profiles = statement
+                .query_map([Id(id)], |row| Ok(row.get::<_, Id>(0)?.0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(profiles)
+        })
+        .await
+        .unwrap();
+    let selection = PlayerStatsQuery {
+        last_n_matches: Some(1),
+        opponent: Some(profiles[1]),
+        format: MatchFormatFilter::MatchPlay,
+        ..PlayerStatsQuery::new(InsightPlayer::Profile(profiles[0]))
+    };
+    let future = PlayerStatsQuery {
+        added_after: Some(i64::MAX),
+        ..selection
+    };
+    assert!(
+        facade
+            .get_player_stats(future)
+            .await
+            .unwrap()
+            .selection
+            .is_empty()
+    );
+    let recent = facade.get_player_stats(selection).await.unwrap();
+    let prior = facade
+        .get_player_stats(PlayerStatsQuery {
+            previous_window: true,
+            ..selection
+        })
+        .await
+        .unwrap();
+    assert_eq!(recent.selection.len(), 1);
+    assert_eq!(prior.selection.len(), 1);
+    assert_ne!(recent.selection[0].id, prior.selection[0].id);
+    let query = PlayerStatsQuery {
+        database_id: Some(db.id),
+        ..selection
+    };
+    let stats = facade.get_player_stats(query).await.unwrap();
+    assert_eq!(stats.selection[0].id, second);
+    assert_eq!(facade.get_player_luck(query).await.unwrap(), stats.luck);
+    let report = facade.get_player_insights(query).await.unwrap();
+    assert_eq!(stats.unrated, report.unrated);
+    let situation = report
+        .score_situations
+        .iter()
+        .max_by_key(|s| s.own.decisions)
+        .unwrap()
+        .situation;
+    for (focus, score_situation, cube_stage) in [
+        (InsightFocus::All, None, None),
+        (InsightFocus::Score(situation), Some(situation), None),
+        (
+            InsightFocus::Stage(CubeStage::InitialDouble),
+            None,
+            Some(CubeStage::InitialDouble),
+        ),
+    ] {
+        let hits = facade
+            .list_player_insight_decisions(query, focus, 20)
+            .await
+            .unwrap();
+        let page = facade
+            .search_decisions(DecisionSearchQuery {
+                report: Some(query),
+                min_loss: Some(0.),
+                score_situation,
+                cube_stage,
+                limit: Some(20),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), hits.len());
+        assert!(!hits.is_empty());
+        for (row, hit) in page.items.iter().zip(hits) {
+            assert_eq!(row["reference"], hit["reference"]);
+            assert_eq!(row["position"]["match_uuid"], json!(second));
+            assert!(row["equity_loss"].as_f64().unwrap() > 0.);
+        }
+    }
+    let empty = facade
+        .search_decisions(DecisionSearchQuery {
+            report: Some(PlayerStatsQuery {
+                format: MatchFormatFilter::Money,
+                ..query
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(empty.total, 0);
+    library.close().await.unwrap();
 }

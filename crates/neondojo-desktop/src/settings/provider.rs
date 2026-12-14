@@ -17,8 +17,8 @@ use gpui_kit::{
 use neondojo::{
     facade::BackendFacade,
     match_assessment::{
-        AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL,
-        ReasoningEffort,
+        AssessmentPrompts, AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT,
+        OPENAI_BASE_URL, ReasoningEffort,
     },
 };
 use neondojo_i18n::I18n;
@@ -39,18 +39,22 @@ struct ProviderCredentials {
     key: String,
 }
 
+pub(crate) fn prompts_path(credentials: &Path) -> PathBuf {
+    credentials.with_file_name("assessment-prompts.json")
+}
+
 pub(crate) fn credentials_path() -> Option<PathBuf> {
     dirs::data_local_dir()
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join("NeonDojo/assessment-provider.json"))
 }
 
-fn read_saved_credentials(path: &Path) -> anyhow::Result<Option<ProviderCredentials>> {
+fn read_local_file<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
     let open = fs::symlink_metadata(path).and_then(|metadata| {
         if !metadata.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "assessment credentials must be a regular file",
+                "assessment settings must be a regular file",
             ));
         }
         File::open(path)
@@ -61,6 +65,16 @@ fn read_saved_credentials(path: &Path) -> anyhow::Result<Option<ProviderCredenti
         Err(err) => return Err(err.into()),
     };
     Ok(Some(serde_json::from_reader(io::BufReader::new(file))?))
+}
+
+fn read_saved_credentials(path: &Path) -> anyhow::Result<Option<ProviderCredentials>> {
+    read_local_file(path)
+}
+
+pub(crate) fn load_prompts(path: &Path) -> anyhow::Result<AssessmentPrompts> {
+    let prompts = read_local_file::<AssessmentPrompts>(path)?.unwrap_or_default();
+    anyhow::ensure!(prompts.valid(), "Invalid assessment prompt library");
+    Ok(prompts)
 }
 
 pub(crate) fn load_credentials(path: &Path) -> anyhow::Result<Option<AssessmentProvider>> {
@@ -77,12 +91,17 @@ pub(crate) fn load_credentials(path: &Path) -> anyhow::Result<Option<AssessmentP
         .transpose()
 }
 
-fn write_credentials_file(path: &Path, credentials: &ProviderCredentials) -> anyhow::Result<()> {
-    let directory = path.parent().expect("credentials path has a parent");
+pub(super) fn write_local_file(
+    path: &Path,
+    settings: &impl serde::Serialize,
+) -> anyhow::Result<()> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Missing settings directory"))?;
     fs::create_dir_all(directory)?;
     // The sibling temporary file is owner-only from creation and is cleaned up on error.
     let mut temp = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(temp.as_file_mut(), credentials)?;
+    serde_json::to_writer(temp.as_file_mut(), settings)?;
     temp.as_file().sync_all()?;
     temp.persist(path)?;
     Ok(())
@@ -116,7 +135,7 @@ fn save_provider(
         reasoning_effort: provider.configured_reasoning_effort(),
         key,
     };
-    write_credentials_file(path, &credentials).map_err(|_| "providerStorageError")?;
+    write_local_file(path, &credentials).map_err(|_| "providerStorageError")?;
     Ok(Some(provider))
 }
 
@@ -173,7 +192,7 @@ impl ProviderInputs {
 }
 
 impl SettingsDialogView {
-    pub(super) fn provider_section(
+    pub(super) fn connection_section(
         &self,
         disabled: bool,
         p: NeonPalette,

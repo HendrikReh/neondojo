@@ -40,6 +40,7 @@ pub enum CardReviewState {
     New,
     Due,
     Reviewed,
+    Difficult,
 }
 impl CardReviewState {
     pub(crate) fn parse(value: &str) -> Option<Self> {
@@ -47,11 +48,12 @@ impl CardReviewState {
             "new" => Some(Self::New),
             "due" => Some(Self::Due),
             "reviewed" => Some(Self::Reviewed),
+            "difficult" => Some(Self::Difficult),
             _ => None,
         }
     }
 }
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardQuery {
     pub after: Option<Uuid>,
@@ -91,8 +93,16 @@ pub struct CardDeck {
     pub id: Uuid,
     pub name: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum StudyHold {
+    Suspended,
+    BuriedUntil(DateTime<Utc>),
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct CardBrowseContext {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<StudyHold>,
     pub decks: Vec<CardDeck>,
     pub tags: Vec<String>,
     pub card_tags: Vec<String>,
@@ -167,8 +177,24 @@ pub(crate) async fn search_cards_service(
     query: CardQuery,
     sort: Option<(CardTableSort, bool)>,
 ) -> Result<CardPage, crate::domain_error::DomainError> {
-    let Json(page) = load_sorted(state, deck_id, query, sort).await?;
+    let Json(page) = load_sorted(state, deck_id, query, sort, true).await?;
     Ok(page)
+}
+
+/// Numbered browser page. The total is a lower bound until the last page.
+pub(crate) async fn search_window(
+    state: &AppState,
+    query: CardQuery,
+    sort: Option<(CardTableSort, bool)>,
+) -> ApiResult<CardPage> {
+    if query.after.is_some() {
+        return Err(ApiError::invalid("Use a numbered page for card windows"));
+    }
+    Ok(load_sorted(state, None, query, sort, false).await?.0)
+}
+
+pub(crate) async fn search_count(state: &AppState, query: CardQuery) -> ApiResult<i64> {
+    sqlite::count(state.library(), query.validate()?).await
 }
 
 pub(crate) async fn get_card_service(
@@ -183,6 +209,7 @@ pub(crate) async fn get_card_service(
 
 /// A card with its decks and the tags and comments of its notes.
 pub(super) struct CardRows {
+    hold: Option<StudyHold>,
     row: CardRow,
     decks: Vec<(Uuid, String)>,
     notes: Vec<(Vec<String>, String)>,
@@ -191,6 +218,7 @@ pub(super) struct CardRows {
 impl CardRows {
     fn assemble(self) -> CardBrowseItem {
         let mut context = CardBrowseContext {
+            hold: self.hold,
             card_tags: self.row.tags.clone(),
             tags_version: self.row.tags_version,
             decks: self
@@ -227,6 +255,7 @@ async fn load_sorted(
     path: Option<Uuid>,
     query: CardQuery,
     sort: Option<(CardTableSort, bool)>,
+    exact: bool,
 ) -> ApiResult<Json<CardPage>> {
     let q = query.validate()?;
     if sort.is_some() && q.after.is_some() {
@@ -244,7 +273,7 @@ async fn load_sorted(
     let offset = crate::search::page_offset(q.page, q.after.is_some(), limit)?;
     let page = {
         sqlite::prepare_game_plans(state.library(), &q).await?;
-        sqlite::page(state.library(), q, deck, limit, offset, sort).await?
+        sqlite::page(state.library(), q, deck, limit, offset, sort, exact).await?
     };
     Ok(Json(page.assemble(sort)?))
 }
@@ -256,6 +285,7 @@ pub(super) struct PageRows {
     rows: Vec<CardRow>,
     /// Whether a card followed the page.
     more: bool,
+    holds: Vec<(Uuid, StudyHold)>,
     memberships: Vec<(Uuid, Uuid, String)>,
     notes: Vec<(Uuid, Vec<String>, String)>,
 }
@@ -287,6 +317,12 @@ impl PageRows {
                 )
             })
             .collect();
+        for (card_id, hold) in self.holds {
+            contexts
+                .get_mut(&card_id)
+                .context("Hold outside the page")?
+                .hold = Some(hold);
+        }
         for (card_id, id, name) in self.memberships {
             contexts
                 .get_mut(&card_id)

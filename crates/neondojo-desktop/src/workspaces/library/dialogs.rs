@@ -785,6 +785,8 @@ struct BulkAnalysisModalView {
     engines: Vec<EngineInfo>,
     selected_engine: MatchAnalysisEngine,
     selected_plies: i32,
+    submitting: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    submitted: (usize, usize),
     accepted_count: usize,
     failures: Vec<(DatabaseMatch, String)>,
     open_on_complete: bool,
@@ -814,6 +816,8 @@ impl BulkAnalysisModalView {
             engines: Vec::new(),
             selected_engine: MatchAnalysisEngine::Gnubg,
             selected_plies: 3,
+            submitting: None,
+            submitted: (0, 0),
             accepted_count: 0,
             failures: Vec::new(),
             open_on_complete: single_match,
@@ -905,6 +909,25 @@ impl BulkAnalysisModalView {
         self.failures.clear();
         cx.notify();
 
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.submitting = Some(stop.clone());
+        self.submitted = (0, targets.len());
+        let (progress, mut updates) = tokio::sync::watch::channel(0usize);
+        cx.spawn(async move |this, cx| {
+            while updates.changed().await.is_ok() {
+                let n = *updates.borrow_and_update();
+                if this
+                    .update(cx, |view, cx| {
+                        view.submitted.0 = n;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let labels: Vec<(Uuid, String)> = targets
             .iter()
             .map(|m| (m.id, format!("#{} · {} — {}", m.match_no, m.white, m.black)))
@@ -912,7 +935,11 @@ impl BulkAnalysisModalView {
         let task = TokioBridge::write(cx, move || async move {
             let mut jobs = Vec::new();
             let mut failed = Vec::new();
-            for m in targets {
+            for (ix, m) in targets.into_iter().enumerate() {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    failed.push((m, I18n::t(locale, "library", "notSubmitted").to_owned()));
+                    continue;
+                }
                 let req = MatchAnalysisRequest {
                     game_no: None,
                     engine_id: Some(engine),
@@ -922,6 +949,7 @@ impl BulkAnalysisModalView {
                     Ok(job) => jobs.push((job, m.database_id)),
                     Err(err) => failed.push((m, format_domain_error(locale, &err))),
                 }
+                let _ = progress.send(ix + 1);
             }
             (jobs, failed)
         });
@@ -933,6 +961,7 @@ impl BulkAnalysisModalView {
                 view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok((jobs, failed)) => {
+                        view.submitting = None;
                         if !jobs.is_empty() {
                             workspace.update(cx, |ws, cx| {
                                 for (mid, label) in &labels {
@@ -1207,6 +1236,21 @@ impl Render for BulkAnalysisModalView {
                         )))
                     }),
             )
+            .when_some(self.submitting.clone(), |el, stop| {
+                el.child(
+                    ActionButton::new("library-stop-submission")
+                        .palette(p)
+                        .label(format!(
+                            "{}/{} · {}",
+                            self.submitted.0,
+                            self.submitted.1,
+                            I18n::t(locale, "library", "stopSubmitting")
+                        ))
+                        .on_click(move |_, _, _| {
+                            stop.store(true, std::sync::atomic::Ordering::Relaxed)
+                        }),
+                )
+            })
             .when(self.accepted_count > 0, |el| {
                 el.child(
                     StatusBanner::new(
@@ -1808,6 +1852,8 @@ mod tests {
                 ],
                 selected_engine: MatchAnalysisEngine::Gnubg,
                 selected_plies: 3,
+                submitting: None,
+                submitted: (0, 0),
                 accepted_count: 0,
                 failures: vec![],
                 open_on_complete: false,

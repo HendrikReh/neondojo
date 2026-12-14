@@ -32,14 +32,14 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 - [ ] **Fresh library:** Launch against a new `--main-library` path; verify **Home** loads cleanly and `library.sqlite3` initializes without errors.
 - [ ] **Upgrade snapshot:** Open a copy of an older main library; confirm NeonDojo writes a `NeonDojo-before-v…-to-v…-….neondojo-sqlite` snapshot beside the library before migrating.
-- [ ] **Missing library & bootstrap errors:** Point `bootstrap.json` to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable `bootstrap.json`, and allows picking a valid library.
+- [ ] **Missing library & bootstrap errors:** Point `bootstrap.json` to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable `bootstrap.json`, and allows picking a valid library for this session. Recheck the file bytes after quitting.
 - [ ] **Quit confirmation:** Press **⌘Q** and **⌘W** with and without unsaved notes or active analysis jobs; verify unsaved-note prompts (**Save**, **Don't Save**, **Cancel**) and quit confirmation appear as expected.
 
 ### 2. Engines and About NeonDojo
 
 - [ ] Open **NeonDojo → About NeonDojo** and expand **Technical details**. Confirm the release version, full commit SHA, and availability/versions of:
   - **NeonGammon** (bundled 5.0.0 assets)
-  - **PureTD** (0.1.4, when weights and `bg_bearoff_c.bin` are present)
+  - **PureTD** (0.1.5, both bundled 5L-Wide networks and `bg_bearoff_c.bin`)
   - **GNU Backgammon** (1.08.003 via **Settings → Engines → Check installation**)
   - **TachiAI** (when BGBlitz is installed in `/Applications/BGBlitz` or `NEONDOJO_BGBLITZ_HOME`)
 - [ ] Click **Copy version information** and confirm the clipboard contains the full report.
@@ -81,7 +81,10 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 ### 8. Localization and layout
 
-- [ ] Switch language to **Deutsch** in **Settings → General** and verify menus, dialogs, and terminology (**Doppler**, **Dopplerentscheidung**, **Checker**, **Checkerzug**, **3-Ply**, **Mit Doppler** / **Ohne Doppler**).
+- [ ] Switch **Settings → General → Language** to German and check menus, dialogs and checker, cube and depth labels against the [German catalog](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-i18n/locales/de.json). Return to English before capturing handbook screenshots.
+- [ ] Select a checker row in **Positions → All analyzed decisions** at both target resolutions. Confirm the preview changes and you can immediately switch workspaces.
+- [ ] Check a flashcard where the configured engine and saved analysis disagree. Compare the grade, arrows and explanation, then reopen the pending review.
+- [ ] Confirm a dead cube blocks rollout from both the panel and menu. Switch to a completed local analysis and save an evaluated standalone cube from **Study cards** without refreshing manually.
 - [ ] Spot-check dense views (**Analysis**, **Match database**, **Positions**, **Study**) at target logical resolutions (including `1710×1112` and `2560×1440`).
 - [ ] Confirm **Edit → Find…** (⌘F), **View → Reset Pane Widths**, **Analysis** menu items, and **Profile → Show changes…** are disabled in views where they do not apply.
 
@@ -131,5 +134,5 @@ For full automated Anki fidelity checks (source fields, templates, CSS, presets,
 | Uncommitted working-tree check | `tools/verify_local.sh --in-place` | [Local verification](../development/testing.md#local-verification) |
 | Full release verification & ZIP packaging | `tools/verify_local.sh --release` | [Release packaging](../development/testing.md#release-packaging-and-publication) |
 | Python helper & docs-checker unit tests | `python3 -m unittest discover -s tools -p 'test_*.py'` | [Verification](../development/testing.md#verification) |
-| Build & validate Zensical handbook + all 36 screenshots | `local-data/docs-venv/bin/zensical build --clean --strict && local-data/docs-venv/bin/python tools/check_docs_site.py` | [Documentation site](../development/testing.md#documentation-site) |
-| Recapturing User Guide `.webp` screenshots | Capture from packaged app (**Graphite**, **Dark**, **BGBlitz X22**) and run `check_docs_site.py` | [User guide screenshots](../development/testing.md#user-guide-screenshots) |
+| Build & validate Zensical handbook + all guide screenshots | `local-data/docs-venv/bin/zensical build --clean --strict && local-data/docs-venv/bin/python tools/check_docs_site.py` | [Documentation site](../development/testing.md#documentation-site) |
+| Recapturing User Guide `.webp` screenshots | Capture from packaged app (**English**, **Ocean**, **Dark**, **Pelagic**) and run `check_docs_site.py` | [User guide screenshots](../development/testing.md#user-guide-screenshots) |

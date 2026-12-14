@@ -242,7 +242,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.update_library_path(library))
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.select_library(library))
             .context("Could not save bootstrap.json")?;
         self.boot_backend_async(window, cx);
         self.trigger_app_reset("library_switch", window, cx);

@@ -47,6 +47,15 @@ async fn worker_keeps_a_live_lease_until_its_task_exits() -> Result<()> {
         sqlite::create_position_job(library.store(), position, "analysis", 1, engine.clone())
             .await?;
 
+    let (reused, created) =
+        sqlite::submit_position_job(library.store(), position, "analysis", 1, engine.clone())
+            .await?;
+    assert_eq!(first.id, reused.id);
+    assert!(
+        !created,
+        "A batch must not claim ownership of a previously queued job"
+    );
+
     let (claims, mut claimed) = tokio::sync::mpsc::unbounded_channel();
     let stop = CancellationToken::new();
     let worker = tokio::spawn(worker_with(state.clone(), stop.clone(), move |_, claim| {

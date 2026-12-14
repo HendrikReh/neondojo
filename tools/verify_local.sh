@@ -71,6 +71,31 @@ else
     exit 1
   fi
   trap 'rmdir "$lock"' EXIT
+  # Cargo resolves ../puretd from the verification checkout. Keep older
+  # checkouts and their sibling links intact when the pinned source changes.
+  if git -C "$main" cat-file -e "$commit:tools/puretd/revision" 2>/dev/null; then
+    pin=$(git -C "$main" show "$commit:tools/puretd/revision")
+    [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid PureTD revision" >&2; exit 1; }
+    parent="$main/target/worktrees/$pin"
+    root="$parent/verify-local"
+    mkdir -p "$parent"
+    source_repo="$checkout/../puretd"
+    if [ ! -e "$source_repo/.git" ]; then source_repo="$main/../puretd"; fi
+    if ! git -C "$source_repo" cat-file -e "$pin^{commit}" 2>/dev/null; then
+      echo "Fetch PureTD revision $pin in $source_repo before verifying." >&2
+      exit 1
+    fi
+    # Export just the Rust crates and their native build inputs. Compare
+    # cached sources on reuse so a local edit cannot enter a release.
+    staged=$(mktemp -d "$parent/source.XXXXXX")
+    trap 'rm -rf -- "$staged"; rmdir "$lock"' EXIT
+    git -C "$source_repo" archive "$pin" rust c_api c_engine c_inference LICENSE | tar -xf - -C "$staged"
+    if [ -e "$parent/puretd" ] || [ -L "$parent/puretd" ]; then
+      diff -qr "$staged" "$parent/puretd"
+    else
+      mv "$staged" "$parent/puretd"
+    fi
+  fi
   if [ ! -e "$root/.git" ]; then
     git -C "$main" worktree add --detach "$root" "$commit" >/dev/null
   fi
@@ -128,10 +153,9 @@ extract_neongammon_assets() {
     --manifest "$manifest" --wheel "$wheel" --output "$assets_dir"
 }
 
-# Runs NeonGammon on the pinned assets: the live analysis test and
-# the comparison with the recorded wheel answers. The assets'
-# digests are checked when the engine loads them.
-check_neongammon() {
+# Resolve once so the port's fixture tests, backend and packager all use
+# the same verified files, including when extracted under target/.
+prepare_neongammon() {
   local manifest=tools/neongammon/wheel-macos-arm64.sha256
   local assets="${NEONDOJO_NEONGAMMON_ASSETS:-}"
   local key pin wheel_name
@@ -149,13 +173,16 @@ check_neongammon() {
       fi
     fi
   fi
-  env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
-    cargo test --locked --release -p neondojo --test library_facade -- \
+  export NEONDOJO_NEONGAMMON_ASSETS="$assets"
+  export NEONGAMMON_MODELS_DIR="$assets/models" NEONGAMMON_MAX_PLIES=4
+}
+
+check_neongammon() {
+  cargo test --locked --release -p neondojo --test library_facade -- \
     neongammon::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
-  env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
-    cargo test --locked --release -p neondojo --lib -- \
+  cargo test --locked --release -p neondojo --lib -- \
     engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
-  env NEONDOJO_NEONGAMMON_ASSETS="$assets" RUST_MIN_STACK=16777216 \
+  env RUST_MIN_STACK=16777216 \
     cargo test --locked --release -p neondojo --lib \
     runtime::tests::a_library_worker_runs_ -- --ignored --test-threads=1
 }
@@ -202,6 +229,13 @@ archive_release() (
   codesign --verify --strict "$standard"
   # The packager only notes engine files it could not find; a release needs them.
   "$root/tools/check_release_bundle.sh" "$standard"
+  local resources="$standard/Contents/Resources"
+  (cd "$resources/puretd" && shasum -a 256 -c "$root/tools/puretd/assets.sha256")
+  # Open the packaged files in a fresh process. The NeonGammon loader
+  # verifies every expected network and the bearoff database by digest.
+  env NEONDOJO_PURETD_HOME="$resources/puretd" NEONDOJO_NEONGAMMON_ASSETS="$resources/neongammon" \
+    cargo test --locked --release -p neondojo --test library_facade -- \
+    engine_installation::bundled_engines_report_release_versions --exact --ignored --test-threads=1
   lipo -verify_arch arm64 "$standard/Contents/MacOS/neondojo-desktop"
   test "$("$standard/Contents/MacOS/neondojo-desktop" --sqlite-version)" = 3.51.3
   ditto -c -k --sequesterRsrc --keepParent "$standard" "$scratch/NeonDojo-$version-$short-arm64.zip"
@@ -223,6 +257,9 @@ format_workspace() {
   test "${#packages[@]}" -gt 0 && cargo fmt --check "${packages[@]}"
 }
 step "cargo fmt" format_workspace
+if [ "$neongammon" = 1 ]; then
+  step "Prepare NeonGammon assets" prepare_neongammon
+fi
 step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
 step "Rust unit and integration tests" env RUST_MIN_STACK=16777216 \
   cargo test --locked --release --workspace --tests -- --test-threads=1

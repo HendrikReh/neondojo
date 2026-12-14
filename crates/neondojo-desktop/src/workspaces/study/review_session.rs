@@ -1,6 +1,6 @@
 //! Deck review actions, from fetching the next due card to grading its shared FSRS schedule.
 use super::StudyWorkspace;
-use super::common::{StudyTab, update_local_ui_state};
+use super::common::StudyTab;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::tokio_bridge::TokioBridge;
 use gpui_kit::Context;
@@ -15,12 +15,18 @@ fn review_result<T>(
 }
 
 impl StudyWorkspace {
-    pub(super) fn start_fsrs_study(&mut self, deck_id: Uuid, cx: &mut Context<Self>) {
+    pub(super) fn start_fsrs_study(
+        &mut self,
+        deck_id: Uuid,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The launch button is about to unmount. Keep exercise shortcuts in scope.
+        self.focus_handle.focus(window, cx);
         self.active_tab = StudyTab::Flashcards;
+        self.overview_read = None;
         self.practice_round.as_mut(cx).round = None;
-        self.flashcards.as_mut(cx).selected_deck = deck_id.to_string();
-        update_local_ui_state(cx, |s| s.study.deck_id = deck_id.to_string());
-
+        // The review deck may differ from the collection the user is browsing.
         let deck_name = self
             .flashcards
             .read(cx)
@@ -33,6 +39,7 @@ impl StudyWorkspace {
         self.fsrs.update(cx, |review, cx| {
             review.stop(cx);
             review.active = true;
+            review.session.started = Some(std::time::Instant::now());
             review.deck_id = Some(deck_id);
             review.deck_name = deck_name;
             review.last_review = None;
@@ -241,6 +248,56 @@ impl StudyWorkspace {
         }));
     }
 
+    pub(super) fn undo_last_rating(&mut self, cx: &mut Context<Self>) {
+        let review = self.fsrs.read(cx);
+        if !review.active || review.loading || review.busy || review.effective_revealed().is_some()
+        {
+            return;
+        }
+        let Some(receipt) = review.session.undo.clone() else {
+            return;
+        };
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        self.fsrs.as_mut(cx).busy = true;
+        self.fsrs_action_gen = self.fsrs_action_gen.wrapping_add(1);
+        let seq = self.fsrs_action_gen;
+        let locale = current_locale(cx);
+        let task = TokioBridge::write(cx, move || async move { facade.undo_rating(receipt).await });
+        self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
+            let result = review_result(task.await);
+            let _ = this.update(cx, |ws, cx| {
+                if seq != ws.fsrs_action_gen || !ws.fsrs.read(cx).active {
+                    return;
+                }
+                let mut fsrs = ws.fsrs.as_mut(cx);
+                fsrs.busy = false;
+                match result {
+                    Ok(()) => {
+                        fsrs.session.entries.pop();
+                        fsrs.next = None;
+                        fsrs.revealed = None;
+                        fsrs.session.undo = None;
+                        fsrs.last_review = None;
+                        fsrs.conflict_notice = None;
+                        drop(fsrs);
+                        ws.load_next_fsrs_card(cx);
+                    }
+                    Err(error) => {
+                        if error.kind == ErrorKind::Conflict {
+                            fsrs.session.undo = None;
+                        }
+                        fsrs.conflict_notice = Some(format_domain_error(locale, &error));
+                        drop(fsrs);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     pub(super) fn submit_fsrs_rating(&mut self, rating: Rating, cx: &mut Context<Self>) {
         if !self.fsrs.read(cx).can_submit_rating() {
             return;
@@ -273,7 +330,7 @@ impl StudyWorkspace {
 
         let task = TokioBridge::write(cx, move || async move {
             facade
-                .submit_fsrs_grade(
+                .grade_with_undo(
                     card_id,
                     ReviewCard {
                         session_id,
@@ -296,15 +353,28 @@ impl StudyWorkspace {
                 }
                 ws.fsrs.as_mut(cx).busy = false;
                 match res {
-                    Ok(result) => {
+                    Ok((result, undo)) => {
                         {
                             let mut fsrs = ws.fsrs.as_mut(cx);
+                            let score = fsrs.active_attempt().map(|a| {
+                                (
+                                    a.evaluation.verdict
+                                        != neondojo::practice::evaluation::PracticeVerdict::Error,
+                                    a.evaluation.equity_loss,
+                                )
+                            });
+                            fsrs.session.entries.push((card_id, score));
+                            fsrs.session.undo = undo;
                             fsrs.last_review = Some(result);
+                            fsrs.revealed = None;
+                            fsrs.next = None;
                             fsrs.conflict_notice = None;
                         }
                         ws.fsrs.as_mut(cx).idempotency.reset();
                         ws.load_next_fsrs_card(cx);
-                        ws.load_overview(cx);
+                        // The deck queue is authoritative while reviewing. Reconcile collection
+                        // counts and browser results on return, without reloading analytics.
+                        ws.overview.as_mut(cx).summary = None;
                     }
                     Err(err) if err.kind == ErrorKind::Conflict => {
                         ws.fsrs.update(cx, |state, cx| {

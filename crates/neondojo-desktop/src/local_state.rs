@@ -122,8 +122,26 @@ impl AnalysisBoardWidths {
 }
 
 /// Local Match Library table & bulk-analysis session preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryLayout {
+    pub visible_columns: Vec<String>,
+    pub column_order: Vec<String>,
+    pub column_widths: BTreeMap<String, u32>,
+    pub sort: TableSort,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryUiPrefs {
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub layouts: BTreeMap<String, LibraryLayout>,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub emphasize_pr: u8,
+    #[serde(default)]
+    pub luck_bars: bool,
     #[serde(default)]
     pub database_id: String,
     #[serde(default)]
@@ -196,9 +214,23 @@ pub struct PendingSimilarPractice {
     pub payload_json: String,
 }
 
+/// A per-profile training baseline. The period is relative on recall.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrainingView {
+    pub query: neondojo::player_insights::PlayerStatsQuery,
+    pub period: String,
+    pub focus: neondojo::player_insights::InsightFocus,
+    pub reference: Option<neondojo::player_insights::InsightPlayer>,
+    pub saved_at: i64,
+    pub contribution: f64,
+    pub decisions: usize,
+}
+
 /// Local Players workspace preferences (detail sub-tab, filters, chart modes, sidebar width).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayersUiPrefs {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub training_views: Vec<TrainingView>,
     #[serde(default = "default_players_detail_tab")]
     pub detail_tab: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +260,7 @@ pub struct PlayersUiPrefs {
 impl Default for PlayersUiPrefs {
     fn default() -> Self {
         Self {
+            training_views: vec![],
             detail_tab: default_players_detail_tab(),
             period: default_players_all(),
             rating_profile: None,
@@ -262,7 +295,13 @@ impl PlayersUiPrefs {
             let trimmed = id.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         });
-        if !matches!(self.format_filter.as_str(), "all" | "match" | "money") {
+        if !matches!(self.format_filter.as_str(), "all" | "match" | "money")
+            && self
+                .format_filter
+                .strip_prefix("points-")
+                .and_then(|v| v.parse::<u16>().ok())
+                .is_none()
+        {
             self.format_filter = default_players_all();
         }
         if self.last_n_matches == Some(0) {
@@ -272,7 +311,7 @@ impl PlayersUiPrefs {
             .sidebar_width
             .filter(|w| w.is_finite())
             .map(|w| w.clamp(180.0, 640.0));
-        if !matches!(self.ranking_mode.as_str(), "absolute" | "impact") {
+        if !matches!(self.ranking_mode.as_str(), "absolute" | "impact" | "rate") {
             self.ranking_mode = default_players_ranking_mode();
         }
         if !matches!(
@@ -287,6 +326,10 @@ impl PlayersUiPrefs {
 /// Local Study & Flashcard session preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudyUiPrefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy_goal: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_goal_milli: Option<u16>,
     #[serde(default = "default_deck_id")]
     pub deck_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -310,6 +353,8 @@ pub struct StudyUiPrefs {
 impl Default for StudyUiPrefs {
     fn default() -> Self {
         Self {
+            accuracy_goal: None,
+            loss_goal_milli: None,
             deck_id: default_deck_id(),
             practice_round_id: None,
             independent_only: false,
@@ -439,6 +484,10 @@ pub struct LocalUiState {
     pub move_preview_arrow_opacity: i32,
     #[serde(default = "default_true")]
     pub play_sounds: bool,
+    #[serde(default)]
+    pub play_options: crate::workspaces::play::PlayOptions,
+    #[serde(default)]
+    pub play_marks: HashSet<(Uuid, i32, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_selection: Option<WorkspaceSelection>,
     #[serde(default)]
@@ -510,6 +559,8 @@ impl Default for LocalUiState {
             move_preview_arrow_color: default_move_preview_arrow_color(),
             move_preview_arrow_opacity: default_move_preview_arrow_opacity(),
             play_sounds: true,
+            play_options: Default::default(),
+            play_marks: Default::default(),
             workspace_selection: None,
             analysis_board_widths: AnalysisBoardWidths::default(),
             library: LibraryUiPrefs::default(),
@@ -914,6 +965,7 @@ mod tests {
                 sidebar_width: Some(280),
                 inspector_open: true,
                 inspector_width: Some(320),
+                ..Default::default()
             },
             positions: PositionsUiPrefs {
                 visible_columns: vec!["origin".into(), "loss".into()],
@@ -936,6 +988,8 @@ mod tests {
             play_session_id: Some(play_id),
             play_history_collapsed: true,
             study: StudyUiPrefs {
+                accuracy_goal: Some(90),
+                loss_goal_milli: Some(40),
                 deck_id: "deck-1".into(),
                 practice_round_id: Some("round-9".into()),
                 independent_only: true,
@@ -1190,6 +1244,7 @@ mod tests {
         // Full round-trip + sanitization of invalid / out-of-range fields.
         let state = LocalUiState {
             players: PlayersUiPrefs {
+                training_views: vec![],
                 detail_tab: "stats".into(),
                 period: "quarter".into(),
                 independent_only: true,
@@ -1221,6 +1276,7 @@ mod tests {
 
         // Invalid enum values, blank database_id, zero last_n_matches, and NaN width sanitize cleanly.
         let mut invalid = PlayersUiPrefs {
+            training_views: vec![],
             detail_tab: "bogus".into(),
             period: "forever".into(),
             independent_only: false,
@@ -1259,6 +1315,8 @@ mod tests {
 
         let updated = LocalUiState {
             study: StudyUiPrefs {
+                accuracy_goal: Some(90),
+                loss_goal_milli: Some(40),
                 deck_id: "all".into(),
                 practice_round_id: None,
                 independent_only: false,

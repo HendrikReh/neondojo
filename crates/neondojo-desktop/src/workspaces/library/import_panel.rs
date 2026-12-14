@@ -13,7 +13,7 @@ use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
     ImportFileStatus, ImportRowFilter, ImportRunState, accepts_library_matches, can_empty_database,
-    database_display_name, format_import_warning,
+    database_description, database_display_name, format_import_warning,
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement,
@@ -113,7 +113,7 @@ impl LibraryWorkspace {
             .unwrap_or_else(|| I18n::t(locale, "library", "allDatabases").to_string());
         let active_db_desc = active_db
             .as_ref()
-            .map(|db| db.description.trim().to_string())
+            .map(|db| database_description(db, locale).to_string())
             .filter(|s| !s.is_empty());
         let (scope_total, scope_analyzed) = match &active_db {
             Some(db) => (db.match_count, db.analyzed_count),
@@ -122,7 +122,10 @@ impl LibraryWorkspace {
                 self.databases.iter().map(|d| d.analyzed_count).sum(),
             ),
         };
-        let unanalyzed_count = (scope_total - scope_analyzed).max(0);
+        let unanalyzed_count = active_db.as_ref().map_or_else(
+            || self.databases.iter().map(|d| d.eligible_count).sum::<i64>(),
+            |d| d.eligible_count,
+        );
         let can_analyze_unanalyzed = self.facade.is_some()
             && unanalyzed_count > 0
             && self.selected_database_id != Some(PAUSED_MATCHES_DATABASE_ID);
@@ -139,6 +142,22 @@ impl LibraryWorkspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(8.0))
+                    .child(
+                        ActionButton::new("library-sidebar-toggle")
+                            .icon(if self.sidebar_collapsed {
+                                ActionIconName::Expand
+                            } else {
+                                ActionIconName::Collapse
+                            })
+                            .tooltip(I18n::t(locale, "library", "toggleSidebar"))
+                            .dense_nav()
+                            .palette(p)
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.sidebar_collapsed = !ws.sidebar_collapsed;
+                                ws.persist_library_prefs(cx);
+                                cx.notify();
+                            })),
+                    )
                     .child(div().text_panel().text_color(p.text).child(active_db_label))
                     .when(scope_total > 0, |el| {
                         el.child(
@@ -231,12 +250,16 @@ impl LibraryWorkspace {
                         el.child(
                             ActionButton::new("library-analyze-unanalyzed-btn")
                                 .icon(ActionIconName::Analysis)
-                                .label(I18n::format(
-                                    locale,
-                                    "library",
-                                    "analyzeUnanalyzed",
-                                    &[("count", Param::from(unanalyzed_count))],
-                                ))
+                                .label(if self.applied_filters.has_active_filters() {
+                                    I18n::t(locale, "library", "analyzeFiltered").to_string()
+                                } else {
+                                    I18n::format(
+                                        locale,
+                                        "library",
+                                        "analyzeUnanalyzed",
+                                        &[("count", Param::from(unanalyzed_count))],
+                                    )
+                                })
                                 .palette(p)
                                 .on_click(move |_, _, cx| {
                                     ent.update(cx, |this, cx| {
@@ -252,34 +275,43 @@ impl LibraryWorkspace {
                     .items_center()
                     .gap(px(6.0))
                     .flex_wrap()
-                    .child({
-                        let ent = entity.clone();
-                        ActionButton::new("library-import-files-btn")
-                            .icon(ActionIconName::Import)
-                            .label(I18n::t(locale, "app", "app.importPlain"))
-                            .primary()
-                            .palette(p)
-                            .disabled(running || self.facade.is_none())
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |this, cx| {
-                                    this.prompt_import_files(cx);
-                                });
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .rounded(px(7.))
+                            .bg(p.surface_alt)
+                            .p(px(2.))
+                            .child({
+                                let ent = entity.clone();
+                                ActionButton::new("library-import-files-btn")
+                                    .icon(ActionIconName::Import)
+                                    .label(I18n::t(locale, "app", "app.importPlain"))
+                                    .primary()
+                                    .palette(p)
+                                    .disabled(running || self.facade.is_none())
+                                    .on_click(move |_, _, cx| {
+                                        ent.update(cx, |this, cx| {
+                                            this.prompt_import_files(cx);
+                                        });
+                                    })
                             })
-                    })
-                    .child({
-                        let ent = entity.clone();
-                        ActionButton::new("library-import-folder-btn")
-                            .icon(ActionIconName::ImportFolder)
-                            .label(I18n::t(locale, "library", "importFolder"))
-                            .tooltip(I18n::t(locale, "library", "importFolderHelp"))
-                            .palette(p)
-                            .disabled(running || self.facade.is_none())
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |this, cx| {
-                                    this.prompt_import_folder(cx);
-                                });
-                            })
-                    })
+                            .child({
+                                let ent = entity.clone();
+                                ActionButton::new("library-import-folder-btn")
+                                    .icon(ActionIconName::ImportFolder)
+                                    .dense_nav()
+                                    .tooltip(I18n::t(locale, "library", "importFolderHelp"))
+                                    .palette(p)
+                                    .disabled(running || self.facade.is_none())
+                                    .on_click(move |_, _, cx| {
+                                        ent.update(cx, |this, cx| {
+                                            this.prompt_import_folder(cx);
+                                        });
+                                    })
+                            }),
+                    )
                     .child({
                         let ent = entity.clone();
                         crate::ui::panel_toggle(

@@ -8,6 +8,7 @@ use super::common::{
     mistake_kind_from_str, mistake_kind_label, parse_and_clamp_new_cards_per_day,
 };
 use crate::i18n::current_locale;
+use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -25,7 +26,7 @@ use gpui_kit::{
     px,
 };
 use neondojo::game_plan::GamePlan;
-use neondojo::learning::{LearningSummary, StudyDeck};
+use neondojo::learning::{LearningSummary, StudyDeck, TransferRequest, TransferSummary};
 use neondojo::recurring_mistakes::{
     MistakeGroup, MistakeKind, MistakePracticeDay, MistakeRates, Mistakes,
 };
@@ -164,6 +165,8 @@ pub fn recommend_study_action(
 
 /// Interactive state for Study → Overview.
 pub struct StudyOverviewState {
+    pub horizon: usize,
+    pub transfers: Vec<TransferSummary>,
     pub summary: Option<LearningSummary>,
     pub summary_loading: bool,
     pub summary_error: Option<String>,
@@ -189,6 +192,8 @@ impl StudyOverviewState {
                 .default_value(default_limit.to_string())
         });
         Self {
+            horizon: 7,
+            transfers: vec![],
             summary: None,
             summary_loading: false,
             summary_error: None,
@@ -221,6 +226,10 @@ impl StudyOverviewState {
 
 /// Callbacks wired from `StudyWorkspace` into the Overview renderer.
 pub struct OverviewCallbacks {
+    pub on_horizon: UiCallback<usize>,
+    pub on_goal: UiCallback2<Option<u8>, Option<u16>>,
+    pub on_mixed: UiAction,
+    pub on_follow_up: UiCallback<TransferRequest>,
     pub on_study_deck: UiCallback<Uuid>,
     pub on_open_flashcards: UiAction,
     pub on_open_mistakes: UiAction,
@@ -232,6 +241,32 @@ pub struct OverviewCallbacks {
     pub on_open_report: UiCallback<Uuid>,
     pub on_open_reports_tab: UiAction,
     pub on_open_history_tab: UiAction,
+}
+
+/// A newer test of the exact scope supersedes the older baseline.
+pub(super) fn due_transfer<'a>(
+    items: &'a [TransferSummary],
+    player: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<&'a TransferSummary> {
+    items
+        .iter()
+        .filter(|item| {
+            let scope = &item.scope;
+            scope.player == player
+                && !scope.follow_up
+                && item.scored > 0
+                && now.signed_duration_since(item.completed_at) >= chrono::Duration::days(7)
+                && !items.iter().any(|other| {
+                    other.completed_at > item.completed_at
+                        && other.scored > 0
+                        && other.scope.player == scope.player
+                        && other.scope.database_id == scope.database_id
+                        && other.scope.game_plan == scope.game_plan
+                        && other.scope.kind == scope.kind
+                })
+        })
+        .min_by_key(|item| item.completed_at)
 }
 
 /// Renders Study → Overview.
@@ -338,6 +373,43 @@ pub fn render_study_overview(
                 ),
         );
 
+    let mut extra = div().h_flex().flex_wrap().gap(px(6.0));
+    if state.summary.as_ref().is_some_and(|s| s.card_count > 0) {
+        let run = callbacks.on_mixed.clone();
+        extra = extra.child(
+            ActionButton::new("study-mixed")
+                .tab_stop()
+                .palette(palette)
+                .label(I18n::t(locale, "study", "blindMixed"))
+                .on_click(move |_, w, cx| run(w, cx)),
+        );
+    }
+    if let Some(baseline) = due_transfer(&state.transfers, selected_player, chrono::Utc::now()) {
+        let mut scope = baseline.scope.clone();
+        scope.follow_up = true;
+        let start = callbacks.on_follow_up.clone();
+        extra = extra.child(
+            ActionButton::new("study-follow-up")
+                .tab_stop()
+                .palette(palette)
+                .label(I18n::format(
+                    locale,
+                    "study",
+                    "followReminder",
+                    &[
+                        (
+                            "plan",
+                            Param::from(game_plan_label(locale, scope.game_plan).to_string()),
+                        ),
+                        ("correct", Param::from(baseline.correct)),
+                        ("total", Param::from(baseline.scored)),
+                    ],
+                ))
+                .on_click(move |_, w, cx| start(scope.clone(), w, cx)),
+        );
+    }
+    let mut extra = Some(extra);
+
     match recommendation {
         RecommendedStudyAction::Deck { deck_id, deck_name } => {
             let on_study = callbacks.on_study_deck.clone();
@@ -388,7 +460,7 @@ pub fn render_study_overview(
                             &[("name", Param::from(deck_name.as_str()))],
                         )),
                 )
-                .child(cta_row);
+                .child(cta_row.children(extra.take()));
         }
         RecommendedStudyAction::Mistake {
             game_plan,
@@ -487,6 +559,8 @@ pub fn render_study_overview(
                 );
         }
     }
+
+    next_card = next_card.children(extra);
 
     // ── Section 2: Today's Due/New Breakdown & Editable new_cards_per_day ───
     let mut cards_card = div()
@@ -596,7 +670,14 @@ pub fn render_study_overview(
                 };
                 this.child(div().text_meta().text_color(palette.muted).child(note))
             })
-            .child(render_fsrs_retention_strip(summary, palette, locale));
+            .child(render_fsrs_retention_strip(
+                summary,
+                state.horizon,
+                &callbacks,
+                palette,
+                locale,
+                cx,
+            ));
     } else {
         cards_card = cards_card.child(
             div()
@@ -762,6 +843,10 @@ pub fn render_study_overview(
                     "noRecurring",
                 )));
         } else {
+            let peak = top_three
+                .iter()
+                .map(|g| g.total_loss)
+                .fold(f64::EPSILON, f64::max);
             for (idx, group) in top_three.iter().enumerate() {
                 let gp = group.game_plan;
                 let mk = group.mistake_kind;
@@ -818,6 +903,36 @@ pub fn render_study_overview(
                                             mistake_kind_label(locale, mk)
                                         )),
                                 )
+                                .child({
+                                    let tip = I18n::format(
+                                        locale,
+                                        "study",
+                                        "groupImpact",
+                                        &[(
+                                            "value",
+                                            Param::from(format_decimal(
+                                                locale,
+                                                group.total_loss,
+                                                3,
+                                                3,
+                                            )),
+                                        )],
+                                    );
+                                    div()
+                                        .id(SharedString::from(format!("impact-{idx}")))
+                                        .w(px(150.0))
+                                        .h(px(4.0))
+                                        .bg(palette.border)
+                                        .tooltip(move |w, cx| {
+                                            Tooltip::new(tip.clone()).build(w, cx)
+                                        })
+                                        .child(
+                                            div()
+                                                .w(px(150.0 * (group.total_loss / peak) as f32))
+                                                .h_full()
+                                                .bg(palette.accent),
+                                        )
+                                })
                                 .child(
                                     div()
                                         .text_meta()
@@ -877,11 +992,145 @@ pub fn render_study_overview(
         .when_some(recent_strip, |this, strip| this.child(strip))
 }
 
-fn render_fsrs_retention_strip(
-    summary: &LearningSummary,
+fn activity_calendar(
+    activity: &neondojo::learning::ReviewActivity,
     palette: NeonPalette,
     locale: neondojo_i18n::Locale,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
+    let today = chrono::Local::now().date_naive();
+    let peak = activity
+        .ratings
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or_default()
+        .max(1) as f32;
+    let mut calendar = div().h_flex().gap(px(4.0)).items_center();
+    for (week, days) in activity.ratings.as_chunks::<7>().0.iter().enumerate() {
+        let mut group = div().h_flex().gap(px(2.0)).flex_1();
+        for (day, &n) in days.iter().enumerate() {
+            let index = week * 7 + day;
+            let date = today - chrono::Duration::days((27 - index) as i64);
+            let tip = format!(
+                "{} · {}",
+                format_naive_date_medium(locale, date),
+                format_int(locale, n as i64)
+            );
+            group = group.child(
+                div()
+                    .id(SharedString::from(format!("review-day-{index}")))
+                    .flex_1()
+                    .h(px(13.0))
+                    .rounded(px(2.0))
+                    .bg(if n == 0 {
+                        palette.border
+                    } else {
+                        palette
+                            .accent
+                            .opacity(0.25 + 0.75 * (n as f32 / peak).sqrt())
+                    })
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+            );
+        }
+        calendar = calendar.child(group);
+    }
+    calendar
+}
+
+fn decision_goals(
+    activity: &neondojo::learning::ReviewActivity,
+    callbacks: &OverviewCallbacks,
+    palette: NeonPalette,
+    locale: neondojo_i18n::Locale,
+    cx: &App,
+) -> (String, String, impl IntoElement + use<>) {
+    let prefs = cx.try_global::<LocalUiState>().map(|s| &s.study);
+    let accuracy = prefs.and_then(|p| p.accuracy_goal);
+    let loss = prefs.and_then(|p| p.loss_goal_milli);
+    let next_acc = match accuracy {
+        None => Some(80),
+        Some(80) => Some(90),
+        Some(90) => Some(95),
+        _ => None,
+    };
+    let next_loss = match loss {
+        None => Some(80),
+        Some(80) => Some(40),
+        Some(40) => Some(20),
+        _ => None,
+    };
+    let set_acc = callbacks.on_goal.clone();
+    let set_loss = callbacks.on_goal.clone();
+    let off = || I18n::t(locale, "study", "offGoal").to_string();
+    let score =
+        (activity.checked_7d > 0).then(|| activity.correct_7d as f64 / activity.checked_7d as f64);
+    let mark = |met: Option<bool>| match met {
+        Some(true) => " ✓",
+        Some(false) => " ↓",
+        None => "",
+    };
+    let score_text = score
+        .map(|v| {
+            format!(
+                "{} · {}/{}{}",
+                format_percent(locale, v, 0),
+                activity.correct_7d,
+                activity.checked_7d,
+                mark(accuracy.map(|goal| v >= goal as f64 / 100.0))
+            )
+        })
+        .unwrap_or_else(|| "—".into());
+    let loss_text = activity
+        .mean_loss_7d
+        .map(|v| {
+            format!(
+                "{}{}",
+                format_decimal(locale, v, 3, 3),
+                mark(loss.map(|goal| v <= goal as f64 / 1000.0))
+            )
+        })
+        .unwrap_or_else(|| "—".into());
+    let goals = div()
+        .h_flex()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child(
+            ActionButton::new("study-accuracy-goal")
+                .tab_stop()
+                .palette(palette)
+                .label(format!(
+                    "{} · {}",
+                    I18n::t(locale, "study", "accuracyGoal"),
+                    accuracy
+                        .map(|n| format_percent(locale, n as f64 / 100.0, 0))
+                        .unwrap_or_else(off)
+                ))
+                .on_click(move |_, w, cx| set_acc(next_acc, loss, w, cx)),
+        )
+        .child(
+            ActionButton::new("study-loss-goal")
+                .tab_stop()
+                .palette(palette)
+                .label(format!(
+                    "{} · {}",
+                    I18n::t(locale, "study", "lossGoal"),
+                    loss.map(|n| format_decimal(locale, n as f64 / 1000.0, 3, 3))
+                        .unwrap_or_else(off)
+                ))
+                .on_click(move |_, w, cx| set_loss(accuracy, next_loss, w, cx)),
+        );
+
+    (score_text, loss_text, goals)
+}
+
+fn render_fsrs_retention_strip(
+    summary: &LearningSummary,
+    horizon: usize,
+    callbacks: &OverviewCallbacks,
+    palette: NeonPalette,
+    locale: neondojo_i18n::Locale,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let retention_txt = summary
         .retention_7d
         .map(|r| format_percent(locale, r, 0))
@@ -892,31 +1141,41 @@ fn render_fsrs_retention_strip(
         "streakDays",
         &[("count", Param::from(summary.streak_days as i64))],
     );
-    let max_bar = summary
-        .upcoming_7d
-        .iter()
-        .copied()
-        .max()
-        .unwrap_or(0)
-        .max(1) as f32;
+    let activity = &summary.activity;
+    let upcoming = &activity.upcoming[..horizon];
+    let max_bar = upcoming.iter().copied().max().unwrap_or(0).max(1) as f32;
 
-    let mut forecast_bars = div().h_flex().items_end().gap(px(4.0)).h(px(34.0));
-    for (idx, &count) in summary.upcoming_7d.iter().enumerate() {
+    // Keep an empty forecast compact and let the tallest bar plus its label set the row height.
+    let mut forecast_bars = div()
+        .h_flex()
+        .items_end()
+        .gap(px(4.0))
+        .min_h(px(34.0))
+        .flex_shrink_0();
+    for (idx, &count) in upcoming.iter().enumerate() {
         let bar_h = if count == 0 {
             3.0
         } else {
             ((count as f32 / max_bar) * 28.0).clamp(5.0, 28.0)
         };
-        let day_label = if idx == 0 {
+        let day_label = if horizon > 7 && idx > 0 && idx % 7 != 0 {
+            String::new()
+        } else if idx == 0 {
             I18n::t(locale, "study-overview", "todayShort").to_string()
         } else {
             format!("+{idx}d")
         };
-        let tip = format!("{day_label}: {}", format_int(locale, count as i64));
+        let date = chrono::Local::now().date_naive() + chrono::Duration::days(idx as i64);
+        let tip = format!(
+            "{} · {}",
+            format_naive_date_medium(locale, date),
+            format_int(locale, count as i64)
+        );
         forecast_bars =
             forecast_bars.child(
                 div()
                     .id(SharedString::from(format!("study-overview-forecast-{idx}")))
+                    .test_support()
                     .v_flex()
                     .items_center()
                     .justify_end()
@@ -937,10 +1196,36 @@ fn render_fsrs_retention_strip(
                             .text_micro()
                             .tabular_nums()
                             .text_color(palette.muted)
+                            .h(px(14.0))
                             .child(day_label),
                     ),
             );
     }
+
+    let count = upcoming.iter().sum::<u64>();
+    let mut horizons = div().h_flex().flex_wrap().gap(px(4.0));
+    for n in [7, 14, 30] {
+        let set = callbacks.on_horizon.clone();
+        horizons = horizons.child(
+            ActionButton::new(SharedString::from(format!("forecast-{n}")))
+                .tab_stop()
+                .palette(palette)
+                .variant(if n == horizon {
+                    ActionButtonVariant::Primary
+                } else {
+                    ActionButtonVariant::Ghost
+                })
+                .label(I18n::format(
+                    locale,
+                    "study",
+                    "forecastDays",
+                    &[("count", Param::from(n as i64))],
+                ))
+                .on_click(move |_, window, cx| set(n, window, cx)),
+        );
+    }
+    let calendar = activity_calendar(activity, palette, locale);
+    let (score_text, loss_text, goals) = decision_goals(activity, callbacks, palette, locale, cx);
 
     div()
         .id("study-overview-retention-strip")
@@ -970,6 +1255,16 @@ fn render_fsrs_retention_strip(
                     palette,
                 ))
                 .child(retention_kpi(
+                    I18n::t(locale, "study", "accuracy7d"),
+                    score_text,
+                    palette,
+                ))
+                .child(retention_kpi(
+                    I18n::t(locale, "study", "loss7d"),
+                    loss_text,
+                    palette,
+                ))
+                .child(retention_kpi(
                     I18n::t(locale, "study-overview", "streak"),
                     streak_txt,
                     palette,
@@ -979,11 +1274,30 @@ fn render_fsrs_retention_strip(
             div()
                 .v_flex()
                 .gap(px(4.0))
+                .child(goals)
                 .child(div().text_micro().text_color(palette.muted).child(I18n::t(
                     locale,
-                    "study-overview",
-                    "upcoming7d",
+                    "study",
+                    "activity28",
                 )))
+                .child(calendar)
+                .child(horizons)
+                .child(
+                    div()
+                        .id("study-overview-forecast-count")
+                        .test_support()
+                        .text_meta()
+                        .text_color(palette.muted)
+                        .child(I18n::format(
+                            locale,
+                            "study",
+                            "forecastCount",
+                            &[
+                                ("count", Param::from(count as i64)),
+                                ("minutes", Param::from(count.div_ceil(2) as i64)),
+                            ],
+                        )),
+                )
                 .child(forecast_bars),
         )
 }

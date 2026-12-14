@@ -8,6 +8,7 @@ site_dir = "target/docs-site"
 exclude_docs = """
 /superpowers/
 /research/
+/review/
 /reviews/
 /design/logo/
 """
@@ -21,6 +22,7 @@ nav = [
     { "4. Library, Positions & Players" = "user-guide/library.md" },
     { "5. Extras, Profiles & Settings" = "user-guide/settings-and-extras.md" },
     { "6. Learning Paths, Shortcuts & Help" = "user-guide/reference-and-help.md" },
+    { "7. Reading Numbers and Reports" = "user-guide/reading-results.md" },
   ] },
   { "Feature Reference" = [
     { "Playing" = "reference/playing.md" },
@@ -89,4 +91,4 @@ format = "pymdownx.superfences.fence_code_format"
 [project.extra]
 # Shown statically in docs-theme/partials/source.html because the repository is private
 # (unauthenticated GitHub API requests from the browser return 404).
-release_version = "v2.9.0"
+release_version = "v2.10.1"

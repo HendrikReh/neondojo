@@ -22,7 +22,11 @@
 //! - [`practice_chart`]: Custom GPUI `canvas()` `SimilarPracticeChart` with hover
 //!   and keyboard (`Left`/`Right`/`Home`/`End`) point selection.
 
+mod batch;
 pub mod columns;
+mod comparison;
+mod review_tools;
+
 pub(crate) mod decision_dialogs;
 mod decision_grid;
 pub mod decision_search;
@@ -63,6 +67,35 @@ use similar_positions::{SimilarPositionsEvent, SimilarPositionsView};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use tokio::task::JoinError;
+
+fn pane_width(preferred: f32, window: &Window) -> gpui_kit::Pixels {
+    // Respect the saved splitter width again after a narrow window is enlarged.
+    px(preferred.min((f32::from(window.viewport_size().width) * 0.55).max(MIN_PREVIEW_WIDTH)))
+}
+
+fn board_height(width: f32, window: &Window) -> gpui_kit::Pixels {
+    px(
+        (super::study::common::study_board_height_px(width - 26.) + 44.)
+            .min((f32::from(window.viewport_size().height) * 0.46).max(204.)),
+    )
+}
+
+/// The fixed scale keeps bar lengths comparable across pages. Always pair with the exact value.
+fn loss_bar(loss: f64, style: &crate::review::severity::SeverityStyle) -> impl IntoElement {
+    div().w(px(20.)).child(
+        div()
+            .bg(style.fg)
+            .h(px(4.))
+            .w(px((loss * 100.).clamp(0., 20.) as f32)),
+    )
+}
+
+fn dice_label(dice: &[i32]) -> String {
+    match dice {
+        [a @ 1..=6, b @ 1..=6, ..] => format!("{a}-{b}"),
+        _ => "—".to_owned(),
+    }
+}
 
 /// All six NeonGammon game-plan categories in canonical UI order.
 pub(crate) const ALL_GAME_PLANS: &[GamePlan] = &[
@@ -428,6 +461,10 @@ impl PositionsSubView {
 pub struct PositionsWorkspace {
     visible: bool,
     active_sub_view: PositionsSubView,
+    return_view: PositionsSubView,
+    blind: bool,
+    pinned: Option<Position>,
+    controls: review_tools::Availability,
     persist_path: Option<PathBuf>,
     saved_view: Entity<SavedPositionsView>,
     decisions_view: Entity<DecisionSearchView>,
@@ -463,7 +500,11 @@ impl PositionsWorkspace {
             .new(|cx| DecisionSearchView::new_with_persist_path(persist_path.clone(), window, cx));
         let similar_view = cx.new(|cx| SimilarPositionsView::new(persist_path.clone(), window, cx));
 
-        let mut subscriptions = Vec::new();
+        let mut subscriptions = vec![
+            cx.observe(&saved_view, |ws, _, cx| ws.update_actions(cx)),
+            cx.observe(&decisions_view, |ws, _, cx| ws.update_actions(cx)),
+            cx.observe(&similar_view, |ws, _, cx| ws.update_actions(cx)),
+        ];
 
         subscriptions.push(cx.subscribe(
             &saved_view,
@@ -514,8 +555,8 @@ impl PositionsWorkspace {
         subscriptions.push(cx.subscribe(
             &similar_view,
             |this, _, event: &SimilarPositionsEvent, cx| match event {
-                SimilarPositionsEvent::BackToSaved => {
-                    this.select_sub_view(PositionsSubView::SavedPositions, cx);
+                SimilarPositionsEvent::BackToOrigin => {
+                    this.select_sub_view(this.return_view, cx);
                 }
                 SimilarPositionsEvent::Workspace(ev) => {
                     cx.emit((**ev).clone());
@@ -526,6 +567,10 @@ impl PositionsWorkspace {
         Self {
             visible: false,
             active_sub_view: initial_sub_view,
+            return_view: PositionsSubView::SavedPositions,
+            blind: false,
+            pinned: None,
+            controls: Default::default(),
             persist_path,
             saved_view,
             decisions_view,
@@ -549,6 +594,9 @@ impl PositionsWorkspace {
         if self.active_sub_view == view {
             return;
         }
+        if view == PositionsSubView::SimilarPositions {
+            self.return_view = self.active_sub_view;
+        }
         self.active_sub_view = view;
         save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
             prefs.active_sub_view = Some(view.id().to_owned());
@@ -565,6 +613,9 @@ impl PositionsWorkspace {
         match_name: String,
         cx: &mut Context<Self>,
     ) {
+        if self.active_sub_view != PositionsSubView::SimilarPositions {
+            self.return_view = self.active_sub_view;
+        }
         self.active_sub_view = PositionsSubView::SimilarPositions;
         save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
             prefs.active_sub_view = Some(PositionsSubView::SimilarPositions.id().to_owned());
@@ -748,7 +799,8 @@ impl Render for PositionsWorkspace {
                     .h_flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.0))
+                    .flex_wrap()
+                    .gap(px(8.0))
                     .pb(px(6.0))
                     .border_b_1()
                     .border_color(p.border)
@@ -764,6 +816,7 @@ impl Render for PositionsWorkspace {
                             )))
                             .child(nav),
                     )
+                    .child(self.study_actions(locale, p, cx))
                     .child(
                         ActionButton::new("saved-new-position")
                             .icon(ActionIconName::Add)
@@ -1475,6 +1528,165 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn inspectors_fit_short_and_wide_windows_in_both_languages(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+        });
+        for (width, height, locale) in [
+            (1100., 760., Locale::De),
+            (1710., 1112., Locale::En),
+            (2560., 1440., Locale::De),
+        ] {
+            let (window, ws) = cx.update(|cx| {
+                crate::i18n::set_locale(locale, cx);
+                // Each new window inherits the tab last visited in this app.
+                cx.global_mut::<LocalUiState>().positions.active_sub_view = None;
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(width), px(height)),
+                    ))),
+                    ..WindowOptions::default()
+                };
+                gpui_kit::open_window(options, cx, |window, cx| {
+                    cx.new(|cx| PositionsWorkspace::new_with_persist_path(None, window, cx))
+                })
+                .unwrap()
+            });
+            cx.update_window(window, |_, window, cx| {
+                ws.update(cx, |ws, cx| {
+                    ws.set_visible(true, cx);
+                    ws.saved_view.update(cx, |v, cx| {
+                        v.set_items_for_test(
+                            vec![sample_saved_hit(Uuid::new_v4(), Uuid::new_v4(), true)],
+                            cx,
+                        )
+                    });
+                    ws.decisions_view.update(cx, |v, cx| {
+                        v.set_items_for_test(vec![sample_decision_hit(true)], cx)
+                    });
+                });
+                window.render_frame(cx);
+                assert!(window.find("saved-positions-preview-pane").visible());
+                assert!(window.find("saved-positions-table-scroll").visible());
+                ws.update(cx, |ws, cx| {
+                    ws.select_sub_view(PositionsSubView::DecisionSearch, cx)
+                });
+                window.render_frame(cx);
+                assert!(window.find("decision-search-preview-pane").visible());
+                assert!(window.find("decision-search-table-scroll").visible());
+                assert!(
+                    board_height(MAX_PREVIEW_WIDTH, window) <= window.viewport_size().height * 0.46
+                );
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn selecting_a_checker_emits_one_selection_and_updates_the_preview(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::component::table::TableEvent;
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
+                cx.new(|cx| DecisionSearchView::new_with_persist_path(None, window, cx))
+            })
+            .unwrap()
+        });
+        let checker = sample_decision_hit(true);
+        let expected = checker.ref_key();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update_window(window, |_, _, cx| {
+            view.update(cx, |v, cx| {
+                v.set_items_for_test(vec![sample_decision_hit(false), checker], cx)
+            });
+            let table = view.read(cx).table_state.clone();
+            let count = calls.clone();
+            cx.subscribe(&table, move |_, event: &TableEvent, _| {
+                if let TableEvent::SelectRow(row) = event {
+                    assert_eq!(*row, 1);
+                    assert_eq!(
+                        count.replace(count.get() + 1),
+                        0,
+                        "selection was echoed back to the table"
+                    );
+                }
+            })
+            .detach();
+            table.update(cx, |t, cx| t.set_selected_row(1, cx));
+        })
+        .unwrap();
+        cx.update(|cx| {
+            assert_eq!(calls.get(), 1);
+            assert_eq!(view.read(cx).active_preview_ref_key(), Some(expected));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn practice_visibility_selection_and_return_navigation(cx: &mut gpui_kit::TestAppContext) {
+        let (window, ws) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
+                cx.new(|cx| PositionsWorkspace::new_with_persist_path(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.set_visible(true, cx);
+                ws.select_sub_view(PositionsSubView::DecisionSearch, cx);
+                ws.decisions_view.update(cx, |v, cx| {
+                    let rows = (0..23)
+                        .map(|_| sample_decision_hit(true))
+                        .collect::<Vec<_>>();
+                    let keys = rows.iter().map(DecisionHitRow::ref_key).collect::<Vec<_>>();
+                    v.set_items_for_test(rows, cx);
+                    v.toggle_selection(&keys, true, cx);
+                    assert_eq!(v.practicable_page_items().len(), 20);
+                    assert_eq!(v.batch_ids().len(), 23);
+                });
+                ws.review_shortcut("blind", window, cx);
+                ws.review_shortcut("c", window, cx);
+                assert!(ws.pinned.is_some());
+            });
+            window.render_frame(cx);
+            assert!(window.find("decision-reveal").visible());
+            assert!(window.try_find("ds-highlight-changes").is_none());
+            assert!(window.try_find("ds-preview-theme-pills").is_none());
+            window.click("decision-reveal", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("decision-reveal").is_none());
+            window.click("ds-highlight-changes", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("ds-highlight-changes").checked(), Some(true));
+            ws.update(cx, |ws, cx| {
+                ws.review_shortcut("s", window, cx);
+                assert_eq!(ws.active_sub_view(), PositionsSubView::SimilarPositions);
+                ws.review_shortcut("cmd-[", window, cx);
+                assert_eq!(ws.active_sub_view(), PositionsSubView::DecisionSearch);
+                ws.decisions_view.update(cx, |v, cx| {
+                    assert_eq!(v.selected_keys().len(), 23);
+                    v.apply_pattern(
+                        decision_search::DecisionFilterDraft {
+                            player: "Other".into(),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    assert!(v.selected_keys().is_empty());
+                });
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn headless_positions_workspace_switches_all_three_subviews_and_emits_events(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -1664,15 +1876,21 @@ mod tests {
                 PositionsSubView::SimilarPositions
             );
             assert!(window.find("similar-positions-workspace").visible());
-            assert!(window.find("similar-practice-chart").visible());
-            assert!(window.find("similar-practice-chart-callout").visible());
-
+            assert!(window.find("similar-preview-pane").visible());
             assert_result_table(
                 window,
                 "similar-results-table",
                 "similar-results-head",
                 format!("similar-row-{similar_id}"),
             );
+            // The enlarged board can push the practice history below the fold.
+            window.scroll(
+                "similar-positions-workspace",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+                cx,
+            );
+            assert!(window.find("similar-practice-chart").visible());
+            assert!(window.find("similar-practice-chart-callout").visible());
             assert_result_table(
                 window,
                 "similar-history-table",
@@ -1747,6 +1965,13 @@ mod tests {
             ];
             for (group, index, label, _) in choices {
                 assert_eq!(window.within(group).find(0usize).checked(), Some(true));
+                if !window.within(group).find(index).visible() {
+                    window.scroll(
+                        "saved-positions-filters-scroll",
+                        gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-500.))),
+                        cx,
+                    );
+                }
                 window.within(group).click(index, cx);
                 window.render_frame(cx);
                 assert_eq!(
@@ -1757,6 +1982,11 @@ mod tests {
             for (_, _, _, chip) in choices {
                 assert!(window.try_find(chip).is_none());
             }
+            window.scroll(
+                "saved-positions-filters-scroll",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(500.))),
+                cx,
+            );
             window.click("saved-filter-search-btn", cx);
             window.render_frame(cx);
             for (_, _, _, chip) in choices {

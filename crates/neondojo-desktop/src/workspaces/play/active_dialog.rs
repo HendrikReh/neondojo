@@ -182,6 +182,16 @@ impl PlayWorkspace {
                 window.viewport_size().width >= px(880.0),
                 cx,
             );
+            let footer = if session.is_some() {
+                div()
+                    .v_flex()
+                    .gap(px(6.))
+                    .child(self.rematch_buttons(ui_busy, p, cx))
+                    .child(footer)
+                    .into_any_element()
+            } else {
+                footer
+            };
             let on_close = {
                 let w = weak;
                 Rc::new(move |_win: &mut Window, cx: &mut App| {
@@ -237,6 +247,7 @@ impl PlayWorkspace {
                     if !ws.session_entity.read(cx).is_locked() {
                         ws.forfeit_open = false;
                         ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
+                        ws.push_stage_snapshot(cx);
                         cx.notify();
                     }
                 });
@@ -288,6 +299,7 @@ impl PlayWorkspace {
                     if !ws.session_entity.read(cx).is_locked() {
                         ws.pause_warning_open = false;
                         ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
+                        ws.push_stage_snapshot(cx);
                         cx.notify();
                     }
                 });
@@ -342,6 +354,7 @@ impl PlayWorkspace {
             let body = render_learning_review_body(
                 &session,
                 review,
+                self.debrief(&session, p, cx),
                 p,
                 Rc::new(move |mid, _win, cx| {
                     let _ = w2.update(cx, |_ws, cx| {
@@ -504,6 +517,7 @@ impl PlayWorkspace {
                         let _ = w_forfeit.update(cx, |ws, cx| {
                             ws.resign_open = false;
                             ws.forfeit_open = true;
+                            ws.push_stage_snapshot(cx);
                             cx.notify();
                         });
                     }),
@@ -676,6 +690,7 @@ impl PlayWorkspace {
                         Rc::new(move |_win, cx| {
                             let _ = w.update(cx, |ws, cx| {
                                 ws.forfeit_open = true;
+                                ws.push_stage_snapshot(cx);
                                 cx.notify();
                             });
                         })
@@ -829,6 +844,7 @@ impl PlayWorkspace {
                         Rc::new(move |_win, cx| {
                             let _ = w.update(cx, |ws, cx| {
                                 ws.forfeit_open = true;
+                                ws.push_stage_snapshot(cx);
                                 cx.notify();
                             });
                         })
@@ -893,6 +909,16 @@ impl PlayWorkspace {
                     res_cb,
                     cx,
                 );
+                let body = if interruption == PlayInterruption::MatchOver {
+                    div()
+                        .v_flex()
+                        .gap(px(8.))
+                        .child(body)
+                        .child(self.rematch_buttons(ui_busy, p, cx))
+                        .into_any_element()
+                } else {
+                    body
+                };
                 Some(render_play_board_dialog(
                     PlayBoardDialogProps {
                         id: "play-result-dialog".into(),

@@ -117,6 +117,10 @@ pub struct BoardInteractionState {
     /// (showing e.g. both dice combined as two separate arrows, or up to 4 steps for doubles).
     /// When absent for a source in `checker_moves`, falls back to the single immediate step.
     pub checker_move_chains: BTreeMap<i32, Vec<(i32, i32)>>,
+    /// Actual dice along the chain, including oversize bear-offs.
+    pub checker_dice: BTreeMap<i32, Vec<u8>>,
+    pub highlight_sources: bool,
+    pub label_steps: bool,
     pub hovered_source: Option<i32>,
     pub dice: Option<BoardDiceInteraction>,
     pub can_double: bool,
@@ -309,12 +313,14 @@ pub struct BoardView {
     /// and opacity (used by Settings → Board to live-preview arrow styling).
     hover_preview_demo: Option<Vec<MovePreviewStep>>,
     view_mode: BoardViewMode,
+    highlight_changes: bool,
     cube_offer_pending: bool,
     show_pip_counts: bool,
     show_player_bars: bool,
     show_move_chooser: bool,
     show_both_dice_colors: bool,
     review_outline: Option<Hsla>,
+    review_points: Option<([bool; 26], Hsla)>,
     interaction: Option<BoardInteractionState>,
     animation: BoardAnimationState,
     /// When `true`, an external coordinator (such as `PlayAnimationEntity`) owns
@@ -360,12 +366,14 @@ impl BoardView {
             preview: None,
             hover_preview_demo: None,
             view_mode: BoardViewMode::Before,
+            highlight_changes: false,
             cube_offer_pending: false,
             show_pip_counts: true,
             show_player_bars: true,
             show_move_chooser: true,
             show_both_dice_colors: false,
             review_outline: None,
+            review_points: None,
             interaction: None,
             animation: BoardAnimationState::default(),
             external_animation_clock: false,
@@ -455,6 +463,14 @@ impl BoardView {
         self.play_number_player
             .or_else(|| self.play_orientation.map(|o| o.human))
             .unwrap_or(self.position.player)
+    }
+
+    /// Outline the destination stacks when studying a completed play.
+    pub fn set_highlight_changes(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.highlight_changes != enabled {
+            self.highlight_changes = enabled;
+            cx.notify();
+        }
     }
 
     pub fn set_preview(
@@ -547,6 +563,18 @@ impl BoardView {
         }
         self.show_both_dice_colors = show;
         cx.notify();
+    }
+
+    /// Mark absolute points (including both bars) without changing play input or hit testing.
+    pub fn set_review_points(
+        &mut self,
+        points: Option<([bool; 26], Hsla)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.review_points != points {
+            self.review_points = points;
+            cx.notify();
+        }
     }
 
     pub fn set_review_outline(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
@@ -789,6 +817,7 @@ struct FrameThemeTextures {
 }
 
 struct PaintSnapshot {
+    before_play: Option<[i32; 26]>,
     geom: BoardGeometry,
     board_theme_builtin: BuiltInThemeId,
     checker_theme_id: String,
@@ -812,7 +841,10 @@ struct PaintSnapshot {
     dice_pressed: bool,
     cube_hover: bool,
     cube_pressed: bool,
+    review_points: Option<([bool; 26], Hsla)>,
     source_points: Vec<i32>,
+    highlight_sources: bool,
+    label_steps: bool,
     motions: Vec<CheckerMotion>,
     motion_before: [i32; 26],
     motion_after: [i32; 26],
@@ -1289,11 +1321,16 @@ impl Render for BoardView {
             if chain.is_empty() {
                 Vec::new()
             } else {
-                let steps = move_preview_steps_from_pairs(
+                let mut steps = move_preview_steps_from_pairs(
                     &self.position.board,
                     self.position.player,
                     &chain,
                 );
+                if let Some(dice) = inter.checker_dice.get(&src) {
+                    for (step, die) in steps.iter_mut().zip(dice) {
+                        step.die = i32::from(*die);
+                    }
+                }
                 move_arrow_geometry(&self.position.board, self.position.player, &steps, &geom)
             }
         } else {
@@ -1307,6 +1344,10 @@ impl Render for BoardView {
             .map_or_else(Vec::new, |i| i.checker_moves.keys().copied().collect());
 
         let snapshot = PaintSnapshot {
+            before_play: (self.highlight_changes
+                && effective_mode == BoardViewMode::After
+                && active_visual.is_none())
+            .then_some(self.position.board),
             geom,
             board_theme_builtin,
             checker_theme_id,
@@ -1330,7 +1371,13 @@ impl Render for BoardView {
             dice_pressed: self.pressed_dice,
             cube_hover: self.hover_cube,
             cube_pressed: self.pressed_cube,
+            review_points: self.review_points,
             source_points,
+            highlight_sources: self
+                .interaction
+                .as_ref()
+                .is_some_and(|i| i.highlight_sources),
+            label_steps: self.interaction.as_ref().is_some_and(|i| i.label_steps),
             motions,
             motion_before,
             motion_after,
@@ -1828,6 +1875,35 @@ fn paint_board(
                 variant_base + i,
                 1.0,
             );
+            if let Some(before) = &s.before_play
+                && (0..=25).contains(&pt)
+            {
+                let previous = before[pt as usize] * count.signum();
+                if i >= previous.max(0) as usize {
+                    paint_circle_stroke(
+                        window,
+                        transform.map_point(slot.center()),
+                        transform.scale_len(slot.height.min(slot.width) * 0.43),
+                        rgb(s.hover_arrow_color.fill_rgb()).into(),
+                        transform.scale_len(2.5),
+                    );
+                }
+            }
+        }
+        if s.highlight_sources
+            && s.source_points.contains(&pt)
+            && let Some(slot) = stack.checker_rects().last()
+        {
+            let center = transform.map_point(slot.center());
+            let radius = px(slot.width * transform.scale * 0.44);
+            paint_circle_stroke(window, center, radius, rgb(0x10291c).into(), px(4.));
+            paint_circle_stroke(
+                window,
+                center,
+                radius,
+                rgb(s.hover_arrow_color.fill_rgb()).into(),
+                px(2.),
+            );
         }
         if let Some(badge_center) = stack.badge_center() {
             let mut cache = s.paint_cache.lock().expect("board paint cache lock");
@@ -1845,6 +1921,24 @@ fn paint_board(
                 stack.total,
                 white,
             );
+        }
+    }
+
+    // Ring the innermost checker slot at the rail, even when the point is empty.
+    // The same absolute stack geometry handles both orientations and artwork families.
+    if let Some((points, color)) = &s.review_points {
+        for (pt, &marked) in points.iter().enumerate() {
+            if !marked {
+                continue;
+            }
+            let stack = point_stack_geometry(pt as i32, s.static_board[pt], &s.geom);
+            let center = transform.map_point(LogicalPoint::new(
+                stack.x + stack.width / 2.,
+                stack.y + stack.height / 2.,
+            ));
+            let radius = transform.scale_len(stack.width.min(stack.height) * 0.43);
+            paint_circle_stroke(window, center, radius, rgb(0x151515).into(), px(3.));
+            paint_circle_stroke(window, center, radius, *color, px(1.7));
         }
     }
 
@@ -2116,6 +2210,7 @@ fn paint_board(
             0xfffde8,
             0x28be68,
             1.0,
+            false,
         );
     } else if !s.hover_arrows.is_empty() {
         let arrow_scale = s.geom.arrow_scale() * transform.scale;
@@ -2128,7 +2223,38 @@ fn paint_board(
             s.hover_arrow_color.halo_rgb(),
             s.hover_arrow_color.fill_rgb(),
             s.hover_arrow_opacity,
+            s.label_steps,
         );
+        if s.label_steps && s.hover_arrow_opacity > 0. {
+            let mut cache = s.paint_cache.lock().expect("board paint cache lock");
+            for arrow in &s.hover_arrows {
+                let step = arrow.step;
+                let center = transform.map_point(arrow.end);
+                let label = if step.hit {
+                    format!("{}*", step.die)
+                } else {
+                    step.die.to_string()
+                };
+                let radius = px((10. * arrow_scale).clamp(8., 14.));
+                paint_circle(
+                    window,
+                    center,
+                    radius,
+                    rgb(0x10291c).into(),
+                    Some((rgb(0xfffde8).into(), px(1.))),
+                );
+                paint_centered_text_cached(
+                    window,
+                    cx,
+                    &mut cache,
+                    &label,
+                    center,
+                    radius * 1.2,
+                    FontWeight::BOLD,
+                    rgb(0xfffde8).into(),
+                );
+            }
+        }
     }
 }
 
@@ -2151,22 +2277,28 @@ fn paint_move_arrows(
     halo_rgb: u32,
     fill_rgb: u32,
     opacity: f32,
+    distinguish_steps: bool,
 ) {
     let alpha = opacity.clamp(0.0, 1.0);
     if alpha <= 0.0 || arrow_scale <= 0.0 {
         return;
     }
-    let opaque = alpha >= 0.999;
-    let mut dark: Hsla = rgb(outline_rgb).into();
-    let mut light: Hsla = rgb(halo_rgb).into();
-    let mut fill_color: Hsla = rgb(fill_rgb).into();
-    if !opaque {
-        dark.a *= alpha;
-        light.a *= alpha;
-        fill_color.a *= alpha;
-    }
-
     for idx in (0..arrows.len()).rev() {
+        let alpha = if distinguish_steps && idx > 0 {
+            alpha * 0.52
+        } else {
+            alpha
+        };
+        let opaque = alpha >= 0.999;
+        let mut dark: Hsla = rgb(outline_rgb).into();
+        let mut light: Hsla = rgb(halo_rgb).into();
+        let mut fill_color: Hsla = rgb(fill_rgb).into();
+        if !opaque {
+            dark.a *= alpha;
+            light.a *= alpha;
+            fill_color.a *= alpha;
+        }
+
         let arrow = &arrows[idx];
         let p0 = transform.map_point(arrow.start);
         let ctrl = transform.map_point(arrow.control);
@@ -3408,6 +3540,7 @@ mod tests {
                                 }),
                                 can_double: true,
                                 cube_interactive: true,
+                                ..Default::default()
                             }),
                             cx,
                         );

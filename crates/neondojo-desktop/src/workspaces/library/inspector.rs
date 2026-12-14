@@ -26,7 +26,56 @@ use neondojo::databases::DatabaseMatch;
 use neondojo_i18n::{I18n, Locale, Param};
 use uuid::Uuid;
 
+pub(super) fn complete(s: &neondojo::analysis_statistics::catalog::CatalogAnalysisSummary) -> bool {
+    s.total_games > 0
+        && s.total_games == s.completed_games
+        && s.total_moves == s.analyzed_moves
+        && s.players.iter().all(|p| p.unavailable == 0)
+}
+
 impl LibraryWorkspace {
+    pub(super) fn review_buttons(
+        &self,
+        rows: &[DatabaseMatch],
+        prefix: &str,
+        p: NeonPalette,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        use neondojo::databases::{MatchEditTarget, ReviewState::*};
+        let targets = rows.iter().map(MatchEditTarget::from).collect::<Vec<_>>();
+        let mut bar = div()
+            .h_flex()
+            .items_center()
+            .gap(px(4.))
+            .flex_wrap()
+            .text_meta();
+        for state in [New, Reviewing, Reviewed, Revisit] {
+            let targets = targets.clone();
+            let active = rows.iter().all(|m| m.review_state == state);
+            bar = bar.child(
+                gpui_kit::base::Button::new(SharedString::from(format!(
+                    "library-{prefix}-{}",
+                    state.key()
+                )))
+                .px(px(5.))
+                .py(px(3.))
+                .rounded(px(4.))
+                .tab_index(0)
+                .cursor_pointer()
+                .text_color(if active { p.accent } else { p.muted })
+                .bg(if active { p.selected } else { p.surface_alt })
+                .child(super::state::review_label(state, locale))
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    if !active {
+                        ws.set_review_state(targets.clone(), state, cx)
+                    }
+                })),
+            );
+        }
+        bar
+    }
+
     pub(super) fn render_match_inspector(
         &self,
         p: NeonPalette,
@@ -403,8 +452,107 @@ impl LibraryWorkspace {
             ));
         }
 
+        let t = |key| I18n::t(locale, "library", key);
+        let decimal = |v| neondojo_i18n::format_decimal(locale, v, 3, 3);
+        let stats = self.details.stats.as_ref();
+        let mut analysis = div().v_flex().gap(px(4.)).text_meta().text_color(p.text);
+        for error in &self.details.errors {
+            analysis = analysis.child(
+                div()
+                    .text_color(p.danger_text)
+                    .whitespace_normal()
+                    .child(error.clone()),
+            );
+        }
+        if let Some(summary) = stats.and_then(|s| s.summary.as_ref()) {
+            let source = if m
+                .analysis_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("imported:"))
+            {
+                t("importedFile")
+            } else {
+                t("localSource")
+            };
+            let depth = summary
+                .recorded_depth
+                .clone()
+                .or_else(|| summary.plies.map(|p| format!("{p}-ply")))
+                .unwrap_or_else(|| "—".into());
+            analysis = analysis
+                .child(format!("{source} · {} · {depth}", summary.engine))
+                .child(format!(
+                    "{} {}/{} · {} {}/{}",
+                    t("games"),
+                    summary.completed_games,
+                    summary.total_games,
+                    t("coverageMoves"),
+                    summary.analyzed_moves,
+                    summary.total_moves
+                ));
+            if complete(summary)
+                && i64::from(summary.total_games) == m.game_count
+                && !stats.is_some_and(|s| s.needs_cube_rule_reanalysis)
+            {
+                for (i, key) in ["white", "black"].into_iter().enumerate() {
+                    let player = &summary.players[i];
+                    analysis = analysis.child(div().tabular_nums().child(format!(
+                        "{} · {} {} · {} {}",
+                        t(key),
+                        t("checkerLoss"),
+                        decimal(player.checker_equity_loss),
+                        t("cubeLoss"),
+                        decimal(player.cube_equity_loss)
+                    )));
+                }
+            } else {
+                analysis = analysis.child(div().text_color(p.warning_text).child(t("partial")));
+            }
+        }
+        if !self.details.worst.is_empty() {
+            analysis = analysis.child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("topLosses")),
+            );
+        }
+        for item in &self.details.worst {
+            let g = item.game_no;
+            let n = item.decision.decision_no;
+            let kind = t(if item.decision.kind == "checker" {
+                "checkerLoss"
+            } else {
+                "cubeLoss"
+            });
+            let side = t(if item.decision.player == 0 {
+                "white"
+            } else {
+                "black"
+            });
+            let label = format!(
+                "{} {g} · #{n} · {side} · {kind}  {}",
+                t("game"),
+                decimal(item.decision.equity_loss)
+            );
+            analysis = analysis.child(
+                gpui_kit::base::Button::new(SharedString::from(format!("library-loss-{g}-{n}")))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .text_color(p.accent)
+                    .hover(move |s| s.bg(p.selected))
+                    .child(label)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                            match_id,
+                            game_no: Some(g),
+                            position_id: None,
+                            decision_no: Some(n),
+                        })
+                    })),
+            );
+        }
         let games_section =
-            if self.inspector_match_id == Some(m.id) && !self.inspector_games.is_empty() {
+            if self.inspector_match_id == Some(m.id) && !self.details.games.is_empty() {
                 let mut list = div()
                     .v_flex()
                     .gap(px(3.0))
@@ -420,10 +568,30 @@ impl LibraryWorkspace {
                             .text_color(p.text)
                             .child(I18n::t(locale, "library", "gameBreakdown")),
                     );
-                for game in &self.inspector_games {
+                for game in &self.details.games {
                     let gno = game.game_no;
                     let ent = entity.clone();
                     let crawford = if game.crawford { " · Cr" } else { "" };
+                    let end = game
+                        .result
+                        .as_ref()
+                        .map(|r| format!("{}–{}", r.scores_after[0], r.scores_after[1]))
+                        .unwrap_or_else(|| "—".into());
+                    let score = format!("{}–{} → {end}", game.white_score, game.black_score);
+                    let loss = stats
+                        .and_then(|s| s.games.iter().find(|g| g.game_no == gno))
+                        .filter(|g| g.analyzed && !g.needs_cube_rule_reanalysis)
+                        .and_then(|g| g.summary.as_ref())
+                        .filter(|s| complete(s))
+                        .map(|s| {
+                            decimal(
+                                s.players
+                                    .iter()
+                                    .map(|p| p.checker_equity_loss + p.cube_equity_loss)
+                                    .sum(),
+                            )
+                        });
+                    let open = super::state::row_open_event(m);
                     list =
                         list.child(
                             gpui_kit::base::Button::new(SharedString::from(format!(
@@ -440,6 +608,10 @@ impl LibraryWorkspace {
                             .hover(move |s| s.bg(p.selected))
                             .on_click(move |_, _, cx| {
                                 ent.update(cx, |_, cx| {
+                                    if !matches!(open, WorkspaceEvent::OpenMatchInAnalysis { .. }) {
+                                        cx.emit(open.clone());
+                                        return;
+                                    }
                                     cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
                                         match_id,
                                         game_no: Some(gno),
@@ -456,8 +628,16 @@ impl LibraryWorkspace {
                                     .text_meta()
                                     .tabular_nums()
                                     .text_color(p.muted)
-                                    .child(format!("{}–{}", game.white_score, game.black_score)),
-                            ),
+                                    .child(score),
+                            )
+                            .when_some(loss, |el, value| {
+                                el.child(
+                                    div()
+                                        .text_micro()
+                                        .text_color(p.muted)
+                                        .child(format!("Δ {value}")),
+                                )
+                            }),
                         );
                 }
                 Some(list)
@@ -466,9 +646,9 @@ impl LibraryWorkspace {
             };
 
         let warnings_section =
-            if self.inspector_match_id == Some(m.id) && !self.inspector_warnings.is_empty() {
+            if self.inspector_match_id == Some(m.id) && !self.details.warnings.is_empty() {
                 Some(render_import_warning_list(
-                    &self.inspector_warnings,
+                    &self.details.warnings,
                     p,
                     locale,
                 ))
@@ -529,6 +709,21 @@ impl LibraryWorkspace {
                         m.black_net_luck,
                     )),
             )
+            .when(
+                m.source_available && !m.play_paused && !super::state::is_unfinished_competition(m),
+                |el| {
+                    el.child(self.review_buttons(
+                        std::slice::from_ref(m),
+                        "inspector",
+                        p,
+                        locale,
+                        cx,
+                    ))
+                },
+            )
+            .child(analysis)
+            .when_some(games_section, |el, section| el.child(section))
+            .when_some(warnings_section, |el, section| el.child(section))
             .child(meta_card)
             .when(!m.tags.is_empty(), |el| {
                 el.child(
@@ -590,7 +785,5 @@ impl LibraryWorkspace {
                         .child(I18n::t(locale, "library", "loading")),
                 )
             })
-            .when_some(games_section, |el, section| el.child(section))
-            .when_some(warnings_section, |el, section| el.child(section))
     }
 }

@@ -64,6 +64,7 @@ pub struct CubeCallbacks {
 }
 
 pub struct CubeViewProps<'a> {
+    pub recorded_reply: Option<&'static str>,
     pub decisions: &'a [ReviewDecision],
     pub total_count: Option<i64>,
     pub has_more: bool,
@@ -299,16 +300,71 @@ pub fn to_cube_evaluation_data(
     })
 }
 
+pub(super) fn recorded_reply(
+    moves: &[neondojo::move_catalog::StoredMove],
+    id: uuid::Uuid,
+) -> Option<&'static str> {
+    let pair = moves.windows(2).find(|pair| pair[0].id == id)?;
+    let (offer, reply) = (&pair[0], &pair[1]);
+    if offer.kind != "cube"
+        || !offer.notation.trim().eq_ignore_ascii_case("double")
+        || reply.kind != "cube"
+        || reply.match_uuid != offer.match_uuid
+        || reply.game_no != offer.game_no
+        || reply.move_no != offer.move_no + 1
+        || reply.player != 1 - offer.player
+    {
+        return None;
+    }
+    // XG stores title-case catalog moves. Engine decisions use lowercase.
+    let action = reply.notation.trim();
+    if action.eq_ignore_ascii_case("take") {
+        Some("take")
+    } else if action.eq_ignore_ascii_case("drop") || action.eq_ignore_ascii_case("pass") {
+        Some("drop")
+    } else {
+        None
+    }
+}
+
 /// Renders the Cube review inspector tab.
 pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
 
     let details_panel = if let Some(dec) = props.selected {
-        let response = matches!(dec.decision.played.as_str(), "take" | "drop");
+        let response = matches!(dec.decision.played.as_str(), "take" | "drop" | "pass");
+        let offered = dec.decision.played == "double";
         let player_idx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
         let override_probs = props.override_chances.as_ref().map(|(probs, _, _)| *probs);
         let eval_data = to_cube_evaluation_data(dec, override_probs);
+        let sequence = offered.then(|| {
+            let actual = props
+                .recorded_reply
+                .map(|reply| localize_decision(locale, reply))
+                .unwrap_or_else(|| "—".into());
+            let optimal = eval_data
+                .as_ref()
+                .map(|ev| {
+                    localize_decision(
+                        locale,
+                        if ev.double_take <= ev.double_pass {
+                            "take"
+                        } else {
+                            "drop"
+                        },
+                    )
+                })
+                .unwrap_or_else(|| "—".into());
+            format!(
+                "{} · {} → {}    {} · {}",
+                I18n::t(locale, "candidate", "played"),
+                localize_decision(locale, "double"),
+                actual,
+                I18n::t(locale, "candidate", "preferredReply"),
+                optimal
+            )
+        });
         let match_id_str = dec
             .review_position
             .as_ref()
@@ -329,7 +385,11 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
             response,
             props.players.clone(),
         )
-        .played_action(dec.decision.played.clone())
+        .played_action(match (offered, props.recorded_reply) {
+            (true, Some("take")) => "double_take",
+            (true, Some("drop")) => "double_pass",
+            _ => &dec.decision.played,
+        })
         .evaluation(eval_data)
         .display_unit(display_unit)
         .calculating_chances(calculating)
@@ -359,6 +419,16 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
+            .when_some(sequence, |el, text| {
+                el.child(
+                    div()
+                        .id("recorded-cube-sequence")
+                        .test_support()
+                        .text_meta()
+                        .text_color(p.text)
+                        .child(text),
+                )
+            })
             .child(view)
             .when(has_actions, |el| {
                 let mut actions = div().h_flex().flex_wrap().items_center().gap(px(6.0));
@@ -371,10 +441,9 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                     ));
                 }
                 if let Some(id) = dec.move_id {
-                    let doubler = if response { 1 - player_idx } else { player_idx };
                     let mut btn = super::rollouts::cube_button(
                         id,
-                        dec.review_position.as_ref().map(|pos| (pos, doubler)),
+                        super::rollouts::cube_context(dec),
                         locale,
                     );
                     if props.cube_rollout_count > 0 {

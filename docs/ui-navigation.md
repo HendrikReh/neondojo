@@ -61,8 +61,9 @@ profile …** for unassigned real profiles; **Set as my profile**, **Add member
 with `1` / `2` / `3`, arrow keys, **Home**, **End**, or the Command Palette.
 **Profile** shows the PR per analysis profile and the match list below it. Click
 a match row or press Enter on it to open the match; the opponent's name switches
-to that player's profile. **Analyze unrated matches …** opens the bulk analysis
-dialog in place.
+to that player's profile. **Entire profile · Analyze …** opens the bulk
+analysis dialog in place. **Export CSV** saves the filtered match list
+or the active report.
 
 **Stats** and **Insights** share one filter bar (**Period**, **Only matches
 played without learning aids**, **Database**, **Format**, and **All** / **Last
@@ -371,8 +372,7 @@ The assessment can continue while you switch views. Select a decision
 reference to open its original position next to the report and continue
 with the same board controls used for learning review.
 
-The Study workspace carries a translated name outside English: Lernen,
-Estudio, Étude, Nauka and Studio.
+The **Study** tab uses the interface language selected in **Settings → General**.
 
 Study opens on Overview, followed by Flashcards & Anki, Reports, My recurring
 mistakes, and Practice history. Left/Right wrap between all five tabs. Home

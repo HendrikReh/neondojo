@@ -64,6 +64,10 @@ pub fn clone_occurrence(occ: &LibraryOccurrence) -> LibraryOccurrence {
 /// Explicit clone helper for `neondojo::databases::DatabaseMatch` (which does not derive `Clone`).
 pub fn clone_database_match(m: &DatabaseMatch) -> DatabaseMatch {
     DatabaseMatch {
+        source_revision: m.source_revision,
+        analysis_id: m.analysis_id.clone(),
+        analysis_revision: m.analysis_revision.clone(),
+        review_state: m.review_state,
         occurrence: m.occurrence.as_ref().map(clone_occurrence),
         player_sides: m.player_sides.clone(),
         opponent_player_id: m.opponent_player_id,
@@ -193,9 +197,19 @@ pub fn database_display_name(db: &Database, locale: Locale) -> String {
     I18n::t(locale, "library", key).to_string()
 }
 
+/// Localize the original seed without changing stored data or user descriptions.
+pub(super) fn database_description(db: &Database, locale: Locale) -> &str {
+    let description = db.description.trim();
+    if db.is_system && db.is_default && description == "Matches ohne konkrete Zuordnung" {
+        I18n::t(locale, "library", "unsortedDescription")
+    } else {
+        description
+    }
+}
+
 /// Builds the sidebar tooltip for a database.
 pub fn database_tooltip(db: &Database, locale: Locale) -> Option<String> {
-    let description = db.description.trim();
+    let description = database_description(db, locale);
     let repeats_name = description.eq_ignore_ascii_case(db.name.trim());
     let default_description = if db.id == PAUSED_MATCHES_DATABASE_ID {
         I18n::t(locale, "library", "pausedMatchesDescription")
@@ -283,6 +297,35 @@ pub fn row_open_event(m: &DatabaseMatch) -> WorkspaceEvent {
         position_id: m.occurrence.as_ref().map(|o| o.id),
         decision_no: None,
     }
+}
+
+pub(super) fn review_label(
+    state: neondojo::databases::ReviewState,
+    locale: Locale,
+) -> &'static str {
+    use neondojo::databases::ReviewState::*;
+    I18n::t(
+        locale,
+        "library",
+        match state {
+            New => "queueNew",
+            Reviewing => "queueReviewing",
+            Reviewed => "queueReviewed",
+            Revisit => "queueRevisit",
+        },
+    )
+}
+
+pub(super) fn restore_row(
+    rows: &[DatabaseMatch],
+    index: Option<usize>,
+    next: &[DatabaseMatch],
+) -> Option<usize> {
+    let row = rows.get(index?)?;
+    next.iter().position(|m| {
+        m.id == row.id
+            && m.occurrence.as_ref().map(|o| o.id) == row.occurrence.as_ref().map(|o| o.id)
+    })
 }
 
 /// Unique row key distinguishing multiple position occurrences within one match.
@@ -706,6 +749,48 @@ impl Default for ColumnLayoutState {
 }
 
 impl ColumnLayoutState {
+    pub(super) fn preset(name: &str) -> Self {
+        use LibraryDataColumn::*;
+        let cols: &[_] = match name {
+            "review" => &[
+                Id,
+                White,
+                WhitePr,
+                Black,
+                BlackPr,
+                Score,
+                MatchLength,
+                AnalysisStatus,
+            ],
+            "organize" => &[
+                Id,
+                DisplayName,
+                White,
+                Black,
+                PlayedAt,
+                Tournament,
+                Format,
+                Tags,
+            ],
+            _ => return Self::default(),
+        };
+        let mut order = cols.to_vec();
+        order.extend(
+            LibraryDataColumn::ALL
+                .iter()
+                .filter(|col| !cols.contains(col)),
+        );
+        Self {
+            visible: cols.iter().copied().collect(),
+            order,
+            widths: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn custom_width(&self, id: &str) -> bool {
+        self.widths.contains_key(id)
+    }
+
     /// Restores column layout from persisted [`LibraryUiPrefs`], enforcing
     /// canonical fallbacks and minimum-1 visibility.
     pub fn from_prefs(prefs: &LibraryUiPrefs) -> Self {
@@ -970,6 +1055,17 @@ pub(super) const RESULT_OPTIONS: &[(&str, &str)] = &[
     ("ongoing", "ongoing"),
     ("unknown", "unknown"),
 ];
+pub(super) const SCOPED_RESULTS: &[(&str, &str)] = &[
+    ("", "any"),
+    ("player_won", "profileWon"),
+    ("player_lost", "profileLost"),
+    ("completed", "completed"),
+    ("white_won", "whiteWon"),
+    ("black_won", "blackWon"),
+    ("draw", "draw"),
+    ("ongoing", "ongoing"),
+    ("unknown", "unknown"),
+];
 pub(super) const ANALYSIS_STATUS_OPTIONS: &[(&str, &str)] = &[
     ("", "any"),
     ("none", "noAnalysis"),
@@ -1011,6 +1107,9 @@ pub fn parse_filter_pr(raw: &str) -> Option<f64> {
 /// Complete library search & filter criteria mapped onto [`LibraryQuery`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryFilterState {
+    pub refinements: neondojo::databases::LibraryRefinements,
+    pub player_id: Option<Uuid>,
+    pub virtual_player_id: Option<Uuid>,
     pub q: String,
     pub player: String,
     pub match_name: String,
@@ -1038,6 +1137,9 @@ pub struct LibraryFilterState {
 impl Default for LibraryFilterState {
     fn default() -> Self {
         Self {
+            refinements: Default::default(),
+            player_id: None,
+            virtual_player_id: None,
             q: String::new(),
             player: String::new(),
             match_name: String::new(),
@@ -1075,6 +1177,9 @@ fn non_empty_trimmed(s: &str) -> Option<String> {
 impl LibraryFilterState {
     pub fn from_library_query(query: &LibraryQuery) -> Self {
         Self {
+            refinements: query.refinements.clone(),
+            player_id: query.player_id,
+            virtual_player_id: query.virtual_player_id,
             q: query.q.clone().unwrap_or_default(),
             player: query.player.clone().unwrap_or_default(),
             match_name: query.match_name.clone().unwrap_or_default(),
@@ -1119,8 +1224,22 @@ impl LibraryFilterState {
         is_valid_position_id(&self.position_id)
     }
 
+    pub fn scoped(&self) -> bool {
+        self.player_id.is_some() || self.virtual_player_id.is_some()
+    }
+
+    pub fn set_scope(&mut self, player: Option<Uuid>, profile: Option<Uuid>) {
+        self.player_id = player;
+        self.virtual_player_id = profile;
+        if !self.scoped() && matches!(self.result.as_str(), "player_won" | "player_lost") {
+            self.result.clear();
+        }
+    }
+
     pub fn has_active_filters(&self) -> bool {
         self.has_warnings.is_some()
+            || !self.refinements.is_empty()
+            || self.scoped()
             || [
                 &self.q,
                 &self.player,
@@ -1200,6 +1319,12 @@ impl LibraryFilterState {
     /// Removes a single applied filter chip by its chip ID.
     pub fn remove_filter(&mut self, chip_id: &str) -> bool {
         match chip_id {
+            "scope" => self.set_scope(None, None),
+            "review" => self.refinements.review = None,
+            "recent" => self.refinements.recent_days = None,
+            "engine" => self.refinements.engine = None,
+            "depth" => self.refinements.min_plies = None,
+            "loss" => self.refinements.loss_milli = None,
             "q" => self.q.clear(),
             "player" => self.player.clear(),
             "match_name" => self.match_name.clear(),
@@ -1276,8 +1401,9 @@ impl LibraryFilterState {
             database_id,
             q: non_empty_trimmed(&self.q),
             player: non_empty_trimmed(&self.player),
-            player_id: None,
-            virtual_player_id: None,
+            refinements: self.refinements.clone(),
+            player_id: self.player_id,
+            virtual_player_id: self.virtual_player_id,
             date_from,
             date_to,
             date_field,
@@ -1321,6 +1447,43 @@ impl LibraryFilterState {
             }
         };
 
+        let t = |key| I18n::t(locale, "library", key);
+        let r = &self.refinements;
+        if let Some(id) = self.player_id.or(self.virtual_player_id) {
+            push(
+                "scope",
+                t(if self.player_id.is_some() {
+                    "exactPlayer"
+                } else {
+                    "exactProfile"
+                })
+                .into(),
+                &id.to_string()[..8],
+            );
+        }
+        if let Some(state) = r.review {
+            push(
+                "review",
+                t("reviewQueue").into(),
+                review_label(state, locale),
+            );
+        }
+        if let Some(days) = r.recent_days {
+            push("recent", t("recentDays").into(), &days.to_string());
+        }
+        if let Some(engine) = &r.engine {
+            push("engine", t("engineFilter").into(), engine);
+        }
+        if let Some(depth) = r.min_plies {
+            push("depth", t("minDepth").into(), &depth.to_string());
+        }
+        if let Some(loss) = r.loss_milli {
+            push(
+                "loss",
+                t("minLoss").into(),
+                &neondojo_i18n::format_decimal(locale, f64::from(loss) / 1000., 3, 3),
+            );
+        }
         push(
             "q",
             I18n::t(locale, "position-browser", "q").to_string(),
@@ -1381,7 +1544,7 @@ impl LibraryFilterState {
         );
         for (id, label, value, options) in [
             ("match_type", "type", &self.match_type, MATCH_TYPE_OPTIONS),
-            ("result", "result", &self.result, RESULT_OPTIONS),
+            ("result", "result", &self.result, SCOPED_RESULTS),
             (
                 "analysis_status",
                 "analysis",
@@ -1558,6 +1721,16 @@ pub struct LibrarySelectionState {
 }
 
 impl LibrarySelectionState {
+    /// A review-only edit increments the metadata version, including off-page rows.
+    pub(super) fn reviewed(&mut self, ids: &[Uuid], state: neondojo::databases::ReviewState) {
+        for m in &mut self.items {
+            if ids.contains(&m.id) {
+                m.review_state = state;
+                m.version += 1;
+            }
+        }
+    }
+
     pub fn items(&self) -> &[DatabaseMatch] {
         &self.items
     }
@@ -1706,40 +1879,43 @@ impl LibrarySelectionState {
         self.items.len().saturating_sub(before)
     }
 
-    /// Selects duplicate copies preferring to KEEP the best-analyzed / annotated / cleanest
-    /// copy in each group (selecting all other unanalyzed/unannotated copies).
+    pub(super) fn best_copy_index(group: &DuplicateMatchGroup) -> usize {
+        group
+            .items
+            .iter()
+            .enumerate()
+            .max_by_key(|(idx, m)| {
+                let analysis_rank: u8 = match m.analysis_status.as_deref() {
+                    Some("completed") => 4,
+                    Some("imported") => 3,
+                    Some("partial") => 2,
+                    Some("running" | "queued") => 1,
+                    _ => 0,
+                };
+                let annotated_rank: u8 =
+                    u8::from(!m.tags.is_empty() || !m.comment.trim().is_empty());
+                let no_warnings: u8 = u8::from(m.import_warning_count == 0);
+                // Prefer highest analysis rank, then annotated, then zero warnings,
+                // then oldest entry (lowest index).
+                (
+                    analysis_rank,
+                    annotated_rank,
+                    no_warnings,
+                    std::cmp::Reverse(*idx),
+                )
+            })
+            .map(|(idx, _)| idx)
+            .unwrap_or(0)
+    }
+
+    /// Keep unrelated matches out of a duplicate cleanup.
     pub fn select_duplicate_copies_smart(&mut self, groups: &[DuplicateMatchGroup]) -> usize {
-        let before = self.items.len();
+        self.clear();
         for group in groups {
             if group.items.len() <= 1 {
                 continue;
             }
-            let keep_idx = group
-                .items
-                .iter()
-                .enumerate()
-                .max_by_key(|(idx, m)| {
-                    let analysis_rank: u8 = match m.analysis_status.as_deref() {
-                        Some("completed") => 4,
-                        Some("imported") => 3,
-                        Some("partial") => 2,
-                        Some("running" | "queued") => 1,
-                        _ => 0,
-                    };
-                    let annotated_rank: u8 =
-                        u8::from(!m.tags.is_empty() || !m.comment.trim().is_empty());
-                    let no_warnings: u8 = u8::from(m.import_warning_count == 0);
-                    // Prefer highest analysis rank, then annotated, then zero warnings,
-                    // then oldest entry (lowest index).
-                    (
-                        analysis_rank,
-                        annotated_rank,
-                        no_warnings,
-                        std::cmp::Reverse(*idx),
-                    )
-                })
-                .map(|(idx, _)| idx)
-                .unwrap_or(0);
+            let keep_idx = Self::best_copy_index(group);
             for (idx, copy) in group.items.iter().enumerate() {
                 if idx == keep_idx {
                     continue;
@@ -1755,7 +1931,7 @@ impl LibrarySelectionState {
                 break;
             }
         }
-        self.items.len().saturating_sub(before)
+        self.items.len()
     }
 
     pub fn clear(&mut self) {

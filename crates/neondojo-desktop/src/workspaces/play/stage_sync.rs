@@ -56,8 +56,13 @@ impl PlayWorkspace {
         let fb = play_feedback_state(session.as_deref());
         let interruption = self.active_interruption(cx);
 
-        let interactive =
-            !paused && !self.hint_open && !self.resign_open && !fb.awaiting && !review_active;
+        let interactive = !paused
+            && !self.hint_open
+            && !self.resign_open
+            && !fb.awaiting
+            && !review_active
+            && !self.pause_warning_open
+            && !self.forfeit_open;
         let can_roll = self.visible
             && !self.setup_open
             && interactive
@@ -65,7 +70,12 @@ impl PlayWorkspace {
                 .as_ref()
                 .is_some_and(|s| matches!(s.phase, PlayPhase::Roll));
         let can_move = session.as_deref().is_some_and(|s| {
-            !busy && interactive && matches!(s.phase, PlayPhase::Move) && s.is_human_turn()
+            self.visible
+                && !self.setup_open
+                && !busy
+                && interactive
+                && matches!(s.phase, PlayPhase::Move)
+                && s.is_human_turn()
         });
         let forced_pass = self.turn_entity.read(cx).forced_pass(can_move);
         let can_pass = forced_pass
@@ -142,10 +152,23 @@ impl PlayWorkspace {
         let header_black = black_name.clone();
         let hint_open = self.hint_open;
         self.match_header_status.update(cx, |status, cx| {
+            status.sync_time(
+                self.options.clock,
+                self.visible
+                    && !self.setup_open
+                    && !self.pause_warning_open
+                    && !self.forfeit_open
+                    && !ui_busy
+                    && self.original_turn.is_none()
+                    && interactive,
+                cx,
+            );
             status.sync(header_white, header_black, review_active, hint_open, cx);
         });
 
         let snapshot = PlayStageSnapshot {
+            options: self.options,
+            exploring: self.original_turn.is_some(),
             session,
             idle_human: self.setup_choices.human_player().unwrap_or(0) as u8,
             idle_direction,

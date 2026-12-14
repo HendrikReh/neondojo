@@ -21,7 +21,9 @@ pub(crate) use matches::{
 
 use crate::json_errors::Json;
 use crate::{
-    configuration::ConfigurationIssue, engine::Engine, match_assessment::AssessmentProvider,
+    configuration::ConfigurationIssue,
+    engine::Engine,
+    match_assessment::{AssessmentPrompts, AssessmentProvider},
 };
 use axum::{
     http::StatusCode,
@@ -60,6 +62,7 @@ pub struct AppState {
     /// How often a running analysis job renews its lease.
     pub(crate) job_heartbeat: Duration,
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
+    assessment_prompts: Arc<std::sync::RwLock<Option<Arc<AssessmentPrompts>>>>,
     environment_provider: Arc<AssessmentProvider>,
     desktop_provider: Arc<std::sync::RwLock<Option<Arc<AssessmentProvider>>>>,
     /// Tests of what a configuration write stores skip the engine and book checks.
@@ -100,6 +103,7 @@ impl AppState {
             anki_connect_key: anki_connect_key.filter(|key| !key.trim().is_empty()),
             job_heartbeat: crate::jobs::DEFAULT_HEARTBEAT,
             running_jobs: Arc::default(),
+            assessment_prompts: Arc::new(std::sync::RwLock::new(Some(Arc::default()))),
             environment_provider: Arc::new(openai),
             desktop_provider: Default::default(),
             #[cfg(test)]
@@ -132,6 +136,24 @@ impl AppState {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// None means the local file could not be loaded. Never send a different
+    /// prompt on a read error.
+    pub fn assessment_prompts(&self) -> Option<Arc<AssessmentPrompts>> {
+        self.assessment_prompts
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_assessment_prompts(&self, prompts: Option<AssessmentPrompts>) {
+        *self
+            .assessment_prompts
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) =
+            prompts.filter(AssessmentPrompts::valid).map(Arc::new);
+        let _ = self.assessment_updates.send(None);
     }
 
     pub fn assessment_model(&self) -> String {

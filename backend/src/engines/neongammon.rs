@@ -11,7 +11,7 @@ use std::time::Duration;
 /// The repository and revision of the NeonGammon release the engine
 /// reproduces.
 const REPOSITORY: &str = "HendrikReh/neongammon";
-const REVISION: &str = "4433ebe4e28c3b972882f737f8470a2ea329e20e";
+const REVISION: &str = "4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NeonGammonSnapshot {
@@ -840,7 +840,7 @@ impl NeonGammonEngine {
 mod tests {
     use super::*;
 
-    // The digests of the 4.1.0 networks and bearoff database.
+    // The stage11r networks and bearoff database are unchanged since 4.1.0.
     const PINNED: &str = "49c0ccc217b64782fcea6daa934d943f19c7e64043368534973e4ff0d3c8c1be";
 
     fn snapshot(artifact_fingerprint: &str) -> NeonGammonSnapshot {
@@ -860,7 +860,11 @@ mod tests {
             .known_fork()
             .expect("the pinned release is recognized");
         assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "4433ebe4e28c3b972882f737f8470a2ea329e20e");
+        let manifest = include_str!("../../../tools/neongammon/wheel-macos-arm64.sha256");
+        assert!(manifest.contains(&format!(
+            "v{} (tag commit {})",
+            pinned.package_version, fork.revision
+        )));
         // Other assets, or the pinned assets under another version, are not.
         let changed = snapshot(&"a".repeat(64));
         assert!(!changed.has_verified_release_fingerprint());

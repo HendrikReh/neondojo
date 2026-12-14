@@ -1530,3 +1530,223 @@ async fn right_click_on_board_undoes_last_checker_step(cx: &mut TestAppContext) 
         );
     });
 }
+
+#[gpui_kit::test]
+fn layout_cycle_and_explore_restore_the_exact_draft(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let s = super::tests::make_session(PlayPhase::Move, PlayMode::Coach);
+    let board = board_array(&s.position.board);
+    let id = s.id;
+    cx.update(|cx| {
+        play.read(cx)
+            .session_entity
+            .clone()
+            .update(cx, |se, cx| se.set_session_for_test(s, false, cx))
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.resize(size(px(1200.), px(720.)));
+        play.update(cx, |ws, cx| {
+            ws.options.clock = clock::TimeControl::Quick;
+            ws.push_stage_snapshot(cx);
+        });
+        for locale in [Locale::En, Locale::De] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.find("play-scoreboard").visible());
+            assert!(
+                window.find("play-turn-guidance").bounds().bottom()
+                    < window.find("play-player-card-human").bounds().top()
+            );
+            window.click("play-layout", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("play-scoreboard").is_none());
+            assert!(window.find("play-history-panel").visible());
+            window.render_frame(cx);
+            let toolbar = window.find("play-board-toolbar").bounds();
+            let human = window.find("play-player-card-human").bounds();
+            assert!(
+                toolbar.bottom() <= human.top(),
+                "{locale:?} {toolbar:?} {human:?}"
+            );
+            window.click("play-layout", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("play-history-panel").is_none());
+            assert!(window.find("play-action-confirm").visible());
+            window.click("play-layout", cx);
+        }
+        let turn = play.read(cx).turn_entity.clone();
+        turn.update(cx, |t, cx| {
+            assert!(t.swap_dice(true, false, false, cx));
+            assert!(t.click_point(6, &board, 0, true, false, cx).is_some());
+        });
+        let saved = turn.read(cx).checker().step_pairs();
+        play.update(cx, |ws, cx| {
+            ws.toggle_mark(cx);
+            assert!(ws.marks.contains(&(id, 1, 1)));
+            ws.explore(cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("play-restore").visible());
+        assert!(window.try_find("play-action-confirm").is_none());
+        assert!(turn.read(cx).checker().steps().is_empty());
+        window.click("play-restore", cx);
+        window.render_frame(cx);
+        assert_eq!(turn.read(cx).checker().step_pairs(), saved);
+        assert_eq!(turn.read(cx).checker().dice(), vec![1, 3]);
+        assert_eq!(play.read(cx).session(cx).unwrap().version, 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn history_final_counts_and_retry_preserve_staged_checker_input(cx: &mut TestAppContext) {
+    use neondojo::play::{PlayHistorySnapshot, PlayHistorySnapshots};
+    let (window, play) = open_play(cx);
+    let mut s = super::tests::make_session(PlayPhase::Move, PlayMode::Coach);
+    let board = board_array(&s.position.board);
+    s.history[0].player = 0;
+    s.history[0].dice = vec![3, 2];
+    s.history[0].notation = "13/10 13/11".into();
+    let mut before = s.position.clone();
+    before.notation = s.history[0].notation.clone();
+    before.dice = s.history[0].dice.clone();
+    let mut after = before.clone();
+    after.board = neondojo_board::apply_absolute_steps(&board, &[(13, 10), (13, 11)], 0).to_vec();
+    let snaps = PlayHistorySnapshots {
+        session_id: s.id,
+        version: s.version,
+        items: vec![PlayHistorySnapshot {
+            index: 0,
+            game_no: 1,
+            move_no: 1,
+            kind: "checker".into(),
+            before,
+            after,
+        }],
+    };
+    cx.update(|cx| {
+        play.read(cx)
+            .session_entity
+            .clone()
+            .update(cx, |se, cx| se.set_session_for_test(s.clone(), false, cx))
+    });
+    cx.update_window(window, |_, window, cx| {
+        let turn = play.read(cx).turn_entity.clone();
+        turn.update(cx, |t, cx| {
+            t.click_point(8, &board, 0, true, false, cx).unwrap();
+        });
+        play.update(cx, |ws, cx| {
+            assert!(ws.review.select(&s, 0));
+            ws.review.set_error(s.id, s.version, "offline".into());
+            ws.push_stage_snapshot(cx);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("play-review-retry", cx);
+        assert_eq!(turn.read(cx).checker().step_pairs(), vec![(8, 5)]);
+        play.update(cx, |ws, cx| {
+            ws.review.set_snapshots(snaps);
+            ws.review.set_view_mode(BoardViewMode::After);
+            ws.push_stage_snapshot(cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("play-player-card-human").label(),
+            Some("Alice, 162 pips · 0 off")
+        );
+        play.update(cx, |ws, cx| {
+            ws.review.set_view_mode(BoardViewMode::Before);
+            ws.push_stage_snapshot(cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("play-player-card-human").label(),
+            Some("Alice, 167 pips · 0 off")
+        );
+        play.update(cx, |ws, cx| ws.exit_history_review(cx));
+        assert_eq!(turn.read(cx).checker().step_pairs(), vec![(8, 5)]);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn long_history_filters_both_kinds_and_hides_ratings_in_competition(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let mut s = super::tests::make_session(PlayPhase::Roll, PlayMode::Coach);
+    s.history = vec![s.history[0].clone(); 120];
+    let mut cube = super::tests::make_pending_decision("roll", true, "blunder");
+    cube.first_loss = Some(0.134);
+    cube.loss = Some(0.002);
+    cube.severity = Some("none".into());
+    let checker = super::tests::make_pending_decision("move", true, "bad");
+    s.decisions = vec![cube, checker];
+    let se = cx.update(|cx| play.read(cx).session_entity.clone());
+    cx.update(|cx| se.update(cx, |se, cx| se.set_session_for_test(s.clone(), false, cx)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("play-history-list").visible());
+        window.click("play-history-filter", cx);
+        window.render_frame(cx);
+        window.click("play-history-filter", cx);
+        window.render_frame(cx);
+        assert!(window.find("play-history-cube-1").visible());
+        assert!(
+            window
+                .find(format!("play-history-row-{}-1", s.id))
+                .visible()
+        );
+    })
+    .unwrap();
+    s.play_mode = PlayMode::Competition;
+    s.version += 1;
+    cx.update(|cx| se.update(cx, |se, cx| se.set_session_for_test(s, false, cx)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("play-history-cube-1").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn one_legal_click_is_buffered_while_the_first_checker_flies(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let s = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+    let (board, anim, turn) = cx.update(|cx| {
+        let ws = play.read(cx);
+        let (board, anim, turn, se) = (
+            ws.board_stage.read(cx).board_view().clone(),
+            ws.animation_entity.clone(),
+            ws.turn_entity.clone(),
+            ws.session_entity.clone(),
+        );
+        se.update(cx, |se, cx| se.set_session_for_test(s, false, cx));
+        (board, anim, turn)
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !play
+                .read(cx)
+                .can_explore(play.read(cx).session(cx).unwrap(), cx)
+        );
+    })
+    .unwrap();
+    for pt in [8, 2, 6, 6] {
+        cx.update(|cx| {
+            board.update(cx, |_, cx| {
+                cx.emit(neondojo_board::BoardEvent::PointClicked(pt))
+            })
+        });
+    }
+    cx.update(|cx| {
+        assert_eq!(turn.read(cx).checker().step_pairs(), vec![(8, 5)]);
+        anim.update(cx, |a, cx| {
+            a.sample_at(Instant::now() + Duration::from_secs(1), cx)
+        });
+    });
+    cx.update(|cx| {
+        assert_eq!(turn.read(cx).checker().step_pairs(), vec![(8, 5), (6, 5)]);
+        assert_eq!(play.read(cx).session(cx).unwrap().version, 1);
+    });
+}

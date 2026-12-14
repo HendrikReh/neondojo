@@ -527,7 +527,7 @@ impl Render for CommandPaletteView {
             .map(|t| (t.palette_id, t.mode))
             .unwrap_or_default();
 
-        let sections = build_palette_sections(
+        let mut sections = build_palette_sections(
             locale,
             self.active_workspace,
             palette_id,
@@ -535,6 +535,13 @@ impl Render for CommandPaletteView {
             self.has_open_match,
         );
 
+        if !self.shell.read(cx).can_rollout_cube(cx) {
+            for section in &mut sections {
+                section
+                    .entries
+                    .retain(|entry| entry.command != PaletteCommand::RolloutCube);
+            }
+        }
         let command_lookup: Vec<Vec<PaletteCommand>> = sections
             .iter()
             .map(|section| section.entries.iter().map(|entry| entry.command).collect())

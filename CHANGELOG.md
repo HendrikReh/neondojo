@@ -6,6 +6,38 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-14
+
+### Fixed
+
+- **Positions** stays responsive when selecting an analyzed checker decision. The preview follows the selected row.
+- **Flashcard review** uses the grading engine’s best move for the grade, arrows and explanation, including when a saved solution differs.
+- **Analysis** refreshes the time estimate as work starts between games. GNUbg availability checks update the footer and block starting analysis with a missing executable. Dead cubes no longer offer a rollout in the menu or command palette.
+- **Study cards** refreshes suggestions when the displayed analysis changes. Evaluated standalone cube decisions can be added directly to a deck.
+- **Recurring mistakes** responds to **View → Reset Pane Widths** during practice.
+- **Library and export** show localized descriptions for the built-in Unsorted database, list all accepted date formats and keep the duplicate and Anki export explanations readable in smaller windows.
+- **Startup recovery** can open a chosen library for the current session while preserving a malformed `bootstrap.json` for repair.
+
+## [2.10.0] - 2026-12-14
+
+### Added
+
+- **Match review queue.** Mark matches **New**, **Reviewing**, **Reviewed** or **Revisit** and save a filtered collection to return to the queue. Existing matches start as **New**. [Match databases](docs/reference/library.md#match-databases)
+- **Window size presets and custom limits.** Choose per-Mac window size presets or enter a **Maximum width** and **Maximum height** under **Settings → Appearance → Window size**, preserving zoomed frames and window placement across limit changes, fullscreen, and relaunch. [Window size](docs/reference/settings.md#window-size)
+- **Expanded Player Stats and Insights.** Redesigned **Player database** with a bento **Stats** layout, interactive charts and PR trend, sticky headers, split **Insights** inspector, separate **Bearoff** tactical theme, cube bias and threshold analytics, and cross-workspace routing. [Stats and Insights](docs/reference/library.md#stats-and-insights)
+
+### Changed
+
+- **Library schema v18.** On first open of a 2.9.0 library, NeonDojo writes a `NeonDojo-before-v16-to-v18-….neondojo-sqlite` snapshot beside it, then applies both migrations. Schema v17 rebuilds `decision_index` on next use for the **Bearoff** theme and refined coach's notes. Schema v18 stores match review states. To return to 2.9.0, open a separate copy of the snapshot. The older app cannot open an upgraded library. [Database backup](docs/reference/extras.md#database-backup)
+- **PureTD 0.1.5 with the 5L-Wide match-play network (`3084f468`).** Match play, cubeless analysis, and money outcome probabilities now use PureTD's 5L-Wide `cubeless_prob5_768_768_512_256_256.bin` network alongside the 5L-Wide cubeful money network (`20510cbd`). Saved results keep their recorded engine. Restart jobs that report changed weights after the switch from the earlier 4L match network. [PureTD](docs/reference/settings.md#puretd)
+- **Four-workspace UX upgrades.** Upgraded **Analysis** (cube and candidate comparison, tactical themes, luck, gammon values and MWC), **Study & Recurring Mistakes** (match context, Flashcards, Inspector, FSRS), **Positions / Decision Search / Similar Positions / Editor**, and **Match Database / Library** (Engine Duels, filters, queue, Inspector), with synced reference and user-guide documentation. [Analysis workspace](docs/reference/analysis.md#analysis-workspace) · [Study](docs/reference/study.md#study) · [Match databases](docs/reference/library.md#match-databases)
+- **SQLite, Study, and Play responsiveness.** Prioritized interactive SQLite writes ahead of background imports and checkpoints, moved match replay and Anki card preparation off the SQLite writer, replaced history scans with indexed queries for decision lookup, review streaks, deck counts, and Study queues (streaming only due Anki cards into preset ranking), and shared immutable review handles between Study and Play.
+
+### Fixed
+
+- **NeonGammon source link.** About NeonDojo now links to the [v5.0.0 tag commit](https://github.com/HendrikReh/neongammon/commit/4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f). The bundled models are unchanged.
+- **Analysis navigation, Study scoring, and saved filters.** Fixed post-Crawford successor equity and net luck handling, ordered checker and cube decision stepping, Study target preservation and saved filter isolation, and the `player-insights.luck` i18n key in Analysis Statistics.
+
 ## [2.9.0] - 2026-12-12
 
 ### Added

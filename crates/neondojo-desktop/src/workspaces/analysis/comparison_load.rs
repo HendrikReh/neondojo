@@ -67,12 +67,27 @@ impl AnalysisWorkspace {
         let read = TokioBridge::read(cx, move || async move {
             let mut loaded = Vec::new();
             let mut errors = Vec::new();
-            for (slot, id) in CompareEngineSlot::ALL.into_iter().zip(missing) {
-                let Some(id) = id else { continue };
-                match facade
-                    .get_position_analysis_result(position_id, Some(&id))
-                    .await
-                {
+            use futures_util::{StreamExt, stream};
+            let mut reads = stream::iter(
+                CompareEngineSlot::ALL
+                    .into_iter()
+                    .zip(missing)
+                    .filter_map(|(slot, id)| id.map(|id| (slot, id))),
+            )
+            .map(|(slot, id)| {
+                let facade = facade.clone();
+                async move {
+                    (
+                        slot,
+                        facade
+                            .get_position_analysis_result(position_id, Some(&id))
+                            .await,
+                    )
+                }
+            })
+            .buffered(3);
+            while let Some((slot, result)) = reads.next().await {
+                match result {
                     Ok(Some(result)) => {
                         loaded.push((slot, extract_candidates(&result, player, Some(slot))))
                     }

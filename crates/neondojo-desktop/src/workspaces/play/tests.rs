@@ -653,6 +653,8 @@ async fn modal_dialog_enforces_dismissible_vs_non_dismissible_escape_and_renders
     });
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        window.click("play-header-more", cx);
+        window.render_frame(cx);
         window.click("play-header-resign", cx);
         window.render_frame(cx);
         assert_eq!(
@@ -697,6 +699,8 @@ async fn modal_dialog_enforces_dismissible_vs_non_dismissible_escape_and_renders
         assert!(window.try_find("play-resign-dialog").is_none());
         assert!(window.find("play-board-toolbar").visible());
         assert!(window.find("play-history-panel").visible());
+        window.click("play-header-more", cx);
+        window.render_frame(cx);
         window.click("play-header-resign", cx);
         window.render_frame(cx);
         assert_eq!(

@@ -29,8 +29,8 @@ require() {
 shopt -s nullglob
 neongammon_models=("$resources"/neongammon/models/*.weights.best)
 shopt -u nullglob
-if [ "${#neongammon_models[@]}" -eq 0 ]; then
-    printf 'Error: the bundle lacks Contents/Resources/neongammon/models/*.weights.best\n' >&2
+if [ "${#neongammon_models[@]}" -ne 21 ]; then
+    printf 'Error: expected 21 stage11r networks in Contents/Resources/neongammon/models, found %s\n' "${#neongammon_models[@]}" >&2
     failed=1
 fi
 require "neongammon/data/bearoff_1sided.db"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Rust port of the NeonGammon 5.0.0 runtime engine (HendrikReh/neongammon,
-// tag v5.0.0, commit 4433ebe4), itself a fork of Open Sage.
+// tag v5.0.0, commit 4433ebe1), itself a fork of Open Sage.
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! NeonGammon's runtime engine in Rust.

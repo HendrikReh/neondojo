@@ -1,136 +1,243 @@
 # 3. Study & Flashcards
 
-**Study** (named **Lernen** in German) turns your games and analyses into deliberate practice. It combines spaced-repetition flashcards (FSRS), Anki deck exchange, learning reports, recurring-mistake drills, and practice history across five tabs.
+Can you find the move again without the arrows? Try one question, explain
+your answer and decide when you want to see it again. You can use
+every exercise here with NeonDojo cards alone.
 
-[← Analysis](analysis.md) · [Next: Library, Positions & Players →](library.md) · [Full Study reference](../reference/study.md)
-
----
+| What you want to do | Where to start | Effect on the next review |
+| --- | --- | --- |
+| Learn an idea over several days | [Review due cards](#studying-a-card) | Rating the card sets the next date. |
+| Try a particular position right now | [Practice this card](#organizing-and-searching-cards) | The date stays the same. |
+| Find a costly pattern in your matches | [My recurring mistakes](#my-recurring-mistakes) | The drill records attempts separately. |
+| See what you originally tried while playing | [Reports](#reports) | Reading a report leaves cards alone. |
 
 ## Overview
 
-![Study overview with the next step, due flashcards and recurring mistakes](images/study-overview.webp)
+**First visit?** [Make a card from the opening 3–1](analysis.md#study-cards)
+and put it in a deck called `Openings`. A **deck** is a collection of questions.
+Open **Study → Overview**. Look for one new card and the next step at the top.
 
-- **Next step:** Recommends what to do right now. **Review due cards** opens the deck holding the oldest due card. If no cards are due, **Practice mistake group** (or **Practice top leak** in the hero bar) opens your costliest recurring mistake group (with at least 30 evaluable decisions across at least 2 matches).
-- **Due flashcards & FSRS forecast:** Shows today's due reviews and new cards separately, plus a compact retention strip with **Reviewed today**, **7-day retention**, **Streak**, and **Upcoming reviews (7 days)**. **New cards per day** (0–1,000, default 10) caps daily new native cards inline; set to `0` to pause new cards while keeping due reviews active.
-- **My recurring mistakes & recent activity:** Preselects **My player profile** (from Settings), shows up to three recurring mistake groups with links to **Open mistake overview** and **Players → Insights**, and surfaces **Recent reports** and **Recent practice** right on Overview.
+[![Overview recommends reviewing Openings and shows one new card with no earlier reviews](images/study-overview.webp)](images/study-overview.webp)
 
-Details: [Study overview](../reference/study.md#study)
+Click **Review due cards** to start with the recommended deck. On later visits,
+this can be the deck containing the oldest due card. To choose another one,
+open **Flashcards & Anki** and select its name.
 
----
+**Nothing due?** You may have finished today’s reviews. To see the card now,
+[practice it directly](#organizing-and-searching-cards). For new cards, check
+deck membership and **New cards per day**. The default is ten. Setting zero
+pauses new native cards while allowing scheduled reviews to continue.
 
 ## Flashcards & Anki
 
-![Flashcards & Anki with the Training deck selected, card search, and review actions](images/study-flashcards.webp)
+### Studying a card
+
+[![The opening question with White on roll, dice 3–1, the board and the Check move control](images/study-card.webp)](images/study-card.webp)
+
+1. Read the question above the controls. Check the player, dice, match score
+   and cube. The strip says **Money** for the opening example, so there is
+   no target score.
+2. On the example card, use the 3 from point 8 and the 1 from point 6.
+   Click the checkers on **8** and **6** in that order with 3 first.
+   You should see two checkers on point 5. **Undo step** or **Z** lets you
+   try again before checking. You can also use **Choose a checker move**.
+3. Click **Check move** or press **Enter**. On a cube card choose
+   **No double**, **Double**, **Take** or **Pass**, then **Check answer**.
+   **Show answer** (**A**) reveals the solution without scoring an attempt.
+4. Read the result before rating yourself. Switch **Best decision** and
+   **Your answer** with **Space** to spot differences. If your move was
+   correct, try to say why. In this example, a pair on the 5-point prevents
+   the opponent from hitting there.
+
+[![The answer 8/5 6/5 earns Best and zero loss. The four rating buttons below still await a choice](images/study-checked.webp)](images/study-checked.webp)
+
+**Checking evaluates your decision. Rating schedules your next review.**
+If you leave after checking, the same answer may be waiting for its rating
+when you return. The suggested rating is a hint. Choose what fits your recall.
+
+| If you… | Choose |
+| --- | --- |
+| Needed the answer or want to try again soon | **Again** · 1 |
+| Retrieved it with considerable effort | **Hard** · 2 |
+| Remembered the idea and could explain it | **Good** · 3 |
+| Recognized it immediately and confidently | **Easy** · 4 |
+
+After you rate, look for the next question or the end of the session.
+**Undo last rating** can restore the latest unchanged native schedule before
+you check or reveal another card or export it to Anki. **Practice missed cards**
+starts a separate drill after the review queue is empty.
+
+NeonDojo uses **FSRS**, a scheduling method that adjusts the time between
+reviews based on previous ratings. A new native card rated **Again** returns
+in one minute. A first **Hard** gives ten minutes. Later dates depend on your
+history. Cards imported with an Anki schedule can follow different rules.
+
+#### Why a good move can differ from the answer
+
+An engine may prefer another play by a tiny amount. At the default settings,
+a loss of 0.012 is below the **Error** threshold of 0.020 and counts as
+playable. A loss of 0.020 reaches the threshold. Compare the engine and depth
+when a checked answer differs from the saved solution you saw on reveal.
+
+**Focus** enlarges the board. Drag the divider to adjust the width, or
+double-click to reset. Review and practice share this width.
+
+[Grading, scheduling and limits](../reference/study.md#native-card-review-and-fsrs-scheduling)
 
 ### Organizing and searching cards
 
-- **Decks:** Choose a deck (showing `{today} today / {total}` counts), **All flashcards**, or **Without a deck**. Open **Deck actions → Manage decks** to create, rename, or delete decks.
-- **Scannable table, filters & preview:** Filter by text, player on roll, topic tags (`cube::take-point` matches subtopics), or **Filters** (card type, game plan, review status: **New**, **Due**, **Reviewed**), pressing **Enter** to apply. Columns show the decoded position summary (with game plan and FSRS stability), color-coded due status (**New**, **Due**, **In <interval>**), **Reviews**, and merged **Tags** (card tags plus source tags); click headers to sort, step rows with **j**/**k** or **↑**/**↓**, and refresh with **R** / **⌘R**. The resizable preview shows match/away/cube context, decks, merged tags, comment excerpt, **Review card**, and **Open in Analysis**. Select up to 200 cards for bulk **Add to deck**, **Move cards**, **Remove from this deck**, or **Delete permanently**.
-- **Study now:** Starts FSRS review for the selected deck (or the recommended deck when viewing All flashcards).
-- **Practice (20) / Practice results:** Runs a shuffled extra round of 10 or 20 cards matching your current filters without affecting FSRS schedules. **Retry errors and marked cards** repeats misses; **Resume practice** reopens the latest round.
-- **Extra study tools:**
-  - **Timed preview** steps through 10 or 20 cards with separate question and answer timers.
-  - **Pip count practice** quizzes both sides' pip counts on the previewed card.
-  - **Cube score variants** tests a cube card at money play and two match scores.
-  - Expand **Transfer practice and saved topics** to store named filter sets (**Saved topics**, restoring both deck scope and filters) or run **Transfer practice** (baseline and follow-up rounds of unseen positions 7–14 days later).
-- **Find duplicates:** Locates shared cards or separately stored copies of identical decisions so you can consolidate them.
+Select **Flashcards & Anki → Openings**, then the 3–1 row. After a rating
+you can see the new due status and the number of reviews. **Practice this
+card** in the preview lets you answer it again today without rescheduling it.
 
-### Exporting, importing, and syncing with Anki
+[![A reviewed opening card selected in the list, with its due status, deck, note and practice controls](images/study-flashcards.webp)](images/study-flashcards.webp)
 
-NeonDojo reads and writes Anki packages natively in Rust — no Python setup required:
+- **Find a card.** Search by player, comment, position ID or tag and press
+  **Enter**. **Filters** narrows the list by question type, game plan and
+  review status. **Difficult** finds cards with at least two local Again
+  ratings or two checked review errors. **Related positions** finds the same
+  arrangement across different scores and rolls.
+- **Organize a topic.** Use **Edit tags** on a card. A tag such as
+  `cube::take-point` lets you search the wider `cube` topic later. Under
+  **Transfer practice and saved topics**, save a useful search. Opening it
+  restores both the filters and deck. **Deck actions → Manage decks** creates
+  and renames decks.
+- **Keep one schedule.** A question can belong to both `Openings` and
+  `Review this week`. Rate it once. Each deck counts its own cards, but
+  the collection counts a shared question once. **Find duplicates** helps
+  distinguish a shared card from separately stored copies.
+- **Move or remove cards carefully.** Check up to 200 rows across pages.
+  **Add to deck**, **Move cards** and **Remove from this deck** keep review
+  history. Deleting a deck removes memberships. Look in **Without a deck**
+  for cards that have lost their last membership. **Delete permanently**
+  removes the cards and their review history.
 
-- **Portable NeonDojo decks (`.ndeck`):** Choose **Deck actions → Export NeonDojo deck (.ndeck)** (content only or with learning progress) for full-fidelity backup or sharing. Open `.ndeck` files directly from Finder or via **Import deck package**.
-- **Third-party Anki packages (`.apkg` / `.colpkg` up to 1 GiB):** Choose **Import deck package** (new cards) or **Import deck package with learning progress** (keeps card states, presets, and review logs). Supports templates, CSS, cloze, image occlusion, typed answers, audio clips, and **XG2Anki** positions (which automatically open on the interactive native board, with **Show original Anki card** available at any time).
-- **Anki-compatible export:** Export a native NeonDojo deck as a self-contained `.apkg` (**Anki-compatible copy**) with SVG diagrams, answers, tags, and comments, or reimport one with **Import NeonDojo Anki deck**.
-- **Live sync via AnkiConnect:** With Anki Desktop open locally, use **Send to Anki**, **Sync Anki reviews**, or **Sync reviews automatically** to keep native NeonDojo decks and review logs in sync (including replaying Anki ratings through FSRS for cards not yet rated in NeonDojo). Check linked decks and retry errors under **Anki sync**.
+### Practice without changing review dates
 
-### Studying a card
+**Try a short round.** Filter to a topic, set **Round size** to 10 or 20
+and start a practice round. Or check particular rows and use **Practice
+selection**. Before checking, choose **Sure** or **Unsure** when offered.
+A confident miss is a good reason to revisit your thinking. Try **Retry
+errors and marked cards** or return later with **Resume practice**.
 
-![A flashcard asking "What move would you play?" on the board](images/study-card.webp)
+| Question | Tool | What to compare |
+| --- | --- | --- |
+| Can I recognize the idea without a topic hint? | **Overview → Blind mix** | Up to ten mixed checker and cube cards with the game plan hidden. |
+| Do I see the race correctly? | **Pip count practice** | Count each side’s remaining distance before revealing the totals. |
+| Does the score change my take? | **Cube score variants** | Answer the same cube card in money play and at two match scores. |
+| Can I recall it quickly? | **Timed preview** | Set separate times for question and answer. Predict before the switch. |
+| Can I use the idea on unfamiliar boards? | **Transfer practice** | Complete a scored baseline, then repeat in 7–14 days on unseen decisions from the same scope. You need eligible analyzed games beyond the matches used for cards. |
 
-1. Read the match/away/cube context header above the board (match length or money/Jacoby/Beaver rules, away scores, Crawford status, player on roll, cube value/owner, and dice).
-2. Answer on the board or with the keyboard:
-   - **Checker card:** Play the full legal move on the board (**Z** or **Undo step** reverses a step).
-   - **Cube card:** Choose **No double** (**N**), **Double** (**D**), **Take** (**T**), or **Pass** (**P**).
-3. Click **Check move** / **Check answer** (**Enter**) to grade your play, or **Show answer** (**A**) for self-assessment.
-   - A legal answer with an equity loss below your configured **Error** threshold in **Settings → Analysis** (`0.020` by default) counts as **playable**; losses at or above that threshold count as an error.
-   - After checking a checker card, toggle **Best decision** and **Your answer** to compare both moves on the board, use **Edit tags** inline, or click **Open in Analysis**.
-4. Rate how well you recalled it: **Again** (**1**), **Hard** (**2**), **Good** (**3**), or **Easy** (**4**) — a subtle **Suggested rating based on your answer** hint guides you without overriding your choice. Native cards use FSRS at 90% target retention.
+### Plan your week
 
-```mermaid
-stateDiagram-v2
-  [*] --> New: card created
-  New --> Answering: due or daily new allowance
-  Answering --> Checked: Check move (graded)
-  Answering --> Revealed: Show answer (self-assessment)
-  Checked --> Scheduled: Again · Hard · Good · Easy
-  Revealed --> Scheduled: Again · Hard · Good · Easy
-  Scheduled --> Answering: next due date
-  note right of Scheduled
-    Again = 60 seconds
-    first Hard = 10 minutes
-    later intervals in whole days (FSRS)
-  end note
-```
+[What Checked, Non-Again and mean loss tell you](reading-results.md#overview-and-practice-history)
 
-Drag the vertical divider between the board and the controls panel to resize the board smoothly (double-click the divider or choose **View → Reset Pane Widths** to reset). NeonDojo shares your saved board width across flashcard reviews and practice dialogs.
+In **Overview**, select **7 days**, **14 days** or **30 days**. The forecast
+uses 30 seconds per scheduled review. Twenty reviews therefore suggest about
+ten minutes. New cards and repetitions you create by rating today can add time.
 
-> **Novice:** Rate honestly. Choosing *Again* simply schedules the card sooner — it is not a penalty.
->
-> **Advanced:** Rate *after* reading the explanation. Grading evaluates your play; the FSRS rating tracks your memory.
-
-Details: [Flashcards and Anki](../reference/study.md#flashcards-and-anki)
-
----
-
-## Reports
-
-![Reports archive with a money-game session and its two saved game reports](images/study-reports.webp)
-
-A **learning review** archives your decisions from **Playing**. Money games generate a review automatically after each game; for point matches, create one via **Learning review** in the move history or **Create AI assessment** when the match finishes.
-
-- **Filter & badges:** Filter the archive by **All**, **Point matches**, **Money**, or **Assessed**. Matches with a saved AI assessment show an **AI assessed** badge; hovering `—` in the PR column explains why assisted or unrated matches have no PR.
-- **Decisions and attempts:** Lists first attempts, retries, and corrections. Click any row (or press **Enter**/**Space**) to inspect the archived board with **Initial**, **Arrows**, and **Final** views.
-- **AI assessment** *(optional, point matches only)*: Summarizes your match across ten topics, highlights up to three key decisions linked to their boards, and suggests practice tasks. Configure OpenAI (default `gpt-6.2-sol` with selectable reasoning effort) or a compatible Chat Completions endpoint in **Settings → AI provider**. Requests omit personal names, free-text notes, and raw SGF.
-- Use **Left**/**Right** to switch report tabs, **⌘F** to search within a report, and **Escape** to return to the archive.
-
-Details: [Reports](../reference/study.md#reports) · [AI assessment](../reference/study.md#ai-assessment)
-
----
+Compare **Checked** accuracy with the share of ratings other than **Again**.
+You can reveal and rate a card without getting a scored check. These measures
+answer different questions. **Accuracy goal** and **Loss limit** set personal
+targets without changing grading or scheduling.
 
 ## My recurring mistakes
 
-![My recurring mistakes grouped by game plan and mistake type with a Practice button per group](images/study-mistakes.webp)
+Use this once several of your matches have analyses. For a first drill,
+one analyzed game can be enough. Treat a small sample as a source of examples.
 
-Choose a **Player**, and optionally filter by **Database**, **Game plan**, **Theme** (including **Bearoff**), **Score situation**, and **Minimum equity loss** (defaults to the **Blunder** threshold in Settings, `0.080`). Switch between **By impact** and **By loss rate** ranking. NeonDojo groups errors by game plan and mistake type:
+1. Choose **Player**. For several accounts, [set up your player profile](library.md#set-my-player-profile).
+   Start with all game plans and databases. The initial minimum loss usually
+   selects blunders (0.080). Try 0.020 for smaller mistakes.
+2. Look at **Decisions**, the number of mistakes and the number of matches.
+   For example, one wrong take in two chances gives 50%. That is too little
+   evidence to conclude that taking doubles is your biggest weakness.
+3. Choose **By impact** to see the largest total loss first. **By contribution**
+   ranks groups with enough examples by loss per 100 decisions. Look for a group
+   that costs you points in more than one match. Select a row to compare
+   **Showing played** and
+   **Showing best** in the inspector.
+4. Choose **Practice**. Give a real answer before checking. A double or take
+   drill can include correct decisions too. Use **Explore in Positions** to
+   find more examples or **Add to deck** to schedule one for later.
 
-| Column | Meaning |
-| --- | --- |
-| **Game plan** | *Opening*, *Pure race*, *Racing (contact)*, *Attacking / blitz*, *Priming*, or *Anchoring*. |
-| **Mistake type** | *Checker play*, *Missed double*, *Premature double*, *Wrong take*, *Wrong pass*, or unclassified cube errors. |
-| **Decisions / Error rate** | Evaluable decisions (`N`) and how often they crossed the loss cutoff (small samples under 30 decisions are dimmed with a caution tooltip). |
-| **Total normalized equity loss** | Cumulative equity lost across all matching errors in the group. |
-| **Earlier → recent** | Error rate in the older half of matches compared with the newer half. |
-| **Equity loss per 100 decisions** | Long-run cost of the mistake group — your best indicator of what to drill first. |
+[![Mistakes grouped by game plan and type. The first wrong take is based on just two opportunities](images/study-mistakes.webp)](images/study-mistakes.webp)
 
-- **Sticky Group Inspector:** Click any row to inspect its `#1`–`#20` largest errors in the right-hand inspector (stacked below on narrower windows) with a live board, match/away/cube context, **Showing best** / **Showing played** toggle, **Practice**, **Add to deck**, and **Explore in Positions**. Each row also offers direct **Explore in Positions** and **Add to deck** actions.
-- **Mistake practice:** Click **Practice** on any group to drill up to 20 saved examples (largest losses first) using full keyboard controls (**Enter** check/continue, **A** reveal, **Z** undo step, **N**/**D**/**T**/**P** cube actions, **Space** toggle your move / best play). Missed-double, wrong-take, and wrong-pass rounds mix in correct decisions so you cannot guess the answer from the topic. Feedback includes **What the plays do differently**, **Add to deck**, and **Open in Analysis**; finishing displays a **Session summary** comparing **Practice avg loss** against **Original avg loss** with one-click **Add missed positions to deck**.
-- Tick **Only matches played without learning aids** to restrict statistics and drills to imported matches and Competition games played without hints.
+At the end compare **Practice avg loss** with **Original avg loss** for the
+same checked decisions. Lower practice loss means you gave up less value
+this time. A reveal has no score. **Add missed positions to deck** lets you
+keep the questions that still need work.
 
-> **Advanced:** Prioritize groups with the highest *equity loss per 100 decisions* across at least two matches. A frequent medium error costs more over time than a single rare blunder.
->
-> **Pro:** Each match contributes only decisions from its **Displayed analysis** — NeonDojo never mixes evaluations from different analyses.
+[![A one-question practice round with the same original and practice loss and an option to add the missed position](images/study-recap.webp)](images/study-recap.webp)
 
-Details: [My recurring mistakes](../reference/study.md#my-recurring-mistakes)
+If the list is empty, check the selected player, minimum loss, active filters
+and **Displayed analysis** for your matches. **Only matches played without
+learning aids** can exclude your Tutor games. Recommendations on Overview
+need more evidence than a manual drill, including at least 30 evaluable
+decisions across at least two matches for the suggested practice group.
 
----
+[Calculate error rate and loss per 100 decisions](reading-results.md#my-recurring-mistakes) · [Which results count and how to read Earlier → recent](../reference/study.md#my-recurring-mistakes)
 
 ## Practice history
 
-![Practice history with checked answers per day, player, game plan and error type](images/study-history.webp)
+[![A checked wrong-take exercise under My recurring mistakes with the date, number correct and average loss](images/study-history.webp)](images/study-history.webp)
 
-**Practice history** logs checked answers from recurring-mistake drills, [All analyzed decisions](library.md#all-analyzed-decisions), **Similar positions**, and **Transfer practice**. Use the segmented chart switcher (**Mistakes**, **Practice similar positions**, **Transfer practice**) to inspect trend charts with hover tooltips, filter mistake sessions by player or group, click **Practice again** on any row to re-drill that group, and review Transfer rounds in their 6-column table.
+Choose the type of drill you completed. Compare rounds for the same player
+and topic, then try **Practice again** where available. To see whether
+you can apply an idea elsewhere, check **Transfer practice** separately.
+For the next date of an individual card, return to **Flashcards & Anki**.
 
----
+## Reports
 
-[← Analysis](analysis.md) · [Next: Library, Positions & Players →](library.md)
+[![A money session with one finished game and an Open report action](images/study-reports.webp)](images/study-reports.webp)
+
+Reports preserve decisions from **Playing**. After a point match, open
+**Learning review** to create a report. A money game produces one automatically
+when it ends. For an imported file, use [Analysis](analysis.md) instead.
+
+1. In **Study → Reports**, choose **Point matches** or **Money**. For a money
+   session find the game within it. Choose **Open report**.
+2. Inspect **Decisions and attempts** where available. Compare the first choice
+   with the final play. Click a decision to see its archived board and switch
+   between **Initial**, **Arrows** and **Final**.
+3. Write down one thing you would check before making the decision again.
+   **Escape** returns to the archive. A first-attempt PR needs GNUbg statistics,
+   so a dash can appear beside a useful report.
+
+[Read a sample report](reading-results.md#reading-a-learning-report) to see
+what **Pass → Take**, first-attempt loss and the retry count mean.
+
+**Optional AI assessment.** For a point-match report you can request a written
+summary, linked decisions and suggested exercises. Read [what leaves your Mac](settings-and-extras.md#ai-provider)
+before using **Create AI assessment**. You can reopen a saved assessment in
+**Assessed** without requesting another one.
+
+## Exporting, importing, and syncing with Anki
+
+In **Study → Flashcards & Anki**, select a deck and open **Import / Export**.
+Choose the destination first.
+
+| Goal | Use |
+| --- | --- |
+| Move a deck between NeonDojo libraries | **Export NeonDojo deck (.ndeck)**. Include learning progress for yourself, or share content alone. Open the file in Finder or choose **Import deck package**. |
+| Study an Anki deck here | **Import deck package** for fresh cards or **Import deck package with learning progress** to keep states, presets and logs. Select a `.apkg` or `.colpkg` up to 1 GiB. |
+| Send a copy to someone using Anki | **Anki-compatible copy** creates a `.apkg` with board diagrams, answers, tags and comments. Review personal comments first. **Import NeonDojo Anki deck** reads a structured NeonDojo export back. |
+| Exchange ratings regularly with Anki Desktop | Use the AnkiConnect steps below. |
+| Preserve all games and decks together | [Export a library backup](settings-and-extras.md#database-backup). |
+
+Before importing a third-party package, check the preview of decks, cards,
+media and possible duplicates. Check the progress choice and what should
+happen to existing notes. Choose **Import package** or **Skip file**.
+Open a sample card afterwards. Recognized XG2Anki boards are interactive.
+**Show original Anki card** brings back the original presentation.
+
+**Sync a small deck first.** Open Anki Desktop with AnkiConnect installed
+and the intended Anki profile active. Choose **Send to Anki** in NeonDojo.
+Check the deck in Anki. After rating a card, choose **Sync Anki reviews**
+and check **Anki sync** for errors. Enable **Sync reviews automatically**
+only for decks you want to keep linked. Once you rate a card in NeonDojo,
+the two apps can show different due dates even when they share the reviews.
+
+[Packages, merge rules and sync troubleshooting](../reference/study.md#review-cards-and-export-to-anki)
+
+[← Analysis](analysis.md) · [Next → Library, Positions & Players](library.md) · [Study reference](../reference/study.md)

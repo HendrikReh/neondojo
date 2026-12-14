@@ -295,7 +295,7 @@ pub fn compute_play_turn_status(
         let key = if ctx.opening_phase {
             "openingPreparing"
         } else {
-            "thinking"
+            "updating"
         };
         return I18n::t(locale, "play", key).to_string();
     }

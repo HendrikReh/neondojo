@@ -1820,11 +1820,28 @@ pub fn open_mistake_practice_modal(
             let modal_focus = st.modal_focus.clone();
             let splitter_focus = st.splitter_focus.clone();
 
+            let reset_width: UiAction = std::rc::Rc::new({
+                let st = st_body.clone();
+                let commit = on_board_width_commit.clone();
+                move |window, cx| {
+                    let next = st.update(cx, |s, cx| {
+                        s.dragging_splitter = false;
+                        let width = s.set_board_width(DEFAULT_STUDY_BOARD_WIDTH, window);
+                        cx.notify();
+                        width
+                    });
+                    commit(next, window, cx);
+                }
+            });
             let mut body = div()
                 .id("recurring-mistake-practice-modal")
                 .test_support()
                 .key_context(CTX_STUDY_EXERCISE)
                 .track_focus(&modal_focus)
+                .on_action({
+                    let reset = reset_width.clone();
+                    move |_: &crate::keybindings::ResetPaneWidths, window, cx| reset(window, cx)
+                })
                 // Full exercise keyboard shortcuts inside the modal
                 .on_action({
                     let st = st_body.clone();
@@ -2502,18 +2519,7 @@ pub fn open_mistake_practice_modal(
                         });
                     }
                 }),
-                on_reset_width: std::rc::Rc::new({
-                    let st = st_body.clone();
-                    let commit = on_board_width_commit.clone();
-                    move |window, cx| {
-                        let next = st.update(cx, |s, cx| {
-                            let w = s.set_board_width(DEFAULT_STUDY_BOARD_WIDTH, window);
-                            cx.notify();
-                            w
-                        });
-                        commit(next, window, cx);
-                    }
-                }),
+                on_reset_width: reset_width,
             };
             let splitter = render_study_board_splitter(
                 "mistake-practice-board-splitter",

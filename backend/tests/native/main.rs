@@ -5,6 +5,7 @@ mod engine_installation;
 mod game_plan_rules;
 mod game_results;
 mod mat_corpus;
+mod match_database;
 mod match_reads;
 mod neongammon;
 mod ogxm_import;
@@ -12,6 +13,7 @@ mod player_directory;
 mod position_editor;
 mod saved_filters;
 mod similar_practice;
+mod similar_sources;
 
 use neondojo::{
     api::AppState, engine::Engine, facade::BackendFacade, library::Library,

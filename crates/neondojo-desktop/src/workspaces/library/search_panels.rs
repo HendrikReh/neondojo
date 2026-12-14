@@ -93,16 +93,37 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
-        let chips = self.applied_filters.applied_chips(locale);
+        let mut chips = self.applied_filters.applied_chips(locale);
+        let scope_label = if let Some(id) = self.applied_filters.player_id {
+            self.matches.iter().find_map(|m| {
+                if m.white_player_id == Some(id) {
+                    Some(&m.white)
+                } else if m.black_player_id == Some(id) {
+                    Some(&m.black)
+                } else {
+                    None
+                }
+            })
+        } else if self.applied_filters.virtual_player_id == self.my_profile {
+            self.my_profile_name.as_ref()
+        } else {
+            None
+        };
+        if let Some(name) = scope_label
+            && let Some(chip) = chips.iter_mut().find(|c| c.id.as_ref() == "scope")
+        {
+            chip.value = Some(name.clone().into());
+        }
         let has_pending_draft = self.has_unapplied_filter_drafts();
         let can_save_smart = self.facade.is_some()
             && (self.applied_filters.has_active_filters() || self.selected_database_id.is_some());
 
         let unanalyzed_active = self.applied_filters.analysis_status == "none";
         let warnings_active = self.applied_filters.has_warnings == Some(true);
-        let high_pr_active = self.applied_filters.pr_min.trim() == "8"
-            || self.applied_filters.pr_min.trim() == "8.0"
-            || self.applied_filters.pr_min.trim() == "8.00";
+        let high_pr_active =
+            super::state::parse_filter_pr(&self.applied_filters.pr_min) == Some(8.);
+        let mine =
+            self.my_profile.is_some() && self.applied_filters.virtual_player_id == self.my_profile;
 
         let quick_pill = |id: &'static str, label: &'static str, active: bool| {
             gpui_kit::base::Button::new(id)
@@ -128,7 +149,9 @@ impl LibraryWorkspace {
             .gap(px(6.0))
             .child(
                 div()
-                    .w(px(240.0))
+                    .min_w(px(210.))
+                    .flex_1()
+                    .max_w(px(480.))
                     .child(Input::new(&self.inputs.q).id("library-search-q-input")),
             )
             .child({
@@ -212,7 +235,9 @@ impl LibraryWorkspace {
                             "none".to_string()
                         };
                         this.draft_filters.analysis_status = next;
-                        this.apply_current_filters(cx);
+                        this.applied_filters.analysis_status =
+                            this.draft_filters.analysis_status.clone();
+                        this.reload_filter_results(cx);
                         this.sync_filter_inputs_to_window(window, cx);
                     });
                 })
@@ -232,7 +257,8 @@ impl LibraryWorkspace {
                             } else {
                                 Some(true)
                             };
-                        this.apply_current_filters(cx);
+                        this.applied_filters.has_warnings = this.draft_filters.has_warnings;
+                        this.reload_filter_results(cx);
                         this.sync_filter_inputs_to_window(window, cx);
                     });
                 })
@@ -250,12 +276,38 @@ impl LibraryWorkspace {
                             this.draft_filters.pr_min.clear();
                         } else {
                             this.draft_filters.pr_min = "8.0".to_string();
+                            if super::state::parse_filter_pr(&this.applied_filters.pr_max)
+                                .is_some_and(|max| max < 8.)
+                            {
+                                if this.draft_filters.pr_max == this.applied_filters.pr_max {
+                                    this.draft_filters.pr_max.clear();
+                                }
+                                this.applied_filters.pr_max.clear();
+                            }
                         }
-                        this.apply_current_filters(cx);
+                        this.applied_filters.pr_min = this.draft_filters.pr_min.clone();
+                        this.reload_filter_results(cx);
                         this.sync_filter_inputs_to_window(window, cx);
                     });
                 })
             })
+            .child(
+                quick_pill(
+                    "library-quick-mine",
+                    I18n::t(locale, "library", "myProfileFilter"),
+                    mine,
+                )
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    if mine {
+                        ws.set_profile_filter(None, None, cx)
+                    } else if let Some(profile) = ws.my_profile {
+                        ws.set_profile_filter(None, Some(profile), cx);
+                    } else {
+                        ws.action_notice = Some(I18n::t(locale, "library", "noProfile").into());
+                        cx.notify();
+                    }
+                })),
+            )
             .when(can_save_smart, |el| {
                 let ent = entity.clone();
                 el.child(
@@ -324,10 +376,10 @@ impl LibraryWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let viewport_w = window.viewport_size().width;
-        let text_columns = if viewport_w >= px(1200.) {
+        let viewport_w = px(self.center_width as f32);
+        let text_columns = if viewport_w >= px(980.) {
             4
-        } else if viewport_w > px(760.) {
+        } else if viewport_w >= px(660.) {
             3
         } else {
             2
@@ -360,7 +412,7 @@ impl LibraryWorkspace {
             let label = I18n::t(locale, "library", key);
             let workspace = cx.weak_entity();
             // Rebuild translated options on a language change. The query owns the selection.
-            let state_key = SharedString::from(format!("{id}-{}", locale.code()));
+            let state_key = SharedString::from(format!("{id}-{}-{}", locale.code(), options.len()));
             let select = window.use_keyed_state(state_key, cx, |window, cx| {
                 let items = options
                     .iter()
@@ -373,7 +425,8 @@ impl LibraryWorkspace {
                     if let SelectEvent::Confirm(Some(value)) = event {
                         let _ = workspace.update(cx, |ws, cx| {
                             set(&mut ws.draft_filters, String::from(*value));
-                            ws.apply_current_filters(cx);
+                            set(&mut ws.applied_filters, String::from(*value));
+                            ws.reload_filter_results(cx);
                         });
                     }
                 })
@@ -498,7 +551,11 @@ impl LibraryWorkspace {
             .child(choice(
                 "result",
                 "library-filter-result",
-                RESULT_OPTIONS,
+                if self.draft_filters.scoped() {
+                    super::state::SCOPED_RESULTS
+                } else {
+                    RESULT_OPTIONS
+                },
                 &self.draft_filters.result,
                 |filters, v| filters.result = v,
             ))
@@ -532,6 +589,77 @@ impl LibraryWorkspace {
                         _ => None,
                     };
                 },
+            ));
+        let r = &self.draft_filters.refinements;
+        let extra = group()
+            .child(choice(
+                "reviewQueue",
+                "library-filter-review",
+                &[
+                    ("", "any"),
+                    ("new", "queueNew"),
+                    ("reviewing", "queueReviewing"),
+                    ("reviewed", "queueReviewed"),
+                    ("revisit", "queueRevisit"),
+                ],
+                r.review.map(|v| v.key()).unwrap_or(""),
+                |f, v| {
+                    use neondojo::databases::ReviewState::*;
+                    f.refinements.review = [New, Reviewing, Reviewed, Revisit]
+                        .into_iter()
+                        .find(|state| state.key() == v);
+                },
+            ))
+            .child(choice(
+                "recentDays",
+                "library-filter-days",
+                &[
+                    ("", "any"),
+                    ("7", "option7"),
+                    ("30", "option30"),
+                    ("90", "option90"),
+                ],
+                &r.recent_days.map(|v| v.to_string()).unwrap_or_default(),
+                |f, v| f.refinements.recent_days = v.parse().ok(),
+            ))
+            .child(choice(
+                "engineFilter",
+                "library-filter-engine",
+                &[
+                    ("", "any"),
+                    ("gnubg", "engineGNUbg"),
+                    ("neongammon", "engineNeonGammon"),
+                    ("puretd", "enginePureTD"),
+                    ("tachiai", "engineTachiai"),
+                ],
+                r.engine.as_deref().unwrap_or(""),
+                |f, v| f.refinements.engine = (!v.is_empty()).then_some(v),
+            ))
+            .child(choice(
+                "minDepth",
+                "library-filter-depth",
+                &[
+                    ("", "any"),
+                    ("1", "option1"),
+                    ("2", "option2"),
+                    ("3", "option3"),
+                    ("4", "option4"),
+                    ("5", "option5"),
+                ],
+                &r.min_plies.map(|v| v.to_string()).unwrap_or_default(),
+                |f, v| f.refinements.min_plies = v.parse().ok(),
+            ))
+            .child(choice(
+                "minLoss",
+                "library-filter-loss",
+                &[
+                    ("", "any"),
+                    ("40", "loss40"),
+                    ("80", "loss80"),
+                    ("160", "loss160"),
+                ],
+                &r.loss_milli.map(|v| v.to_string()).unwrap_or_default(),
+                |f, v| f.refinements.loss_milli = v.parse().ok(),
             ));
         let points = group()
             .child(input(
@@ -600,6 +728,7 @@ impl LibraryWorkspace {
                     .child(dates)
                     .child(match_options)
                     .child(points)
+                    .child(extra)
                     .child(actions),
             )
             .when(self.draft_filters.has_invalid_date(), |el| {
@@ -1093,6 +1222,7 @@ impl LibraryWorkspace {
                         ),
                 );
 
+            let keeper = super::state::LibrarySelectionState::best_copy_index(group);
             for (m_idx, item) in group.items.iter().enumerate() {
                 let checked = self.selection.contains(item.id);
                 let match_for_open = clone_database_match(item);
@@ -1104,8 +1234,15 @@ impl LibraryWorkspace {
                     .map(|d| database_display_name(d, locale))
                     .unwrap_or_else(|| "—".to_string());
 
-                let status_label =
-                    format_library_analysis_status(item.analysis_status.as_deref(), locale);
+                let status_label = format!(
+                    "{}{}",
+                    if m_idx == keeper {
+                        format!("{} · ", I18n::t(locale, "library", "keeperBadge"))
+                    } else {
+                        String::new()
+                    },
+                    format_library_analysis_status(item.analysis_status.as_deref(), locale)
+                );
                 let pr_summary = (can_show_match_pr(item)
                     && (item.white_pr.is_some() || item.black_pr.is_some()))
                 .then(|| {
@@ -1284,17 +1421,21 @@ impl LibraryWorkspace {
                     .child(
                         div()
                             .v_flex()
+                            .min_w_0()
+                            .max_w_full()
                             .gap(px(2.0))
                             .child(div().text_panel().text_color(p.text).child(I18n::t(
                                 locale,
                                 "library",
                                 "duplicateFinder",
                             )))
-                            .child(div().text_meta().text_color(p.muted).child(I18n::t(
-                                locale,
-                                "library",
-                                "duplicateHelp",
-                            ))),
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .whitespace_normal()
+                                    .text_color(p.muted)
+                                    .child(I18n::t(locale, "library", "duplicateHelp")),
+                            ),
                     )
                     .child(
                         div()

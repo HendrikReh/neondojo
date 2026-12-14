@@ -43,7 +43,7 @@ use crate::keybindings::{
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
 use crate::settings::{
-    AppliedSettingsEvent, GnubgInstallationVerified, SavedPlayDefaults, SettingsDialogView,
+    AppliedSettingsEvent, GnubgInstallationChecked, SavedPlayDefaults, SettingsDialogView,
     open_settings_dialog,
 };
 use crate::startup_profile::{
@@ -488,7 +488,7 @@ impl WorkspaceEntities {
         self.meta = [None; 7];
     }
 
-    fn set_visible(&mut self, id: WorkspaceId, visible: bool, cx: &mut App) {
+    fn set_visible(&mut self, id: WorkspaceId, visible: bool, window: &mut Window, cx: &mut App) {
         if let Some(meta) = &mut self.meta[id.index()] {
             if visible && !meta.active {
                 meta.visit_count += 1;
@@ -503,7 +503,7 @@ impl WorkspaceEntities {
             }
             WorkspaceId::Analysis => {
                 if let Some(ws) = &self.analysis {
-                    ws.update(cx, |w, cx| w.set_visible(visible, cx));
+                    ws.update(cx, |w, cx| w.set_visible(visible, window, cx));
                 }
             }
             WorkspaceId::Study => {
@@ -1083,7 +1083,7 @@ impl AppShell {
         }
         if self.view == AppView::Workspace(WorkspaceId::Positions) {
             self.workspaces
-                .set_visible(WorkspaceId::Positions, true, cx);
+                .set_visible(WorkspaceId::Positions, true, window, cx);
         }
         if let Some(category) = self.pending_settings_category.take() {
             self.open_settings_modal_at(category, window, cx);
@@ -1179,23 +1179,31 @@ impl AppShell {
             .detach();
         }
 
-        let credentials = cx.background_executor().spawn(async {
-            use crate::settings::provider::{credentials_path, load_credentials};
+        let assessment_settings = cx.background_executor().spawn(async {
+            use crate::settings::provider::{
+                credentials_path, load_credentials, load_prompts, prompts_path,
+            };
             match credentials_path() {
-                Some(path) => load_credentials(&path),
-                None => Ok(None),
+                Some(path) => (load_credentials(&path), load_prompts(&prompts_path(&path))),
+                None => (Ok(None), Ok(Default::default())),
             }
         });
         let task = TokioBridge::spawn_write(cx, async move {
             let mut core_config = core_config;
-            core_config.desktop_provider = match credentials.await {
+            let (credentials, prompts) = assessment_settings.await;
+            core_config.desktop_provider = match credentials {
                 Ok(provider) => provider,
                 Err(_) => {
                     tracing::warn!("AI assessment credentials file could not be read");
                     Some(neondojo::match_assessment::AssessmentProvider::unavailable())
                 }
             };
-            boot_core_runtime(prior_runtime, core_config).await
+            let (runtime, facade) = boot_core_runtime(prior_runtime, core_config).await?;
+            if prompts.is_err() {
+                tracing::warn!("AI assessment prompt library could not be read");
+            }
+            facade.state().set_assessment_prompts(prompts.ok());
+            Ok::<_, anyhow::Error>((runtime, facade))
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1330,6 +1338,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::app_context::AnalysisThresholds::publish(
+            cfg.current_configuration.analysis.error_thresholds,
+            cx,
+        );
         self.set_play_defaults(
             SavedPlayDefaults::from_profile(&cfg.current_configuration.play, cfg.revision),
             cx,
@@ -1588,6 +1600,19 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(crate) fn set_gnubg_availability(&mut self, available: bool, cx: &mut Context<Self>) {
+        let health = if available {
+            EngineHealth::Ready
+        } else {
+            EngineHealth::Unavailable
+        };
+        if self.engine_status.gnubg_health != health {
+            let mut status = self.engine_status.clone();
+            status.gnubg_health = health;
+            self.set_engine_status(status, cx);
+        }
+    }
+
     pub fn set_engine_status(&mut self, status: FooterEngineStatus, cx: &mut Context<Self>) {
         self.engine_status = status;
         self.sync_footer_chrome(cx);
@@ -1659,6 +1684,16 @@ impl AppShell {
             }
             WorkspaceId::Analysis => {
                 let entity = cx.new(|cx| AnalysisWorkspace::new(window, cx));
+                let mut can_rollout = entity.read(cx).can_rollout_cube();
+                cx.observe(&entity, move |shell, analysis, cx| {
+                    let available = analysis.read(cx).can_rollout_cube();
+                    if can_rollout != available {
+                        can_rollout = available;
+                        shell.sync_menus(cx);
+                        cx.notify();
+                    }
+                })
+                .detach();
                 Self::subscribe_workspace(&entity, window, cx);
                 let id = entity.entity_id();
                 self.workspaces.analysis = Some(entity);
@@ -1832,6 +1867,9 @@ impl AppShell {
                     });
                 }
             }
+            WorkspaceEvent::GnubgAvailability(available) => {
+                self.set_gnubg_availability(available, cx)
+            }
             WorkspaceEvent::AnalysisMatchChanged => {
                 self.sync_menus(cx);
                 cx.notify();
@@ -1933,9 +1971,9 @@ impl AppShell {
     }
 
     /// Navigates to the Home landing screen while preserving all mounted workspaces.
-    pub fn go_home(&mut self, cx: &mut Context<Self>) {
+    pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let AppView::Workspace(prev) = self.view {
-            self.workspaces.set_visible(prev, false, cx);
+            self.workspaces.set_visible(prev, false, window, cx);
         }
         self.open_popover = None;
         self.view = AppView::Home;
@@ -1951,7 +1989,7 @@ impl AppShell {
         let prev_workspace_had_focus = self
             .active_workspace_focus_handle(cx)
             .is_some_and(|handle| handle.contains_focused(window, cx));
-        self.go_home(cx);
+        self.go_home(window, cx);
         self.sync_window_title(window, cx);
         if prev_workspace_had_focus && !window.has_active_dialog(cx) {
             window.focus(&self.focus_handle, cx);
@@ -2028,11 +2066,11 @@ impl AppShell {
                 cx.notify();
                 return;
             }
-            self.workspaces.set_visible(prev, false, cx);
+            self.workspaces.set_visible(prev, false, window, cx);
         }
 
         self.ensure_workspace(target, window, cx);
-        self.workspaces.set_visible(target, true, cx);
+        self.workspaces.set_visible(target, true, window, cx);
 
         self.open_popover = None;
         self.view = AppView::Workspace(target);
@@ -2203,10 +2241,12 @@ impl AppShell {
                 });
             })),
         );
-        cx.subscribe(&view, |shell, _, _: &GnubgInstallationVerified, cx| {
-            let mut status = shell.engine_status.clone();
-            status.gnubg_health = EngineHealth::Ready;
-            shell.set_engine_status(status, cx);
+        cx.subscribe(&view, |shell, _, result: &GnubgInstallationChecked, cx| {
+            shell.set_gnubg_availability(result.0, cx);
+            if let Some(analysis) = &shell.workspaces.analysis {
+                let jobs = analysis.read(cx).job_controller.clone();
+                jobs.update(cx, |state, cx| state.refresh_engines(false, cx));
+            }
         })
         .detach();
         self.active_settings_view = Some(view);
@@ -2296,6 +2336,13 @@ impl AppShell {
             .is_some_and(|analysis| analysis.read(cx).shows_match())
     }
 
+    pub(crate) fn can_rollout_cube(&self, cx: &App) -> bool {
+        self.workspaces
+            .analysis
+            .as_ref()
+            .is_some_and(|ws| ws.read(cx).can_rollout_cube())
+    }
+
     fn current_export_match<'a>(
         &'a self,
         cx: &'a App,
@@ -2359,6 +2406,7 @@ impl AppShell {
                 AppView::Workspace(id) => Some(id.index()),
             },
             has_open_match: self.analysis_shows_match(cx),
+            can_rollout_cube: self.can_rollout_cube(cx),
             can_export_current_match: self.current_export_match(cx).is_some(),
         }
     }
@@ -4017,11 +4065,13 @@ impl Render for AppShell {
                         ws.on_rollout_checker(action, window, cx);
                     });
                 }))
-                .on_action(cx.listener(|this, action: &RolloutCube, window, cx| {
-                    this.forward_analysis_action(window, cx, |ws, window, cx| {
-                        ws.on_rollout_cube(action, window, cx);
-                    });
-                }))
+                .when(self.can_rollout_cube(cx), |el| {
+                    el.on_action(cx.listener(|this, action: &RolloutCube, window, cx| {
+                        this.forward_analysis_action(window, cx, |ws, window, cx| {
+                            ws.on_rollout_cube(action, window, cx);
+                        });
+                    }))
+                })
                 .on_action(cx.listener(
                     |this, action: &CopyPositionId, window, cx| {
                         this.forward_analysis_action(window, cx, |ws, window, cx| {
@@ -4090,6 +4140,34 @@ impl Render for AppShell {
                         ws.open_new_position_editor(window, cx);
                     });
                 }))
+                .on_action(cx.listener(
+                    |this, _: &crate::keybindings::PositionsPractice, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("p", window, cx)
+                        });
+                    },
+                ))
+                .on_action(cx.listener(
+                    |this, _: &crate::keybindings::PositionsSimilar, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("s", window, cx)
+                        });
+                    },
+                ))
+                .on_action(
+                    cx.listener(|this, _: &crate::keybindings::PositionsPin, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("c", window, cx)
+                        });
+                    }),
+                )
+                .on_action(cx.listener(
+                    |this, _: &crate::keybindings::PositionsReturn, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("cmd-[", window, cx)
+                        });
+                    },
+                ))
                 .on_action(cx.listener(
                     |this, _: &PositionsToggleBookmark, window, cx| {
                         this.forward_positions_action(window, cx, |ws, _, cx| {
@@ -5399,7 +5477,7 @@ mod tests {
                     ws.current_game_no = Some(1);
                     ws.open_welcome_drop(cx);
                 });
-                shell.go_home(cx);
+                shell.go_home(window, cx);
                 shell.open_command_palette(window, cx);
             });
             window.render_frame(cx);
@@ -5492,7 +5570,7 @@ mod tests {
                 shell.update(cx, |shell, cx| {
                     match view {
                         Some(id) => shell.select_workspace(id, window, cx),
-                        None => shell.go_home(cx),
+                        None => shell.go_home(window, cx),
                     }
                     shell.set_profile_summary(
                         ProfileHeaderSummary {

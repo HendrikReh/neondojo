@@ -17,13 +17,30 @@ impl PlayWorkspace {
         cx.notify();
     }
 
+    pub(super) fn step_history(
+        &mut self,
+        s: &PlaySession,
+        idx: usize,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(next) = self
+            .rows
+            .next_index(idx, forward)
+            .filter(|i| *i < s.history.len())
+        {
+            self.select_history_index(next, window, cx);
+        }
+    }
     pub(super) fn select_history_index(
         &mut self,
         index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_ui_busy(cx) {
+        self.replay_index = None;
+        if self.is_ui_busy(cx) || self.original_turn.is_some() {
             return;
         }
         let Some(session) = self.session_entity.read(cx).snapshot() else {
@@ -33,14 +50,14 @@ impl PlayWorkspace {
             return;
         }
         self.pending_history_scroll_to_bottom = false;
-        if !self.review.has_cached_for(&session) {
+        if self.review.entry(Some(&session)).is_none() && !self.review.is_loading(Some(&session)) {
             self.fetch_history_snapshots(&session, window, cx);
         }
         self.push_stage_snapshot(cx);
         cx.notify();
     }
 
-    fn fetch_history_snapshots(
+    pub(super) fn fetch_history_snapshots(
         &mut self,
         session: &PlaySession,
         window: &mut Window,
@@ -71,7 +88,13 @@ impl PlayWorkspace {
             let Ok(result) = rx.await else {
                 return;
             };
-            let _ = this.update_in(cx, |ws, _window, cx| {
+            let _ = this.update_in(cx, |ws, window, cx| {
+                if !ws
+                    .session(cx)
+                    .is_some_and(|s| s.id == session_id && s.version == version)
+                {
+                    return;
+                }
                 let locale = current_locale(cx);
                 match result {
                     Ok(snaps)
@@ -93,6 +116,7 @@ impl PlayWorkspace {
                             .set_error(session_id, version, format_domain_error(locale, &err));
                     }
                 }
+                ws.complete_replay(window, cx);
                 ws.push_stage_snapshot(cx);
                 cx.notify();
             });
@@ -101,6 +125,7 @@ impl PlayWorkspace {
     }
 
     pub(super) fn exit_history_review(&mut self, cx: &mut Context<Self>) {
+        self.replay_index = None;
         if self.review.reset() {
             self.pending_history_scroll_to_bottom = true;
             // Uncommitted local checker steps in `turn_entity` stay completely untouched!

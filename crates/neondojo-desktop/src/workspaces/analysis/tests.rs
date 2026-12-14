@@ -138,6 +138,29 @@ fn cube_rollout_needs_a_cube_the_doubler_can_turn() {
     assert!(doubling_available(&unreadable, 0));
 }
 
+#[test]
+fn refresh_eta_between_game_checkpoints_and_after_countdown_expires() {
+    use super::state::{MonotonicRemainingTimer, TimerPhase};
+    let mut timer = MonotonicRemainingTimer::default();
+    for state in [
+        TimerPhase::Waiting,
+        TimerPhase::Unavailable,
+        TimerPhase::Reestimating,
+    ] {
+        timer.state = Some(state);
+        assert!(timer.needs_sample());
+    }
+    timer.state = Some(TimerPhase::Estimated);
+    timer.display_remaining_ms = Some(800.0);
+    assert!(!timer.needs_sample());
+    timer.tick_one_second();
+    assert!(timer.needs_sample());
+    for state in [TimerPhase::Completed, TimerPhase::Failed] {
+        timer.state = Some(state);
+        assert!(!timer.needs_sample());
+    }
+}
+
 fn sample_distribution(mean: f64) -> Distribution {
     let mut rolls = Vec::new();
     for d1 in 1..=6 {
@@ -421,6 +444,50 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         position_id: "4HPwATDgc/ABMA".to_string(),
         gnubg_match_id: "cInlAAAAAAAE".to_string(),
     };
+    let mut reply = StoredMove {
+        id: Uuid::new_v4(),
+        player: 1,
+        move_no: 2,
+        notation: "drop".into(),
+        ..stored_cube.clone()
+    };
+    let recorded = |reply: &StoredMove| {
+        super::cube_stats::recorded_reply(&[stored_cube.clone(), reply.clone()], cube_move_id)
+    };
+    assert_eq!(recorded(&reply), Some("drop"));
+    // WC2014.xg, game 1, catalog moves 9 and 10.
+    let offer = StoredMove {
+        notation: "Double".into(),
+        move_no: 9,
+        ..stored_cube.clone()
+    };
+    for (action, expected) in [
+        ("Drop", Some("drop")),
+        ("Pass", Some("drop")),
+        ("Take", Some("take")),
+        ("Double", None),
+    ] {
+        let response = StoredMove {
+            notation: action.into(),
+            move_no: 10,
+            ..reply.clone()
+        };
+        assert_eq!(
+            super::cube_stats::recorded_reply(&[offer.clone(), response], cube_move_id),
+            expected
+        );
+    }
+    reply.notation = "take".into();
+    assert_eq!(recorded(&reply), Some("take"));
+    reply.game_no += 1;
+    assert_eq!(recorded(&reply), None);
+    reply.game_no -= 1;
+    reply.player = 0;
+    assert_eq!(recorded(&reply), None);
+    assert_eq!(
+        super::cube_stats::recorded_reply(std::slice::from_ref(&stored_cube), cube_move_id),
+        None
+    );
     let mut cube_review = ReviewDecision {
         imported_rollout_id: None,
         id: "native:101".to_string(),
@@ -457,6 +524,30 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         depth_plies: Some(3),
         job_id: Some(Uuid::new_v4()),
     };
+
+    let reference = cube_review.cube_card_reference().unwrap();
+    assert_eq!(reference.job_id, cube_review.job_id);
+    assert_eq!((reference.game_no, reference.decision_no), (4, 1));
+    let mut dead = cube_review.clone();
+    dead.decision.evaluation_status = "not_evaluated".into();
+    assert!(dead.cube_card_reference().is_none());
+    use neondojo_rules::backgammon::ids::{Field, MatchId};
+    let mut id = MatchId::decode("cInlAAAAAAAE").unwrap();
+    for (field, value) in [
+        (Field::LENGTH, 3),
+        (Field::SCORE_0, 1),
+        (Field::SCORE_1, 0),
+        (Field::CUBE_LOG2, 1),
+        (Field::CUBE_OWNER, 0),
+        (Field::CRAWFORD, 0),
+    ] {
+        id.set(field, value);
+    }
+    dead.review_position.as_mut().unwrap().gnubg_match_id = id.encode();
+    assert!(!super::rollouts::cube_available(&dead));
+    id.set(Field::SCORE_0, 0);
+    dead.review_position.as_mut().unwrap().gnubg_match_id = id.encode();
+    assert!(super::rollouts::cube_available(&dead));
 
     // Another occurrence on the same board is not a review of this move.
     cube_review.move_id = Some(Uuid::new_v4());
@@ -775,6 +866,9 @@ fn imported_and_native_comparison_retains_equities_depths_rank_paths_and_source_
         "+0.019616"
     );
     assert!(rows[2].delta(1).is_none());
+    let mut reversed = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], None);
+    reversed[0].reference = 1;
+    assert_eq!(reversed[0].delta(0), rows[0].delta(1).map(|d| -d));
     let sorted = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], Some(Gnubg));
     assert_eq!(sorted[0].display_notation, "24/16");
     assert_eq!(sorted[2].display_notation, "24/18 6/4");
@@ -920,6 +1014,23 @@ fn compare_matrix_monotonic_eta_cube_auto_select_and_responsive_stats_work() {
         attempt: 1,
     });
     assert_eq!(timer.display_remaining_ms, Some(11_000.0));
+
+    timer.display_remaining_ms = Some(0.0);
+    timer.sync_from_server(&AnalysisRemainingTime {
+        job_id,
+        status: "running".into(),
+        state: RemainingTimeState::Estimated,
+        basis: Some(RemainingTimeBasis::Observed),
+        remaining_ms: Some(5_000.0),
+        total_moves: 100,
+        completed_moves: 80,
+        timed_moves: 80,
+        measured_elapsed_ms: 20_000.0,
+        current_game_elapsed_ms: 0.0,
+        sampled_at: Utc::now(),
+        attempt: 1,
+    });
+    assert_eq!(timer.display_remaining_ms, Some(5_000.0));
 
     // Cube auto-select triggers only once per tab visit.
     let mut auto = CubeAutoSelectState::default();
@@ -1147,6 +1258,11 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
             ws.active_tab = AnalysisDetailTab::Cards;
             ws.decks = ["Openings", "Blitz", "Holding", "Race"].map(deck).into();
             ws.selected_deck_id = Some(ws.decks[2].id);
+            ws.card_suggestions = Some(super::CardSuggestions {
+                items: Vec::new(),
+                has_analysis: false,
+                history_available: true,
+            });
             ws.selected_suggestions.insert(super::SuggestionReference {
                 job_id: Uuid::new_v4(),
                 game_no: 1,
@@ -1166,6 +1282,7 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
         window.within(picker).click(1usize, cx);
         let ws = workspace.read(cx);
         assert_eq!(ws.selected_deck_id, Some(ws.decks[1].id));
+        assert!(ws.card_suggestions.is_none());
         assert!(ws.selected_suggestions.is_empty());
         workspace.update(cx, |ws, cx| {
             ws.decks.push(deck("Bearoff"));
@@ -1177,12 +1294,12 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
     .unwrap();
 }
 
-#[gpui_kit::test]
-async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
+fn open_analysis_with_position(
     cx: &mut TestAppContext,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<AnalysisWorkspace>,
 ) {
-    use gpui_kit::{px, size};
-
     init_headless_test_env(cx);
     let (window, workspace) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -1202,6 +1319,326 @@ async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
         });
     })
     .unwrap();
+    (window, workspace)
+}
+
+#[gpui_kit::test]
+fn move_history_keeps_the_selected_checker_row_clear_of_its_neighbors(cx: &mut TestAppContext) {
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.update_window(window, |_, window, cx| {
+        let [before, current, after] = workspace.update(cx, |ws, cx| {
+            let match_id = ws.match_id.unwrap();
+            let positions = [3, 4, 5].map(|ply| sample_position(match_id, 1, ply));
+            let ids = positions.each_ref().map(|pos| pos.id);
+            ws.positions = positions.into();
+            ws.assessments.insert(
+                ids[1],
+                super::MoveAssessmentSnapshot {
+                    severity: MoveSeverity::Bad,
+                    equity_loss: 0.035,
+                    best_move: None,
+                    imported: true,
+                    engine: "XG".into(),
+                    depth: None,
+                },
+            );
+            ws.select_checker_position(ids[1], window, cx);
+            ids
+        });
+        window.render_frame(cx);
+        let selected = window.find(format!("move-row-{current}"));
+        assert_eq!(selected.selected(), Some(true));
+        let bounds = selected.bounds();
+        let previous = window.find(format!("move-row-{before}")).bounds();
+        let next = window.find(format!("move-row-{after}")).bounds();
+        assert!(
+            previous.bottom() < bounds.top() && bounds.bottom() < next.top(),
+            "selected row {bounds:?} needs space between {previous:?} and {next:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn board_splitter_commits_on_release_over_the_handle(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px, size};
+
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, size(px(1440.), px(900.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let start = window.find("analysis-board-splitter").bounds().center();
+        let width = window.find("analysis-board-pane").bounds().size.width;
+        window.drag(start, point(start.x - px(80.), start.y), cx);
+        let resized = width - px(80.);
+        assert_eq!(
+            window.find("analysis-board-pane").bounds().size.width,
+            resized
+        );
+        assert_eq!(
+            cx.global::<LocalUiState>().analysis_board_widths.overview,
+            Some(f32::from(resized) as u32)
+        );
+        window.click("analysis-board-splitter", cx);
+        window.simulate_mouse_move(start, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("analysis-board-pane").bounds().size.width,
+            resized
+        );
+        assert!(!workspace.read(cx).dragging_splitter);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn board_splitter_ignores_hover_after_a_missed_release(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, point, px, size};
+
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, size(px(1440.), px(900.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let start = window.find("analysis-board-splitter").bounds().center();
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                pressed_button: Some(MouseButton::Left),
+                position: point(start.x - px(40.), start.y),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+        let resized = workspace.read(cx).board_widths.widths.overview;
+        assert!(resized.is_some());
+        // The window never received mouse-up. The next movement has no button down.
+        window.simulate_mouse_move(start, cx);
+        assert_eq!(workspace.read(cx).board_widths.widths.overview, resized);
+        assert_eq!(
+            cx.global::<LocalUiState>().analysis_board_widths.overview,
+            resized
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn loss_timeline_shows_each_filtered_play_and_jumps_to_its_decision(cx: &mut TestAppContext) {
+    use super::session::ErrorPoint;
+    use gpui_kit::{px, size};
+    use neondojo_i18n::Locale;
+
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, size(px(1280.), px(800.)));
+    cx.update_window(window, |_, window, cx| {
+        crate::i18n::set_locale(Locale::En, cx);
+        let target = workspace.update(cx, |ws, cx| {
+            let position = sample_position(ws.match_id.unwrap(), 1, 2);
+            let target = position.id;
+            ws.current_game_no = Some(1);
+            ws.positions.push(position);
+            ws.games = vec![MatchGame {
+                game_no: 1,
+                position_count: 2,
+                white_score: 0,
+                black_score: 0,
+                crawford: false,
+                cube_enabled: Some(true),
+                result: None,
+            }];
+            let mut row = ReviewDecision {
+                id: "offer".into(),
+                game_no: 1,
+                position_uuid: None,
+                move_id: None,
+                review_position: None,
+                next_checker_no: None,
+                imported_rollout_id: None,
+                decision: Decision {
+                    decision_no: 3,
+                    checker_no: None,
+                    player: 0,
+                    kind: "cube".into(),
+                    played: "no double".into(),
+                    best: "double".into(),
+                    played_equity: Some(0.1),
+                    best_equity: Some(0.351234),
+                    equity_loss: 0.251234,
+                    severity: "blunder".into(),
+                    dice: None,
+                    evaluation_status: "evaluated".into(),
+                    checker_candidates: vec![],
+                    cube_evaluation: None,
+                },
+                source: AssessmentSource::Native,
+                engine: "GNUbg".into(),
+                depth: None,
+                depth_plies: None,
+                job_id: None,
+            };
+            ws.session
+                .points
+                .push(ErrorPoint::from_review(row.clone()).unwrap().into());
+            row.id = "play".into();
+            row.position_uuid = Some(target);
+            row.decision.decision_no = 4;
+            row.decision.checker_no = Some(2);
+            row.decision.kind = "checker".into();
+            row.decision.player = 1;
+            row.decision.dice = Some([3, 1]);
+            row.decision.played = "13/10 6/5".into();
+            row.decision.best = "8/5 6/5".into();
+            row.decision.best_equity = Some(0.185);
+            row.decision.equity_loss = 0.085;
+            ws.session
+                .points
+                .push(ErrorPoint::from_review(row.clone()).unwrap().into());
+            for ply in 3..=12 {
+                let position = sample_position(ws.match_id.unwrap(), 1, ply);
+                row.id = format!("play-{ply}");
+                row.position_uuid = Some(position.id);
+                row.decision.decision_no = ply * 2;
+                row.decision.checker_no = Some(ply);
+                ws.positions.push(position);
+                ws.session
+                    .points
+                    .push(ErrorPoint::from_review(row.clone()).unwrap().into());
+            }
+            cx.notify();
+            target
+        });
+        let group = "timeline-player";
+        window.click("analysis-timeline", cx);
+        assert!(window.find("loss-table").visible());
+        assert_eq!(
+            window.within(group).find_by_label("Both").checked(),
+            Some(true)
+        );
+        let offer = window.find("loss-offer");
+        let play = window.find("loss-play");
+        for (row, fields) in [
+            (
+                &offer,
+                [
+                    "Game 1",
+                    "#3",
+                    "White",
+                    "No double",
+                    "Double",
+                    "0.251234 EMG",
+                ],
+            ),
+            (
+                &play,
+                ["Game 1", "#4", "Black", "13/10 6/5", "8/5 6/5", "0.085 EMG"],
+            ),
+        ] {
+            for field in fields {
+                assert!(row.label().unwrap().contains(field), "missing {field}");
+            }
+            assert!(row.bounds().right() <= window.viewport_size().width);
+        }
+        assert!(offer.bounds().bottom() <= play.bounds().top());
+        window.click("loss-play", cx);
+        assert_eq!(
+            workspace.read(cx).active_checker_position_id(),
+            Some(target)
+        );
+        assert_eq!(window.find("loss-play").selected(), Some(true));
+
+        // The clicked row eventually leaves the virtual list. Keyboard navigation
+        // must continue to move the board and keep each new selection in view.
+        window.click("analysis-mixed", cx);
+        workspace.update(cx, |ws, cx| {
+            ws.move_player_filter = Some(1);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.find("loss-offer").visible());
+        window.within(group).click(1usize, cx);
+        assert_eq!(
+            window.within(group).find_by_label("White").checked(),
+            Some(true)
+        );
+        assert!(window.find("loss-offer").visible());
+        assert!(window.try_find("loss-play").is_none());
+        assert_eq!(
+            workspace.read(cx).active_checker_position_id(),
+            Some(target)
+        );
+        assert_eq!(workspace.read(cx).move_player_filter, Some(1));
+        window.press("e", cx);
+        assert_eq!(workspace.read(cx).active_position().unwrap().ply, 3);
+        window.press("shift-e", cx);
+        assert_eq!(
+            workspace.read(cx).active_checker_position_id(),
+            Some(target)
+        );
+
+        window.within(group).click(2usize, cx);
+        assert_eq!(
+            window.within(group).find_by_label("Black").checked(),
+            Some(true)
+        );
+        assert!(window.try_find("loss-offer").is_none());
+        assert!(window.find("loss-play").visible());
+        window.within(group).click(0usize, cx);
+        assert!(window.find("loss-offer").visible());
+        window.click("loss-play", cx);
+        for ply in 3..=12 {
+            window.press("e", cx);
+            assert_eq!(workspace.read(cx).active_position().unwrap().ply, ply);
+            let current = window.find(format!("loss-play-{ply}"));
+            assert_eq!(current.selected(), Some(true));
+            assert!(current.visible());
+        }
+
+        workspace.update(cx, |ws, cx| {
+            ws.move_filter = MoveHistoryFilter::Bad;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("loss-table").is_none());
+        crate::i18n::set_locale(Locale::De, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Beide").checked(),
+            Some(true)
+        );
+        window.within(group).click(1usize, cx);
+        workspace.update(cx, |ws, cx| {
+            ws.move_filter = MoveHistoryFilter::All;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("loss-play").is_none());
+        let offer = window.find("loss-offer");
+        let label = offer.label().unwrap();
+        assert!(label.contains("Nicht doppeln") && label.contains("0,251234 EMG"));
+        window.click("loss-offer", cx);
+        assert_eq!(workspace.read(cx).active_tab, AnalysisDetailTab::Cube);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    let (window, workspace) = open_analysis_with_position(cx);
 
     for (width, height) in crate::tests::supported_desktop_viewports() {
         cx.simulate_window_resize(window, size(px(width), px(height)));
@@ -1588,6 +2025,15 @@ async fn catalog_pages_follow_checker_navigation_and_reject_stale_continuations(
             let (epoch, query) = ws.begin_catalog_read(None);
             assert_eq!(query.position_id, Some(first.id));
             assert!(ws.apply_catalog_page(epoch, page("xg", Some("first-next")), false));
+            ws.card_suggestions = Some(super::CardSuggestions {
+                items: Vec::new(),
+                has_analysis: false,
+                history_available: true,
+            });
+            let mut revised = page("xg", Some("first-next"));
+            revised.source_revision += 1;
+            assert!(ws.apply_catalog_page(epoch, revised, false));
+            assert!(ws.card_suggestions.is_none(), "same deck, updated analysis");
             let read_epoch = ws.position_epoch;
             assert!(ws.accepts_position_result(read_epoch, first.id, Some("job:chosen")));
             assert!(!ws.accepts_position_result(read_epoch, first.id, None));
@@ -1731,6 +2177,12 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
                 unavailable_reason: None,
                 benchmark: None,
             });
+        });
+        jobs.update(cx, |jobs, _| {
+            assert!(jobs.can_start_match(jobs.options.engine, 5));
+            jobs.estimate.as_mut().unwrap().unavailable_reason =
+                Some(neondojo::benchmarks::estimate::EstimateUnavailableReason::EngineUnavailable);
+            assert!(!jobs.can_start_match(jobs.options.engine, 5));
         });
         window.within(engines).click(1usize, cx);
         assert!(jobs.read(cx).estimate.is_none());
@@ -2117,6 +2569,15 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
+            for (button, hint) in [
+                ("candidates-unit-emg", "emgHint"),
+                ("candidates-unit-mwc", "mwcHint"),
+            ] {
+                assert_eq!(
+                    window.find(button).description(),
+                    Some(neondojo_i18n::I18n::t(locale, "candidate", hint))
+                );
+            }
             let radios = window.within(filters).find_all_by_role(Role::RadioButton);
             assert_eq!(radios.len(), 6);
             assert_eq!(radios[1].label(), Some(errors_label));
@@ -2636,10 +3097,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
 
         // Hide & show workspace -> hidden placeholder has 0x0 bounds while job_controller stays alive.
         let jc_id_before = entity.read(cx).job_controller.entity_id();
-        entity.update(cx, |ws, cx| ws.set_visible(false, cx));
+        entity.update(cx, |ws, cx| ws.set_visible(false, window, cx));
         window.render_frame(cx);
         assert!(!window.find("analysis-workspace-hidden").visible());
-        entity.update(cx, |ws, cx| ws.set_visible(true, cx));
+        entity.update(cx, |ws, cx| ws.set_visible(true, window, cx));
         window.render_frame(cx);
         assert!(window.find("analysis-workspace").visible());
         let jc_id_after = entity.read(cx).job_controller.entity_id();
@@ -2661,6 +3122,170 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-welcome-drop-screen").visible());
     })
     .expect("run headless analysis workspace test");
+}
+
+#[gpui_kit::test]
+async fn returning_to_the_same_match_compares_newly_saved_engines(cx: &mut TestAppContext) {
+    use crate::{
+        app_context::DesktopAppContext,
+        shell::{AppShell, WorkspaceId},
+    };
+    use gpui_kit::BorrowAppContext;
+    use neondojo::{
+        api::PositionQuery,
+        library::Library,
+        runtime::{CoreConfig, CoreRuntime},
+        sqlite_store::codec::{Id, Json, Micros},
+    };
+    use std::{
+        path::Path,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let dir = tempdir().unwrap();
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let (rt, summary, position, cached) = handle.block_on(async {
+        let path = dir.path().join("library.sqlite3");
+        let rt = CoreRuntime::start(CoreConfig::on_library(path.clone()))
+            .await
+            .unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../backend/tests/fixtures/game-results-match.sgf");
+        let facade = rt.facade();
+        let summary = facade.import_match_path(&fixture, None).await.unwrap().r#match;
+        let position = facade.list_positions(PositionQuery {
+            match_id: Some(summary.id),
+            game_no: Some(1),
+            limit: Some(1),
+            ..Default::default()
+        }).await.unwrap().items.remove(0);
+        rt.shutdown().await.unwrap();
+
+        // Seed saved results without installing engines or running a search.
+        let library = Library::open_existing(path.clone()).await.unwrap();
+        let gnu_id = Uuid::new_v4();
+        let pid = position.id;
+        let notation = position.notation.clone();
+        library.store().write(move |tx| -> anyhow::Result<()> {
+            for (id, engine, equity) in [
+                (gnu_id, "gnubg", 0.1),
+                (Uuid::new_v4(), "tachiai", 0.2),
+                (Uuid::new_v4(), "puretd", 0.3),
+            ] {
+                let mut snapshot = neondojo::settings::EngineSnapshot::gnubg("gnubg");
+                snapshot.engine_id = engine.into();
+                let result = serde_json::json!({
+                    "engine": engine,
+                    "plies": 3,
+                    "candidates": [{"rank": 1, "notation": notation, "equity": equity, "probabilities": []}]
+                });
+                tx.execute(
+                    "INSERT INTO jobs(id, position_uuid, kind, plies, status, engine_config,
+                         engine_snapshot, created_at, updated_at, source_revision, result)
+                     SELECT ?1, p.id, 'analysis', 3, 'completed', ?2, ?3, ?4, ?4, m.source_revision, ?5
+                     FROM positions p JOIN matches m ON m.id = p.match_uuid WHERE p.id = ?6",
+                    (Id(id), engine, Json(snapshot), Micros(tx.now()), Json(result), Id(pid)),
+                )?;
+            }
+            Ok(())
+        }).await.unwrap();
+        library.close().await.unwrap();
+        let rt = Arc::new(CoreRuntime::start(CoreConfig::on_existing_library(path)).await.unwrap());
+        let facade = rt.facade();
+        facade.select_displayed_analysis(summary.id, Some(format!("job:{gnu_id}"))).await.unwrap();
+        let mut page = facade.list_analysis_catalog(summary.id, Default::default()).await.unwrap();
+        // Analysis was left open when only GNUbg was available.
+        page.items.retain(|entry| entry.engine == "gnubg");
+        (rt, summary, position, page)
+    });
+    let (window, shell) = cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+            ctx.set_connected(rt.clone(), rt.facade())
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AppShell::new(None, window, cx))
+        })
+        .unwrap()
+    });
+    let match_id = summary.id;
+    let position_id = position.id;
+    let analysis = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_workspace(WorkspaceId::Analysis, window, cx);
+                let analysis = shell.analysis_workspace().unwrap();
+                analysis.update(cx, |ws, cx| {
+                    ws.match_id = Some(match_id);
+                    ws.match_summary = Some(summary);
+                    ws.welcome_mode = false;
+                    ws.current_game_no = Some(1);
+                    ws.positions = vec![position];
+                    ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
+                    assert!(ws.apply_catalog_page(ws.catalog_epoch, cached, false));
+                    ws.checker_subtab = super::CheckerSubTab::Compare;
+                    ws.load_visible_comparison(window, cx);
+                });
+                shell.select_workspace(WorkspaceId::Library, window, cx);
+                shell.handle_workspace_event(
+                    crate::events::WorkspaceEvent::OpenMatchInAnalysis {
+                        match_id,
+                        game_no: None,
+                        position_id: None,
+                        decision_no: None,
+                    },
+                    window,
+                    cx,
+                );
+                analysis
+            })
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        cx.run_until_parked();
+        if analysis.read_with(cx, |ws, _| {
+            !ws.catalog_loading && !ws.position_result_loading && ws.comparison.task.is_none()
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "comparison did not finish loading"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    analysis.read_with(cx, |ws, _| {
+        assert_eq!(ws.active_checker_position_id(), Some(position_id));
+        assert_eq!(ws.catalog_selected.as_ref().unwrap().engine, "gnubg");
+        assert_eq!(
+            ws.compare_slots
+                .each_ref()
+                .map(|list| list.first().and_then(|c| c.equity)),
+            [None, Some(0.1), None, Some(0.2), Some(0.3)]
+        );
+    });
+    cx.simulate_window_resize(
+        window,
+        gpui_kit::size(gpui_kit::px(2280.), gpui_kit::px(1400.)),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for id in [
+            "compare-equity-0-1",
+            "compare-equity-0-3",
+            "compare-equity-0-4",
+        ] {
+            assert!(window.find(id).visible(), "{id}");
+        }
+    })
+    .unwrap();
+    cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+    });
+    handle.block_on(crate::app_context::shutdown_core_runtime(rt));
 }
 
 #[gpui_kit::test]
@@ -2827,9 +3452,15 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 other.xg_equity_rank = Some(2);
                 candidates.push(other);
             }
+            ws.compare_slots[1][1].rank = 12;
             cx.notify();
         });
         window.render_frame(cx);
+        assert_eq!(
+            window.find("compare-equity-0-1").bounds().left(),
+            window.find("compare-equity-1-1").bounds().left(),
+            "a two-digit rank and arrow must leave the equity aligned",
+        );
         window.click("compare-cell-0-0", cx);
         assert!(
             window
@@ -2912,6 +3543,10 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 let xg = window.find("compare-cell-0-0").bounds();
                 let gnu = window.find("compare-cell-0-1").bounds();
                 let empty = window.find("compare-cell-0-2").bounds();
+                let rank = window.find("compare-rank-0-1").bounds();
+                let equity = window.find("compare-equity-0-1").bounds();
+                assert!(equity.left() - rank.right() >= gpui_kit::px(10.));
+                assert!(equity.right() <= gnu.right());
                 if width == 1024.0 {
                     assert!(table.size.width > inspector.size.width);
                 } else if width >= 1920.0 {
@@ -5248,6 +5883,191 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decis
         window.press("]", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).preview.mode, BoardViewMode::After);
+    })
+    .unwrap();
+}
+
+#[test]
+fn percentile_includes_ties_forced_passes_and_all_ordered_rolls() {
+    use super::candidates::weighted_percentile;
+    let mut snapshot = DiceDistributionSnapshot::from(sample_distribution(0.));
+    assert_eq!(weighted_percentile(&snapshot, 0.), Some(6. / 36.));
+    snapshot.rolls[1].best.notation = "pass".into();
+    snapshot.rolls[1].best.equity = 0.;
+    assert_eq!(weighted_percentile(&snapshot, 0.), Some(8. / 36.));
+    assert_eq!(weighted_percentile(&snapshot, 1.), Some(1.));
+    snapshot.rolls[1].dice = [1, 1];
+    assert_eq!(weighted_percentile(&snapshot, 0.), None);
+    snapshot.rolls.pop();
+    assert_eq!(weighted_percentile(&snapshot, 0.), None);
+}
+
+#[test]
+fn blind_choices_are_unique_legal_boards_and_equivalent_routes_agree() {
+    use super::{candidate_data::board_key, session::legal_plays};
+    let mut pos = sample_position(Uuid::new_v4(), 1, 1);
+    pos.dice = vec![5, 1];
+    assert_eq!(board_key(&pos, "24/23 23/18"), board_key(&pos, "24/18"));
+    for player in [0, 1] {
+        pos.player = player;
+        for dice in [[5, 1], [4, 4]] {
+            pos.dice = dice.to_vec();
+            let choices = legal_plays(&pos);
+            assert!(!choices.is_empty());
+            let mut seen = std::collections::HashSet::new();
+            for (play, board) in choices {
+                assert!(seen.insert(board));
+                assert_eq!(board_key(&pos, &play), format!("board:{board:?}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn transient_hover_and_final_use_the_same_route_without_losing_selection() {
+    use super::{board_pane::BoardPreviewState, candidate_data::CandidatePreview};
+    let pos = sample_position(Uuid::new_v4(), 1, 1);
+    let mut preview = BoardPreviewState {
+        mode: BoardViewMode::After,
+        candidate: Some(CandidatePreview::move_only("8/5 6/5".into())),
+        hover_candidate: Some("13/10 6/5".into()),
+        ..Default::default()
+    };
+    assert_eq!(preview.effective_candidate().unwrap().route, "13/10 6/5");
+    let hovered = preview.final_board(&pos).unwrap();
+    preview.hover_candidate = None;
+    assert_eq!(preview.effective_candidate().unwrap().route, "8/5 6/5");
+    assert_ne!(preview.final_board(&pos).unwrap(), hovered);
+    preview.mode = BoardViewMode::Before;
+    assert!(preview.final_board(&pos).is_none());
+}
+
+#[gpui_kit::test]
+async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestAppContext) {
+    use gpui_kit::{Bounds, WindowBounds, px, size};
+    init_headless_test_env(cx);
+    let (window, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        size(px(1440.), px(900.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                |w, cx| cx.new(|cx| AnalysisWorkspace::new(w, cx)),
+            )
+        })
+        .unwrap();
+    let mid = Uuid::new_v4();
+    let mut pos = sample_position(mid, 1, 1);
+    pos.gnubg_match_id =
+        neondojo_rules::backgammon::ids::match_id(7, [0, 0], 1, 3, false, false, 0, [3, 1]);
+    let plays = super::session::legal_plays(&pos);
+    let last = plays.last().unwrap().0.clone();
+    let candidates = plays
+        .into_iter()
+        .enumerate()
+        .map(|(i, (notation, _))| Candidate {
+            rank: i as i32 + 1,
+            notation,
+            path: None,
+            equity: 0.25 - i as f64 / 100.0,
+            probabilities: vec![0.5, 0.12, 0.01, 0.5, 0.10, 0.01],
+            plies: Some(2),
+        })
+        .collect();
+    cx.update_window(window, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(mid);
+            ws.match_summary = Some(MatchSummary {
+                id: mid,
+                manual_position: false,
+                source_available: true,
+                filename: "review.sgf".into(),
+                format: "sgf".into(),
+                white: "Alice".into(),
+                black: "Bob".into(),
+                match_length: 7,
+                position_count: 1,
+                created_at: Utc::now(),
+            });
+            ws.current_game_no = Some(1);
+            ws.games = vec![MatchGame {
+                cube_enabled: Some(true),
+                result: None,
+                game_no: 1,
+                position_count: 1,
+                white_score: 0,
+                black_score: 0,
+                crawford: false,
+            }];
+            ws.positions = vec![pos.clone()];
+            ws.select_checker_position(pos.id, window, cx);
+            ws.position_result = Some(SelectedPositionAnalysis {
+                analysis_id: "job:test".into(),
+                position_id: pos.id,
+                engine: "GNUbg".into(),
+                depth: Some("2-ply".into()),
+                native_checker_equity_kind: Some(
+                    neondojo::analysis_catalog::NativeCheckerEquityKind::Cubeful,
+                ),
+                records: vec![],
+                decision: None,
+                analysis: Some(Analysis {
+                    engine: "GNUbg".into(),
+                    cube_enabled: Some(true),
+                    plies: 2,
+                    candidates,
+                }),
+            });
+            crate::ui::table::update_preferences("analysis-candidate-table", cx, |prefs| {
+                prefs.sort = Some(crate::local_state::TableSort::new("0", true));
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        for (button, term, scale) in [
+            ("candidates-unit-emg", "Equivalent Money Game", "cube"),
+            (
+                "candidates-unit-mwc",
+                "Match Winning Chance",
+                "percentage point",
+            ),
+        ] {
+            let control = window.find(button);
+            let help = control
+                .description()
+                .expect("unit toggle explains the scale");
+            assert!(help.contains(term) && help.contains(scale), "{help}");
+        }
+        entity.update(cx, |ws, cx| ws.step_candidate_preview(1, cx));
+        window.render_frame(cx);
+        assert_eq!(
+            entity.read(cx).preview.candidate.as_ref().unwrap().route,
+            last
+        );
+        window.click("pin-A", cx);
+        window.render_frame(cx);
+        window.click("variations-open", cx);
+        window.render_frame(cx);
+        assert!(window.find("analysis-variations").visible());
+        window.click("return-analysis", cx);
+        window.render_frame(cx);
+        window.click("analysis-test", cx);
+        window.render_frame(cx);
+        assert!(window.find("analysis-blind").visible());
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Before);
+        window.click("attempt-0", cx);
+        window.render_frame(cx);
+        let ws = entity.read(cx);
+        assert!(!ws.session.testing);
+        assert_eq!(ws.selected_checker_decision(), Some(pos.id));
+        assert_eq!(ws.active_position().unwrap().board, pos.board);
+        assert!(window.find("analysis-review-card").visible());
     })
     .unwrap();
 }

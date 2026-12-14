@@ -102,8 +102,111 @@ impl FsrsIdempotencyTracker {
     }
 }
 
+/// Redraw just the clock while its header is mounted. A completed queue keeps
+/// the time at which the last card was graded, even when the window resizes.
+struct SessionProgress {
+    started: std::time::Instant,
+    finished: Option<std::time::Instant>,
+    rated: i64,
+    remaining: i64,
+    tick: Option<gpui_kit::Task<()>>,
+}
+
+impl gpui_kit::Render for SessionProgress {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        if self.finished.is_none() {
+            self.tick = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
+        let elapsed = self
+            .finished
+            .unwrap_or_else(std::time::Instant::now)
+            .duration_since(self.started)
+            .as_secs();
+        let locale = current_locale(cx);
+        div()
+            .text_meta()
+            .tabular_nums()
+            .text_color(NeonTheme::current_palette(cx).muted)
+            .child(I18n::format(
+                locale,
+                "study",
+                "rated",
+                &[
+                    ("count", format_int(locale, self.rated).into()),
+                    ("remaining", format_int(locale, self.remaining).into()),
+                    (
+                        "time",
+                        format!("{}:{:02}", elapsed / 60, elapsed % 60).into(),
+                    ),
+                ],
+            ))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ReviewSession {
+    pub started: Option<std::time::Instant>,
+    progress: Option<Entity<SessionProgress>>,
+    pub focus: bool,
+    pub undo: Option<neondojo::learning::RatingUndo>,
+    pub entries: Vec<(Uuid, Option<(bool, f64)>)>,
+}
+
+impl ReviewSession {
+    fn missed(&self) -> Vec<Uuid> {
+        let mut seen = std::collections::BTreeSet::new();
+        self.entries
+            .iter()
+            .filter_map(|(id, attempt)| {
+                (matches!(attempt, Some((false, _))) && seen.insert(*id)).then_some(*id)
+            })
+            .take(200)
+            .collect()
+    }
+    fn score(&self, locale: neondojo_i18n::Locale) -> String {
+        let mut graded = 0_i64;
+        let mut right = 0_i64;
+        let mut loss = 0.0;
+        for (correct, value) in self.entries.iter().filter_map(|(_, a)| *a) {
+            graded += 1;
+            right += i64::from(correct);
+            loss += value;
+        }
+        if graded == 0 {
+            return I18n::t(locale, "study", "revealedOnly").to_owned();
+        }
+        I18n::format(
+            locale,
+            "study",
+            "checkedStats",
+            &[
+                ("right", format_int(locale, right).into()),
+                ("n", format_int(locale, graded).into()),
+                (
+                    "accuracy",
+                    neondojo_i18n::format_percent(locale, right as f64 / graded as f64, 0).into(),
+                ),
+                (
+                    "loss",
+                    format_decimal(locale, loss / graded as f64, 3, 3).into(),
+                ),
+            ],
+        )
+    }
+}
+
 /// Complete state machine for an active FSRS study session inside a deck.
 pub struct FsrsReviewState {
+    pub(super) session: ReviewSession,
     pub show_original: bool,
     pub active: bool,
     pub deck_id: Option<Uuid>,
@@ -125,11 +228,24 @@ pub struct FsrsReviewState {
     pub anki_face_view: Entity<AnkiCardFaceView>,
 }
 
+/// Checked answers use the grading engine throughout. A plain reveal uses the saved solution.
+pub(super) fn review_best<'a>(answer: &'a CardAnswer, checked: Option<&'a str>) -> Option<&'a str> {
+    checked.or_else(|| {
+        let saved = answer.solution.as_ref()?;
+        saved
+            .decision
+            .as_ref()
+            .map(|d| d.best.as_str())
+            .or_else(|| saved.candidates.first().map(|c| c.notation.as_str()))
+    })
+}
+
 impl FsrsReviewState {
     pub fn new(board_view: Entity<BoardView>, cx: &mut App) -> Self {
         let anki_face_view = cx.new(|cx| AnkiCardFaceView::new(None, cx));
         Self {
             active: false,
+            session: ReviewSession::default(),
             show_original: false,
             deck_id: None,
             deck_name: String::new(),
@@ -239,6 +355,15 @@ impl FsrsReviewState {
         } else {
             self.checker = None;
         }
+        self.session.progress = self.session.started.map(|started| {
+            cx.new(|_| SessionProgress {
+                started,
+                finished: next.card.is_none().then(std::time::Instant::now),
+                rated: self.session.entries.len() as i64,
+                remaining: next.counts.due + next.counts.new_available,
+                tick: None,
+            })
+        });
         self.next = Some(next);
         self.sync_visuals(cx);
     }
@@ -280,6 +405,7 @@ impl FsrsReviewState {
     /// Tears down the active FSRS session and hides any mounted `WKWebView`.
     pub fn stop(&mut self, cx: &mut App) {
         self.active = false;
+        self.session = ReviewSession::default();
         self.loading = false;
         self.busy = false;
         self.next = None;
@@ -350,18 +476,12 @@ impl FsrsReviewState {
                         .active_attempt()
                         .map(|a| a.evaluation.chosen.as_str())
                         .or_else(|| self.effective_revealed().map(|r| r.answer.played.as_str())),
-                    ArrowComparisonTarget::BestPlay => self
-                        .active_attempt()
-                        .map(|a| a.evaluation.best.as_str())
-                        .or_else(|| {
-                            self.effective_revealed()
-                                .and_then(|r| r.answer.solution.as_ref())
-                                .and_then(|s| {
-                                    s.decision.as_ref().map(|d| d.best.as_str()).or_else(|| {
-                                        s.candidates.first().map(|c| c.notation.as_str())
-                                    })
-                                })
-                        }),
+                    ArrowComparisonTarget::BestPlay => self.effective_revealed().and_then(|r| {
+                        review_best(
+                            &r.answer,
+                            self.active_attempt().map(|a| a.evaluation.best.as_str()),
+                        )
+                    }),
                 };
                 notation.and_then(|n| preview_for_notation(pos, n))
             } else {
@@ -447,6 +567,9 @@ pub(crate) fn render_study_board_splitter(
 
 /// Callbacks wired from `StudyWorkspace` into `render_fsrs_review`.
 pub struct FsrsReviewCallbacks {
+    pub on_focus: UiAction,
+    pub on_undo_rating: UiAction,
+    pub on_retry_missed: UiCallback<Vec<Uuid>>,
     pub on_toggle_original: UiAction,
     pub on_back: UiAction,
     pub on_reveal: UiAction,
@@ -474,6 +597,7 @@ pub fn render_fsrs_review(
 
     let header = div()
         .h_flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(12.0))
@@ -490,6 +614,7 @@ pub fn render_fsrs_review(
                     ActionButton::new("fsrs-back-btn")
                         .icon(ActionIconName::Back)
                         .label(I18n::t(locale, "learning", "back"))
+                        .disabled(state.busy)
                         .palette(palette)
                         .on_click(move |_, window, cx| on_back(window, cx))
                 })
@@ -502,48 +627,47 @@ pub fn render_fsrs_review(
                                 .text_color(palette.text)
                                 .child(state.deck_name.clone()),
                         )
-                        .child(div().text_meta().text_color(palette.muted).child(I18n::t(
-                            locale,
-                            "learning",
-                            "retention",
-                        ))),
+                        .when(state.current_card().is_some(), |col| {
+                            col.child(div().text_meta().text_color(palette.muted).child(
+                                match state.next.as_ref().and_then(|next| next.home.as_ref()) {
+                                    Some(home) => format!(
+                                            "Anki · {} · {}",
+                                            home.name,
+                                            home.retention
+                                                .map(|r| format!(
+                                                    "FSRS · {}",
+                                                    neondojo_i18n::format_percent(
+                                                        locale,
+                                                        f64::from(r),
+                                                        1
+                                                    )
+                                                ))
+                                                .unwrap_or_else(|| "SM-2".into())
+                                        ),
+                                    None => I18n::t(locale, "learning", "retention").to_owned(),
+                                },
+                            ))
+                        }),
                 ),
         )
-        .when_some(state.next.as_ref().map(|n| &n.counts), |this, counts| {
-            this.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .text_meta()
-                    .tabular_nums()
-                    .text_color(palette.muted)
-                    .child(I18n::format(
-                        locale,
-                        "learning",
-                        "due",
-                        &[("count", Param::from(format_int(locale, counts.due)))],
-                    ))
-                    .child("·")
-                    .child(I18n::format(
-                        locale,
-                        "learning",
-                        "newCards",
-                        &[("count", Param::from(format_int(locale, counts.new)))],
-                    ))
-                    .child(format!(
-                        "({})",
-                        I18n::format(
-                            locale,
-                            "learning",
-                            "newToday",
-                            &[(
-                                "count",
-                                Param::from(format_int(locale, counts.new_available))
-                            )],
-                        )
-                    )),
-            )
+        .when_some(state.session.progress.clone(), |header, progress| {
+            header.child(progress)
+        })
+        .child({
+            let focus = cb.on_focus.clone();
+            ActionButton::new("fsrs-focus")
+                .label(I18n::t(
+                    locale,
+                    "study",
+                    if state.session.focus {
+                        "leaveFocus"
+                    } else {
+                        "focusStudy"
+                    },
+                ))
+                .palette(palette)
+                .tab_stop()
+                .on_click(move |_, window, cx| focus(window, cx))
         });
 
     let mut root = div()
@@ -573,19 +697,45 @@ pub fn render_fsrs_review(
     }
 
     if let Some(last) = &state.last_review {
+        let undo = cb.on_undo_rating.clone();
+        let show_undo = state.session.undo.is_some() && state.effective_revealed().is_none();
         root = root.child(
             div()
-                .text_meta()
-                .text_color(palette.success_text)
-                .child(I18n::format(
-                    locale,
-                    "learning",
-                    "nextDue",
-                    &[(
-                        "date",
-                        Param::from(format_datetime_medium_local(locale, last.due_at)),
-                    )],
-                )),
+                .h_flex()
+                .flex_wrap()
+                .gap(px(10.))
+                .items_center()
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(palette.success_text)
+                        .child(I18n::format(
+                            locale,
+                            "learning",
+                            "nextDue",
+                            &[(
+                                "date",
+                                format_datetime_medium_local(locale, last.due_at).into(),
+                            )],
+                        )),
+                )
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(palette.muted)
+                        .child(state.session.score(locale)),
+                )
+                .when(show_undo, |bar| {
+                    bar.child(
+                        ActionButton::new("fsrs-undo-rating")
+                            .label(I18n::t(locale, "study", "undoRating"))
+                            .tooltip(I18n::t(locale, "study", "undoHint"))
+                            .disabled(state.busy || state.loading)
+                            .tab_stop()
+                            .palette(palette)
+                            .on_click(move |_, window, cx| undo(window, cx)),
+                    )
+                }),
         );
     }
 
@@ -600,12 +750,31 @@ pub fn render_fsrs_review(
     }
 
     let Some(card) = state.current_card() else {
+        if state.error.is_some() {
+            return root;
+        }
+        let missed = state.session.missed();
+        if !missed.is_empty() {
+            let retry = cb.on_retry_missed;
+            root = root.child(
+                ActionButton::new("fsrs-retry-missed")
+                    .label(I18n::format(
+                        locale,
+                        "study",
+                        "retryMissed",
+                        &[("count", (missed.len() as i64).into())],
+                    ))
+                    .palette(palette)
+                    .disabled(state.busy)
+                    .on_click(move |_, window, cx| retry(missed.clone(), window, cx)),
+            );
+        }
         let desc = if state
             .next
             .as_ref()
             .is_some_and(|n| n.counts.new > 0 && n.counts.new_available == 0)
         {
-            I18n::t(locale, "learning", "dailyLimitReached")
+            I18n::t(locale, "study", "limitReached")
         } else {
             I18n::t(locale, "learning", "noDue")
         };
@@ -630,8 +799,16 @@ pub fn render_fsrs_review(
     };
 
     // The original package face can be viewed without changing review state.
-    let board_width =
-        clamp_study_board_width_for_viewport(resize.board_width, resize.viewport_width);
+    let board_width = clamp_study_board_width_for_viewport(
+        if state.session.focus {
+            resize
+                .board_width
+                .max((resize.viewport_width * 0.57) as u32)
+        } else {
+            resize.board_width
+        },
+        resize.viewport_width,
+    );
     let board_h = study_board_height_px(board_width as f32);
     let mut left_col = div()
         .id("fsrs-board-pane")
@@ -761,6 +938,7 @@ pub fn render_fsrs_review(
         .child(
             div()
                 .h_flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
@@ -773,6 +951,7 @@ pub fn render_fsrs_review(
                 .child(
                     div()
                         .h_flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(4.0))
                         .child(
@@ -922,16 +1101,31 @@ pub fn render_fsrs_review(
             ));
         }
 
+        if card.kind == "checker" && attempt.is_some() && !state.is_anki_card() {
+            right_col =
+                right_col.child(div().text_micro().text_color(palette.muted).child(I18n::t(
+                    locale,
+                    "study",
+                    "compareShortcut",
+                )));
+        }
+        // Keep the rating controls outside the scrolling explanation and notes.
+        let mut details = div()
+            .id("fsrs-details")
+            .v_flex()
+            .gap(px(8.))
+            .max_h(px((board_h - 245.).clamp(140., 440.)))
+            .overflow_y_scroll();
         // Show Answer details (best / played / notes / explanation / cube details)
         if let Some(solution) = &rev.answer.solution {
-            let best_str = solution
-                .decision
+            let best_str =
+                review_best(&rev.answer, attempt.map(|a| a.evaluation.best.as_str())).unwrap_or("");
+            let imported = solution
+                .imported_best_action
                 .as_ref()
-                .map(|d| d.best.as_str())
-                .or_else(|| solution.candidates.first().map(|c| c.notation.as_str()))
-                .unwrap_or("");
+                .filter(|_| attempt.is_none());
             if !best_str.is_empty() {
-                right_col = right_col.child(
+                details = details.child(
                     div()
                         .v_flex()
                         .gap(px(4.0))
@@ -941,7 +1135,7 @@ pub fn render_fsrs_review(
                         .child(div().text_label().text_color(palette.muted).child(I18n::t(
                             locale,
                             "learning",
-                            if card.source.as_ref().is_some_and(|s| s.xg2anki.is_some()) {
+                            if imported.is_some() {
                                 "importedBestAction"
                             } else {
                                 "best"
@@ -949,9 +1143,8 @@ pub fn render_fsrs_review(
                         )))
                         .child(
                             div().text_subject().text_color(palette.text).child(
-                                solution
-                                    .imported_best_action
-                                    .clone()
+                                imported
+                                    .cloned()
                                     .unwrap_or_else(|| localize_decision(locale, best_str)),
                             ),
                         )
@@ -988,7 +1181,7 @@ pub fn render_fsrs_review(
                         played_ref,
                     )
                 {
-                    right_col = right_col.child(
+                    details = details.child(
                         MoveExplanationView::from_explanation(
                             "fsrs-move-explanation",
                             best_str,
@@ -1006,16 +1199,15 @@ pub fn render_fsrs_review(
             if matches!(card.kind.as_str(), "cube_offer" | "cube_response")
                 && let Some(pos) = &card.position
             {
-                let cube_eval = attempt
-                    .and_then(|a| a.evaluation.cube_evaluation.as_ref())
-                    .or_else(|| {
-                        solution
-                            .decision
-                            .as_ref()
-                            .and_then(|d| d.cube_evaluation.as_ref())
-                    })
-                    .map(cube_eval_to_view_data);
-                right_col = right_col.child(
+                let cube_eval = match attempt {
+                    Some(a) => a.evaluation.cube_evaluation.as_ref(),
+                    None => solution
+                        .decision
+                        .as_ref()
+                        .and_then(|d| d.cube_evaluation.as_ref()),
+                }
+                .map(cube_eval_to_view_data);
+                details = details.child(
                     CubeDecisionDetailsView::new(
                         "fsrs-cube-details",
                         usize::try_from(pos.player).unwrap_or(0),
@@ -1033,7 +1225,7 @@ pub fn render_fsrs_review(
         }
 
         if !rev.answer.notes.trim().is_empty() {
-            right_col = right_col.child(
+            details = details.child(
                 div()
                     .v_flex()
                     .gap(px(4.0))
@@ -1056,6 +1248,7 @@ pub fn render_fsrs_review(
             );
         }
 
+        right_col = right_col.child(details);
         // FSRS Rating Buttons (`1` Again, `2` Hard, `3` Good, `4` Easy) — strictly separate from Check Answer!
         let recommended = attempt.map(|a| recommended_fsrs_rating(a.evaluation.verdict));
         let intervals = &rev.intervals;
@@ -1243,6 +1436,7 @@ pub struct PracticeRoundState {
     pub busy: bool,
     pub error: Option<String>,
     pub round_size: i64,
+    pub blind_id: Option<Uuid>,
     pub confidence: Option<bool>,
     pub diagnosis: Option<RoundDiagnosis>,
     pub lesson_input: Entity<InputState>,
@@ -1272,6 +1466,7 @@ impl PracticeRoundState {
             busy: false,
             error: None,
             round_size: 10,
+            blind_id: None,
             confidence: None,
             diagnosis: None,
             lesson_input,
@@ -1553,6 +1748,29 @@ pub fn render_practice_round(
                             ],
                         )),
                 )
+                .when(s.sure[1] + s.unsure[1] > 0, |panel| {
+                    let ratio = |[correct, total]: [i64; 2]| {
+                        if total == 0 {
+                            "—".to_string()
+                        } else {
+                            format!("{correct}/{total}")
+                        }
+                    };
+                    panel.child(
+                        div()
+                            .text_meta()
+                            .text_color(palette.text)
+                            .child(I18n::format(
+                                locale,
+                                "study",
+                                "calibration",
+                                &[
+                                    ("sure", Param::from(ratio(s.sure))),
+                                    ("unsure", Param::from(ratio(s.unsure))),
+                                ],
+                            )),
+                    )
+                })
                 .child(
                     div()
                         .h_flex()
@@ -1620,7 +1838,11 @@ pub fn render_practice_round(
             &card.players,
             &card.kind,
             card.source.as_ref().and_then(|s| s.xg2anki.as_ref()),
-            card.game_plan,
+            if (state.blind_id == Some(round.id) || round.transfer) && round.result.is_none() {
+                None
+            } else {
+                card.game_plan
+            },
             locale,
             palette,
         )

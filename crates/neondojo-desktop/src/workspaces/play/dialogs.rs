@@ -830,6 +830,7 @@ pub fn render_coach_panel(
     error_banner: Option<AnyElement>,
     palette: NeonPalette,
     on_continue: PlayVoidCallback,
+    on_retry: PlayVoidCallback,
     on_open_details: PlayVoidCallback,
     cx: &App,
 ) -> AnyElement {
@@ -922,9 +923,18 @@ pub fn render_coach_panel(
                 .on_click(move |_: &ClickEvent, window, cx| on_continue(window, cx)),
         )
         .child(
+            ActionButton::new("play-coach-retry")
+                .label(I18n::t(locale, "play-mode", "retry"))
+                .shortcut("R")
+                .disabled(busy)
+                .palette(p)
+                .on_click(move |_: &ClickEvent, window, cx| on_retry(window, cx)),
+        )
+        .child(
             ActionButton::new("play-coach-details")
                 .icon(ActionIconName::Analysis)
-                .label(I18n::t(locale, "play-mode", "details"))
+                .label(I18n::t(locale, "play", "explain"))
+                .shortcut("E")
                 .wrap_label()
                 .disabled(busy)
                 .palette(p)
@@ -1686,6 +1696,7 @@ pub fn render_result_dialog_body(
 pub fn render_learning_review_body(
     session: &PlaySession,
     review: &PlayReview,
+    debrief: AnyElement,
     palette: NeonPalette,
     on_open_study_report: PlayArgCallback<Uuid>,
     cx: &App,
@@ -1757,6 +1768,7 @@ pub fn render_learning_review_body(
                 .text_color(p.muted)
                 .child(I18n::t(locale, "study", "saved")),
         )
+        .child(debrief)
         .when_some(session.library_match_id, |this, mid| {
             this.child(
                 crate::ui::modal::dialog_footer_row(p).child(

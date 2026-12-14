@@ -81,6 +81,17 @@ pub struct PlayerStatsQuery {
     /// Restrict to the most recent `N` matches matching the other filters.
     #[serde(default)]
     pub last_n_matches: Option<usize>,
+    /// Compare only matches played against this real profile.
+    #[serde(default)]
+    pub opponent: Option<Uuid>,
+    /// Select the preceding, disjoint last-N window.
+    #[serde(default)]
+    pub previous_window: bool,
+    /// Only library matches added after the training snapshot (Unix microseconds).
+    #[serde(default)]
+    pub added_after: Option<i64>,
+    #[serde(default)]
+    pub all_rivals: bool,
 }
 
 /// Compact, stable identity for the full rating label (including the engine
@@ -104,6 +115,10 @@ impl PlayerStatsQuery {
             database_id: None,
             format: MatchFormatFilter::All,
             last_n_matches: None,
+            opponent: None,
+            previous_window: false,
+            added_after: None,
+            all_rivals: false,
         }
     }
 }
@@ -361,7 +376,20 @@ pub struct SkillVsLuckStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StatsMatch {
+    pub id: Uuid,
+    pub opponent: Option<String>,
+    pub opponent_profile: Option<Uuid>,
+    pub score: Option<[i32; 2]>,
+    pub outcome: MatchOutcome,
+    pub own_rate: Option<f64>,
+    pub opponent_rate: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlayerStats {
+    pub selection: Vec<StatsMatch>,
+    pub unrated: Vec<Uuid>,
     pub record: MatchRecord,
     /// Ascending match length, money play first.
     pub lengths: Vec<LengthStats>,
@@ -371,6 +399,47 @@ pub struct PlayerStats {
     pub luck: LuckStats,
     pub skill_vs_luck: SkillVsLuckStats,
     pub analysis_sources: AnalysisSourceMix,
+}
+
+/// Pool aliases by profile whenever possible, just as the directory does.
+#[derive(PartialEq, Eq, Hash)]
+enum RivalKey {
+    Profile(Uuid),
+    Name(String),
+}
+
+fn rival_key(profile: Option<Uuid>, name: &str) -> RivalKey {
+    profile.map_or_else(
+        || RivalKey::Name(name.trim().to_lowercase()),
+        RivalKey::Profile,
+    )
+}
+
+impl PlayerStats {
+    /// Update derived displays using the original scoped rates, without rereading decisions.
+    pub fn replace_luck(&mut self, luck: LuckStats) {
+        use std::collections::HashMap;
+        self.skill_vs_luck = sqlite::skill_vs_luck(&self.selection, &luck);
+        let by_id: HashMap<_, _> = self.selection.iter().map(|m| (m.id, m)).collect();
+        let mut totals = HashMap::new();
+        for point in &luck.points {
+            if let Some(m) = by_id.get(&point.match_id) {
+                let Some(name) = &m.opponent else {
+                    continue;
+                };
+                let key = rival_key(m.opponent_profile, name);
+                let (net, n) = totals.entry(key).or_insert((0.0, 0usize));
+                *net += point.net();
+                *n += 1;
+            }
+        }
+        for r in &mut self.rivals {
+            r.avg_net_luck = totals
+                .get(&rival_key(r.profile_id, &r.name))
+                .map(|(net, n)| net / *n as f64);
+        }
+        self.luck = luck;
+    }
 }
 
 /// A group of decisions compared in Insights: the checker plays of one game
@@ -473,6 +542,7 @@ pub struct ThemeInsight {
     pub opponent: Rate,
     pub impact: Option<f64>,
     pub errors_ge_error: u64,
+    pub opponent_errors_ge_error: u64,
     pub blunders: u64,
     pub blunder_loss: f64,
     /// Recent-half PR-scale loss per checker play minus earlier-half (negative = improving).
@@ -486,6 +556,7 @@ pub struct NoteInsight {
     pub opponent: Rate,
     pub impact: Option<f64>,
     pub errors_ge_error: u64,
+    pub opponent_errors_ge_error: u64,
     pub blunders: u64,
     pub blunder_loss: f64,
     /// Recent-half PR-scale loss per checker play minus earlier-half (negative = improving).
@@ -683,6 +754,10 @@ pub struct CubeStageBreakdown {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlayerInsights {
+    pub unrated: Vec<Uuid>,
+    pub thresholds: crate::configuration::ErrorThresholds,
+    pub luck_matches: usize,
+    pub luck_pending: usize,
     pub record: MatchRecord,
     /// The player's matches in the scope, and those with analysed decisions
     /// against an opponent.
@@ -730,6 +805,8 @@ pub enum InsightFocus {
     Theme(CheckerTheme),
     Note(CoachNote),
     Cube(MistakeKind),
+    Score(ScoreSituation),
+    Stage(crate::recurring_mistakes::CubeStage),
 }
 
 pub(crate) async fn stats_service(

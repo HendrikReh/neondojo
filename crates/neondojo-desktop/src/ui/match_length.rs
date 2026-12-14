@@ -1,9 +1,13 @@
-use gpui_kit::{App, Styled, Window, component::radio::RadioGroup};
+use gpui_kit::{
+    App, FontWeight, Styled, Window,
+    component::radio::{Radio, RadioGroup},
+};
 use neondojo_i18n::{I18n, Locale};
 
 pub(crate) fn match_length_radios(
     id: &'static str,
     presets: &[i32],
+    emphasized: &[i32],
     saved: Option<i32>,
     selected: Option<i32>,
     locale: Locale,
@@ -20,10 +24,16 @@ pub(crate) fn match_length_radios(
         .flex_none()
         .selected_index(lengths.iter().position(|&length| Some(length) == selected))
         .children(lengths.iter().map(|&length| {
-            if length == 0 {
+            let label = if length == 0 {
                 I18n::t(locale, "app", "common.moneyGame").to_owned()
             } else {
                 I18n::format_points(locale, i64::from(length))
+            };
+            let radio = Radio::from(label);
+            if emphasized.contains(&length) {
+                radio.font_weight(FontWeight::SEMIBOLD)
+            } else {
+                radio
             }
         }))
         .on_change(move |&index, window, cx| on_change(lengths[index], window, cx))

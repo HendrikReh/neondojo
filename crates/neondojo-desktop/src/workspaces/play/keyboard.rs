@@ -21,7 +21,7 @@ impl PlayWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.visible || self.setup_open || self.is_ui_busy(cx) {
+        if !self.visible || self.setup_open || self.is_ui_busy(cx) || self.original_turn.is_some() {
             return;
         }
         let Some(session) = self.session_entity.read(cx).snapshot() else {
@@ -61,7 +61,8 @@ impl PlayWorkspace {
     ) {
         if !self.visible
             || self.setup_open
-            || self.is_ui_busy(cx)
+            || self.coach_details_open
+            || self.more_menu_open
             || self.pause_warning_open
             || self.forfeit_open
             || self.active_interruption(cx).is_some()
@@ -76,12 +77,43 @@ impl PlayWorkspace {
         if mods.control || mods.alt || mods.platform || mods.function {
             return;
         }
-        let Some(session) = self.session(cx) else {
+        let key = event.keystroke.key.as_str();
+        if key == "s" && !mods.shift && self.animation_entity.read(cx).opponent_animation() {
+            self.animation_entity.update(cx, |anim, cx| anim.cancel(cx));
+            cx.stop_propagation();
+            return;
+        }
+        if self.is_ui_busy(cx) {
+            return;
+        }
+        let Some(session) = self.session_entity.read(cx).snapshot() else {
             return;
         };
+        if key == "m" && !mods.shift {
+            self.toggle_mark(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if !mods.shift && self.coach_decision(Some(&session), cx).is_some() {
+            match key {
+                "r" => self.handle_stage_event(PlayStageEvent::RetryDecision, window, cx),
+                "e" => self.handle_stage_event(PlayStageEvent::OpenCoachDetails, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if !mods.shift
+            && let Some(idx) = self.review.selected_index(Some(&session))
+            && matches!(key, "up" | "down")
+        {
+            self.step_history(&session, idx, key == "down", window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if session.paused
-            || self.review.is_active(Some(session))
-            || play_feedback_state(Some(session)).awaiting
+            || self.review.is_active(Some(&session))
+            || play_feedback_state(Some(&session)).awaiting
         {
             return;
         }
@@ -175,7 +207,9 @@ impl PlayWorkspace {
         if !self.visible {
             return;
         }
-        if self.review.is_active(self.session(cx)) {
+        if self.original_turn.is_some() {
+            self.restore_turn(cx);
+        } else if self.review.is_active(self.session(cx)) {
             self.exit_history_review(cx);
         } else if self.more_menu_open {
             self.more_menu_open = false;

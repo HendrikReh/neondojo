@@ -61,7 +61,8 @@ pub(super) enum PlayerDetailEvent {
     /// Switch to Insights comparing the current player against this profile.
     CompareWith(PlayerSelection),
     /// Trigger in-place bulk analysis of unrated matches for the selected player.
-    AnalyzeUnrated,
+    AnalyzeUnrated(Vec<Uuid>),
+    LuckUpdated(StatsFilter, Option<f64>, usize, usize),
     /// Open Positions → All Analyzed Decisions with a pre-filled filter preset.
     SearchDecisions(DecisionSearchPreset),
     /// Start or resume background luck calculation.
@@ -225,21 +226,24 @@ impl LuckChartMode {
 pub(super) enum RankingMode {
     #[default]
     Absolute,
+    Rate,
     Impact,
 }
 
 impl RankingMode {
-    pub const ALL: [Self; 2] = [Self::Absolute, Self::Impact];
+    pub const ALL: [Self; 3] = [Self::Absolute, Self::Rate, Self::Impact];
 
     pub fn as_pref_str(self) -> &'static str {
         match self {
             Self::Absolute => "absolute",
+            Self::Rate => "rate",
             Self::Impact => "impact",
         }
     }
 
     pub fn from_pref_str(value: &str) -> Self {
         match value {
+            "rate" => Self::Rate,
             "impact" => Self::Impact,
             _ => Self::Absolute,
         }
@@ -248,6 +252,7 @@ impl RankingMode {
     pub fn label(self, locale: Locale) -> &'static str {
         match self {
             Self::Absolute => t(locale, "rankingAbsolute"),
+            Self::Rate => t(locale, "rankingRate"),
             Self::Impact => t(locale, "rankingImpact"),
         }
     }
@@ -278,6 +283,8 @@ pub(super) struct StatsFilter {
     pub database_id: Option<Uuid>,
     pub format: MatchFormatFilter,
     pub last_n_matches: Option<usize>,
+    pub opponent: Option<Uuid>,
+    pub added_after: Option<i64>,
 }
 
 impl StatsFilter {
@@ -295,6 +302,9 @@ impl StatsFilter {
             database_id: self.database_id,
             format: self.format,
             last_n_matches: self.last_n_matches,
+            opponent: self.opponent,
+            added_after: self.added_after,
+            ..PlayerStatsQuery::new(player)
         }
     }
 
@@ -302,7 +312,10 @@ impl StatsFilter {
         let format = match prefs.format_filter.as_str() {
             "match" => MatchFormatFilter::MatchPlay,
             "money" => MatchFormatFilter::Money,
-            _ => MatchFormatFilter::All,
+            value => value
+                .strip_prefix("points-")
+                .and_then(|v| v.parse().ok())
+                .map_or(MatchFormatFilter::All, MatchFormatFilter::ExactLength),
         };
         Self {
             rating_profile: prefs.rating_profile,
@@ -314,6 +327,8 @@ impl StatsFilter {
                 .and_then(|raw| Uuid::parse_str(raw).ok()),
             format,
             last_n_matches: prefs.last_n_matches.filter(|&n| n > 0),
+            opponent: None,
+            added_after: None,
         }
     }
 
@@ -331,11 +346,14 @@ impl StatsFilter {
             MatchFormatFilter::All | MatchFormatFilter::ExactLength(_) => "all",
         }
         .to_owned();
+        if let MatchFormatFilter::ExactLength(n) = self.format {
+            prefs.format_filter = format!("points-{n}");
+        }
         prefs.last_n_matches = self.last_n_matches.filter(|&n| n > 0);
     }
 }
 
-/// Configuration for the unified single-row Stats/Insights [`filter_bar`].
+/// Configuration for the shared Stats/Insights [`filter_bar`].
 pub(super) struct FilterBarOptions<'a> {
     pub id: &'static str,
     pub filter: StatsFilter,
@@ -578,6 +596,57 @@ pub(super) fn filter_bar(
             .child(I18n::t(locale, "player-directory", "loading"))
     });
 
+    let expanded =
+        window.use_keyed_state(SharedString::from(format!("{id}-options")), cx, |_, _| {
+            false
+        });
+    let show_more = *expanded.read(cx);
+    let mut summary = Vec::new();
+    if filter.independent_only {
+        summary.push(I18n::t(locale, "recurring-mistakes", "independentOnly").to_owned());
+    }
+    if let Some(db) = filter.database_id {
+        summary.push(
+            opts.databases
+                .iter()
+                .find(|d| d.id == db)
+                .map_or_else(|| db.to_string(), |d| database_display_name(d, locale)),
+        );
+    }
+    match filter.format {
+        MatchFormatFilter::All => {}
+        MatchFormatFilter::ExactLength(n) => {
+            summary.push(I18n::format_points(locale, i64::from(n)))
+        }
+        fmt => summary.push(
+            I18n::t(
+                locale,
+                "player-directory",
+                if fmt == MatchFormatFilter::Money {
+                    "moneyOnly"
+                } else {
+                    "matchPlayOnly"
+                },
+            )
+            .to_owned(),
+        ),
+    }
+    let toggle =
+        crate::ui::action_button::ActionButton::new(SharedString::from(format!("{id}-more")))
+            .label(t(locale, "filters"))
+            .active(show_more)
+            .palette(p)
+            .ghost()
+            .on_click(move |_, window, cx| {
+                expanded.update(cx, |is_open, cx| {
+                    *is_open = !*is_open;
+                    cx.notify();
+                });
+                window.refresh();
+            });
+    let reset = on_change.clone();
+    let clear_rival = on_change.clone();
+    let clear_since = on_change.clone();
     let on_independent = on_change;
     div()
         .h_flex()
@@ -592,27 +661,113 @@ pub(super) fn filter_bar(
         .border_color(p.border)
         .bg(p.surface)
         .child(periods)
-        .child(
-            Checkbox::new(SharedString::from(format!("{id}-independent")))
-                .label(I18n::t(locale, "recurring-mistakes", "independentOnly"))
-                .checked(filter.independent_only)
-                .on_change(move |&checked, window, cx| {
-                    on_independent(
+        .child(last_n_radios)
+        .child(toggle)
+        .when(!show_more && !summary.is_empty(), |el| {
+            el.child(
+                div()
+                    .max_w(px(280.))
+                    .truncate()
+                    .text_meta()
+                    .text_color(p.accent)
+                    .child(summary.join(" · ")),
+            )
+        })
+        .when(filter.opponent.is_some(), |row| {
+            row.child(
+                crate::ui::action_button::ActionButton::new(SharedString::from(format!(
+                    "{id}-remove-rival"
+                )))
+                .label(format!("{} ×", t(locale, "headToHead")))
+                .palette(p)
+                .ghost()
+                .on_click(move |_, w, cx| {
+                    clear_rival(
                         StatsFilter {
-                            independent_only: checked,
+                            opponent: None,
                             ..filter
                         },
-                        window,
+                        w,
                         cx,
                     )
                 }),
-        )
-        .when_some(db_select, |this, el| this.child(el))
-        .child(format_radios)
-        .child(last_n_radios)
+            )
+        })
+        .when(filter.added_after.is_some(), |row| {
+            row.child(
+                crate::ui::action_button::ActionButton::new(SharedString::from(format!(
+                    "{id}-remove-since"
+                )))
+                .label(format!("{} ×", t(locale, "sinceSave")))
+                .palette(p)
+                .ghost()
+                .on_click(move |_, w, cx| {
+                    clear_since(
+                        StatsFilter {
+                            added_after: None,
+                            ..filter
+                        },
+                        w,
+                        cx,
+                    )
+                }),
+            )
+        })
+        .when(filter != StatsFilter::default(), |row| {
+            row.child(
+                crate::ui::action_button::ActionButton::new(SharedString::from(format!(
+                    "{id}-reset"
+                )))
+                .label(t(locale, "resetFilters"))
+                .ghost()
+                .palette(p)
+                .on_click(move |_, w, cx| reset(StatsFilter::default(), w, cx)),
+            )
+        })
         .when_some(opts.extra_slot, |this, el| this.child(el))
         .when_some(mixed_pill, |this, el| this.child(el))
         .when_some(loading_badge, |this, el| this.child(el))
+        .when(show_more, |el| {
+            el.child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        Checkbox::new(SharedString::from(format!("{id}-independent")))
+                            .label(I18n::t(locale, "recurring-mistakes", "independentOnly"))
+                            .checked(filter.independent_only)
+                            .on_change(move |&checked, window, cx| {
+                                on_independent(
+                                    StatsFilter {
+                                        independent_only: checked,
+                                        ..filter
+                                    },
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                    .when_some(db_select, |this, el| this.child(el))
+                    .child(format_radios)
+                    .when_some(
+                        match filter.format {
+                            MatchFormatFilter::ExactLength(n) => Some(n),
+                            _ => None,
+                        },
+                        |row, n| {
+                            row.child(
+                                div()
+                                    .text_label()
+                                    .text_color(p.accent)
+                                    .child(I18n::format_points(locale, i64::from(n))),
+                            )
+                        },
+                    ),
+            )
+        })
         .child(info_icon_tooltip(
             SharedString::from(format!("{id}-info")),
             t(locale, "filterHint"),
@@ -897,6 +1052,8 @@ mod tests {
             database_id: Some(db_id),
             format: MatchFormatFilter::MatchPlay,
             last_n_matches: Some(25),
+            opponent: None,
+            added_after: None,
         };
         let query = filter.query(InsightPlayer::Profile(Uuid::new_v4()));
         assert_eq!(query.rating_profile, filter.rating_profile);

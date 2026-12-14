@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 mod sqlite;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransferRequest {
     pub player: String,
@@ -15,7 +15,7 @@ pub struct TransferRequest {
     pub follow_up: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TransferSummary {
     pub id: Uuid,
     pub scope: TransferRequest,

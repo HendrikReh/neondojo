@@ -277,10 +277,8 @@ impl PlayersWorkspace {
         self.remember_visit(cx);
         let visit = self.history[index];
         self.history_index = Some(index);
-        self.detail_tab = visit.tab;
-        self.insight_filter = visit.filter;
-        self.persist_players_prefs(cx);
         self.switch_to(visit.selection, Some(visit), false, cx);
+        self.persist_players_prefs(cx);
     }
 
     pub(super) fn forget_profile(
@@ -333,6 +331,12 @@ impl PlayersWorkspace {
         self.rated_matches = 0;
         self.cancel_luck_task(cx);
         self.reset_tab_views();
+        // Reset clears the previous player's opponent and follow-up filters.
+        // On history navigation, restore the destination before loading its reports.
+        if let Some(visit) = visit {
+            self.detail_tab = visit.tab;
+            self.insight_filter = visit.filter;
+        }
         self.selection = Some(selection);
         self.selected_database_id = visit.and_then(|v| v.database);
         self.matches_page = visit.map_or(1, |v| v.page);

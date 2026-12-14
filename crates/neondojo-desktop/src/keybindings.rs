@@ -118,6 +118,10 @@ actions!(
         PositionsRefresh,
         PositionsNewPosition,
         PositionsToggleBookmark,
+        PositionsPractice,
+        PositionsSimilar,
+        PositionsPin,
+        PositionsReturn,
         // Library
         LibraryRefresh,
         LibrarySelectPage,
@@ -226,6 +230,10 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("r", PositionsRefresh, positions_ctx),
         KeyBinding::new("n", PositionsNewPosition, positions_ctx),
         KeyBinding::new("b", PositionsToggleBookmark, positions_ctx),
+        KeyBinding::new("p", PositionsPractice, positions_ctx),
+        KeyBinding::new("s", PositionsSimilar, positions_ctx),
+        KeyBinding::new("c", PositionsPin, positions_ctx),
+        KeyBinding::new("cmd-[", PositionsReturn, positions_ctx),
         // Library shortcuts (outside text inputs and modals)
         KeyBinding::new("j", LibraryRowNext, library_ctx),
         KeyBinding::new("down", LibraryRowNext, library_ctx),
@@ -314,6 +322,7 @@ pub struct MenuState {
     pub mode: ThemeMode,
     pub active_workspace_index: Option<usize>,
     pub has_open_match: bool,
+    pub can_rollout_cube: bool,
     pub can_export_current_match: bool,
 }
 
@@ -327,6 +336,7 @@ impl Default for MenuState {
             mode: ThemeMode::System,
             active_workspace_index: None,
             has_open_match: false,
+            can_rollout_cube: false,
             can_export_current_match: false,
         }
     }
@@ -528,7 +538,7 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 MenuItem::action(I18n::t(l, "rollouts", "checker"), RolloutChecker)
                     .disabled(!analysis_active),
                 MenuItem::action(I18n::t(l, "rollouts", "cube"), RolloutCube)
-                    .disabled(!analysis_active),
+                    .disabled(!analysis_active || !state.can_rollout_cube),
             ],
             disabled: false,
         },
@@ -706,6 +716,26 @@ mod tests {
             MenuItem::Action { disabled, .. } => !*disabled,
             _ => false,
         }));
+    }
+
+    #[test]
+    fn cube_rollout_menu_requires_an_eligible_decision() {
+        for available in [false, true] {
+            let menus = build_app_menus(&MenuState {
+                active_workspace_index: Some(1),
+                has_open_match: true,
+                can_rollout_cube: available,
+                ..Default::default()
+            });
+            assert_eq!(
+                enabled(
+                    &menus,
+                    "Analysis",
+                    I18n::t(Locale::DEFAULT, "rollouts", "cube")
+                ),
+                available
+            );
+        }
     }
 
     #[test]

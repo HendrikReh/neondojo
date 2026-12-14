@@ -23,6 +23,12 @@
 //!   and Study report handoff.
 
 mod actions;
+mod clock;
+mod debrief;
+mod options;
+mod practice;
+pub use options::PlayOptions;
+use options::{Layout, Setting};
 mod active_dialog;
 pub mod animation;
 pub mod board_dialog;
@@ -120,6 +126,9 @@ struct PlayMatchHeaderStatusView {
     black_name: String,
     review_active: bool,
     hint_open: bool,
+    clock: clock::PracticeClock,
+    busy_since: Option<std::time::Instant>,
+    timer: Option<gpui_kit::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -141,8 +150,37 @@ impl PlayMatchHeaderStatusView {
             black_name: String::new(),
             review_active: false,
             hint_open: false,
+            clock: Default::default(),
+            busy_since: None,
+            timer: None,
             _subscriptions: vec![sub_session, sub_anim, sub_turn],
         }
+    }
+
+    fn sync_time(&mut self, control: clock::TimeControl, playable: bool, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        let session = self.session.read(cx);
+        self.clock.sync(control, session.session(), playable, now);
+        if session.is_busy() {
+            self.busy_since.get_or_insert(now);
+        } else {
+            self.busy_since = None;
+        }
+        if !self.clock.running() && self.busy_since.is_none() {
+            self.timer = None;
+        } else if self.timer.is_none() {
+            self.timer = Some(cx.spawn(async move |entity, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(1))
+                        .await;
+                    if entity.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        cx.notify();
     }
 
     fn sync(
@@ -207,12 +245,82 @@ impl Render for PlayMatchHeaderStatusView {
                 }
             },
         );
+        let status_text = if busy
+            && let Some(s) = session
+            && !self.review_active
+            && pending_roll.is_none()
+        {
+            let action = session_ref.pending_action();
+            let checking = self.hint_open
+                || (s.play_mode != PlayMode::Competition
+                    && s.pending_decision.is_none()
+                    && (matches!(
+                        action,
+                        Some(
+                            PlayActionKind::Move
+                                | PlayActionKind::Pass
+                                | PlayActionKind::Take
+                                | PlayActionKind::Drop
+                                | PlayActionKind::Double
+                        )
+                    ) || (action == Some(PlayActionKind::Roll) && s.can_double)));
+            if checking {
+                format!(
+                    "{} · {}",
+                    I18n::t(locale, "play", "evaluating"),
+                    crate::review::engine_display_name(&s.engine_snapshots.analysis.engine_id)
+                )
+            } else if !s.is_human_vs_human()
+                && matches!(
+                    action,
+                    Some(PlayActionKind::Move | PlayActionKind::Pass | PlayActionKind::Double)
+                )
+            {
+                format!(
+                    "{} · {}",
+                    I18n::t(locale, "play", "updating"),
+                    crate::review::engine_display_name(&s.engine.id)
+                )
+            } else {
+                status_text
+            }
+        } else {
+            status_text
+        };
+        let now = std::time::Instant::now();
+        let clock = self.clock.display(
+            now,
+            [&self.white_name, &self.black_name],
+            session
+                .filter(|s| !s.is_human_vs_human())
+                .map(|s| s.human_player as usize),
+            locale,
+        );
+        let elapsed = self
+            .busy_since
+            .filter(|_| busy)
+            .map_or(0, |time| time.elapsed().as_secs());
+        let status_text = if elapsed >= 2 {
+            format!("{status_text} · {elapsed}s")
+        } else {
+            status_text
+        };
         div()
+            .v_flex()
             .id("play-match-status")
             .test_support()
             .text_label()
             .text_color(p.accent)
             .child(status_text)
+            .when_some(clock, |v, (time, warning)| {
+                v.child(
+                    div()
+                        .tabular_nums()
+                        .text_meta()
+                        .text_color(if warning { p.danger_text } else { p.text })
+                        .child(time),
+                )
+            })
     }
 }
 
@@ -229,6 +337,7 @@ pub struct PlayWorkspace {
     match_header_status: Entity<PlayMatchHeaderStatusView>,
     preview_board: Entity<BoardView>,
     sounds_enabled: bool,
+    options: PlayOptions,
 
     // Setup dialog & persistent inputs
     setup_open: bool,
@@ -266,11 +375,16 @@ pub struct PlayWorkspace {
 
     // Version-pinned history review
     review: PlayHistoryReviewState,
+    original_turn: Option<PlayTurnEntity>,
+    replay_index: Option<usize>,
+    marks: HashSet<practice::Mark>,
+    rows: history::HistoryRows,
     history_scroll: ScrollHandle,
     pending_history_scroll_to_bottom: bool,
     /// Move history shown as a slim rail; restored from `LocalUiState`.
     history_collapsed: bool,
     _history_read: Option<ReadTask<()>>,
+    study_read: Option<ReadTask<()>>,
 
     // Automatic phase progression & money-game review de-duplication
     auto_money_reviews: HashSet<String>,
@@ -338,6 +452,9 @@ impl PlayWorkspace {
             } else {
                 PlayAnimationEntity::new(local_state.play_sounds)
             }
+        });
+        animation_entity.update(cx, |anim, _| {
+            anim.set_human_speed(local_state.play_options.human.millis(false))
         });
         let board_stage = cx.new(|cx| {
             PlayBoardStage::new(
@@ -484,6 +601,7 @@ impl PlayWorkspace {
             match_header_status,
             preview_board,
             sounds_enabled,
+            options: local_state.play_options,
             setup_open: initial_setup_open,
             // CRITICAL: automatic empty-state setup MUST NOT steal focus!
             setup_focus_on_open: false,
@@ -510,10 +628,15 @@ impl PlayWorkspace {
             selected_candidate: None,
             preview_mode: BoardViewMode::Arrows,
             review: PlayHistoryReviewState::default(),
+            original_turn: None,
+            replay_index: None,
+            marks: local_state.play_marks.clone(),
+            rows: Default::default(),
             history_scroll: ScrollHandle::new(),
             pending_history_scroll_to_bottom: false,
             history_collapsed: local_state.play_history_collapsed,
             _history_read: None,
+            study_read: None,
             auto_money_reviews: HashSet::new(),
             auto_opening_tokens: HashSet::new(),
             initialized_restore: false,
@@ -554,6 +677,8 @@ impl PlayWorkspace {
             anim.set_visible(visible, cx);
         });
         if !visible {
+            self.restore_turn(cx);
+            self.replay_index = None;
             self.more_menu_open = false;
         }
         self.push_stage_snapshot(cx);
@@ -571,6 +696,7 @@ impl PlayWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.restore_turn(cx);
         self.initialized_restore = true;
         self.setup_open = false;
         self.more_menu_open = false;
@@ -588,6 +714,7 @@ impl PlayWorkspace {
         if self.is_ui_busy(cx) {
             return;
         }
+        self.restore_turn(cx);
         self.show_setup(true);
         self.pause_warning_open = false;
         self.forfeit_open = false;
@@ -877,6 +1004,7 @@ impl PlayWorkspace {
             self.session_entity.update(cx, |s, cx| {
                 s.review_session(window, cx);
             });
+            self.push_stage_snapshot(cx);
             cx.notify();
         }
     }
@@ -922,6 +1050,28 @@ impl PlayWorkspace {
         let locale = current_locale(cx);
         let paused = session.paused;
         let money_finished = is_money_game_finished(Some(session));
+        if self.original_turn.is_some() {
+            return div()
+                .id("play-exploring")
+                .test_support()
+                .h_flex()
+                .gap(px(12.))
+                .items_center()
+                .child(div().text_label().text_color(p.accent).child(I18n::t(
+                    locale,
+                    "play",
+                    "exploring",
+                )))
+                .child(
+                    ActionButton::new("play-restore")
+                        .label(I18n::t(locale, "play", "restore"))
+                        .shortcut("Esc")
+                        .primary()
+                        .palette(p)
+                        .on_click(cx.listener(|ws, _: &ClickEvent, _, cx| ws.restore_turn(cx))),
+                )
+                .into_any_element();
+        }
         let interruption = self.active_interruption(cx);
         let review_active = self.review.is_active(Some(session));
         let fb = play_feedback_state(Some(session));
@@ -970,7 +1120,7 @@ impl PlayWorkspace {
             .flex_wrap()
             .gap(px(12.0))
             .px(px(14.0))
-            .py(px(10.0))
+            .py(px(4.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)
@@ -982,6 +1132,24 @@ impl PlayWorkspace {
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(mode_group)
+                    .when(!session.is_human_vs_human(), |row| {
+                        row.child(
+                            div()
+                                .id("play-rating-status")
+                                .test_support()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(I18n::t(
+                                    locale,
+                                    "play",
+                                    if session.learning_used || !fb.competition {
+                                        "assistedMatch"
+                                    } else {
+                                        "unassistedMatch"
+                                    },
+                                )),
+                        )
+                    })
                     .when(session.play_mode == PlayMode::Tutor, |this| {
                         this.child(
                             div()
@@ -1019,6 +1187,9 @@ impl PlayWorkspace {
                     .h_flex()
                     .items_center()
                     .gap(px(6.0))
+                    .flex_wrap()
+                    .child(self.option_button("play-human-speed", Setting::Human, p, cx))
+                    .child(self.option_button("play-layout", Setting::Layout, p, cx))
                     .child(
                         Switch::new("play-sound-toggle")
                             .label(I18n::t(locale, "play", "sounds"))
@@ -1037,24 +1208,6 @@ impl PlayWorkspace {
                                 .palette(p)
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.take_back_turn(window, cx);
-                                })),
-                        )
-                    })
-                    .when(can_resign, |this| {
-                        this.child(
-                            ActionButton::new("play-header-resign")
-                                .icon(ActionIconName::Resign)
-                                .label(I18n::t(locale, "play-resign", "confirmGame"))
-                                .disabled(ui_busy)
-                                .palette(p)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    if !this.is_ui_busy(cx) {
-                                        this.session_entity.update(cx, |s, cx| s.clear_error(cx));
-                                        this.resign_level = ResignLevel::Single;
-                                        this.resign_open = true;
-                                        this.push_stage_snapshot(cx);
-                                        cx.notify();
-                                    }
                                 })),
                         )
                     })
@@ -1113,6 +1266,113 @@ impl PlayWorkspace {
                                         .border_1()
                                         .border_color(p.border_strong)
                                         .bg(p.surface_alt)
+                                        .when(self.can_explore(session, cx), |m| {
+                                            m.child(
+                                                ActionButton::new("play-explore")
+                                                    .label(I18n::t(locale, "play", "explore"))
+                                                    .palette(p)
+                                                    .on_click(cx.listener(
+                                                        |ws, _: &ClickEvent, _, cx| ws.explore(cx),
+                                                    )),
+                                            )
+                                        })
+                                        .when(
+                                            !review_active
+                                                && !fb.awaiting
+                                                && interruption.is_none()
+                                                && session.history
+                                                    [history::visible_history_start(session)..]
+                                                    .iter()
+                                                    .any(|turn| turn.dice.len() == 2),
+                                            |m| {
+                                                m.child(
+                                                    ActionButton::new("play-replay")
+                                                        .label(I18n::t(locale, "play", "replay"))
+                                                        .palette(p)
+                                                        .on_click(cx.listener(
+                                                            |ws, _: &ClickEvent, win, cx| {
+                                                                ws.replay(win, cx)
+                                                            },
+                                                        )),
+                                                )
+                                            },
+                                        )
+                                        .when_some(self.current_mark(session), |m, key| {
+                                            m.child(
+                                                ActionButton::new("play-mark")
+                                                    .label(I18n::t(
+                                                        locale,
+                                                        "play",
+                                                        if self.marks.contains(&key) {
+                                                            "unmark"
+                                                        } else {
+                                                            "mark"
+                                                        },
+                                                    ))
+                                                    .shortcut("M")
+                                                    .palette(p)
+                                                    .on_click(cx.listener(
+                                                        |ws, _: &ClickEvent, _, cx| {
+                                                            ws.toggle_mark(cx)
+                                                        },
+                                                    )),
+                                            )
+                                        })
+                                        .when(can_resign, |this| {
+                                            this.child(
+                                                ActionButton::new("play-header-resign")
+                                                    .icon(ActionIconName::Resign)
+                                                    .label(I18n::t(
+                                                        locale,
+                                                        "play-resign",
+                                                        "confirmGame",
+                                                    ))
+                                                    .disabled(ui_busy)
+                                                    .palette(p)
+                                                    .on_click(cx.listener(
+                                                        |this, _: &ClickEvent, _window, cx| {
+                                                            if !this.is_ui_busy(cx) {
+                                                                this.session_entity
+                                                                    .update(cx, |s, cx| {
+                                                                        s.clear_error(cx)
+                                                                    });
+                                                                this.more_menu_open = false;
+                                                                this.resign_level =
+                                                                    ResignLevel::Single;
+                                                                this.resign_open = true;
+                                                                this.push_stage_snapshot(cx);
+                                                                cx.notify();
+                                                            }
+                                                        },
+                                                    )),
+                                            )
+                                        })
+                                        .child(self.option_button(
+                                            "play-bot-speed",
+                                            Setting::Bot,
+                                            p,
+                                            cx,
+                                        ))
+                                        .child(self.option_button(
+                                            "play-sources",
+                                            Setting::Highlights,
+                                            p,
+                                            cx,
+                                        ))
+                                        .child(self.option_button(
+                                            "play-clock",
+                                            Setting::Clock,
+                                            p,
+                                            cx,
+                                        ))
+                                        .when(session.play_mode == PlayMode::Coach, |m| {
+                                            m.child(self.option_button(
+                                                "play-coaching",
+                                                Setting::Coaching,
+                                                p,
+                                                cx,
+                                            ))
+                                        })
                                         .when(can_forfeit && interruption.is_none(), |m| {
                                             m.child(
                                                 ActionButton::new("play-menu-forfeit")
@@ -1129,6 +1389,7 @@ impl PlayWorkspace {
                                                         |this, _: &ClickEvent, _window, cx| {
                                                             this.more_menu_open = false;
                                                             this.forfeit_open = true;
+                                                            this.push_stage_snapshot(cx);
                                                             cx.notify();
                                                         },
                                                     )),
@@ -1250,9 +1511,13 @@ impl Render for PlayWorkspace {
                 }),
                 Rc::new(move |win, cx| {
                     let _ = w_retry.update(cx, |ws, cx| {
-                        ws.session_entity.update(cx, |se, cx| {
-                            se.retry(win, cx);
-                        });
+                        if let Some(session) = ws.session_entity.read(cx).snapshot()
+                            && ws.review.is_active(Some(&session))
+                        {
+                            ws.fetch_history_snapshots(&session, win, cx);
+                            ws.push_stage_snapshot(cx);
+                            cx.notify();
+                        }
                     });
                 }),
                 cx,
@@ -1260,70 +1525,88 @@ impl Render for PlayWorkspace {
         });
 
         let narrow = window.viewport_size().width < px(900.0);
-        let history_panel = session.as_deref().map(|s| {
-            if std::mem::take(&mut self.pending_history_scroll_to_bottom) {
-                self.history_scroll.scroll_to_bottom();
-            }
-            let fb = play_feedback_state(Some(s));
-            let money_finished = is_money_game_finished(Some(s));
-            let show_decisions =
-                !fb.competition || matches!(s.phase, PlayPhase::MatchOver) || money_finished;
-            let show_review_actions = matches!(s.phase, PlayPhase::MatchOver) || money_finished;
-            let white = self.player_name(Some(s), 0, cx);
-            let black = self.player_name(Some(s), 1, cx);
-            let w = cx.weak_entity();
-            render_play_history_panel(
-                s,
-                &white,
-                &black,
-                self.review.selected_index(Some(s)),
-                &self.history_scroll,
-                ui_busy || fb.awaiting,
-                show_decisions,
-                show_review_actions,
-                s.paused,
-                narrow,
-                self.history_collapsed,
-                p,
-                PlayHistoryCallbacks {
-                    on_select: {
-                        let w = w.clone();
-                        Rc::new(move |idx, win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.select_history_index(idx, win, cx));
-                        })
+        let history_panel = session
+            .as_ref()
+            .filter(|_| self.original_turn.is_none() && self.options.layout != Layout::Focus)
+            .map(|s| {
+                let follow = std::mem::take(&mut self.pending_history_scroll_to_bottom);
+                if follow {
+                    self.history_scroll.scroll_to_bottom();
+                }
+                let fb = play_feedback_state(Some(s));
+                let money_finished = is_money_game_finished(Some(s));
+                let show_decisions =
+                    !fb.competition || matches!(s.phase, PlayPhase::MatchOver) || money_finished;
+                let show_review_actions = matches!(s.phase, PlayPhase::MatchOver) || money_finished;
+                let white = self.player_name(Some(s), 0, cx);
+                let black = self.player_name(Some(s), 1, cx);
+                let w = cx.weak_entity();
+                render_play_history_panel(
+                    s,
+                    &white,
+                    &black,
+                    self.review.selected_index(Some(s)),
+                    &self.history_scroll,
+                    &mut self.rows,
+                    &self.marks,
+                    follow,
+                    ui_busy || fb.awaiting,
+                    show_decisions,
+                    show_review_actions,
+                    s.paused,
+                    narrow,
+                    self.history_collapsed,
+                    p,
+                    PlayHistoryCallbacks {
+                        on_filter: {
+                            let w = w.clone();
+                            Rc::new(move |_, cx| {
+                                let _ = w.update(cx, |ws, cx| {
+                                    ws.rows.next_filter(show_decisions);
+                                    ws.exit_history_review(cx);
+                                    cx.notify();
+                                });
+                            })
+                        },
+                        on_select: {
+                            let w = w.clone();
+                            Rc::new(move |idx, win, cx| {
+                                let _ =
+                                    w.update(cx, |ws, cx| ws.select_history_index(idx, win, cx));
+                            })
+                        },
+                        on_export_sgf: {
+                            let w = w.clone();
+                            Rc::new(move |win, cx| {
+                                let _ = w.update(cx, |ws, cx| ws.export_sgf(win, cx));
+                            })
+                        },
+                        on_open_learning_review: {
+                            let w = w.clone();
+                            Rc::new(move |win, cx| {
+                                let _ = w.update(cx, |ws, cx| ws.open_learning_review(win, cx));
+                            })
+                        },
+                        on_open_study_report: {
+                            let w = w.clone();
+                            Rc::new(move |mid, _win, cx| {
+                                let _ = w.update(cx, |_ws, cx| {
+                                    cx.emit(WorkspaceEvent::OpenStudyReport { match_id: mid });
+                                });
+                            })
+                        },
+                        on_toggle_collapsed: {
+                            let w = w;
+                            Rc::new(move |_win, cx| {
+                                let _ = w.update(cx, |ws, cx| {
+                                    ws.set_history_collapsed(!ws.history_collapsed, cx);
+                                });
+                            })
+                        },
                     },
-                    on_export_sgf: {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.export_sgf(win, cx));
-                        })
-                    },
-                    on_open_learning_review: {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.open_learning_review(win, cx));
-                        })
-                    },
-                    on_open_study_report: {
-                        let w = w.clone();
-                        Rc::new(move |mid, _win, cx| {
-                            let _ = w.update(cx, |_ws, cx| {
-                                cx.emit(WorkspaceEvent::OpenStudyReport { match_id: mid });
-                            });
-                        })
-                    },
-                    on_toggle_collapsed: {
-                        let w = w;
-                        Rc::new(move |_win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.set_history_collapsed(!ws.history_collapsed, cx);
-                            });
-                        })
-                    },
-                },
-                cx,
-            )
-        });
+                    cx,
+                )
+            });
 
         let header = match session.as_deref() {
             Some(s) => Some(self.render_match_header(s, ui_busy, p, cx)),

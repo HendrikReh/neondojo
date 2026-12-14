@@ -645,6 +645,18 @@ pub struct DesktopAppContext {
 
 impl Global for DesktopAppContext {}
 
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(crate) struct AnalysisThresholds(pub neondojo::configuration::ErrorThresholds);
+impl Global for AnalysisThresholds {}
+
+impl AnalysisThresholds {
+    pub fn publish(value: neondojo::configuration::ErrorThresholds, cx: &mut gpui_kit::App) {
+        if cx.try_global::<Self>().copied().unwrap_or_default().0 != value {
+            cx.set_global(Self(value));
+        }
+    }
+}
+
 impl DesktopAppContext {
     pub fn new(bootstrap: ResolvedBootstrap) -> Self {
         let themes_dir = bootstrap.custom_themes_dir.clone();
@@ -750,7 +762,26 @@ impl DesktopAppContext {
     }
 
     pub(crate) fn can_select_library(&mut self) -> bool {
-        self.read_bootstrap_for_selection().is_ok()
+        match self.read_bootstrap_for_selection() {
+            Ok(_) => true,
+            Err(error) => error.kind() == io::ErrorKind::InvalidData,
+        }
+    }
+
+    /// A malformed preferences file must survive recovery. Only an explicit
+    /// picker choice may open a library for this session without persisting it.
+    pub(crate) fn select_library(&mut self, library: PathBuf) -> io::Result<()> {
+        match self.update_library_path(library.clone()) {
+            Err(error)
+                if error.kind() == io::ErrorKind::InvalidData
+                    && self.bootstrap.bootstrap_problem.is_some() =>
+            {
+                self.bootstrap.library = Some(library);
+                self.bootstrap.create_library_if_missing = false;
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     /// Save a selected library for subsequent Finder launches.
@@ -1031,6 +1062,11 @@ mod tests {
         let error = context.update_library_path(library.clone()).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert!(context.bootstrap.library.is_none());
+        assert!(context.can_select_library());
+        context.select_library(library.clone()).unwrap();
+        assert_eq!(context.bootstrap.library.as_ref(), Some(&library));
+        assert!(!context.bootstrap.create_library_if_missing);
+        assert!(context.bootstrap.bootstrap_problem.is_some());
         assert_eq!(fs::read(&config_path).unwrap(), malformed);
 
         fs::write(

@@ -217,6 +217,7 @@ impl StudyWorkspace {
             period: None,
             min_loss: m.parsed_min_loss(cx).or(Some(DEFAULT_MIN_LOSS)),
             score_situation: m.score_situation,
+            ..Default::default()
         };
         cx.emit(WorkspaceEvent::SearchDecisions(preset));
     }
