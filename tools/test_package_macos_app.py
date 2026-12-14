@@ -31,7 +31,8 @@ def _write_puretd_assets(directory: Path, *, license_text: str | None = "MIT") -
 def _write_neongammon_assets(directory: Path) -> None:
     (directory / "models").mkdir(parents=True)
     (directory / "data").mkdir()
-    (directory / "models" / "sl_s9_purerace.weights.best").write_bytes(b"w")
+    for index in range(21):
+        (directory / "models" / f"model-{index}.weights.best").write_bytes(b"w")
     (directory / "data" / "bearoff_1sided.db").write_bytes(b"b")
 
 
@@ -292,6 +293,13 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             res = check(app)
             self.assertEqual(res.returncode, 0, res.stderr)
 
+            model = resources / "neongammon" / "models" / "model-0.weights.best"
+            model.unlink()
+            res = check(app)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("expected 21 stage11r networks", res.stderr)
+            model.write_bytes(b"w")
+
             # The bundles of 2.3.0 to 2.4.1: NeonGammon only.
             puretd_bundled = resources / "puretd"
             puretd_aside = tmp / "puretd-aside"
@@ -333,6 +341,13 @@ class PackageMacosAppGuardTest(unittest.TestCase):
         archive = archive[: archive.index("\n)\n")]
         self.assertLess(
             archive.index('"$root/tools/check_release_bundle.sh" "$standard"'),
+            archive.index("ditto -c -k"),
+        )
+        self.assertIn('shasum -a 256 -c "$root/tools/puretd/assets.sha256"', archive)
+        self.assertIn('NEONDOJO_PURETD_HOME="$resources/puretd"', archive)
+        self.assertIn('NEONDOJO_NEONGAMMON_ASSETS="$resources/neongammon"', archive)
+        self.assertLess(
+            archive.index("engine_installation::bundled_engines_report_release_versions"),
             archive.index("ditto -c -k"),
         )
 

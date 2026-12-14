@@ -12,7 +12,7 @@ Choose **NeonGammon**, **GNUbg**, **PureTD**, or **TachiAI** as the bot engine:
 | --- | --- | --- |
 | **NeonGammon** *(default)* | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)**, or 4 difficulty presets | Built into the app (5.0.0 assets). Switching to NeonGammon for a single match defaults to **2-ply**. |
 | **GNUbg** | 1–3 ply (default 1-ply) | Also runs the rules, dice, scoring, and Crawford state for every match; requires its embedded Python module. |
-| **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.4). Evaluates checker plays, cube actions, and resignations while GNUbg runs the game rules. |
+| **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.5). Evaluates checker plays, cube actions, and resignations while GNUbg runs the game rules. |
 | **TachiAI** | 1–4 ply (starts at 2-ply when selected for a single match) | Native port of BGBlitz's evaluator; requires a local BGBlitz install. Accepts or declines resignations itself. |
 
 - **2-ply + Top-2 (10 mEq):** Available for NeonGammon in **New match** (single match) or **Settings → Playing** (default for future matches, stored in the active configuration profile). In contact positions where the two leading checker plays are at most `0.010` equity apart at 2-ply, NeonGammon re-evaluates both at 3-ply and plays the better one. Races, wider gaps, and all cube decisions remain at 2-ply. Cannot be combined with a difficulty preset.

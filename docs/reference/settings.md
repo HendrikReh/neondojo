@@ -86,7 +86,7 @@ NeonDojo computes BGBlitz's default match equity table internally (no `.met` fil
 
 ### PureTD
 
-**PureTD** (`puretd`, version `0.1.4`) is an embedded Apple Silicon self-play reinforcement-learning engine (`puretd-search` / `puretd-nn`). It reads three binary files:
+**PureTD** (`puretd`, version `0.1.5`) is an embedded Apple Silicon self-play reinforcement-learning engine (`puretd-search` / `puretd-nn`). It reads three binary files:
 
 - `cubeful_money_768_768_512_256_256.bin` (BGNV v2 5L-Wide cubeful money network)
 - `cubeless_prob5_768_768_512_256_256.bin` (BGNV v2 5L-Wide 5-outcome cubeless network)
@@ -102,7 +102,7 @@ A packaged app looks nowhere else. Debug builds and tests also use `local-data/p
 
 - **Capabilities:** 1–4 ply analysis (PureTD's native 0–3 ply: at 4-ply, cube decisions run threshold-gated native 3-ply `Analysis3PlyCube` while checker plays cap at 3-ply / native 2-ply, recorded as 3-ply on each candidate), 1–3 ply bot play (`play-2ply` at 3-ply) and engine duels, practice grading (capped at 3-ply), play feedback, benchmarks, and all-core stratified variance-reduced [PureTD rollouts](analysis.md#puretd-rollouts).
 - **Money vs match evaluation:** Cubeful money games use `cubeful_money` for equity and `cubeless_prob5` for the six outcome probabilities. Match play (up to 25-away) and cubeless games use `cubeless_prob5` with the Kazaross-XG2 match equity table and recursive match Janowski conversion.
-- **Integrity:** Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. **About NeonDojo** lists PureTD and its version when assets are available.
+- **Integrity:** Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. **About NeonDojo** lists PureTD and its version when assets are available. Profiles saved with 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.
 
 ### Ply convention
 

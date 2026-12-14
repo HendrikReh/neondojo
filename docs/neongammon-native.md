@@ -1,6 +1,6 @@
 # NeonGammon
 
-**NeonGammon** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 5.0.0 (tag `v5.0.0`, commit `4433ebe4`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
+**NeonGammon** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 5.0.0 (tag `v5.0.0`, commit `4433ebe1`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
 Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. The retiring release updated the engine selection of existing settings and profiles. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
 
@@ -36,7 +36,7 @@ The files are loaded once per process and verified against the SHA-256 digests N
 
 ## Developer setup
 
-Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit `4433ebe4e28c3b972882f737f8470a2ea329e20e`, cp312 wheel SHA-256 `ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7`). Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling `../puretd` checkout for the embedded PureTD crates declared in `backend/Cargo.toml`. Run the commands from the repository root.
+Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit `4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f`, cp312 wheel SHA-256 `ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7`). Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling `../puretd` checkout at v0.1.5 for the embedded PureTD crates declared in `backend/Cargo.toml`. Run the commands from the repository root.
 
 ### Download and extract the verified wheel
 
@@ -165,7 +165,7 @@ tools/verify_local.sh --neongammon
 cargo test --locked --release -p neondojo --test library_facade neongammon:: -- --ignored --test-threads=1
 ```
 
-In addition to the default checks, `tools/verify_local.sh --neongammon` verifies the pinned wheel's SHA-256 and extracts its assets under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present), unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It then runs `neongammon::native_checker_cube_and_match_analysis` and `native_matches_the_recorded_wheel`. [Local verification](development/testing.md#local-verification)
+In addition to the default checks, `tools/verify_local.sh --neongammon` verifies the pinned wheel's SHA-256 and extracts its assets under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present), unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It sets `NEONGAMMON_MODELS_DIR` for the port’s 5.0.0 fixture tests at up to 4-ply and passes the same assets to the live facade, library workers, recorded-answer comparison and release packager. [Local verification](development/testing.md#local-verification)
 
 ## Retirement of the Python engine
 

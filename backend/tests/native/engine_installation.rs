@@ -1,5 +1,24 @@
 use neondojo::engine::Engine;
 
+/// Exercise the same installation probes and metadata as About NeonDojo.
+#[tokio::test]
+#[ignore = "requires both bundled engine asset directories"]
+async fn bundled_engines_report_release_versions() {
+    let (_directory, _library, facade) = super::open_library().await;
+    let engines = facade.list_engines().await.unwrap();
+    let puretd = engines.iter().find(|e| e.id == "puretd").unwrap();
+    assert!(puretd.available, "PureTD failed its opening probe");
+    assert_eq!(puretd.version.as_deref(), Some("PureTD (0.1.5)"));
+
+    let native = engines.iter().find(|e| e.id == "neongammon").unwrap();
+    assert!(native.available, "NeonGammon failed its opening probe");
+    let version = native.version.as_deref().unwrap();
+    assert!(version.starts_with("NeonGammon 5.0.0;"), "{version}");
+    let fork = native.fork.as_ref().unwrap();
+    assert_eq!(fork.repository, "HendrikReh/neongammon");
+    assert_eq!(fork.revision, "4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f");
+}
+
 fn fixture_engine(script: &str) -> (tempfile::TempDir, Engine) {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
