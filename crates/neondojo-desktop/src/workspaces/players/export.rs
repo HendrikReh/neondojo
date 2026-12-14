@@ -3,14 +3,14 @@
 use super::*;
 use neondojo::domain_error::DomainError;
 use neondojo::facade::BackendFacade;
-use neondojo::player_insights::{PlayerInsights, PlayerStats, PlayerStatsQuery};
+use neondojo::player_insights::{PlayerInsights, PlayerStatsQuery};
 use std::io::Write;
 use std::path::Path;
 use tempfile::NamedTempFile;
 
 enum Export {
     Matches(Box<LibraryQuery>),
-    Stats(PlayerStatsQuery, Box<PlayerStats>),
+    Stats(PlayerStatsQuery, Box<stats::StatsSnapshot>),
     Insights(
         PlayerStatsQuery,
         Box<PlayerInsights>,
@@ -25,7 +25,7 @@ impl PlayersWorkspace {
             DetailTab::Profile => Export::Matches(Box::new(self.match_query(selection, cx))),
             DetailTab::Stats => {
                 let stats = self.stats_view.as_ref()?.0.read(cx);
-                Export::Stats(stats.report_query?, Box::new(stats.exportable()?.clone()))
+                Export::Stats(stats.report_query?, Box::new(stats.snapshot()?))
             }
             DetailTab::Insights => {
                 let view = self.insights_view.as_ref()?.0.read(cx);

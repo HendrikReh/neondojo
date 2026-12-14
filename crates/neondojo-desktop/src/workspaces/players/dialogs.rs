@@ -110,7 +110,7 @@ fn country_options(locale: Locale) -> Vec<CountryOption> {
     }
 }
 
-fn pr_input_text(locale: Locale, pr: Option<f64>) -> String {
+pub(super) fn pr_input_text(locale: Locale, pr: Option<f64>) -> String {
     let value = pr.map(|value| value.to_string()).unwrap_or_default();
     match locale {
         Locale::En => value,

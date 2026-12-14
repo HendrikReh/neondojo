@@ -99,6 +99,17 @@ fn country_name(locale: Locale, country: Country) -> &'static str {
 const DIRECTORY_TABLE_ID: &str = "player-directory";
 const MATCHES_TABLE_ID: &str = "player-matches-table";
 
+// The actions column keeps its original preference key when details precede it.
+fn match_column_key(index: usize, count: usize) -> usize {
+    if index == count - 1 {
+        5
+    } else if index >= 5 {
+        index + 1
+    } else {
+        index
+    }
+}
+
 const MIN_SIDEBAR_WIDTH: f32 = 220.0;
 const MAX_SIDEBAR_WIDTH: f32 = 380.0;
 const DEFAULT_SIDEBAR_WIDTH: f32 = 260.0;
@@ -873,8 +884,16 @@ impl PlayersWorkspace {
                     .map(|details| details.rating_history().to_vec())
                     .unwrap_or_default();
                 let databases = self.databases.clone();
-                let view =
-                    cx.new(|cx| PlayerStatsView::new(player, history, filter, databases, cx));
+                let view = cx.new(|cx| {
+                    PlayerStatsView::new(
+                        player,
+                        history,
+                        filter,
+                        databases,
+                        self.detail_scroll.clone(),
+                        cx,
+                    )
+                });
                 let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
                 self.stats_view = Some((view, sub));
             }
@@ -883,7 +902,15 @@ impl PlayersWorkspace {
                 let databases = self.databases.clone();
                 let player_name = self.details.as_ref().map(|d| d.display_name().to_owned());
                 let view = cx.new(|cx| {
-                    PlayerInsightsView::new(player, player_name, filter, databases, choices, cx)
+                    PlayerInsightsView::new(
+                        player,
+                        player_name,
+                        filter,
+                        databases,
+                        choices,
+                        self.detail_scroll.clone(),
+                        cx,
+                    )
                 });
                 let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
                 if let Some(focus) = self.restore_focus.take() {
@@ -1274,6 +1301,12 @@ impl PlayersWorkspace {
         query
     }
 
+    fn last_matches_page(&self) -> usize {
+        (self.matches_total.max(0) as usize)
+            .div_ceil(self.matches_page_size)
+            .max(1)
+    }
+
     fn load_selected_matches(&mut self, cx: &mut Context<Self>) {
         self.matches_dirty = self.detail_tab != DetailTab::Profile;
         if self.matches_dirty {
@@ -1306,6 +1339,11 @@ impl PlayersWorkspace {
                     Ok(page) => {
                         ws.matches_total = page.total.unwrap_or(page.items.len() as i64);
                         ws.matches = page.items;
+                        let last = ws.last_matches_page();
+                        if ws.matches_page > last {
+                            ws.matches_page = last;
+                            ws.load_selected_matches(cx);
+                        }
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
@@ -1818,13 +1856,7 @@ impl PlayersWorkspace {
                 let hover_bg = if selected { p.selected } else { p.surface_alt };
                 let ent = entity.clone();
                 let compare_entity = entity.clone();
-                let sub_meta = if let Some(alias) = &hit.matching_alias {
-                    Some(directory::alias_description(alias, locale))
-                } else if !hit.name_platforms.is_empty() {
-                    Some(directory::platforms(&hit.name_platforms, locale))
-                } else {
-                    None
-                };
+                let sub_meta = directory::hit_context(hit, locale);
                 let compact = self.directory.compact;
                 let entry = self.entries.get(&pid);
 
@@ -2989,9 +3021,7 @@ impl PlayersWorkspace {
                     .children(profile_rows);
 
                 // Database-filtered & paginated Match List
-                let matches_last_page = (self.matches_total.max(0) as usize)
-                    .div_ceil(self.matches_page_size)
-                    .max(1);
+                let matches_last_page = self.last_matches_page();
                 let match_pagination = |id: &'static str| {
                     let ent = entity.clone();
                     NumberedSearchPagination::new(id, self.matches_page, matches_last_page)
@@ -3081,8 +3111,9 @@ impl PlayersWorkspace {
                     ]);
                 }
                 columns.push((Fixed(90.), I18n::t(locale, "library", "actions")));
+                let column_count = columns.len();
                 for (i, (width, _)) in columns.iter_mut().enumerate() {
-                    *width = layout.width(i, *width);
+                    *width = layout.width(match_column_key(i, column_count), *width);
                 }
 
                 let cell = table::cells(&columns);
@@ -3097,16 +3128,16 @@ impl PlayersWorkspace {
                 .row_count(self.matches.len() + 1)
                 .child(table::header("player-matches-header", p).children(
                     columns.iter().enumerate().map(|(index, (width, label))| {
-                        let right_align = matches!(index, 3 | 4);
-                        width.apply(if index < 5 {
+                        let key = match_column_key(index, column_count);
+                        let mut head = table::head(index + 1);
+                        if matches!(key, 3..=7) {
+                            head = head.h_flex().justify_end();
+                        }
+                        let head = if index < 5 {
                             let order = layout.sort().unwrap_or((0, true));
                             let descending = (order.0 == index).then_some(order.1);
                             let owner = entity.clone();
-                            let mut head = table::head(index + 1);
-                            if right_align {
-                                head = head.h_flex().justify_end();
-                            }
-                            let head = head.child(table::sort_button(
+                            head.child(table::sort_button(
                                 index,
                                 label,
                                 descending,
@@ -3127,11 +3158,11 @@ impl PlayersWorkspace {
                                         workspace.load_selected_matches(cx);
                                     });
                                 },
-                            ));
-                            layout.resize_head(head, index, p)
+                            ))
                         } else {
-                            layout.head_end(index, label, p)
-                        })
+                            head.child(*label)
+                        };
+                        width.apply(layout.resize_head(head, key, p))
                     }),
                 ));
 
@@ -3623,6 +3654,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn merge_preview_distinguishes_manual_ratings_with_the_same_rounded_value() {
+        let profile = |pr| neondojo::player_directory::MergeProfile {
+            profile: make_real_details(Uuid::new_v4(), "Alpha").profile,
+            birth_year: None,
+            profile_pr: pr,
+            comment: String::new(),
+            tags: vec![],
+            aliases: vec![],
+        };
+        let rating = |pr, locale| directory::fields(&profile(pr), locale)[3].clone();
+        assert_eq!(rating(Some(4.21), Locale::De), "4,21");
+        assert_eq!(rating(Some(4.24), Locale::De), "4,24");
+        assert_eq!(rating(Some(4.21), Locale::En), "4.21");
+        assert!(rating(None, Locale::En).is_empty());
+    }
+
     #[gpui_kit::test]
     fn initial_player_selection_survives_either_directory_load_order(
         cx: &mut gpui_kit::TestAppContext,
@@ -3658,6 +3706,17 @@ mod tests {
             ws.select_initial_if_ready(cx);
             assert_eq!(ws.current_selection(), Some(chosen));
         });
+    }
+
+    #[test]
+    fn match_details_do_not_reuse_the_actions_width() {
+        let keys = |len| {
+            (0..len)
+                .map(|i| match_column_key(i, len))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(6), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(keys(10), [0, 1, 2, 3, 4, 6, 7, 8, 9, 5]);
     }
 
     #[gpui_kit::test]
@@ -4310,6 +4369,7 @@ mod tests {
             workspace.update(cx, |ws, cx| {
                 ws.set_detail_tab(DetailTab::Profile, cx);
                 ws.selected_database_id = Some(database_id);
+                ws.matches_page_size = 50;
                 ws.matches_page = 3;
                 ws.insight_filter.last_n_matches = Some(25);
                 ws.insight_filter.opponent = Some(p2);
@@ -4353,7 +4413,13 @@ mod tests {
             assert!(workspace.read(cx).matches_dirty);
             assert_eq!(workspace.read(cx).insight_filter.last_n_matches, None);
 
-            workspace.update(cx, |ws, cx| ws.navigate_forward(window, cx));
+            workspace.update(cx, |ws, cx| {
+                ws.detail_scroll
+                    .set_offset(gpui_kit::point(px(0.), px(-120.)));
+                ws.matches_page_size = 100;
+                ws.navigate_forward(window, cx);
+                assert_eq!(ws.matches_page, 2);
+            });
             assert_eq!(
                 workspace.read(cx).current_selection(),
                 Some(PlayerSelection::Real(p1))
@@ -4362,6 +4428,12 @@ mod tests {
             assert_eq!(workspace.read(cx).insight_filter.last_n_matches, Some(25));
             assert_eq!(workspace.read(cx).insight_filter.opponent, Some(p2));
             assert_eq!(workspace.read(cx).insight_filter.added_after, Some(123));
+
+            workspace.update(cx, |ws, cx| {
+                ws.navigate_back(window, cx);
+                assert_eq!(ws.restore_offset.unwrap().y, px(-120.));
+                ws.navigate_forward(window, cx);
+            });
 
             // Changing detail tab & sidebar width persists to LocalUiState.
             workspace.update(cx, |ws, cx| {

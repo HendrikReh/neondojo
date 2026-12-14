@@ -23,6 +23,11 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
+/// The played date a match counts on: its played date, or the local date it
+/// was imported, as the decision index stores it.
+pub(crate) const PLAYED: &str =
+    "coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch', 'localtime'))";
+
 /// A profile's display name: first and last name, or the name it was
 /// catalogued under.
 pub(crate) const DISPLAY_NAME: &str = "coalesce(nullif(concat_ws(' ', nullif(p.first_name, ''),
@@ -170,7 +175,7 @@ pub(crate) fn directory_entries(
 ) -> Result<Vec<super::DirectoryEntry>, DomainError> {
     let sql = format!(
         "SELECT p.id, {DISPLAY_NAME}, p.profile_pr,
-                (SELECT max(coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch')))
+                (SELECT max({PLAYED})
                  FROM player_aliases a JOIN match_players mp ON mp.alias_id = a.id
                  JOIN matches m ON m.id = mp.match_id WHERE a.profile_id = p.id),
                 (SELECT json_group_array(DISTINCT a.platform ORDER BY a.platform)
@@ -324,7 +329,7 @@ pub(super) fn ratings(
         "WITH participants AS ({sides}),
          candidates AS MATERIALIZED (
              SELECT j.match_uuid, j.result, j.id AS job_id,
-                 coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch')) AS played
+                 {PLAYED} AS played
              FROM (SELECT DISTINCT match_id FROM participants) x
              CROSS JOIN matches m ON m.id = x.match_id
              JOIN jobs j ON {}

@@ -86,6 +86,7 @@ impl SearchableListItem for CompareChoice {
 }
 
 pub struct PlayerInsightsView {
+    scroll: gpui_kit::ScrollHandle,
     player: InsightPlayer,
     player_name: Option<String>,
     filter: StatsFilter,
@@ -137,6 +138,7 @@ impl PlayerInsightsView {
         filter: StatsFilter,
         databases: Vec<Database>,
         compare_choices: Vec<CompareChoice>,
+        scroll: gpui_kit::ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let (ranking_mode, radar_capped) =
@@ -156,6 +158,7 @@ impl PlayerInsightsView {
         });
 
         let mut view = Self {
+            scroll,
             player,
             player_name,
             filter,
@@ -3210,6 +3213,7 @@ impl Render for PlayerInsightsView {
         if wide_split {
             let main_analytics = div()
                 .id("player-insights-main-scroll")
+                .track_scroll(&self.scroll)
                 .test_support()
                 .v_flex()
                 .flex_1()
@@ -3250,6 +3254,7 @@ impl Render for PlayerInsightsView {
                 .child(
                     div()
                         .id("player-insights-narrow-scroll")
+                        .track_scroll(&self.scroll)
                         .v_flex()
                         .flex_1()
                         .min_h(px(0.0))
@@ -3536,6 +3541,7 @@ mod tests {
                             player: InsightPlayer::Virtual(Uuid::new_v4()),
                             name: "Me".into(),
                         }],
+                        gpui_kit::ScrollHandle::new(),
                         cx,
                     )
                 });
@@ -3633,6 +3639,7 @@ mod tests {
             window.render_frame(cx);
             assert!(matches!(view.read(cx).focus, InsightFocus::Score(_)));
             scroll_to("insight-cube-stage-initial-double", -180., window, cx);
+            assert!(view.read(cx).scroll.offset().y < px(0.));
             window.click("insight-cube-stage-initial-double", cx);
             window.render_frame(cx);
             assert_eq!(

@@ -64,12 +64,15 @@ enum LuckState {
 }
 
 /// Computed on profile and report changes, outside the render path.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 struct Form {
+    profile: Option<String>,
     recent: Option<f64>,
+    #[serde(rename = "previous_ten_delta")]
     previous: Option<f64>,
     career: Option<f64>,
     spread: Option<f64>,
+    #[serde(rename = "rated_matches")]
     rated: usize,
 }
 
@@ -86,6 +89,7 @@ impl Form {
             (n > 0).then(|| total / n as f64)
         });
         Self {
+            profile: profile.cloned(),
             recent: weighted_pr(&points[points.len().saturating_sub(RATING_WINDOW)..]),
             previous: previous_ten_delta(points),
             career,
@@ -177,7 +181,15 @@ fn sum_roll_counts(acc: &mut RollCounts, other: &RollCounts) {
     acc.pips += other.pips;
 }
 
+#[derive(serde::Serialize)]
+pub(super) struct StatsSnapshot {
+    #[serde(flatten)]
+    report: PlayerStats,
+    performance_rating: Form,
+}
+
 pub struct PlayerStatsView {
+    scroll: gpui_kit::ScrollHandle,
     player: InsightPlayer,
     filter: StatsFilter,
     databases: Vec<Database>,
@@ -208,6 +220,7 @@ impl PlayerStatsView {
         history: Vec<PlayerRatingPoint>,
         filter: StatsFilter,
         databases: Vec<Database>,
+        scroll: gpui_kit::ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let (dice_phase, luck_mode) = cx.try_global::<LocalUiState>().map_or(
@@ -220,6 +233,7 @@ impl PlayerStatsView {
             },
         );
         let mut view = Self {
+            scroll,
             player,
             filter,
             databases,
@@ -251,6 +265,13 @@ impl PlayerStatsView {
             return None;
         }
         self.stats.as_ref()
+    }
+
+    pub(super) fn snapshot(&self) -> Option<StatsSnapshot> {
+        Some(StatsSnapshot {
+            report: self.exportable()?.clone(),
+            performance_rating: self.form.clone(),
+        })
     }
 
     pub fn player(&self) -> InsightPlayer {
@@ -358,6 +379,12 @@ impl PlayerStatsView {
         self.history
             .iter()
             .filter(|point| ids.contains(&point.match_id))
+            // A single rating still drives the summary even without a chart.
+            .filter(|point| {
+                self.filter.rating_profile.is_none_or(|selected| {
+                    neondojo::player_insights::rating_profile_id(&point.profile) == selected
+                })
+            })
             .cloned()
             .collect()
     }
@@ -366,11 +393,6 @@ impl PlayerStatsView {
     fn rebuild_trend(&mut self, cx: &mut Context<Self>) {
         let points = self.filtered_history();
         let mut profiles = rating_histories_by_profile(&points);
-        if let Some(selected) = self.filter.rating_profile {
-            profiles.retain(|(label, _)| {
-                neondojo::player_insights::rating_profile_id(label) == selected
-            });
-        }
         // Order profiles descending by rated-match count so the largest is first and default.
         profiles.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
 
@@ -606,6 +628,7 @@ impl PlayerStatsView {
             career,
             spread: sd,
             rated,
+            ..
         } = self.form;
         let (form_val, form_sub, form_color) = (
             last.map_or_else(|| "—".to_owned(), |v| format_pr(locale, v)),
@@ -1917,6 +1940,7 @@ impl Render for PlayerStatsView {
             .child(filters);
         let mut root = div()
             .id("stats-content")
+            .track_scroll(&self.scroll)
             .v_flex()
             .gap(px(12.))
             .flex_1()
@@ -2085,6 +2109,75 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn one_selected_rating_uses_its_profile_for_recent_and_career_pr(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            let player = InsightPlayer::Profile(Uuid::new_v4());
+            let rival = Uuid::new_v4();
+            let id = Uuid::new_v4();
+            let point = |name: &str, value| PlayerRatingPoint {
+                match_id: id,
+                date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().into(),
+                profile: name.to_owned(),
+                value,
+                decisions: 100,
+                checker_value: None,
+                cube_value: None,
+            };
+            let selected = "Example; 3-ply cubeful deterministic";
+            let filter = StatsFilter {
+                rating_profile: Some(neondojo::player_insights::rating_profile_id(selected)),
+                ..Default::default()
+            };
+            let view = cx.new(|cx| {
+                PlayerStatsView::new(
+                    player,
+                    vec![],
+                    filter,
+                    vec![],
+                    gpui_kit::ScrollHandle::new(),
+                    cx,
+                )
+            });
+            view.update(cx, |view, cx| {
+                let mut report = sample_stats(rival);
+                report.record.matches = 1;
+                report
+                    .selection
+                    .push(neondojo::player_insights::StatsMatch {
+                        id,
+                        opponent: None,
+                        opponent_profile: Some(rival),
+                        score: None,
+                        outcome: MatchOutcome::Undecided,
+                        own_rate: None,
+                        opponent_rate: None,
+                    });
+                view.stats = Some(report);
+                let other = point("Example; 2-ply cubeful deterministic", 9.);
+                view.set_history(vec![other.clone(), point(selected, 2.)], cx);
+                assert_eq!((view.form.recent, view.form.career), (Some(2.), Some(2.)));
+                let snapshot = view.snapshot().unwrap();
+                view.set_history(vec![other], cx);
+                let csv = serde_json::to_value(snapshot).unwrap();
+                assert_eq!(csv["record"]["matches"], 1);
+                let form = &csv["performance_rating"];
+                assert_eq!(form["profile"], selected);
+                assert_eq!(form["recent"], 2.);
+                assert_eq!(form["career"], 2.);
+                assert_eq!(form["rated_matches"], 1);
+                assert!(form["previous_ten_delta"].is_null());
+                assert!(form["spread"].is_null());
+                assert_eq!((view.form.recent, view.form.career), (None, None));
+                assert_eq!(view.form.rated, 0);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn stats_render_every_section_open_rival_and_compare_rival(cx: &mut gpui_kit::TestAppContext) {
         let rival = Uuid::new_v4();
         let (window, view) = cx.update(|cx| {
@@ -2097,6 +2190,7 @@ mod tests {
                         Vec::new(),
                         StatsFilter::default(),
                         Vec::new(),
+                        gpui_kit::ScrollHandle::new(),
                         cx,
                     )
                 })
@@ -2194,6 +2288,7 @@ mod tests {
                         Vec::new(),
                         StatsFilter::default(),
                         Vec::new(),
+                        gpui_kit::ScrollHandle::new(),
                         cx,
                     )
                 })

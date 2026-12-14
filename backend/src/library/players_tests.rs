@@ -12,6 +12,37 @@ fn query(q: Option<&str>) -> PlayerQuery {
 }
 
 #[tokio::test]
+async fn directory_activity_falls_back_to_the_local_import_day() -> anyhow::Result<()> {
+    use chrono::{Local, TimeZone, Utc};
+
+    let dir = tempfile::tempdir()?;
+    let library = super::Library::open(dir.path().join("players.sqlite3")).await?;
+    let facade = player_facade(library.clone()).await?;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/game-results-match.sgf");
+    facade.import_match_path(&path, None).await?;
+    let id = facade.list_players(query(None)).await?.items[0].profile.id;
+    let imported = Utc.with_ymd_and_hms(2026, 12, 13, 23, 30, 0).unwrap();
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "UPDATE matches SET played_on = NULL, created_at = ?1",
+                [imported.timestamp_micros()],
+            )?;
+            Ok(())
+        })
+        .await?;
+    let entries = facade.player_directory_entries(vec![id]).await?;
+    assert_eq!(
+        entries[0].last_active,
+        Some(imported.with_timezone(&Local).date_naive().into())
+    );
+    library.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn player_directory_uses_the_requested_page_size() -> anyhow::Result<()> {
     use crate::sqlite_store::codec::Id;
     use rusqlite::params;

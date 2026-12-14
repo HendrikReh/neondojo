@@ -11,7 +11,7 @@ pub(super) struct Visit {
     tab: DetailTab,
     filter: StatsFilter,
     database: Option<Uuid>,
-    page: usize,
+    first_match: usize,
     offset: gpui_kit::Point<gpui_kit::Pixels>,
     focus: InsightFocus,
 }
@@ -45,7 +45,7 @@ pub(super) fn platforms(names: &[String], locale: Locale) -> String {
         .join(", ")
 }
 
-fn fields(profile: &MergeProfile, locale: Locale) -> [String; 6] {
+pub(super) fn fields(profile: &MergeProfile, locale: Locale) -> [String; 6] {
     [
         profile.profile.display_name.clone(),
         profile.profile.country_code.clone().unwrap_or_default(),
@@ -53,10 +53,8 @@ fn fields(profile: &MergeProfile, locale: Locale) -> [String; 6] {
             .birth_year
             .map(|year| year.to_string())
             .unwrap_or_default(),
-        profile
-            .profile_pr
-            .map(|value| format_pr(locale, value))
-            .unwrap_or_default(),
+        // The preview also compares these values to flag discarded data.
+        super::dialogs::pr_input_text(locale, profile.profile_pr),
         profile
             .profile
             .virtual_profile
@@ -246,7 +244,7 @@ impl PlayersWorkspace {
             tab: self.detail_tab,
             filter: self.insight_filter,
             database: self.selected_database_id,
-            page: self.matches_page,
+            first_match: self.matches_page.saturating_sub(1) * self.matches_page_size,
             offset: self.detail_scroll.offset(),
             focus: self
                 .insights_view
@@ -339,7 +337,8 @@ impl PlayersWorkspace {
         }
         self.selection = Some(selection);
         self.selected_database_id = visit.and_then(|v| v.database);
-        self.matches_page = visit.map_or(1, |v| v.page);
+        // The table's page size can change while another profile is open.
+        self.matches_page = visit.map_or(1, |v| 1 + v.first_match / self.matches_page_size);
         self.restore_offset = visit.map(|v| v.offset);
         self.restore_focus = visit.map(|v| v.focus);
         self.detail_scroll.set_offset(Default::default());

@@ -19,7 +19,7 @@ use crate::{
     checker_themes::{CheckerTheme, CoachNote},
     configuration::ErrorThresholds,
     domain_error::DomainError,
-    player_directory::sqlite::DISPLAY_NAME,
+    player_directory::sqlite::{DISPLAY_NAME, PLAYED},
     recurring_mistakes::{MistakeKind, sqlite as decision_index},
     sqlite_store::{
         Store,
@@ -29,11 +29,6 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, ToSql, params_from_iter};
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
-
-/// The played date a match counts on: its played date, or the local date it
-/// was imported, as the decision index stores it.
-const PLAYED: &str =
-    "coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch', 'localtime'))";
 
 /// The CTEs `player_sides` and `scoped`. Binds `?1` (the profile or virtual
 /// profile id), `?2` (the first played date or NULL), `?3` (database id or NULL),
