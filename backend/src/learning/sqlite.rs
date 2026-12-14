@@ -1014,7 +1014,9 @@ mod tests {
             .create_deck("Retention Deck".into())
             .await
             .unwrap();
-        let now = Utc::now();
+        // Keep the three reviews on the same local date even when the test
+        // runs in the first half hour after midnight.
+        let now = crate::learning::daily::local_day_start() + Duration::hours(12);
 
         store
             .write(move |tx| -> ApiResult<()> {
@@ -1081,6 +1083,7 @@ mod tests {
 
         let sum = library.facade.study_overview().await.unwrap();
         assert_eq!(sum.reviews_today, 3);
+        assert_eq!(&sum.activity.ratings[25..], &[1, 1, 3]);
         assert_eq!(sum.streak_days, 3);
         let retention = sum.retention_7d.expect("7d retention present");
         assert!(
