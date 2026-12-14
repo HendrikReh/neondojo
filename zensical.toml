@@ -8,6 +8,7 @@ site_dir = "target/docs-site"
 exclude_docs = """
 /superpowers/
 /research/
+/review/
 /reviews/
 /design/logo/
 """

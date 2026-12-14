@@ -39,7 +39,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::{
-        WindowExt,
+        Disableable, WindowExt,
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
         radio::RadioGroup,
@@ -215,8 +215,58 @@ impl SimilarSearchFilters {
 /// Events emitted by [`SimilarPositionsView`] upward to [`super::PositionsWorkspace`].
 #[derive(Debug, Clone)]
 pub enum SimilarPositionsEvent {
-    BackToSaved,
+    BackToOrigin,
     Workspace(Box<WorkspaceEvent>),
+}
+
+#[derive(Clone)]
+struct PastedTarget {
+    pid: String,
+    mid: Option<String>,
+    setup: neondojo::position_editor::PositionSetup,
+}
+
+impl PastedTarget {
+    fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        let raw = raw
+            .strip_prefix("GNUbg ID:")
+            .or_else(|| raw.strip_prefix("gnubg id:"))
+            .unwrap_or(raw)
+            .trim();
+        let (pid, mid) = raw
+            .split_once(':')
+            .map_or((raw, None), |(p, m)| (p.trim(), Some(m.trim().to_owned())));
+        if pid.len() != 14 {
+            return None;
+        }
+        let setup =
+            crate::workspaces::position_editor::parse_position_input(raw, &Default::default())?;
+        setup.validate().ok()?;
+        Some(Self {
+            pid: pid.to_owned(),
+            mid,
+            setup,
+        })
+    }
+
+    fn preview(&self) -> Position {
+        let setup = &self.setup;
+        Position {
+            id: Uuid::nil(),
+            match_uuid: Uuid::nil(),
+            ordinal: 0,
+            game_no: 0,
+            ply: 0,
+            player: setup.player,
+            board: setup.board.to_vec(),
+            dice: setup.dice.to_vec(),
+            notation: String::new(),
+            cube_enabled: self.mid.as_ref().map(|_| setup.cube_enabled),
+            position_id: self.pid.clone(),
+            gnubg_match_id: self.mid.clone().unwrap_or_default(),
+        }
+    }
 }
 
 /// Complete GPUI Similar Positions & Practice sub-view.
@@ -228,6 +278,9 @@ pub struct SimilarPositionsView {
     dirty: bool,
     table_focus: FocusHandle,
 
+    pub(super) blind: bool,
+    revealed: bool,
+    bookmark_id: Option<Uuid>,
     // Source position & pip-distance search
     source: Option<(Position, String)>,
     filters: SimilarSearchFilters,
@@ -247,6 +300,9 @@ pub struct SimilarPositionsView {
     // Cold-open Position ID lookup
     paste_id_input: Entity<InputState>,
     paste_id_error: Option<SharedString>,
+    pasted: Option<PastedTarget>,
+    occurrences: Option<neondojo::similar_positions::Occurrences>,
+    external: Option<PastedTarget>,
     paste_lookup_task: Option<gpui_kit::Task<()>>,
 
     // Practice history, chart & persisted failed-save retry queue
@@ -298,7 +354,6 @@ impl EventEmitter<SimilarPositionsEvent> for SimilarPositionsView {}
 
 impl SimilarPositionsView {
     pub fn new(persist_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let locale = current_locale(cx);
         let app_ctx = cx.try_global::<DesktopAppContext>().cloned();
         let facade = app_ctx.as_ref().and_then(|c| c.facade());
         let local_state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
@@ -312,20 +367,21 @@ impl SimilarPositionsView {
         let preview_board = cx.new(|cx| themed_board("similar-positions-preview-board", cx));
         let chart = cx.new(SimilarPracticeChartView::new);
         let splitter = PreviewSplitterState::new(persist_path.clone(), cx);
-        let paste_id_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(
-                locale,
-                "position-browser",
-                "similarPastePlaceholder",
-            ))
-        });
+        let paste_id_input =
+            crate::i18n::localized_input("position-browser", "similarPastePlaceholder", window, cx);
         let paste_sub = cx.subscribe_in(
             &paste_id_input,
             window,
-            |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.search_by_pasted_id(cx);
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } => this.search_by_pasted_id(cx),
+                InputEvent::Change => {
+                    this.paste_lookup_task = None;
+                    this.pasted = None;
+                    this.occurrences = None;
+                    this.paste_id_error = None;
+                    cx.notify();
                 }
+                _ => {}
             },
         );
 
@@ -336,6 +392,12 @@ impl SimilarPositionsView {
             history_loaded: false,
             dirty: false,
             table_focus: cx.focus_handle(),
+            blind: false,
+            revealed: false,
+            bookmark_id: None,
+            pasted: None,
+            external: None,
+            occurrences: None,
             source: None,
             filters: SimilarSearchFilters::default(),
             hits: Vec::new(),
@@ -430,48 +492,48 @@ impl SimilarPositionsView {
     fn search_by_pasted_id(&mut self, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
         let raw = self.paste_id_input.read(cx).value().trim().to_owned();
-        let pid = raw.split(':').next().unwrap_or("").trim().to_owned();
-        if pid.len() != 14 {
+        self.paste_lookup_task = None;
+        self.occurrences = None;
+        self.pasted = PastedTarget::parse(&raw);
+        if self.pasted.is_none() {
             self.paste_id_error =
                 Some(I18n::t(locale, "position-browser", "similarInvalidId").into());
             cx.notify();
             return;
         }
-        let Some(facade) = self.facade.clone() else {
+        self.load_occurrences(None, cx);
+    }
+
+    fn load_occurrences(&mut self, after: Option<Uuid>, cx: &mut Context<Self>) {
+        let (Some(facade), Some(target)) = (self.facade.clone(), self.pasted.clone()) else {
             return;
-        };
-        self.paste_id_error = None;
-        let filters = neondojo::position_browser::PositionFilterDefinition {
-            position_id: Some(pid.clone()),
-            ..Default::default()
         };
         let Some(task) = spawn_facade_read(cx, move || async move {
             facade
-                .search_saved_positions(filters, None, Some(1), Some(1))
+                .similar_occurrences(target.pid, target.mid, after)
                 .await
         }) else {
             return;
         };
+        self.paste_id_error = None;
         self.paste_lookup_task = Some(cx.spawn(async move |this, cx| {
             let res = task.await;
             let _ = this.update(cx, |v, cx| {
                 v.paste_lookup_task = None;
                 let locale = current_locale(cx);
                 match res {
-                    Ok(Ok(page)) => {
-                        if let Some(hit) = page.items.into_iter().next() {
-                            v.set_source(hit.position, hit.display_name, cx);
-                        } else {
-                            v.paste_id_error =
-                                Some(I18n::t(locale, "position-browser", "noFilterResults").into());
-                        }
+                    Ok(Ok(page)) if after.is_none() && page.items.is_empty() => v.use_external(cx),
+                    Ok(Ok(mut page)) if after.is_none() && page.items.len() == 1 => {
+                        let (pos, name) = page.items.remove(0);
+                        v.set_source(pos, name, cx);
                     }
+                    Ok(Ok(page)) => v.occurrences = Some(page),
                     Ok(Err(err)) => {
-                        v.paste_id_error = Some(format_domain_error(locale, &err).into());
+                        v.paste_id_error = Some(format_domain_error(locale, &err).into())
                     }
                     Err(_) => {
                         v.paste_id_error =
-                            Some(I18n::t(locale, "app", "error.invalidResponse").into());
+                            Some(I18n::t(locale, "app", "error.invalidResponse").into())
                     }
                 }
                 cx.notify();
@@ -480,8 +542,45 @@ impl SimilarPositionsView {
         cx.notify();
     }
 
+    fn use_external(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.pasted.take() {
+            let name = target.pid.clone();
+            let pos = target.preview();
+            self.external = Some(target);
+            self.filters = SimilarSearchFilters::default();
+            self.start_source(pos, name, cx);
+        }
+    }
+
+    fn change_target(&mut self, cx: &mut Context<Self>) {
+        self.search_task = None;
+        self.bookmark_read = None;
+        self.source = None;
+        self.external = None;
+        self.selected_id = None;
+        self.hits.clear();
+        self.loading = false;
+        self.filters = Default::default();
+        cx.notify();
+    }
+
     /// Sets the target checker occurrence and immediately runs a pip-distance search.
     pub fn set_source(&mut self, position: Position, match_name: String, cx: &mut Context<Self>) {
+        self.external = None;
+        self.start_source(position, match_name, cx);
+    }
+
+    fn start_source(&mut self, position: Position, match_name: String, cx: &mut Context<Self>) {
+        if !matches!(position.dice.as_slice(), [1..=6, 1..=6]) {
+            self.filters.same_dice = false;
+        }
+        self.paste_lookup_task = None;
+        self.pasted = None;
+        self.occurrences = None;
+        self.paste_id_error = None;
+        self.preview_show_target = false;
+        self.revealed = false;
+        self.dirty = false;
         self.source = Some((position, match_name));
         self.page = 1;
         self.selected_id = None;
@@ -559,12 +658,17 @@ impl SimilarPositionsView {
             return;
         };
         let source_id = source_pos.id;
+        let external = self.external.as_ref().map(|t| t.setup.clone());
         let query = self.filters.to_query();
         self.loading = true;
         self.search_error = None;
 
         let Some(task) = spawn_facade_read(cx, move || async move {
-            facade.find_similar_positions(source_id, query).await
+            if let Some(setup) = external {
+                facade.find_similar_setup(setup, query).await
+            } else {
+                facade.find_similar_positions(source_id, query).await
+            }
         }) else {
             self.loading = false;
             return;
@@ -585,8 +689,18 @@ impl SimilarPositionsView {
                         v.search_error = Some(message.into());
                     }
                 }
-                v.page = 1;
-                v.selected_id = v.hits.first().map(|h| h.position.id);
+                let ordered = v.ordered(cx);
+                let idx = ordered
+                    .iter()
+                    .position(|h| Some(h.position.id) == v.selected_id)
+                    .unwrap_or(0);
+                let next = ordered.get(idx).map(|h| h.position.id);
+                if v.selected_id != next {
+                    v.revealed = false;
+                }
+                v.selected_id = next;
+                v.page = idx / SIMILAR_PAGE_SIZE + 1;
+                v.bookmark_id = None;
                 v.sync_preview_board(cx);
                 cx.notify();
             });
@@ -692,20 +806,18 @@ impl SimilarPositionsView {
         cx.notify();
     }
 
-    fn active_preview(&self) -> Option<&SimilarHit> {
+    pub(super) fn active_preview(&self) -> Option<&SimilarHit> {
         self.selected_id
             .and_then(|id| self.hits.iter().find(|h| h.position.id == id))
             .or_else(|| self.hits.first())
     }
 
     fn sync_preview_board(&mut self, cx: &mut Context<Self>) {
-        self.bookmark_read = None;
-        self.preview_bookmarked = None;
         let hit_for_bm = self.active_preview().map(|h| h.position.id);
         let board_data = if self.preview_show_target {
             self.source.as_ref().map(|(pos, name)| {
                 (
-                    position_to_board_position(pos, false),
+                    position_to_board_position(pos, self.blind),
                     name.clone(),
                     String::new(),
                 )
@@ -713,19 +825,28 @@ impl SimilarPositionsView {
         } else {
             self.active_preview().map(|hit| {
                 (
-                    position_to_board_position(&hit.position, false),
+                    position_to_board_position(&hit.position, self.blind && !self.revealed),
                     hit.white.clone(),
                     hit.black.clone(),
                 )
             })
         };
         if let Some((bp, white, black)) = board_data {
+            let show_context =
+                !self.preview_show_target || self.external.as_ref().is_none_or(|t| t.mid.is_some());
             self.preview_board.update(cx, |bv, cx| {
+                bv.set_show_player_bars(show_context, cx);
                 bv.set_show_pip_counts(true, cx);
                 bv.set_position(bp, cx);
                 bv.set_players(white, black, cx);
             });
         }
+        if self.bookmark_id == hit_for_bm {
+            return;
+        }
+        self.bookmark_read = None;
+        self.preview_bookmarked = None;
+        self.bookmark_id = hit_for_bm;
         if let Some(pos_id) = hit_for_bm {
             self.load_preview_bookmark_state(pos_id, cx);
         }
@@ -765,7 +886,12 @@ impl SimilarPositionsView {
         let Some(facade) = self.facade.clone() else {
             return;
         };
-        let currently_saved = self.preview_bookmarked.unwrap_or(false);
+        let Some(currently_saved) = self.preview_bookmarked else {
+            if self.bookmark_read.is_none() {
+                self.load_preview_bookmark_state(pos_id, cx);
+            }
+            return;
+        };
         self.bookmark_busy = true;
         let Some(task) = spawn_facade_write(cx, move || async move {
             if currently_saved {
@@ -825,6 +951,68 @@ impl SimilarPositionsView {
         );
     }
 
+    fn ordered(&self, cx: &App) -> Vec<&SimilarHit> {
+        if self.blind {
+            return self.hits.iter().collect();
+        }
+        let layout = table::Layout::new("similar-results-table", cx);
+        layout.sorted(&self.hits, |hit, col| {
+            use table::SortKey as Key;
+            match col {
+                0 => Key::text(&hit.match_name),
+                1 => Key::text(if hit.position.player == 0 {
+                    &hit.white
+                } else {
+                    &hit.black
+                }),
+                2 => Key::number(hit.position.game_no),
+                3 => Key::number(hit.position.ply),
+                4 => {
+                    let context = decode_match_context(&hit.position.gnubg_match_id);
+                    let own = usize::from(hit.position.player != 0);
+                    if context.length > 0 {
+                        Key::Pair(
+                            context.length - context.scores[own],
+                            context.length - context.scores[1 - own],
+                        )
+                    } else {
+                        Key::Missing
+                    }
+                }
+                5 => Key::number(decode_match_context(&hit.position.gnubg_match_id).cube),
+                6 => Key::text(&hit.position.notation),
+                7 => Key::optional(hit.equity_loss),
+                8 => Key::number(hit.distance),
+                _ => Key::Missing,
+            }
+        })
+    }
+
+    fn select_index(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.ordered(cx).get(idx).map(|h| h.position.id) else {
+            return;
+        };
+        if Some(id) != self.selected_id {
+            self.revealed = false;
+        }
+        self.selected_id = Some(id);
+        self.page = idx / SIMILAR_PAGE_SIZE + 1;
+        self.sync_preview_board(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_blind(&mut self, blind: bool, cx: &mut Context<Self>) {
+        self.blind = blind;
+        self.revealed = false;
+        let idx = self
+            .ordered(cx)
+            .iter()
+            .position(|h| Some(h.position.id) == self.selected_id)
+            .unwrap_or(0);
+        self.select_index(idx, cx);
+        cx.notify();
+    }
+
     fn handle_table_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -834,50 +1022,25 @@ impl SimilarPositionsView {
         if self.hits.is_empty() {
             return;
         }
-        let current = self
-            .active_preview()
-            .and_then(|cur| {
-                self.hits
-                    .iter()
-                    .position(|h| h.position.id == cur.position.id)
-            })
+        let ordered = self.ordered(cx);
+        let current = ordered
+            .iter()
+            .position(|h| Some(h.position.id) == self.selected_id)
             .unwrap_or(0);
-        match event.keystroke.key.as_str() {
-            "up" | "k" => {
-                let next = current.saturating_sub(1);
-                self.selected_id = Some(self.hits[next].position.id);
-                self.sync_preview_board(cx);
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "down" | "j" => {
-                let next = (current + 1).min(self.hits.len() - 1);
-                self.selected_id = Some(self.hits[next].position.id);
-                self.sync_preview_board(cx);
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "home" => {
-                self.selected_id = Some(self.hits[0].position.id);
-                self.sync_preview_board(cx);
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "end" => {
-                let last = self.hits.len() - 1;
-                self.selected_id = Some(self.hits[last].position.id);
-                self.sync_preview_board(cx);
-                cx.stop_propagation();
-                cx.notify();
-            }
+        let next = match event.keystroke.key.as_str() {
+            "up" | "k" => current.saturating_sub(1),
+            "down" | "j" => (current + 1).min(ordered.len() - 1),
+            "home" => 0,
+            "end" => ordered.len() - 1,
             "enter" => {
-                if let Some(hit) = self.hits.get(current).map(clone_similar_hit) {
-                    self.open_hit_in_analysis(&hit, cx);
-                    cx.stop_propagation();
-                }
+                self.open_hit_in_analysis(ordered[current], cx);
+                cx.stop_propagation();
+                return;
             }
-            _ => {}
-        }
+            _ => return,
+        };
+        self.select_index(next, cx);
+        cx.stop_propagation();
     }
 
     fn open_hit_in_analysis(&self, hit: &SimilarHit, cx: &mut Context<Self>) {
@@ -892,14 +1055,24 @@ impl SimilarPositionsView {
     }
 
     fn open_practice_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hits.is_empty() {
+        let hits = self.ordered(cx).into_iter().cloned().collect();
+        self.practice_hits(hits, window, cx);
+    }
+
+    pub(super) fn practice_hits(
+        &mut self,
+        mut hits: Vec<SimilarHit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        hits.retain(|h| matches!(h.position.dice.as_slice(), [1..=6, 1..=6]));
+        if hits.is_empty() {
             return;
         }
         let locale = current_locale(cx);
         let busy = ModalBusyLock::new_entity(false, cx);
         let parent = cx.entity();
         let facade = self.facade.clone();
-        let hits: Vec<SimilarHit> = self.hits.iter().map(clone_similar_hit).collect();
         let dialog = cx.new(|cx| {
             SimilarPracticeSessionView::new(facade, hits, parent, busy.clone(), window, cx)
         });
@@ -1126,6 +1299,64 @@ impl Render for SimilarPositionsView {
         let Some((source_pos, match_name)) = self.source.clone() else {
             let ent_back = ent.clone();
             let ent_paste = ent.clone();
+            let picker = self.occurrences.as_ref().map(|page| {
+                let mut options = div()
+                    .id("similar-occurrences")
+                    .max_h(px(f32::from(_window.viewport_size().height) * 0.46))
+                    .overflow_y_scroll()
+                    .v_flex()
+                    .gap(px(4.))
+                    .child(pb("occurrence"));
+                for (pos, name) in &page.items {
+                    let ctx = decode_match_context(&pos.gnubg_match_id);
+                    let label = format!(
+                        "{} · {} {} · {} {} · {} · {}–{} / {} · {} {}",
+                        name,
+                        pb("gameNumber"),
+                        pos.game_no,
+                        pb("moveNumber"),
+                        pos.ply,
+                        super::dice_label(&pos.dice),
+                        ctx.scores[0],
+                        ctx.scores[1],
+                        ctx.length,
+                        ds("cube"),
+                        ctx.cube
+                    );
+                    let pos = pos.clone();
+                    let name = name.clone();
+                    let owner = ent.clone();
+                    options = options.child(
+                        ActionButton::new(SharedString::from(format!("occ-{}", pos.id)))
+                            .label(label)
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                owner
+                                    .update(cx, |v, cx| v.set_source(pos.clone(), name.clone(), cx))
+                            }),
+                    );
+                }
+                let owner = ent.clone();
+                options = options.child(
+                    ActionButton::new("similar-external")
+                        .label(pb("boardOnly"))
+                        .palette(p)
+                        .on_click(move |_, _, cx| owner.update(cx, |v, cx| v.use_external(cx))),
+                );
+                if let Some(next) = page.next {
+                    let owner = ent.clone();
+                    options = options.child(
+                        ActionButton::new("more-occurrences")
+                            .disabled(self.paste_lookup_task.is_some())
+                            .label(pb("nextOccurrences"))
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                owner.update(cx, |v, cx| v.load_occurrences(Some(next), cx))
+                            }),
+                    );
+                }
+                options
+            });
             return root
                 .child(
                     div()
@@ -1137,12 +1368,12 @@ impl Render for SimilarPositionsView {
                                 .action(
                                     ActionButton::new("similar-go-saved")
                                         .icon(ActionIconName::Back)
-                                        .label(pb("backToSaved"))
+                                        .label(pb("backOrigin"))
                                         .primary()
                                         .palette(p)
                                         .on_click(move |_, _, cx| {
                                             ent_back.update(cx, |_, cx| {
-                                                cx.emit(SimilarPositionsEvent::BackToSaved);
+                                                cx.emit(SimilarPositionsEvent::BackToOrigin);
                                             });
                                         }),
                                 )
@@ -1167,7 +1398,7 @@ impl Render for SimilarPositionsView {
                                         .text_color(p.muted)
                                         .child(pb("similarPasteId")),
                                 )
-                                .child(div().w(px(220.0)).child(
+                                .child(div().w(px(308.0)).child(
                                     Input::new(&self.paste_id_input).id("similar-paste-id-input"),
                                 ))
                                 .child(
@@ -1188,9 +1419,11 @@ impl Render for SimilarPositionsView {
                             )
                         }),
                 )
+                .when_some(picker, |el, picker| el.child(picker))
                 .child(self.render_history_section(p, locale, cx));
         };
 
+        let has_context = self.external.as_ref().is_none_or(|t| t.mid.is_some());
         let source_ctx = decode_match_context(&source_pos.gnubg_match_id);
         let same_score_label = pb(if source_ctx.length > 0 {
             "sameMatchScore"
@@ -1218,24 +1451,36 @@ impl Render for SimilarPositionsView {
                             .v_flex()
                             .gap(px(2.0))
                             .child(div().text_panel().text_color(p.text).child(pb("similar")))
-                            .child(div().text_meta().text_color(p.muted).child(format!(
-                                "{match_name} · {} {} · {} {}",
-                                pb("gameNumber"),
-                                source_pos.game_no,
-                                pb("moveNumber"),
-                                source_pos.ply
-                            ))),
+                            .child(div().text_meta().text_color(p.muted).child(
+                                if self.external.is_some() {
+                                    match_name.clone()
+                                } else {
+                                    format!(
+                                        "{match_name} · {} {} · {} {}",
+                                        pb("gameNumber"),
+                                        source_pos.game_no,
+                                        pb("moveNumber"),
+                                        source_pos.ply
+                                    )
+                                },
+                            )),
+                    )
+                    .child(
+                        ActionButton::new("similar-change-target")
+                            .label(pb("changeTarget"))
+                            .palette(p)
+                            .on_click(cx.listener(|v, _, _, cx| v.change_target(cx))),
                     )
                     .child(
                         ActionButton::new("similar-back-saved-btn")
                             .icon(ActionIconName::Back)
-                            .label(pb("backToSaved"))
+                            .label(pb("backOrigin"))
                             .palette(p)
                             .on_click({
                                 let ent_b = ent.clone();
                                 move |_, _, cx| {
                                     ent_b.update(cx, |_, cx| {
-                                        cx.emit(SimilarPositionsEvent::BackToSaved);
+                                        cx.emit(SimilarPositionsEvent::BackToOrigin);
                                     });
                                 }
                             }),
@@ -1249,6 +1494,10 @@ impl Render for SimilarPositionsView {
                     .gap(px(6.0))
                     .child(
                         Checkbox::new("similar-toggle-same-dice")
+                            .disabled(
+                                !has_context
+                                    || !matches!(source_pos.dice.as_slice(), [1..=6, 1..=6]),
+                            )
                             .label(pb("sameDice"))
                             .checked(self.filters.same_dice)
                             .on_change(cx.listener(|view, &checked, _, cx| {
@@ -1258,6 +1507,7 @@ impl Render for SimilarPositionsView {
                     )
                     .child(
                         Checkbox::new("similar-toggle-same-score")
+                            .disabled(!has_context)
                             .label(same_score_label)
                             .checked(self.filters.same_score)
                             .on_change(cx.listener(|view, &checked, _, cx| {
@@ -1267,6 +1517,7 @@ impl Render for SimilarPositionsView {
                     )
                     .child(
                         Checkbox::new("similar-toggle-same-cube")
+                            .disabled(!has_context)
                             .label(pb("sameCube"))
                             .checked(self.filters.same_cube)
                             .on_change(cx.listener(|view, &checked, _, cx| {
@@ -1276,6 +1527,7 @@ impl Render for SimilarPositionsView {
                     )
                     .child(
                         Checkbox::new("similar-toggle-current-match")
+                            .disabled(self.external.is_some())
                             .label(pb("includeCurrentMatch"))
                             .checked(self.filters.include_current_match)
                             .on_change(cx.listener(|view, &checked, _, cx| {
@@ -1289,7 +1541,12 @@ impl Render for SimilarPositionsView {
                             .icon(ActionIconName::Cards)
                             .label(pb("practiceResults"))
                             .primary()
-                            .disabled(self.hits.is_empty())
+                            .disabled(
+                                self.loading
+                                    || !self.hits.iter().any(|h| {
+                                        matches!(h.position.dice.as_slice(), [1..=6, 1..=6])
+                                    }),
+                            )
                             .palette(p)
                             .on_click(move |_, window, cx| {
                                 ent_p.update(cx, |v, cx| v.open_practice_modal(window, cx));
@@ -1312,7 +1569,8 @@ impl Render for SimilarPositionsView {
 
         if self.loading {
             root = root.child(div().text_body().text_color(p.muted).child(pb("loading")));
-        } else if self.hits.is_empty() && self.search_error.is_none() {
+        }
+        if !self.loading && self.hits.is_empty() && self.search_error.is_none() {
             let ent = ent.clone();
             let broadest = SimilarSearchFilters {
                 include_current_match: true,
@@ -1338,7 +1596,7 @@ impl Render for SimilarPositionsView {
                                         v.run_search(cx);
                                         cx.notify();
                                     } else {
-                                        cx.emit(SimilarPositionsEvent::BackToSaved);
+                                        cx.emit(SimilarPositionsEvent::BackToOrigin);
                                     }
                                 })
                             }),
@@ -1363,42 +1621,20 @@ impl Render for SimilarPositionsView {
                 (Fixed(76.), ds("loss")),
                 (Fixed(80.), pb("checkerDistance")),
             ]);
-            let sorted = layout.sorted(&self.hits, |hit, col| {
-                use table::SortKey as Key;
-                match col {
-                    0 => Key::text(&hit.match_name),
-                    1 => Key::text(if hit.position.player == 0 {
-                        &hit.white
-                    } else {
-                        &hit.black
-                    }),
-                    2 => Key::number(hit.position.game_no),
-                    3 => Key::number(hit.position.ply),
-                    4 => {
-                        let context = decode_match_context(&hit.position.gnubg_match_id);
-                        let own = usize::from(hit.position.player != 0);
-                        if context.length > 0 {
-                            Key::Pair(
-                                context.length - context.scores[own],
-                                context.length - context.scores[1 - own],
-                            )
-                        } else {
-                            Key::Missing
-                        }
-                    }
-                    5 => Key::number(decode_match_context(&hit.position.gnubg_match_id).cube),
-                    6 => Key::text(&hit.position.notation),
-                    7 => Key::optional(hit.equity_loss),
-                    8 => Key::number(hit.distance),
-                    _ => Key::Missing,
-                }
-            });
+            let sorted = self.ordered(cx);
             let page_rows = &sorted[start..(start + SIMILAR_PAGE_SIZE).min(sorted.len())];
-            let header = layout
-                .aligned_text_header("similar-results-head", p, &columns, |i| {
-                    i + 1 == columns.len()
-                })
-                .gap_0();
+            let header = table::header("similar-results-head", p).gap_0().children(
+                columns.iter().enumerate().map(|(i, (width, label))| {
+                    let owner = ent.clone();
+                    width.apply(if self.blind {
+                        table::head(i + 1).child(*label)
+                    } else {
+                        layout.heading_with(table::head(i + 1), i, label, p, move |_, cx| {
+                            owner.update(cx, |v, cx| v.select_index(0, cx));
+                        })
+                    })
+                }),
+            );
             let results =
                 table::sized(
                     "similar-results-table",
@@ -1459,8 +1695,8 @@ impl Render for SimilarPositionsView {
                         format_int(locale, i64::from(hit.position.ply)),
                         score_txt,
                         cube_txt,
-                        played,
-                        loss,
+                        if self.blind { "—".into() } else { played },
+                        if self.blind { "—".into() } else { loss },
                         format_int(locale, i64::from(hit.distance)),
                     ];
                     let hit_dbl = clone_similar_hit(hit);
@@ -1482,8 +1718,7 @@ impl Render for SimilarPositionsView {
                     .on_click(move |event, window, cx| {
                         ent_sel.update(cx, |v, cx| {
                             window.focus(&v.table_focus, cx);
-                            v.selected_id = Some(hit_id);
-                            v.sync_preview_board(cx);
+                            v.select_index(start + row_index, cx);
                             if event.click_count() >= 2 {
                                 v.open_hit_in_analysis(&hit_dbl, cx);
                             }
@@ -1522,14 +1757,13 @@ impl Render for SimilarPositionsView {
                         .palette(p)
                         .on_select(move |target, _, cx| {
                             ent_pg.update(cx, |v, cx| {
-                                v.page = target;
-                                cx.notify();
+                                v.select_index((target - 1) * SIMILAR_PAGE_SIZE, cx);
                             });
                         }),
                 ),
             );
 
-            let preview_w = px(self.splitter.width);
+            let preview_w = super::pane_width(self.splitter.width, _window);
             let preview_pane = self.active_preview().map(clone_similar_hit).map(|prev| {
                 let ctx = decode_match_context(&prev.position.gnubg_match_id);
                 let match_ctx_str = if ctx.length > 0 {
@@ -1553,10 +1787,25 @@ impl Render for SimilarPositionsView {
                 let ent_deck = ent.clone();
                 let ent_bm = ent.clone();
                 let ent_toggle = ent.clone();
-                let is_saved = self.preview_bookmarked.unwrap_or(false);
+                let is_saved = self.preview_bookmarked == Some(true);
+                let bookmark_hint = match self.preview_bookmarked {
+                    Some(true) => "remove",
+                    Some(false) => "save",
+                    None if self.bookmark_read.is_some() => "loading",
+                    None => "loadError",
+                };
+                let owner = ent.clone();
+                let played = localize_decision(locale, &prev.position.notation);
+                let loss = prev
+                    .equity_loss
+                    .map(|v| format_decimal(locale, v, 3, 3))
+                    .unwrap_or_else(|| "—".into());
                 // Unified inspector order: Header -> Board (+ Hit/Target toggle) -> Compact single-row action bar -> Metrics
                 div()
                     .id("similar-preview-pane")
+                    .test_support()
+                    .h_full()
+                    .overflow_y_scroll()
                     .v_flex()
                     .gap(px(8.0))
                     .w(preview_w)
@@ -1586,9 +1835,42 @@ impl Render for SimilarPositionsView {
                     .child(
                         div()
                             .w_full()
-                            .h(px(264.0))
+                            .h(super::board_height(f32::from(preview_w), _window))
+                            .flex_shrink_0()
                             .child(self.preview_board.clone()),
                     )
+                    .when(self.blind && !self.revealed, |el| {
+                        el.child(
+                            ActionButton::new("similar-reveal")
+                                .label(pb("revealOne"))
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    owner.update(cx, |v, cx| {
+                                        v.revealed = true;
+                                        v.sync_preview_board(cx);
+                                        cx.notify();
+                                    })
+                                }),
+                        )
+                    })
+                    .when(
+                        (!self.blind || self.revealed) && !self.preview_show_target,
+                        |el| {
+                            el.child(div().text_meta().text_color(p.muted).child(format!(
+                                "{} {} · {} {}",
+                                ds("played"),
+                                played,
+                                pb("localLoss"),
+                                loss
+                            )))
+                        },
+                    )
+                    .child(super::comparison::differences(
+                        &source_pos,
+                        &prev.position,
+                        locale,
+                        p,
+                    ))
                     .child(
                         div()
                             .h_flex()
@@ -1634,11 +1916,7 @@ impl Render for SimilarPositionsView {
                                     } else {
                                         ActionIconName::Bookmark
                                     })
-                                    .tooltip(I18n::t(
-                                        locale,
-                                        "position-bookmark",
-                                        if is_saved { "remove" } else { "save" },
-                                    ))
+                                    .tooltip(I18n::t(locale, "position-bookmark", bookmark_hint))
                                     .compact()
                                     .disabled(self.bookmark_busy || self.bookmark_read.is_some())
                                     .palette(p)
@@ -2651,6 +2929,66 @@ mod tests {
                 assert!(!view.summary_saved);
             });
         });
+    }
+
+    #[test]
+    fn pasted_position_only_has_no_invented_context() {
+        let plain = PastedTarget::parse("4HPwATDgc/ABMA").unwrap();
+        assert!(plain.preview().gnubg_match_id.is_empty());
+        assert_eq!(plain.preview().cube_enabled, None);
+        assert!(PastedTarget::parse("4HPwATDgc/ABMA:invalid").is_none());
+        let combined = PastedTarget::parse("GNUbg ID: 4HPwATDgc/ABMA:cInlAAAAAAAE").unwrap();
+        assert_eq!(combined.preview().gnubg_match_id, "cInlAAAAAAAE");
+        assert_eq!(combined.preview().dice, [3, 1]);
+    }
+
+    #[gpui_kit::test]
+    fn ordered_selection_crosses_pages_and_reconceals_answers(cx: &mut gpui_kit::TestAppContext) {
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            let mut state = LocalUiState::default();
+            state
+                .tables
+                .entry("similar-results-table".into())
+                .or_default()
+                .sort = Some(crate::local_state::TableSort::new("3", true));
+            crate::configure_app(state, false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| SimilarPositionsView::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, _, cx| {
+            view.update(cx, |v, cx| {
+                let hits = (1..=30)
+                    .map(|ply| SimilarHit {
+                        position: super::super::tests::sample_position(
+                            Uuid::new_v4(),
+                            Uuid::new_v4(),
+                            1,
+                            ply,
+                        ),
+                        match_name: "Match".into(),
+                        white: "White".into(),
+                        black: "Black".into(),
+                        distance: ply,
+                        equity_loss: None,
+                    })
+                    .collect();
+                v.set_hits_for_test(hits, cx);
+                v.select_index(25, cx);
+                assert_eq!(v.page, 2);
+                assert_eq!(v.active_preview().unwrap().position.ply, 5);
+                v.set_blind(true, cx);
+                assert_eq!(v.page, 1);
+                assert_eq!(v.active_preview().unwrap().position.ply, 5);
+                v.revealed = true;
+                v.select_index(5, cx);
+                assert!(!v.revealed);
+                assert_eq!(v.active_preview().unwrap().position.ply, 6);
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

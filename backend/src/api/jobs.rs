@@ -29,7 +29,7 @@ pub struct JobRequest {
 pub(crate) async fn submit_position_job(
     state: &AppState,
     request: JobRequest,
-) -> Result<Job, DomainError> {
+) -> Result<(Job, bool), DomainError> {
     crate::play::require_position_review_available_in(state, request.position_id).await?;
     let engine_id = request.engine_id.as_ref().map(MatchAnalysisEngine::id);
     let (settings, snapshot) =
@@ -56,8 +56,8 @@ pub(crate) async fn submit_position_job(
         PositionJobKind::Analysis => "analysis",
         PositionJobKind::Dice => "dice",
     };
-    let job = {
-        crate::jobs::sqlite::create_position_job(
+    let (job, created) = {
+        crate::jobs::sqlite::submit_position_job(
             state.library(),
             request.position_id,
             kind,
@@ -68,7 +68,7 @@ pub(crate) async fn submit_position_job(
     };
     state.notify_job_status(job.id);
     state.wake.notify_one();
-    Ok(job)
+    Ok((job, created))
 }
 
 /// A position on the store `state` runs on.

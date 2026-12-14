@@ -101,6 +101,44 @@ async fn grade(facade: &BackendFacade, card: Uuid, version: i64) -> ReviewResult
 }
 
 #[tokio::test]
+async fn decision_history_uses_the_shared_schedule_and_exact_cube_rules() {
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    seed_cards(&library, &[(FIRST, "Opening")]).await;
+    library.store().write(|tx|->anyhow::Result<()>{
+        tx.execute("UPDATE learning_cards SET signature='4HPwATDgc/ABMA:cInlAAAAAAAE:checker' WHERE id=?1",[Id(FIRST)])?;
+        Ok(())
+    }).await.unwrap();
+    let f = &library.facade;
+    deck_with(f, "One", &[FIRST]).await;
+    deck_with(f, "Two", &[FIRST]).await;
+    grade(f, FIRST, 0).await;
+    let mut pos = f.get_card(FIRST).await.unwrap().card.position.unwrap();
+    pos.id = Uuid::new_v4();
+    let h = f
+        .decision_history(pos.clone(), "checker".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(h.card.review_count, 1);
+    assert_eq!(h.ratings.len(), 1);
+    assert_eq!(h.ratings[0].1, "good");
+    assert!(
+        f.decision_history(pos.clone(), "cube_offer".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    pos.cube_enabled = Some(false);
+    assert!(
+        f.decision_history(pos, "checker".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    library.close().await;
+}
+
+#[tokio::test]
 async fn native_allowance_counts_shared_cards_once_and_resets_at_local_midnight() {
     let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let facade = &library.facade;

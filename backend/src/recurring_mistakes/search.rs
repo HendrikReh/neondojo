@@ -163,6 +163,7 @@ impl LossDirection {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DecisionSearchSort {
     Match,
+    Dice,
     Move,
     Kind,
     Score,

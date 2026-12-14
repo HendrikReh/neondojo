@@ -315,6 +315,7 @@ pub struct BoardView {
     show_move_chooser: bool,
     show_both_dice_colors: bool,
     review_outline: Option<Hsla>,
+    review_points: Option<([bool; 26], Hsla)>,
     interaction: Option<BoardInteractionState>,
     animation: BoardAnimationState,
     /// When `true`, an external coordinator (such as `PlayAnimationEntity`) owns
@@ -366,6 +367,7 @@ impl BoardView {
             show_move_chooser: true,
             show_both_dice_colors: false,
             review_outline: None,
+            review_points: None,
             interaction: None,
             animation: BoardAnimationState::default(),
             external_animation_clock: false,
@@ -547,6 +549,18 @@ impl BoardView {
         }
         self.show_both_dice_colors = show;
         cx.notify();
+    }
+
+    /// Mark absolute points (including both bars) without changing play input or hit testing.
+    pub fn set_review_points(
+        &mut self,
+        points: Option<([bool; 26], Hsla)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.review_points != points {
+            self.review_points = points;
+            cx.notify();
+        }
     }
 
     pub fn set_review_outline(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
@@ -812,6 +826,7 @@ struct PaintSnapshot {
     dice_pressed: bool,
     cube_hover: bool,
     cube_pressed: bool,
+    review_points: Option<([bool; 26], Hsla)>,
     source_points: Vec<i32>,
     motions: Vec<CheckerMotion>,
     motion_before: [i32; 26],
@@ -1330,6 +1345,7 @@ impl Render for BoardView {
             dice_pressed: self.pressed_dice,
             cube_hover: self.hover_cube,
             cube_pressed: self.pressed_cube,
+            review_points: self.review_points,
             source_points,
             motions,
             motion_before,
@@ -1845,6 +1861,24 @@ fn paint_board(
                 stack.total,
                 white,
             );
+        }
+    }
+
+    // Ring the innermost checker slot at the rail, even when the point is empty.
+    // The same absolute stack geometry handles both orientations and artwork families.
+    if let Some((points, color)) = &s.review_points {
+        for (pt, &marked) in points.iter().enumerate() {
+            if !marked {
+                continue;
+            }
+            let stack = point_stack_geometry(pt as i32, s.static_board[pt], &s.geom);
+            let center = transform.map_point(LogicalPoint::new(
+                stack.x + stack.width / 2.,
+                stack.y + stack.height / 2.,
+            ));
+            let radius = transform.scale_len(stack.width.min(stack.height) * 0.43);
+            paint_circle_stroke(window, center, radius, rgb(0x151515).into(), px(3.));
+            paint_circle_stroke(window, center, radius, *color, px(1.7));
         }
     }
 

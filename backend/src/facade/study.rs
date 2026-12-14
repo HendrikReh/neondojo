@@ -243,6 +243,19 @@ impl BackendFacade {
         })
     }
 
+    pub fn decision_history(
+        &self,
+        position: crate::model::Position,
+        kind: String,
+    ) -> FacadeFuture<'_, Option<learning::DecisionHistory>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::decision_history(self.state.library(), position, kind)
+                .await
+                .map_err(Into::into)
+        })
+    }
+
     pub fn get_card(&self, card_id: Uuid) -> FacadeFuture<'_, CardBrowseItem> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;

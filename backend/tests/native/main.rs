@@ -11,6 +11,7 @@ mod ogxm_import;
 mod position_editor;
 mod saved_filters;
 mod similar_practice;
+mod similar_sources;
 
 use neondojo::{
     api::AppState, engine::Engine, facade::BackendFacade, library::Library,

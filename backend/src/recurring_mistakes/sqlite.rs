@@ -1087,6 +1087,10 @@ fn sort_keys(sort: DecisionSearchSort) -> &'static [&'static str] {
             "d.away_opponent",
             "CASE d.hit ->> '$.crawford' WHEN 1 THEN 'true' WHEN 0 THEN 'false' END",
         ],
+        DecisionSearchSort::Dice => &[
+            "CASE WHEN d.question_kind='checker' THEN max(d.hit ->> '$.position.dice[0]',d.hit ->> '$.position.dice[1]') END",
+            "CASE WHEN d.question_kind='checker' THEN min(d.hit ->> '$.position.dice[0]',d.hit ->> '$.position.dice[1]') END",
+        ],
         DecisionSearchSort::Cube => &["d.cube_value"],
         DecisionSearchSort::Played => &["nd_lower(d.hit ->> '$.played')"],
         DecisionSearchSort::Best => &["nd_lower(d.hit ->> '$.best')"],

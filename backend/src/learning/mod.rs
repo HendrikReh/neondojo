@@ -50,6 +50,13 @@ pub(crate) use management::{
     remove_cards_service, resolve_duplicate_service,
 };
 mod reviews;
+pub(crate) use reviews::sqlite::decision_history;
+
+/// Shared schedule and most recent native ratings, independent of deck membership.
+pub struct DecisionHistory {
+    pub card: CardQuestion,
+    pub ratings: Vec<(DateTime<Utc>, String)>,
+}
 mod rounds;
 pub use rounds::{
     PracticeRound, RoundAdvance, RoundAnswer, RoundResult, RoundSummary, RoundVersion,

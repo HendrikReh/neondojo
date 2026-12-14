@@ -441,6 +441,41 @@ fn require_review_available(db: &Connection, card: &CardRow) -> ApiResult<()> {
     Ok(())
 }
 
+pub(crate) async fn decision_history(
+    library: &Store,
+    position: crate::model::Position,
+    kind: String,
+) -> ApiResult<Option<crate::learning::DecisionHistory>> {
+    let signature = crate::learning::card_writes::decision_signature(&position, &kind);
+    library
+        .read(move |db| {
+            let id: Option<Id> = db
+                .query_row(
+                    "SELECT id FROM learning_cards WHERE signature = ?1",
+                    [signature],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(id) = id else {
+                return Ok(None);
+            };
+            let row = read_card(db, id.0)?.ok_or_else(ApiError::missing)?;
+            require_review_available(db, &row)?;
+            let mut statement = db.prepare(
+                "SELECT reviewed_at, rating FROM card_reviews WHERE card_id=?1
+                 ORDER BY reviewed_at DESC, request_id DESC LIMIT 10",
+            )?;
+            let ratings = statement
+                .query_map([id], |r| Ok((r.get::<_, Micros>(0)?.0, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Some(crate::learning::DecisionHistory {
+                card: row.question(),
+                ratings,
+            }))
+        })
+        .await
+}
+
 /// [`preview`](super::super::exercises::preview) on a library.
 pub(in crate::learning) async fn preview(
     library: &Store,
