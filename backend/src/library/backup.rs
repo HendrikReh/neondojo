@@ -1053,7 +1053,7 @@ fn retire_source_work(tx: &Transaction<'_>, now: DateTime<Utc>) -> Result<()> {
     )?;
     tx.execute(
         "UPDATE match_assessments
-         SET status = 'failed',
+         SET status = 'failed', prompt_text = NULL,
              error_code = 'interrupted',
              lease_token = NULL,
              lease_until = NULL

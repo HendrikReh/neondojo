@@ -62,7 +62,7 @@ pub static SCHEMA: Schema = Schema {
     steps: &[
         version_1, version_2, version_3, version_4, version_5, version_6, version_7, version_8,
         version_9, version_10, version_11, version_12, version_13, version_14, version_15,
-        version_16, version_17, version_18,
+        version_16, version_17, version_18, version_19,
     ],
     functions: functions::register,
     // Released schemas are immutable. Add future changes in a new step.
@@ -240,6 +240,16 @@ fn version_17(tx: &Transaction<'_>) -> Result<()> {
 
 fn version_18(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(include_str!("schema_v18.sql"))?;
+    Ok(())
+}
+
+fn version_19(tx: &Transaction<'_>) -> Result<()> {
+    // Only pending work needs the instructions. Existing queued jobs predate the editor.
+    tx.execute_batch("ALTER TABLE match_assessments ADD COLUMN prompt_text TEXT")?;
+    tx.execute(
+        "UPDATE match_assessments SET prompt_text = ?1 WHERE status = 'queued'",
+        [include_str!("../match_assessment/prompt.txt")],
+    )?;
     Ok(())
 }
 

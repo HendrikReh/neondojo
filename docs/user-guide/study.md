@@ -96,7 +96,7 @@ A **learning review** archives your decisions from **Playing**. Money games gene
 
 - **Filter & badges:** Filter the archive by **All**, **Point matches**, **Money**, or **Assessed**. Matches with a saved AI assessment show an **AI assessed** badge; hovering `—` in the PR column explains why assisted or unrated matches have no PR.
 - **Decisions and attempts:** Lists first attempts, retries, and corrections. Click any row (or press **Enter**/**Space**) to inspect the archived board with **Initial**, **Arrows**, and **Final** views.
-- **AI assessment** *(optional, point matches only)*: Summarizes your match across ten topics, highlights up to three key decisions linked to their boards, and suggests practice tasks. Configure OpenAI (default `gpt-6.2-sol` with selectable reasoning effort) or a compatible Chat Completions endpoint in **Settings → AI provider**. Requests omit personal names, free-text notes, and raw SGF.
+- **AI assessment** *(optional, point matches only)*: Summarizes your match across ten topics, highlights up to three key decisions linked to their boards, and suggests practice tasks. Configure OpenAI (default `gpt-6.2-sol` with selectable reasoning effort) or a compatible Chat Completions endpoint in **Settings → AI provider → Connection**. In [**Assessment prompt**](../reference/settings.md#ai-provider), choose an example or write your own instructions and click **Apply**. The provider receives your prompt. The match data omits personal names, free-text notes and raw SGF.
 - Use **Left**/**Right** to switch report tabs, **⌘F** to search within a report, and **Escape** to return to the archive.
 
 Details: [Reports](../reference/study.md#reports) · [AI assessment](../reference/study.md#ai-assessment)

@@ -1,10 +1,12 @@
 //! Assessments own their queue because the source is a saved report, not a library match.
 mod evidence;
 mod openai;
+mod prompts;
 mod sqlite;
 pub use openai::{
     AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL, ReasoningEffort,
 };
+pub use prompts::{AssessmentPrompt, AssessmentPrompts};
 
 use crate::domain_error::DomainError;
 use crate::{
@@ -15,6 +17,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+// The structured report contract controls reuse, so changing coaching
+// instructions never hides a completed assessment or starts a paid request.
 const PROMPT_VERSION: i32 = 1;
 /// A running job's lease outlasts the provider request, so a slow but valid
 /// report is still saved and only a stopped worker's job is marked interrupted.
@@ -162,7 +166,7 @@ impl From<JobRow> for AssessmentJob {
     }
 }
 
-fn availability(provider: &AssessmentProvider, session: &PlaySession) -> Availability {
+fn availability(configured: bool, session: &PlaySession) -> Availability {
     if session.match_length <= 0 {
         Availability::Unsupported
     } else if !session.review.as_ref().is_some_and(|review| {
@@ -174,7 +178,7 @@ fn availability(provider: &AssessmentProvider, session: &PlaySession) -> Availab
         })
     }) {
         Availability::MissingAnalysis
-    } else if !provider.configured() {
+    } else if !configured {
         Availability::NotConfigured
     } else {
         Availability::Ready
@@ -220,10 +224,17 @@ pub(crate) async fn start_assessment_service(
             ));
         }
         Availability::NotConfigured => {
-            return Err(DomainError::unavailable("AI provider is not configured"));
+            return Err(DomainError::unavailable(
+                "AI provider or assessment prompt is not configured",
+            ));
         }
         Availability::Ready => {}
     }
+    let prompts = state.assessment_prompts();
+    let prompt = prompts
+        .as_deref()
+        .and_then(AssessmentPrompts::active)
+        .ok_or_else(|| DomainError::unavailable("Assessment prompt is not configured"))?;
     let provider = state.assessment_provider();
     if !provider.configured() {
         return Err(DomainError::unavailable("AI provider is not configured"));
@@ -235,6 +246,7 @@ pub(crate) async fn start_assessment_service(
                 report_id: id,
                 report_version: session.version,
                 language: language.clone(),
+                prompt: prompt.text.clone(),
                 model: provider.model().to_owned(),
                 base_url: provider.base_url().to_owned(),
                 reasoning_effort: provider.reasoning_effort(),
@@ -255,7 +267,13 @@ async fn load(
 ) -> ApiResult<AssessmentState> {
     let job = { sqlite::job(state.library(), id, session, language).await? };
     Ok(AssessmentState {
-        availability: availability(&state.assessment_provider(), session),
+        availability: availability(
+            state.assessment_provider().configured()
+                && state
+                    .assessment_prompts()
+                    .is_some_and(|library| library.active().is_some()),
+            session,
+        ),
         abbreviated_match: session.match_forfeited,
         job,
     })
@@ -268,6 +286,7 @@ struct Claimed {
     language: String,
     model: String,
     provider_base_url: String,
+    prompt: String,
     reasoning_effort: Option<ReasoningEffort>,
 }
 
@@ -354,7 +373,7 @@ async fn execute(
         .map_err(|_| "source_unavailable")?
         .map_err(|_| "source_unavailable")?;
     let output = provider
-        .generate(&job.model, job.reasoning_effort, &input)
+        .generate(&job.model, job.reasoning_effort, &job.prompt, &input)
         .await?;
     evidence::validate(&output, &input)
         .then_some(output)

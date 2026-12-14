@@ -61,6 +61,7 @@ pub(super) struct Request {
     pub(super) language: String,
     pub(super) model: String,
     pub(super) base_url: String,
+    pub(super) prompt: String,
     pub(super) reasoning_effort: Option<ReasoningEffort>,
 }
 
@@ -73,12 +74,13 @@ pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
             tx.execute(
                 "INSERT INTO match_assessments
                     (id, report_id, report_version, language, prompt_version, model,
-                     provider_base_url, reasoning_effort, status, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9)
+                     provider_base_url, reasoning_effort, status, created_at, prompt_text)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9, ?10)
                  ON CONFLICT (report_id, report_version, language, prompt_version) DO UPDATE
                     SET status = 'queued', error_code = NULL, model = excluded.model,
                         provider_base_url = excluded.provider_base_url,
                         reasoning_effort = excluded.reasoning_effort,
+                        prompt_text = excluded.prompt_text,
                         created_at = excluded.created_at
                  WHERE match_assessments.status = 'failed'",
                 params![
@@ -91,6 +93,7 @@ pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
                     request.base_url,
                     request.reasoning_effort.map(ReasoningEffort::as_str),
                     Micros(now),
+                    request.prompt,
                 ],
             )?;
             Ok(())
@@ -108,7 +111,7 @@ pub(super) async fn claim(library: &Store, token: Uuid) -> Result<Option<Claimed
             // An expired request may already have been billed. Retry only on
             // explicit user action.
             tx.prepare_cached(
-                "UPDATE match_assessments SET status = 'failed', error_code = 'interrupted',
+                "UPDATE match_assessments SET status = 'failed', error_code = 'interrupted', prompt_text = NULL,
                      lease_token = NULL, lease_until = NULL
                  WHERE status IN ('queued', 'running') AND status = 'running' AND lease_until <= ?1",
             )?.execute([Micros(now)])?;
@@ -120,7 +123,7 @@ pub(super) async fn claim(library: &Store, token: Uuid) -> Result<Option<Claimed
                                  WHERE status IN ('queued', 'running') AND status = 'queued'
                                  ORDER BY created_at, id LIMIT 1)
                      RETURNING id, report_id, report_version, language, model,
-                         provider_base_url, reasoning_effort",
+                         provider_base_url, reasoning_effort, prompt_text",
                 )?
                 .query_row(
                     params![
@@ -135,6 +138,7 @@ pub(super) async fn claim(library: &Store, token: Uuid) -> Result<Option<Claimed
                             language: row.get(3)?,
                             model: row.get(4)?,
                             provider_base_url: row.get(5)?,
+                            prompt: row.get(7)?,
                             reasoning_effort: row
                                 .get::<_, Option<String>>(6)?
                                 .as_deref()
@@ -162,7 +166,7 @@ pub(super) async fn save(
     library
         .write_background(move |tx| {
             Ok(tx.execute(
-                "UPDATE match_assessments SET status = ?3, result = ?4, error_code = ?5,
+                "UPDATE match_assessments SET status = ?3, result = ?4, error_code = ?5, prompt_text = NULL,
                      lease_token = NULL, lease_until = NULL
                  WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
                 params![Id(id), Id(token), status, result.as_ref().map(Json), error],
@@ -228,6 +232,7 @@ mod tests {
             report_version: 1,
             language: "en".into(),
             model: "test-model".into(),
+            prompt: "Original instructions".into(),
             base_url: "https://example.invalid/v1".into(),
             reasoning_effort: None,
         }
@@ -308,6 +313,101 @@ mod tests {
             ("failed".into(), Some("interrupted".into()), false, false)
         );
         library.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn queued_prompt_is_frozen_until_an_explicit_retry() {
+        use crate::{
+            configuration::ConfigurationLocale::En,
+            library::test_support::{MISSING_GNUBG, OnLibrary},
+            match_assessment::{AssessmentPrompts, AssessmentProvider, Availability},
+        };
+        use serde_json::json;
+
+        // A real facade on a disposable library, with no background worker or HTTP.
+        let library = OnLibrary::open(MISSING_GNUBG, |state| {
+            state.set_desktop_assessment_provider(Some(AssessmentProvider::with_key("test")));
+            state
+        })
+        .await;
+        let store = library.store();
+        let report = Uuid::new_v4();
+        store.write(move |tx| -> Result<()> {
+            let play = crate::match_analysis::decision(0, "checker", "8/5 6/5", "8/5 6/5", Some((0.1, 0.1)));
+            let state = crate::play::test_session_json(report, json!({
+                "phase":"match_over", "scores":[5,0], "winner":0,
+                "review":{"analysis_plies":1,"assisted":false,"first_attempt_loss":0.0,
+                    "final_choice_loss":0.0,"first_attempt_count":1,"retry_count":0,
+                    "first_attempt_rating_decisions":0,"first_attempt_rating_method":"test",
+                    "first_attempt_rating_profile":"test","independent_first_attempt_count":1,
+                    "assisted_first_attempt_count":0,
+                    "games":[{"engine":"test","game_no":1,"decisions":[play]}]}
+            }));
+            tx.execute(
+                "INSERT INTO play_sessions (id, gnubg_path, native_id, created_at, updated_at, state, sgf)
+                 VALUES (?1, '/missing/gnubg', 'fixture', 0, 1, ?2, '')",
+                params![Id(report), Json(&state)],
+            )?;
+            Ok(())
+        }).await.unwrap();
+        let facade = &library.facade;
+        let start = || facade.start_match_assessment(report, En, 1);
+        let mut prompts = AssessmentPrompts {
+            selected: 1,
+            ..Default::default()
+        };
+        prompts.entries[1].text = "Original instructions".into();
+        facade.state().set_assessment_prompts(Some(prompts.clone()));
+        start().await.unwrap();
+        prompts.entries[1].text = "Revised instructions".into();
+        facade.state().set_assessment_prompts(Some(prompts));
+        start().await.unwrap();
+        let token = Uuid::new_v4();
+        let first = claim(store, token).await.unwrap().unwrap();
+        assert_eq!(first.prompt, "Original instructions");
+        assert!(
+            save(store, first.id, token, "failed", None, Some("provider"))
+                .await
+                .unwrap()
+        );
+
+        start().await.unwrap();
+        let retry = claim(store, token).await.unwrap().unwrap();
+        assert_eq!(retry.prompt, "Revised instructions");
+        assert!(
+            save(
+                store,
+                retry.id,
+                token,
+                "completed",
+                Some(&assessment()),
+                None
+            )
+            .await
+            .unwrap()
+        );
+        facade
+            .state()
+            .set_assessment_prompts(Some(AssessmentPrompts {
+                selected: 0,
+                entries: vec![],
+            }));
+        let saved = start().await.unwrap();
+        assert!(matches!(saved.availability, Availability::NotConfigured));
+        assert_eq!(saved.job.unwrap().result.unwrap().summary, "Saved");
+        assert!(claim(store, token).await.unwrap().is_none());
+        let cleared = store
+            .read(|db| -> Result<bool> {
+                Ok(db.query_row(
+                    "SELECT prompt_text IS NULL FROM match_assessments",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert!(cleared);
+        library.close().await;
     }
 
     #[tokio::test]

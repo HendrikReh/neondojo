@@ -1179,23 +1179,31 @@ impl AppShell {
             .detach();
         }
 
-        let credentials = cx.background_executor().spawn(async {
-            use crate::settings::provider::{credentials_path, load_credentials};
+        let assessment_settings = cx.background_executor().spawn(async {
+            use crate::settings::provider::{
+                credentials_path, load_credentials, load_prompts, prompts_path,
+            };
             match credentials_path() {
-                Some(path) => load_credentials(&path),
-                None => Ok(None),
+                Some(path) => (load_credentials(&path), load_prompts(&prompts_path(&path))),
+                None => (Ok(None), Ok(Default::default())),
             }
         });
         let task = TokioBridge::spawn_write(cx, async move {
             let mut core_config = core_config;
-            core_config.desktop_provider = match credentials.await {
+            let (credentials, prompts) = assessment_settings.await;
+            core_config.desktop_provider = match credentials {
                 Ok(provider) => provider,
                 Err(_) => {
                     tracing::warn!("AI assessment credentials file could not be read");
                     Some(neondojo::match_assessment::AssessmentProvider::unavailable())
                 }
             };
-            boot_core_runtime(prior_runtime, core_config).await
+            let (runtime, facade) = boot_core_runtime(prior_runtime, core_config).await?;
+            if prompts.is_err() {
+                tracing::warn!("AI assessment prompt library could not be read");
+            }
+            facade.state().set_assessment_prompts(prompts.ok());
+            Ok::<_, anyhow::Error>((runtime, facade))
         });
 
         cx.spawn_in(window, async move |this, cx| {

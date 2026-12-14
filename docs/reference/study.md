@@ -31,11 +31,12 @@ Each completed learning review is stored in the SQLite library as an immutable s
 Optional point-match coaching report covering an overall summary, ten backgammon topics (including observed hit-vs-nonhit comparisons, backgame anchor candidates, and 3-ply opening coverage), up to three key decisions linked to their archived boards, and practice tasks.
 
 - **Starting & persistence:** Triggered explicitly via **Create AI assessment** at match end or inside **Study → Reports → Open report → AI assessment**. Stored per report version and interface language; reopening reads from the library. Transient database outages keep unsubmitted jobs queued and retry saving completed billed results for up to 2 minutes.
-- **Configuration (`Settings → AI provider`):**
+- **Configuration (`Settings → AI provider → Connection`):**
   - **OpenAI (default):** Uses the Responses API with default model `gpt-6.2-sol` and configurable **Reasoning effort** (`low`, `medium`, `high` [default], `xhigh`, `max`). Requests time out after 10 minutes.
   - **Compatible providers:** Enter any HTTPS Chat Completions base URL (e.g. `https://provider.example/v1`) and model ID (reasoning effort is omitted).
   - **Credential storage:** Saved in plaintext with owner-only permissions (`0600`) at `~/Library/Application Support/NeonDojo/assessment-provider.json` (excluded from database backups). **Remove saved key** reverts to environment fallback (`OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` in `~/Library/Application Support/NeonDojo/.env` or process environment).
-- **Privacy:** Sends only the game and decision data needed for the report; omits personal player names, free-text notes, and raw SGF. Diagnostic logs omit API keys, match data, and response text.
+- **[Assessment prompt](settings.md#ai-provider)** lets you select, write and edit coaching instructions for future requests. **Apply** saves the active selection across profiles and libraries on this Mac.
+- **Privacy** · The provider receives your prompt and the game and decision data needed for the report. NeonDojo excludes player names, free-text notes and raw SGF from the match data. Diagnostic logs omit API keys, prompts, match data and response text.
 
 ---
 

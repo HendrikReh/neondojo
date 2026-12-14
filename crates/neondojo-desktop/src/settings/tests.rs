@@ -1801,3 +1801,151 @@ async fn saved_board_theme_supports_update_rename_and_delete_without_changing_ac
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn prompt_editor_keeps_drafts_and_applies_the_selected_entry_without_a_key(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assessment-prompts.json");
+    let (handle, settings) = open_settings(cx, SettingsCategory::AiProvider);
+    let facade = cx.update(|cx| {
+        TokioBridge::init(cx).unwrap();
+        crate::app_context::closed_test_facade(cx)
+    });
+    let picker = "assessment-prompt-picker";
+    cx.update_window(handle, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.facade = Some(facade.clone());
+            view.provider.credentials_path = Some(dir.path().join("assessment-provider.json"));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("provider-prompts-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Match coach"));
+        window.click(picker, cx);
+        window.input("Quick review", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Quick review"));
+        assert!(settings.read(cx).draft.can_apply(false));
+        window.click("assessment-prompt-copy", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("assessment-prompt-name").value(),
+            Some("Quick review 2")
+        );
+        window.click("assessment-prompt-delete", cx);
+    })
+    .unwrap();
+    cx.simulate_prompt_answer("Delete");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("assessment-prompt-new", cx);
+        window.render_frame(cx);
+        assert!(!settings.read(cx).draft.can_apply(false));
+        window.click("assessment-prompt-name", cx);
+        window.input("My coach", cx);
+        window.click("assessment-prompt-editor", cx);
+        window.input("Focus on the cube.", cx);
+        window.press("enter", cx);
+        window.input("Use short sentences.", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(settings.read(cx).draft.can_apply(false));
+        assert_eq!(facade.state().assessment_prompts().unwrap().selected, 0);
+        assert!(!path.exists());
+        window.click("provider-connection-tab", cx);
+        window.render_frame(cx);
+        window.click("provider-prompts-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("My coach"));
+        window.click("settings-modal-apply", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = provider::load_prompts(&path).unwrap();
+    assert_eq!(saved.entries.len(), 4);
+    assert_eq!(saved.active().unwrap().name, "My coach");
+    assert_eq!(
+        saved.active().unwrap().text,
+        "Focus on the cube.\nUse short sentences."
+    );
+    assert!(facade.state().assessment_prompts().as_deref() == Some(&saved));
+    assert!(!dir.path().join("assessment-provider.json").exists());
+    cx.update_window(handle, |_, window, cx| {
+        assert!(!settings.read(cx).has_unsaved_changes());
+        window.render_frame(cx);
+        window.click("assessment-prompt-editor", cx);
+        window.press("cmd-a", cx);
+        window.input("Revised", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider.credentials_path = None;
+            view.apply_draft(None, window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        let view = settings.read(cx);
+        assert!(view.save_error.is_some());
+        assert!(view.has_unsaved_changes());
+        assert!(!view.saving);
+        assert!(facade.state().assessment_prompts().as_deref() == Some(&saved));
+        settings.update(cx, |view, cx| {
+            view.draft.discard();
+            view.sync_inputs_from_draft(window, cx);
+            assert!(!view.has_unsaved_changes());
+        });
+    })
+    .unwrap();
+}
+
+#[test]
+fn prompt_file_distinguishes_first_run_empty_and_invalid_libraries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assessment-prompts.json");
+    let mut prompts = provider::load_prompts(&path).unwrap();
+    assert!(prompts.valid());
+    assert_eq!(prompts.entries.len(), 3);
+    prompts.entries[1].name = " MATCH COACH ".into();
+    assert!(!prompts.valid());
+    prompts.entries[1].name = "My own".into();
+    prompts.entries[1].text = " \n\t".into();
+    assert!(!prompts.valid());
+    prompts.entries[1].text = "ü".repeat(16_001);
+    assert!(!prompts.valid());
+    prompts.entries.clear();
+    provider::write_local_file(&path, &prompts).unwrap();
+    assert!(provider::load_prompts(&path).unwrap().active().is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    prompts.selected = 1;
+    provider::write_local_file(&path, &prompts).unwrap();
+    assert!(provider::load_prompts(&path).is_err());
+    std::fs::write(&path, b"broken").unwrap();
+    assert!(provider::load_prompts(&path).is_err());
+}

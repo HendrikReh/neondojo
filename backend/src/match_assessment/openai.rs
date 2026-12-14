@@ -186,10 +186,11 @@ impl AssessmentProvider {
         &self,
         model: &str,
         effort: Option<ReasoningEffort>,
+        prompt: &str,
         input: &Value,
     ) -> Result<Assessment, &'static str> {
         let secret = self.key.as_deref().ok_or("not_configured")?;
-        generate(secret, &self.base_url, model, effort, input).await
+        generate(secret, &self.base_url, model, effort, prompt, input).await
     }
 }
 
@@ -201,30 +202,38 @@ fn report_schema() -> Value {
             .map(|map| map.keys().cloned().collect::<Vec<_>>());
         json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
     };
-    let list = |items| json!({"type":"array","items":items});
+    // Describe the constraints enforced by evidence::validate even when the
+    // user writes just a few words. Keep the schema usable by fine-tuned models.
+    let list =
+        |items, description: &str| json!({"type":"array","items":items,"description":description});
+    let reference =
+        json!({"type":"string","description":"An exact evidence_ref from decision_evidence."});
     object(json!({
         "summary": string,
         "next_match_focus": string,
         "topics": list(object(json!({
-            "topic": json!({"type": "string", "enum": TopicName::ALL}), "observation":string,"evidence_refs":list(string.clone())
-        }))),
+            "topic": json!({"type": "string", "enum": TopicName::ALL}),
+            "observation":string,
+            "evidence_refs":list(reference.clone(), "Zero to three references whose topics include this topic.")
+        })), "Exactly one entry for each topic in the enum, including topics with no evidence."),
         "key_decisions": list(object(json!({
-            "evidence_ref":string,"explanation":string,"next_question":string
-        }))),
+            "evidence_ref":reference,"explanation":string,"next_question":string
+        })), "Up to three distinct decisions."),
         "training": list(object(json!({
-            "focus":string,"exercise":string,"success_criterion":string,"evidence_refs":list(string.clone())
-        }))),
-        "limitations":list(string.clone())
+            "focus":string,"exercise":string,"success_criterion":string,
+            "evidence_refs":list(reference.clone(), "One to three references.")
+        })), "Up to three exercises."),
+        "limitations":list(string.clone(), "Up to five limitations.")
     }))
 }
 
-fn request(model: &str, effort: ReasoningEffort, input: &Value) -> Value {
+fn request(model: &str, effort: ReasoningEffort, prompt: &str, input: &Value) -> Value {
     json!({
         "model": model,
         "reasoning": {"effort": effort.as_str()},
         "store": false,
         "max_output_tokens": MAX_OUTPUT_TOKENS,
-        "instructions": include_str!("prompt.txt"),
+        "instructions": prompt,
         "input": input.to_string(),
         "text": {"format":{
             "type":"json_schema","name":"neondojo_match_assessment","strict":true,
@@ -238,6 +247,7 @@ async fn generate(
     base_url: &str,
     model: &str,
     effort: Option<ReasoningEffort>,
+    prompt: &str,
     input: &Value,
 ) -> Result<Assessment, &'static str> {
     let responses = base_url == OPENAI_BASE_URL;
@@ -251,9 +261,9 @@ async fn generate(
     );
     let payload = if responses {
         // Every OpenAI job records its effort; migration 0108 backfilled `low`.
-        request(model, effort.unwrap_or(ReasoningEffort::Low), input)
+        request(model, effort.unwrap_or(ReasoningEffort::Low), prompt, input)
     } else {
-        chat_request(model, input)
+        chat_request(model, prompt, input)
     };
     let body = serde_json::to_string(&payload).map_err(|_| "invalid_report")?;
     // Pass the header and body via stdin, away from process arguments and logs.
@@ -275,12 +285,12 @@ async fn generate(
     })?
 }
 
-fn chat_request(model: &str, input: &Value) -> Value {
+fn chat_request(model: &str, prompt: &str, input: &Value) -> Value {
     // Some compatible APIs support Chat Completions without the response_format extension.
     // All providers still pass through the same typed decoder and evidence validation.
     let instructions = format!(
         "{}\nReturn one JSON object conforming to this schema, without Markdown fences.\n{}",
-        include_str!("prompt.txt"),
+        prompt,
         report_schema()
     );
     json!({
@@ -599,8 +609,17 @@ mod tests {
     #[test]
     fn compatible_chat_assessment_uses_the_report_schema_and_checks_completion() {
         let input = json!({"output_language":"de"});
-        let responses = request("model", ReasoningEffort::Low, &input);
-        let chat = chat_request("model", &input);
+        let prompt = "Eigene Anweisung\nExplain {cube} decisions.";
+        let responses = request("model", ReasoningEffort::Low, prompt, &input);
+        let chat = chat_request("model", prompt, &input);
+        assert_eq!(responses["instructions"], prompt);
+        assert_eq!(responses["input"], input.to_string());
+        assert!(
+            chat["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(prompt)
+        );
         assert!(
             chat["messages"][0]["content"]
                 .as_str()
@@ -648,6 +667,7 @@ mod tests {
         let request = request(
             DEFAULT_MODEL,
             DEFAULT_REASONING_EFFORT,
+            "Assess the target player.",
             &json!({"target_player":"white"}),
         );
         assert_eq!(request["model"], "gpt-6.2-sol");

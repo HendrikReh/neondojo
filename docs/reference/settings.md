@@ -13,6 +13,19 @@ Open **Settings** (**⌘,**) to access eight categories: **General**, **Appearan
 - **Analysis** configures the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, the four **Error thresholds**, opening books (**Manage opening books**), and a direct link to **Benchmark**.
 - **Playing** configures the default **Engine for future games**, playing strength, default match length (**Money game** or 3, 5, 7, 9, 11 points), checker color, default play mode (**Competition**, **Training**, **Coach**, **Tutor**), **Open training analysis automatically**, **Game sounds**, and **Bear-off direction** (**Left** or **Right**).
 
+### AI provider
+
+Under **Settings → AI provider → Connection**, save your endpoint, model, reasoning effort and key. **Assessment prompt** shows the prompt currently active on this Mac. The selection and library are shared across settings profiles and match libraries, even when you use a key from the environment.
+
+1. Choose **Match coach** for the original detailed assessment, **Quick review** for a short debrief, or **Practice plan** for drills. Type in the picker to search by name.
+2. Edit the selected name and text directly, choose **Duplicate** to keep the original, or choose **New** to start with a blank prompt. Each name must be unique (up to 80 characters). The instructions can span multiple lines (up to 16,000 characters).
+3. Use **Apply** to save all edits and make the displayed prompt active. Switching tabs keeps the draft. Closing Settings lets you discard it.
+4. **Delete…** asks for confirmation. Deleting the last prompt disables new assessments after you apply the change. **Restore missing examples** adds missing starter texts and keeps your edited versions.
+
+NeonDojo sends your instructions to the provider with the [assessment data](study.md#ai-assessment). Keep private details and credentials out of the text. Duplicate an example to keep the report requirements while changing the coaching style. The app supplies the JSON format and checks the ten topics, decision references and exercise counts.
+
+The prompt library is stored in `~/Library/Application Support/NeonDojo/assessment-prompts.json`, separately from the API key. Removing the saved key leaves the prompts in place. Each queued job keeps its own copy of the selected text in the match library until it completes or fails. Changing the prompt leaves saved assessments available and does not send another request. Retrying a failed assessment uses the current selection.
+
 ### Window size
 
 Under **Settings → Appearance → Window size**, choose a preset or enter a **Maximum width** and **Maximum height**. The app starts with **Unlimited** on both axes. Values are whole macOS logical points including the frame and title bar. The screen diagonals are suggestions. Display scaling, the menu bar and the Dock affect the space available.
