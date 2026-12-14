@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -507,6 +507,33 @@
     
   
   6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
 
     
   </span>
@@ -1685,14 +1712,14 @@
 <ul>
 <li>[ ] <strong>Fresh library:</strong> Launch against a new <code>--main-library</code> path; verify <strong>Home</strong> loads cleanly and <code>library.sqlite3</code> initializes without errors.</li>
 <li>[ ] <strong>Upgrade snapshot:</strong> Open a copy of an older main library; confirm NeonDojo writes a <code>NeonDojo-before-v…-to-v…-….neondojo-sqlite</code> snapshot beside the library before migrating.</li>
-<li>[ ] <strong>Missing library &amp; bootstrap errors:</strong> Point <code>bootstrap.json</code> to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable <code>bootstrap.json</code>, and allows picking a valid library.</li>
+<li>[ ] <strong>Missing library &amp; bootstrap errors:</strong> Point <code>bootstrap.json</code> to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable <code>bootstrap.json</code>, and allows picking a valid library for this session. Recheck the file bytes after quitting.</li>
 <li>[ ] <strong>Quit confirmation:</strong> Press <strong>⌘Q</strong> and <strong>⌘W</strong> with and without unsaved notes or active analysis jobs; verify unsaved-note prompts (<strong>Save</strong>, <strong>Don't Save</strong>, <strong>Cancel</strong>) and quit confirmation appear as expected.</li>
 </ul>
 <h3 id="2-engines-and-about-neondojo">2. Engines and About NeonDojo</h3>
 <ul>
 <li>[ ] Open <strong>NeonDojo → About NeonDojo</strong> and expand <strong>Technical details</strong>. Confirm the release version, full commit SHA, and availability/versions of:</li>
 <li><strong>NeonGammon</strong> (bundled 5.0.0 assets)</li>
-<li><strong>PureTD</strong> (0.1.2, when weights and <code>bg_bearoff_c.bin</code> are present)</li>
+<li><strong>PureTD</strong> (0.1.5, both bundled 5L-Wide networks and <code>bg_bearoff_c.bin</code>)</li>
 <li><strong>GNU Backgammon</strong> (1.08.003 via <strong>Settings → Engines → Check installation</strong>)</li>
 <li><strong>TachiAI</strong> (when BGBlitz is installed in <code>/Applications/BGBlitz</code> or <code>NEONDOJO_BGBLITZ_HOME</code>)</li>
 <li>[ ] Click <strong>Copy version information</strong> and confirm the clipboard contains the full report.</li>
@@ -1735,6 +1762,9 @@
 <h3 id="8-localization-and-layout">8. Localization and layout</h3>
 <ul>
 <li>[ ] Switch language to <strong>Deutsch</strong> in <strong>Settings → General</strong> and verify menus, dialogs, and terminology (<strong>Doppler</strong>, <strong>Dopplerentscheidung</strong>, <strong>Checker</strong>, <strong>Checkerzug</strong>, <strong>3-Ply</strong>, <strong>Mit Doppler</strong> / <strong>Ohne Doppler</strong>).</li>
+<li>[ ] Select a checker row in <strong>Positions → All analyzed decisions</strong> at both target resolutions. Confirm the preview changes and you can immediately switch workspaces.</li>
+<li>[ ] Check a flashcard where the configured engine and saved analysis disagree. Compare the grade, arrows and explanation, then reopen the pending review.</li>
+<li>[ ] Confirm a dead cube blocks rollout from both the panel and menu. Switch to a completed local analysis and save an evaluated standalone cube from <strong>Study cards</strong> without refreshing manually.</li>
 <li>[ ] Spot-check dense views (<strong>Analysis</strong>, <strong>Match database</strong>, <strong>Positions</strong>, <strong>Study</strong>) at target logical resolutions (including <code>1710×1112</code> and <code>2560×1440</code>).</li>
 <li>[ ] Confirm <strong>Edit → Find…</strong> (⌘F), <strong>View → Reset Pane Widths</strong>, <strong>Analysis</strong> menu items, and <strong>Profile → Show changes…</strong> are disabled in views where they do not apply.</li>
 </ul>
@@ -1801,13 +1831,13 @@ python3<span class="w"> </span>tools/verify_anki_package.py<span class="w"> </sp
 <td><a href="../development/testing/#verification">Verification</a></td>
 </tr>
 <tr>
-<td>Build &amp; validate Zensical handbook + all 34 screenshots</td>
+<td>Build &amp; validate Zensical handbook + all guide screenshots</td>
 <td><code>local-data/docs-venv/bin/zensical build --clean --strict &amp;&amp; local-data/docs-venv/bin/python tools/check_docs_site.py</code></td>
 <td><a href="../development/testing/#documentation-site">Documentation site</a></td>
 </tr>
 <tr>
 <td>Recapturing User Guide <code>.webp</code> screenshots</td>
-<td>Capture from packaged app (<strong>Graphite</strong>, <strong>Dark</strong>, <strong>BGBlitz X22</strong>) and run <code>check_docs_site.py</code></td>
+<td>Capture from packaged app (<strong>Ocean</strong>, <strong>Dark</strong>, <strong>Pelagic</strong>) and run <code>check_docs_site.py</code></td>
 <td><a href="../development/testing/#user-guide-screenshots">User guide screenshots</a></td>
 </tr>
 </tbody>

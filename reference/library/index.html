@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -519,6 +519,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -720,6 +747,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#review-workflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review workflow
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#duplicate-match-finder" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -809,6 +847,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#review-and-practice-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review and practice controls
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#saved-positions-bookmarked-collection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -885,6 +934,17 @@
   
     <nav class="md-nav" aria-label="Player database">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#stats-and-insights" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stats and Insights
+      </span>
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#virtual-player-profiles" class="md-nav__link">
@@ -1483,6 +1543,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#review-workflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review workflow
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#duplicate-match-finder" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1572,6 +1643,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#review-and-practice-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review and practice controls
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#saved-positions-bookmarked-collection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1650,6 +1732,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#stats-and-insights" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stats and Insights
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#virtual-player-profiles" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1686,55 +1779,101 @@
 
 
 <h1 id="match-library-positions-and-players">Match library, positions and players</h1>
-<p>Detailed behavior for match collections, duplicate detection, import formats, saved positions, analyzed-decision search, similar-position practice, and player profiles. For a guided overview, see the <a href="../../user-guide/library/">Library, Positions &amp; Players user guide</a>.</p>
+<p>Start with <a href="../../user-guide/library/">the library walkthrough</a> if you have
+a file or a diagram. Three searches answer different questions.</p>
+<table>
+<thead>
+<tr>
+<th>I am looking for…</th>
+<th>Where to look</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A recorded game</td>
+<td><a href="#filtering-and-navigating-matches">Match database</a> searches recordings, including those without analysis.</td>
+</tr>
+<tr>
+<td>A board I kept or created</td>
+<td><a href="#saved-positions-bookmarked-collection">Saved positions</a> includes bookmarks and setups from the <a href="#position-editor">position editor</a>.</td>
+</tr>
+<tr>
+<td>A decision I never bookmarked</td>
+<td><a href="#all-analyzed-decisions">All analyzed decisions</a> searches evaluated games. Use <a href="#similar-positions">Similar positions</a> for boards with a related structure.</td>
+</tr>
+</tbody>
+</table>
+<p>Keep both the checker layout and the game context when comparing positions.
+The same board can call for different plays at different scores. If your
+games appear under several names, <a href="#virtual-player-profiles">combine them in a virtual profile</a>.</p>
 <p>In every desktop table, click column headings to sort/reverse, drag header right edges to resize, and customize visible columns under <strong>Columns</strong> — NeonDojo persists column widths and sort orders locally on this Mac.</p>
 <p>Use <strong>Rows per page</strong> below the match table, Player Directory, player match list, Saved Positions, or analyzed-decision results to choose <strong>50</strong>, <strong>75</strong>, or <strong>100</strong>. Each table starts at <strong>50</strong> and remembers its own setting on this Mac. Changing the size returns to page 1 with the current filters and any checked rows still selected.</p>
 <hr />
 <h2 id="match-databases">Match databases</h2>
-<p><strong>Match database</strong> organizes named collections inside the active SQLite library (select a collection or <strong>All databases</strong>). The <strong>Into:</strong> destination selector beside <strong>Import match</strong> defaults to the active collection if importable, otherwise <strong>Unsorted</strong> (up to 4 collections show as radio buttons; 5+ use a searchable dropdown).</p>
+<p><strong>Match database</strong> organizes named collections inside the active SQLite library in a resizable left sidebar (persisted in <code>ui-state.json</code>, resettable via <strong>View → Reset Pane Widths</strong>) grouped into <strong>All databases</strong>, <strong>Smart collections</strong>, <strong>Collections</strong>, and <strong>System</strong>. Use <strong>Toggle collections</strong> to hide the sidebar. The bar beside each collection shows the share of matches with imported analysis values or a completed whole-match job. <strong>Analyze N unanalyzed…</strong> counts eligible matches. It excludes paused and unfinished competition matches, matches with imported checker or cube values, and those with a queued, running or completed whole-match job for the current source revision. With filters applied, <strong>Analyze eligible results…</strong> prepares the distinct eligible matches across all pages. Confirm the count, engine and depth before starting. The <strong>Into:</strong> destination selector beside <strong>Import match</strong> defaults to the active collection if importable, otherwise <strong>Unsorted</strong> (up to 4 collections show as radio buttons; 5+ use a searchable dropdown).</p>
 <ul>
 <li><strong>Single vs multi-file &amp; folder import:</strong></li>
 <li>Importing a single file opens the match directly in <strong>Analysis</strong> (importing a duplicate opens the existing match).</li>
-<li>Multi-file and <strong>Import folder</strong> (⌘⇧O, or dropping a folder on the Library or Analysis welcome panel) scan folders recursively in the background in natural path order, skipping hidden files (such as macOS <code>._*</code>) and unsupported extensions, validating each file individually, and showing live per-file counts (imported, duplicate, failed). <strong>Stop import</strong> finishes the current file and stops cleanly.</li>
+<li>Multi-file and <strong>Import folder</strong> (⌘⇧O, or dropping a folder on the Library or Analysis welcome panel) scan folders recursively in the background in natural path order, skipping hidden files (such as macOS <code>._*</code>) and unsupported extensions, validating each file individually, and showing live per-file counts with <strong>All</strong>, <strong>Failed</strong>, <strong>Warnings</strong>, and <strong>Duplicates</strong> filter chips plus <strong>Analyze imported (N)</strong>. Empty databases show a direct <strong>Import</strong> call to action. <strong>Stop import</strong> finishes the current file and stops cleanly.</li>
+<li><strong>Smart collections:</strong> Save the active filter set and database scope via <strong>Save filter…</strong> to create a named <strong>Smart collection</strong> in the sidebar (stored separately from Saved Positions and Decision Searches; click to apply or delete directly from the sidebar).</li>
 <li><strong>System databases (protected from deletion; editable descriptions):</strong></li>
 <li><strong>Unsorted</strong> — default import destination and Two Humans matches</li>
 <li><strong>Bot Matches</strong> — archived live matches played against an engine</li>
 <li><strong>Paused Matches</strong> — resumable paused play sessions</li>
-<li><strong>Engine Duels</strong> — archived completed engine-vs.-engine matches and cubeless money blocks</li>
+<li><strong>Engine Duels</strong> — archived completed engine-vs.-engine matches and cubeless money blocks. <strong>Engine Duels</strong> is read-only for membership: it cannot be chosen as an import, copy, or move destination, and <strong>Copy</strong> / <strong>Move</strong> are disabled for Engine Duels selections (while <strong>Delete</strong> and <strong>Empty database</strong> remain available).</li>
 <li><strong>Custom databases &amp; Empty database:</strong> Create, describe, rename, and delete custom collections freely. <strong>Empty database</strong> (available for <em>Unsorted</em>, <em>Bot Matches</em>, and <em>Engine Duels</em>) requires confirmation, rejects if any match has an active analysis job, and preserves bookmarked positions, notes, flashcards, and review history.</li>
+<li><strong>Returning to an older build.</strong> Before saving a Smart collection, a Decision Search, or a position filter with an away score, use <a href="../extras/#database-backup">Export backup</a> if you might return to a build without these features. These filters use new JSON fields in the existing SQLite schema. Older builds can fail to load the entire Saved Positions filter list when even one such filter exists. No automatic migration snapshot is created for this change. For rollback, keep a separate backup of your current work and restore the earlier snapshot. The earlier snapshot contains only changes made before its export.</li>
 <li><strong>Pre-upgrade library snapshots:</strong> When opening an older main library schema for the first time, NeonDojo writes a <code>NeonDojo-before-v…-to-v…-….neondojo-sqlite</code> snapshot beside the file before migrating (aborting if the snapshot cannot be written). Older builds cannot open an upgraded library; open a separate copy of the pre-upgrade snapshot if you need to run an older build.</li>
 </ul>
 <h3 id="filtering-and-navigating-matches">Filtering and navigating matches</h3>
 <ul>
-<li>Sorting applies across all matching rows before pagination. Names sort case-insensitively with Unicode folding. IDs, PR, scores, positions, games, and moves sort numerically. Missing values sort last.</li>
-<li>Quick search matches players, filenames, display names, events, rounds, tags, and comments. Expandable panels (<strong>Filters</strong>, <strong>Notes</strong>, <strong>Position ID</strong>, <strong>Duplicates</strong>) toggle cleanly while keeping inputs, and applied filters stay visible as removable chips.</li>
-<li><strong>Advanced filters</strong> include player, match name, event, location, round, played or imported dates, tag, comment, match type, result, and match-point range. Enter dates as <code>YYYY-MM-DD</code>, German <code>D.M.YYYY</code>, or English <code>M/D/YYYY</code> with a four-digit year. Invalid dates show an inline note and are excluded from the search. A match with only a year recorded appears in played-date ranges that overlap that year.</li>
+<li>Sorting applies across all matching rows before pagination. Names sort case-insensitively with Unicode folding. IDs, PR, scores, positions, games, rounds, net luck, and moves sort numerically. Missing values sort last.</li>
+<li>Quick search matches players, filenames, display names, events, rounds, tags, and comments. Expandable panels (<strong>Filters</strong>, <strong>Notes</strong>, <strong>Position ID</strong>, <strong>Duplicates</strong>) toggle cleanly while keeping inputs, and applied filters stay visible as removable chips. One-click quick toolbar pills filter immediately for <strong>Not analysed</strong>, <strong>With warnings</strong>, and <strong>PR ≥ 8.0</strong>. Unapplied filter edits show an <strong>Unapplied changes</strong> cue with inline validation for match-point and PR bounds until you run <strong>Search matches</strong>.</li>
+<li><strong>Advanced filters</strong> (responsive grid) include player, match name, event, location, round, played or imported dates, tag, comment, match type, result, match-point range, <strong>Analysis</strong> status (<em>Not analysed</em>, <em>Imported</em>, <em>Partial</em>, <em>Completed</em>, <em>Failed</em>, <em>Active</em>), <strong>Warnings</strong> (<em>With warnings</em> / <em>No warnings</em>), <strong>Format</strong> (<em>XG</em>, <em>MAT</em>, <em>SGF</em>, <em>BGF</em>), and <strong>Min PR</strong> / <strong>Max PR</strong>. Enter dates as <code>YYYY-MM-DD</code>, German <code>D.M.YYYY</code>, or English <code>M/D/YYYY</code> with a four-digit year. Invalid dates show an inline note and are excluded from the search. A match with only a year recorded appears in played-date ranges that overlap that year.</li>
 <li><strong>Exact Position ID search:</strong> Lists every occurrence as its own row with <strong>Database</strong>, <strong>Game</strong>, and <strong>Move</strong> columns (clicking the move number opens that exact occurrence; checkboxes still select the parent match once).</li>
+<li><strong>Keyboard shortcuts (<code>Match database</code>):</strong> Outside text inputs and modals, <strong>j</strong> / <strong>k</strong> (or <strong>↓</strong> / <strong>↑</strong>) move row focus, <strong>Space</strong> toggles row selection, <strong>Enter</strong> (or double-click) opens the focused match in <strong>Analysis</strong>, <strong>⌘A</strong> selects the current page, <strong>R</strong> / <strong>⌘R</strong> refreshes, <strong>I</strong> toggles the <strong>Match inspector</strong>, and <strong>Esc</strong> closes open search panels or clears the selection.</li>
 </ul>
+<h3 id="review-workflow">Review workflow</h3>
+<ul>
+<li>Choose <strong>My profile</strong> to use the virtual profile configured as yours. Right-click a match and choose <strong>Filter by player</strong> for an exact catalogued player. The PR range applies to that player's side. <strong>Player won</strong> and <strong>Player lost</strong> require a completed result with a known score and exactly one side belonging to the profile. A saved collection retains the profile ID.</li>
+<li>Apply <strong>Review</strong>, a rolling import window of 7, 30 or 90 UTC calendar days, <strong>Analysis engine</strong>, <strong>Minimum ply</strong>, or <strong>Min. decision loss</strong>. Engine and depth refer to the selected native analysis. The loss filter uses recorded decisions from the decision index across both sides. Changing the page size leaves unapplied text edits intact.</li>
+<li>In the inspector, row menu or <strong>Selection &amp; study</strong>, mark a match <strong>New</strong>, <strong>Reviewing</strong>, <strong>Reviewed</strong> or <strong>Revisit</strong>. Save a filtered collection to return to a review queue. Library schema v18 stores this state separately from notes and card schedules. Existing matches and new copies start as <strong>New</strong>. A move preserves the state.</li>
+<li><strong>Insights</strong> summarizes the current search across all pages. Each match counts once, including in position searches. View analysis statuses, the six latest months with imports, and the five most frequent participant names. Under a player filter, only names on the opposing side count. This view does not average PR across engines or depths.</li>
+<li><strong>Selection &amp; study</strong> shows checked matches across pages with scores, PR, profiles, luck, analysis, tags and review state. Choose <strong>Compare losses</strong> to fetch coverage and checker and cube loss by player for the selected analyses. Only complete results contribute whole-match totals. Uncheck any row to remove it. Enter a name and choose <strong>Create deck</strong> to use the existing Study suggestions for both sides, up to 10 native mistakes per match at a normalized equity loss of at least 0.040. Existing cards share their review schedule. The deck is created first and can be empty. Check the added, skipped and failed counts after the operation.</li>
+<li>Stop preparation to discard a pending bulk preview. During submission, <strong>Stop adding jobs</strong> finishes the current request and leaves accepted jobs in the queue. Retry unsubmitted or failed matches from the dialog.</li>
+</ul>
+<p>See the <a href="https://github.com/HendrikReh/neondojo/blob/main/docs/review/match-database.md">Match database review</a> for the assessment and performance experiments.</p>
 <h3 id="duplicate-match-finder">Duplicate match finder</h3>
 <p><strong>Duplicates</strong> groups matches with identical played records across the selected database or <strong>All databases</strong> (excluding <strong>Paused Matches</strong> and deleted-source position contexts):</p>
 <ul>
 <li><strong>Definition:</strong> Same match length and identical sequence of checker decisions (board, dice pair regardless of order, cube value/owner, Crawford, score from player-on-roll perspective) across every game — independent of format (MAT/SGF/XG), filename, player names, metadata, notes, or swapped White/Black labels.</li>
-<li><strong>Identical files</strong> vs <strong>Same moves:</strong> Distinguishes byte-identical source files (e.g. across two databases) from differing files encoding the same match.</li>
-<li><strong>Cleanup:</strong> Groups sort oldest-first by <strong>ID</strong> (50 groups per page, up to 50 matches per group). <strong>Select copies</strong> selects every match except the oldest in each listed group (up to 100) for toolbar actions (<strong>Delete</strong>, <strong>Move</strong>, <strong>Tags</strong>). Notes and analyses belong to their own match copy — inspect before deleting.</li>
+<li><strong>Identical files</strong> vs <strong>Same moves:</strong> Distinguishes byte-identical source files (e.g. across two databases) from differing files encoding the same match. Each copy displays its analysis status, PR, tags, comment, and import warnings so you can tell which copy to keep.</li>
+<li><strong>Cleanup:</strong> Groups sort oldest-first by <strong>ID</strong> (50 groups per page, up to 50 matches per group). <strong>Select copies</strong> selects every match except the oldest in each listed group (up to 100); <strong>Keep best copy</strong> replaces the selection with the other copies on this page, up to 100. The <strong>Keep</strong> badge identifies the preferred copy by analysis status, then presence of tags or a comment, then absence of warnings, then original order. Other copies may also contain analysis and notes. Check <strong>Selection &amp; study</strong> and the confirmation list before deleting.</li>
 </ul>
 <h3 id="table-and-metadata">Table and metadata</h3>
 <ul>
-<li><strong>Columns &amp; layout.</strong> The grid shows match IDs, players, PR, play mode, scores, match length, dates, positions, analysis status, and tags. Enable <strong>Event</strong>, <strong>Location</strong>, or <strong>Comment</strong> in <strong>Columns</strong>. Adjust column widths with <code>+</code> and <code>−</code> or use <strong>Reset column widths</strong>. Hover over clipped cells to read the full text. Live job updates refresh visible rows automatically. IDs survive moves and renames, and copies get new IDs.</li>
+<li><strong>Columns</strong> saves <strong>Custom</strong>, <strong>Review</strong> and <strong>Organize</strong> layouts independently on this Mac, including order, widths, visibility and sort. The leading selection and ID columns stay pinned in the standard order. Default widths adapt to the available space. In the default layout, opening the inspector on a narrow table temporarily hides the secondary date, position count and tags. Sort fields and manually resized columns stay visible. Click <strong>More columns</strong> to restore the full set. Click <strong>PR ≥</strong> to cycle between 5, 8, 12 and off. <strong>Luck bars</strong> shows a signed bar per side, capped at one unit. The numbers retain their original values.</li>
+<li>
+<p>The inspector shows each game's starting score and the recorded score after play. A dash means no result was recorded. <strong>Cr</strong> marks Crawford. A game's Δ gives combined normalized checker and cube loss for both sides when complete. The selected analysis supplies the engine, recorded depth and coverage. Whole-match losses require complete coverage. Click a game or one of the largest three errors to open the corresponding decision in Analysis.</p>
+</li>
+<li>
+<p><strong>Columns &amp; layout.</strong> The grid shows match IDs, clickable <strong>White</strong> and <strong>Black</strong> player links (opening exact player profiles in <strong>Player database</strong>; double-click, <code>#id</code>, or <strong>Enter</strong> opens the match in <strong>Analysis</strong>), PR (with analysis-profile tooltips), scores, match length, dates, positions, analysis status (with clickable <strong>Study report</strong> badges when a report exists), and tags. <strong>Mode</strong> is hidden by default and auto-shown in <strong>Bot Matches</strong> and <strong>Paused Matches</strong>. Enable optional <strong>Match name</strong>, <strong>Games</strong>, <strong>Format</strong>, <strong>Round</strong>, <strong>Event</strong>, <strong>Location</strong>, <strong>Luck</strong> (signed net luck per side), or <strong>Comment</strong> columns under <strong>Columns</strong>. Adjust column widths with <code>+</code> and <code>−</code> or use <strong>Reset column widths</strong>. Hover over clipped cells to read the full text. Live job updates refresh visible rows automatically. IDs survive moves and renames, and copies get new IDs.</p>
+</li>
+<li><strong>Match inspector:</strong> Toggle the resizable right-hand <strong>Match inspector</strong> from the toolbar or with <strong>I</strong> (persisted width, resettable via <strong>View → Reset Pane Widths</strong>) to view metadata, tags, full comment, PR profile, net luck, game-by-game score breakdown (<strong>Games</strong>), import warnings, and one-click actions without leaving the match list.</li>
 <li><strong>Analysis status.</strong> <strong>Completed</strong> uses the success color, <strong>Imported</strong> is blue, and <strong>Not analysed</strong> is orange. A failed batch job takes priority and displays in the error color.</li>
 <li><strong>Edit match details</strong> lets you change the match name, players, played date, event, round, location, result, scores, PR, comment, and tags. For <strong>Played on</strong>, enter a four-digit year such as <code>1998</code> or a full date in <code>YYYY-MM-DD</code> format. The tag editor uses the same searchable cloud as <strong>Edit position tags</strong>. Click tags to select or deselect them, type one tag per line, or use <strong>Clear tags</strong> to empty the field. <strong>Save</strong> checks the current versions of the match and its notes. Reopen the editor if either changed while you were editing. Finish live matches before editing their players or result. XG and BGF imports use the source event, played date, round, and location when supplied, and the score after the last completed game.</li>
 <li><strong>PR and Partial status.</strong> Match database calculates <strong>PR</strong> from a complete native GNUbg whole-match analysis (<code>500 × normalized equity loss / (unforced checker decisions + close or actual cube decisions)</code>). Game-only analyses, matches with skipped games or moves, and whole-match analyses with unevaluated decisions show <strong>Partial</strong> and have no calculated PR. For example, TachiAI and PureTD leave doubles with a dead cube unevaluated.</li>
-<li><strong>White PR override</strong> and <strong>Black PR override</strong> set the displayed PR on eligible matches. Hover over the value to identify an override. Clear it to display calculated PR again. Player statistics continue to use rated analysis.</li>
+<li><strong>White PR override</strong> and <strong>Black PR override</strong> set the displayed PR on eligible matches. An asterisk and tooltip identify an override. Import warnings appear in the analysis column. Clear it to display calculated PR again. Player statistics continue to use rated analysis.</li>
 </ul>
 <h3 id="bulk-actions-and-exports">Bulk actions and exports</h3>
-<p>Select matches with the checkboxes to open the action toolbar. Select one match for <strong>Open match</strong>, <strong>Resume match</strong>, or <strong>Edit match details</strong>. With several matches selected, choose <strong>Edit selected matches</strong> to edit them together. Choose <strong>Tags</strong> in the selection toolbar to edit tags on their own. With one match selected, the tag editor starts with its current tags. With several matches selected, use the separate <strong>Add tags</strong> and <strong>Remove tags</strong> clouds.</p>
+<p>Select matches with the checkboxes (or <strong>Space</strong> / <strong>⌘A</strong>) to show the docked bottom selection bar (leaving table row positions undisturbed). Select one match for <strong>Open match</strong>, <strong>Resume match</strong>, or <strong>Edit match details</strong>. With several matches selected, choose <strong>Edit selected matches</strong> to edit them together. Choose <strong>Tags</strong> in the selection bar to edit tags on their own. With one match selected, the tag editor starts with its current tags. With several matches selected, use the separate <strong>Add tags</strong> and <strong>Remove tags</strong> clouds.</p>
 <ul>
 <li><strong>Edit selected matches</strong> applies the checked fields to every selected match. A blank checked field clears its value. Use the separate tag clouds for <strong>Add tags</strong> and <strong>Remove tags</strong>, or type one tag per line. <strong>Save</strong> applies the whole edit in one transaction.</li>
 <li>Most actions support up to 100 matches. Exports support up to 50 matches and 64 MiB of combined source data.</li>
-<li><strong>Analyze selected matches …:</strong> Submits one background job per eligible match at a chosen engine and depth; <strong>Bulk analysis</strong> tracks completion and failures across restarts. Keeping the dialog open for a single match jumps straight to <strong>Statistics</strong> on completion.</li>
+<li><strong>Analyze selected matches … &amp; Bulk analysis queue:</strong> Submits one background job per eligible match at a chosen engine and depth; single-match dialogs offer <strong>Open match when finished</strong> vs <strong>Run in background</strong>. Click <strong>Bulk analysis</strong> in the toolbar to open the <strong>Bulk analysis queue</strong> popover with per-job progress, error details, <strong>Cancel job</strong>, <strong>Cancel all</strong>, and <strong>Retry</strong> across restarts.</li>
 <li><strong>Copy, Move &amp; Delete behavior:</strong></li>
-<li><strong>Copy</strong> creates independent IDs and retains PR overrides, tags, comments, and completed analyses. Active jobs and review history stay with the original match. A Competition match that is still being played cannot be copied; finish it first.</li>
-<li><strong>Move</strong> preserves IDs and skips duplicate hashes already present in the target collection without losing either copy.</li>
+<li><strong>Copy</strong> creates independent IDs and retains PR overrides, tags, comments, and completed analyses. Active jobs and review history stay with the original match. A Competition match that is still being played cannot be copied; finish it first. Engine Duels matches cannot be copied or moved.</li>
+<li><strong>Move</strong> preserves IDs and skips duplicate hashes already present in the target collection without losing either copy. Engine Duels matches cannot be moved.</li>
 <li><strong>Delete</strong> requires confirmation, skips matches with active jobs, preserves bookmarked positions/flashcards, and closes the match cleanly in <strong>Analysis</strong> if open (moves and metadata edits update an open Analysis view in place).</li>
 <li><strong>Per-match outcomes:</strong> Copy, Move, Tags, and Delete commit per match; if an error interrupts a batch, completed items remain saved while failed and untouched items stay selected for retry.</li>
 <li><strong>Export (<code>Original files</code>, <code>SGF</code>, <code>XG</code>):</strong> Available from Library or <strong>File → Export Current Match…</strong> in Analysis (multiple matches bundle into a ZIP). <strong>XG</strong> exports XG2 v30 moves, rules, scores, and metadata without analyses or notes (marking edited starts/setups as XG does); for imported XG matches, <strong>Original files</strong> returns the original file with its XG analysis. Use <a href="../extras/#database-backup">Database backup</a> for complete library backups including notes and study history.</li>
@@ -1788,29 +1927,45 @@
 </ul>
 <hr />
 <h2 id="saved-positions-and-searches">Saved positions and searches</h2>
-<h3 id="saved-positions-bookmarked-collection">Saved positions (bookmarked collection)</h3>
-<p>Bookmark checker decisions with <strong>Save position</strong> in Analysis. Bookmarked positions retain player, dice, score, cube, notes, and position analyses even if their source match or database is deleted (full match/game analysis and original-file export still require the source match).</p>
+<p>The <strong>Positions</strong> workspace hosts <strong>Saved positions</strong> (<code>1</code>), <strong>All analyzed decisions</strong> (<code>2</code>), and <strong>Similar positions</strong> (<code>3</code>) with <strong>New position</strong> (<code>N</code>) in the header bar, a shared draggable preview divider persisted locally in <code>ui-state.json</code> (resettable via double-click, <strong>Enter</strong>, or <strong>View → Reset Pane Widths</strong>), and live refresh on analysis, library, or annotation updates. Outside text inputs and modals, use <strong>1</strong> / <strong>2</strong> / <strong>3</strong> to switch sub-views, <strong>j</strong> / <strong>k</strong> / <strong>↑</strong> / <strong>↓</strong> / <strong>Home</strong> / <strong>End</strong> to move through rows, <strong>Space</strong> to toggle selection, <strong>Enter</strong> or double-click to open in <strong>Analysis</strong>, <strong>R</strong> / <strong>⌘R</strong> to refresh, <strong>N</strong> to open the Position editor, <strong>B</strong> to toggle the <strong>Save position</strong> bookmark, and <strong>⌘F</strong> to focus the active sub-view's search field.</p>
+<h3 id="review-and-practice-controls">Review and practice controls</h3>
 <ul>
-<li><strong>Filters &amp; Saved searches:</strong> Filter by text, player on roll, database, exact GNUbg Position ID, roll (one die matches either die; pair matches either order), away score, Crawford, cube value, game plan, local analysis, tags/comments, and equity loss. <strong>Show played moves</strong> starts off so answers stay hidden while studying. Store filter + sort definitions under <strong>Saved searches</strong> (with <strong>Undo</strong> after delete).</li>
-<li><strong>Preview &amp; bulk transfer:</strong> Resizable right-hand preview displays board, loss, decks, tags, notes, and expandable source details. Choose <strong>Edit position tags</strong> to toggle tags in the searchable tag cloud or enter new tags for the selected position. Select up to 200 positions across pages to <strong>Add to deck</strong> (decks hold up to 1,000 cards; equivalent decisions share FSRS review history across decks) or <strong>Remove from collection</strong> (with <strong>Undo</strong>).</li>
+<li><strong>Hide answers</strong> applies across all three tabs for the current session. It conceals played moves, best plays, equity losses, coaching, tags and notes. Saved positions use match order, decisions use move order and similar positions use distance order. <strong>Reveal this decision</strong> shows only the current preview. Moving to a different row hides the answer again. Your explicit filters still apply.</li>
+<li><strong>Pin</strong> (<strong>C</strong>) keeps the highlighted position as a reference while you browse. Choose <strong>Compare</strong> to view both initial boards side by side. Rings mark changed points and bars on both boards. The text uses the mover’s numbering and includes changes in the bear-off tray. Compare the roll, away scores, cube value and cube owner separately. Use <strong>Unpin</strong> to clear the reference.</li>
+<li><strong>Practice one</strong> (<strong>P</strong>) starts a drill for the highlighted decision, independent of checkboxes. Saved and similar positions need a checker roll. In <strong>All analyzed decisions</strong>, the decision must support practice.</li>
+<li><strong>Collections</strong> opens saved searches from both Saved positions and All analyzed decisions. Each selection runs the saved criteria against the current library. Relative periods move with the date.</li>
+<li><strong>Review history</strong> uses the position and match IDs, decision type and cube rules to find the shared study card across decks. It shows the due date, review count, FSRS stability and difficulty and up to ten recent ratings. Practice <strong>score variants</strong> on a cube card or choose <strong>Edit score in a copy</strong> for a stored checker position. Saving an edited position leaves the source intact.</li>
+<li>Check rows across pages to select up to 200 decisions. The toolbar reports how many checks are on other pages. Applying a different search clears the set. <strong>Analyze selected</strong> shows the number of distinct checker positions with a roll. Confirm the engine and depth, then choose <strong>Start analysis</strong>. The batch runs one job at a time and stops on failure. <strong>Stop analysis</strong> leaves completed results and independently started jobs in place.</li>
+</ul>
+<h3 id="saved-positions-bookmarked-collection">Saved positions (bookmarked collection)</h3>
+<p>Bookmark checker decisions with <strong>Save position</strong> (<strong>B</strong>) in Analysis. Bookmarked positions retain player, dice, score, cube, notes, and position analyses even if their source match or database is deleted (full match/game analysis and original-file export still require the source match).</p>
+<ul>
+<li><strong>Filters &amp; Saved searches:</strong> Compact single-row filter bar plus <strong>More filters</strong> covering text, player on roll, database, exact GNUbg Position ID, roll (one die matches either die; pair matches either order), <strong>Raw score</strong> / <strong>Away score</strong> toggle (<strong>Player away</strong> / <strong>Opponent away</strong>), Crawford, cube value, game plan, local analysis, tags/comments, and equity loss (press <strong>Enter</strong> in any filter input to apply). <strong>Show played moves</strong> starts off. Use <strong>Hide answers</strong> to conceal other solution hints too. Store filter + sort definitions under <strong>Saved searches</strong> (hidden when empty; <strong>Undo</strong> after delete).</li>
+<li><strong>Preview &amp; bulk transfer:</strong> Resizable right-hand preview displays board, loss, decks, tags, localized note scopes (<strong>Match</strong>, <strong>Game</strong>, <strong>Position</strong>), expandable source details, and a unified single-row action bar. Choose <strong>Edit position tags</strong> to toggle tags in the searchable tag cloud or enter new tags inline. Select up to 200 positions across pages to <strong>Add to deck</strong> (decks hold up to 1,000 cards; equivalent decisions share FSRS review history across decks) or <strong>Remove from collection</strong> (with <strong>Undo</strong>).</li>
 </ul>
 <h3 id="position-editor">Position editor</h3>
-<p>Use <strong>Positions → Saved Positions → New position</strong> to start with an empty board. Drag a checker to an empty point, a stack of the same color, its half of the bar, or its bear-off tray. Drag from the tray to put a checker back on the board. Choose White or Black to place checkers by clicking points or the corresponding half of the bar. Right-click or choose <strong>Remove</strong> to take a checker off. Use <strong>Starting position</strong> to load the standard setup or <strong>Undo</strong> to reverse board edits.</p>
-<p>Set the player on roll, dice, match length and scores, and cube rules for the position. Enter <code>0</code> for the match length for money play. Leave the dice field blank for a position before the roll. <strong>Save and open</strong> adds the result to <strong>Saved Positions</strong> and opens it in <strong>Analysis</strong>.</p>
-<p>To load a checker layout from a GNUbg Position ID, first choose the player <strong>On roll</strong>. Paste the 14-character code in <strong>GNUbg Position ID</strong> and select <strong>Load board</strong> or press <strong>Enter</strong>. This replaces the draft board using the selected player’s perspective. <strong>Undo</strong> restores the previous board.</p>
-<p>Choose <strong>Edit position</strong> in the saved-position preview or use the pencil button above the board in <strong>Analysis</strong> to start from an existing position. <strong>Save variant and open</strong> gives the edited setup its own saved entry. Notes and analyses stay with their original position.</p>
+<p>Use <strong>New position</strong> (<strong>N</strong>) in the <strong>Positions</strong> header bar to start with an empty board. Drag a checker to an empty point, a stack of the same color, its half of the bar, or its bear-off tray. Drag from the tray to put a checker back on the board. Choose <strong>White</strong> (<strong>1</strong> / <strong>W</strong>), <strong>Black</strong> (<strong>2</strong> / <strong>B</strong>), or <strong>Remove</strong> (<strong>3</strong> / <strong>X</strong>, or right-click) to edit points or the bar. Use <strong>Starting position</strong>, <strong>Swap colors</strong>, quick study <strong>Templates</strong> (<strong>Bearoff</strong>, <strong>Holding</strong>, <strong>Backgame</strong>), <strong>Undo</strong> (<code>⌘Z</code>), or <strong>Redo</strong> (<code>⌘⇧Z</code>) to build setups rapidly.</p>
+<p>Set the player on roll, dice, match length and scores, and cube rules for the position. Enter <code>0</code> for the match length for money play. Leave the dice field blank for a position before the roll. <strong>Save and open</strong> adds the result to <strong>Saved positions</strong> and opens it in <strong>Analysis</strong>. <strong>Save &amp; stay</strong> saves the entry and keeps the editor open for creating multiple setups.</p>
+<p>To load or copy standard IDs, paste a 14-character <strong>GNUbg Position ID</strong> (choosing the player <strong>On roll</strong> first), a combined <strong><code>PositionID:MatchID</code></strong>, or an <strong><code>XGID=…</code></strong> string and click <strong>Load board</strong> or press <strong>Enter</strong>. <strong>Copy GNUbg ID</strong> and <strong>Copy XGID</strong> export the current setup in either format. <strong>Undo</strong> restores the previous board.</p>
+<p>Choose <strong>Edit position</strong> in the saved-position or decision preview, or use the pencil button above the board in <strong>Analysis</strong>, to start from an existing position. <strong>Save variant and open</strong> gives the edited setup its own saved entry. Notes and analyses stay with their original position.</p>
 <h3 id="all-analyzed-decisions">All analyzed decisions</h3>
-<p>Search every checker and cube decision of one player across displayed analyses without bookmarking them first:</p>
+<p>Search every checker and cube decision across displayed analyses — either for a single player or across <strong>All players</strong> — without bookmarking them first:</p>
 <ul>
-<li>Preselects and auto-searches <strong>My player profile</strong> when configured; otherwise choose a player and combine database, decision type, error type, game plan, equity-loss range (minimum defaults to the <strong>Error</strong> threshold <code>0.020</code>; clear for no lower bound), away scores, cube value, and cube owner, then click <strong>Search decisions</strong>.</li>
-<li>Results read from the maintained decision index in loss order (snapshot-consistent page + total, up to offset 1,000,000). Click <strong>Loss</strong> to reverse order; customize and resize columns via <strong>Columns</strong>.</li>
-<li><strong>Actions:</strong> Preview any row, press <strong>Enter</strong> / double-click / <strong>Open in Analysis</strong> to jump straight to Checker or Cube, click <strong>Practice results</strong> to drill up to 20 errors from the current page, or use <strong>Add to deck</strong> / <strong>Add page to deck</strong> to turn checker and cube decisions into flashcards.</li>
+<li>Preselects and auto-searches <strong>My player profile</strong> when configured (or receives a search preset from <strong>Players → Insights → Explore in Positions</strong> and <strong>Study → My recurring mistakes → Explore in Positions</strong>, displaying every active criterion as a removable chip).</li>
+<li>Compact two-row filter bar combines database, player (<strong>All players</strong> or a specific player), coupled decision/error kind radios, quick equity-loss chips (<strong>All ≥ 0</strong>, <strong>Error ≥ …</strong>, <strong>Blunder ≥ …</strong>), and <strong>More filters</strong> (with an active-count badge) covering <strong>Game plan</strong>, <strong>Theme</strong> (including <strong>Bearoff</strong>), <strong>Coach's note</strong>, <strong>Score situation</strong>, <strong>Cube stage</strong> (<em>Initial double</em>, <em>Redouble</em>, <em>Initial take/pass</em>, <em>Redouble take/pass</em>), <strong>Period</strong>, <strong>Crawford</strong> (<em>Crawford</em> / <em>Non-Crawford</em>), <strong>Only matches played without learning aids</strong>, away scores, cube value, and cube owner. Press <strong>Enter</strong> or click <strong>Search decisions</strong> to run; save, update, or delete named presets under <strong>Saved searches</strong> (stored separately from Saved Positions searches).</li>
+<li>Results read from the maintained decision index in loss order by default (snapshot-consistent page + total, up to offset 1,000,000) with compact formatting (<code>G.D</code>, away scores, cube owner, engine/depth) and optional <strong>Game plan</strong>, <strong>Theme</strong>, and <strong>Played on</strong> columns under <strong>Columns</strong> (sortable by <strong>Dice</strong>, <strong>Loss</strong>, <strong>Game plan</strong>, <strong>Theme</strong>, and <strong>Played on</strong>).</li>
+<li><strong>Preview &amp; actions:</strong> The resizable preview shows interactive <strong>Showing best</strong> / <strong>Showing played</strong> board arrows alongside <strong>Initial</strong> / <strong>Arrows</strong> / <strong>Final</strong> views, theme and coach's-note pills, clickable player links, <strong>Find similar positions</strong>, and <strong>Edit position</strong>. Press <strong>Enter</strong> / double-click / <strong>Open in Analysis</strong> to jump straight to Checker or Cube. Select up to 200 rows (with checkboxes or <strong>Space</strong>) for <strong>Practice selected (N)</strong> and <strong>Add selected (N)</strong>, or use <strong>Practice results</strong> and <strong>Add page to deck</strong>. Practice takes up to 20 eligible decisions in selection order, or in page order with no checks.</li>
+<li>With the results table focused, use <strong>←</strong> for played, <strong>→</strong> for best and <strong>V</strong> to cycle initial, arrows and final views. The preview identifies the displayed source and depth. Choose <strong>Changed points</strong> to mark where the two resulting boards differ. The comparison shows best minus played for opponent hitting rolls out of 36, blots, made points, the longest block of consecutive made points, anchors on points 19–24 and home builders. The builder count includes spare checkers on made points within one die of an unmade home point containing at most one opposing checker. This geometric measure does not predict engine equity. The loss bar reaches its maximum at 0.200. The number gives the exact displayed loss.</li>
+<li>Choose one player and run the search to enable <strong>Patterns</strong>. It groups mistakes by game plan and error type and reports decisions, matches, summed loss and match coverage. It uses the applied database, player, minimum loss and assistance criteria over all dates. Selecting a group opens that search with the group’s criteria.</li>
 </ul>
 <hr />
 <h2 id="similar-positions">Similar positions</h2>
-<p>From any bookmarked checker decision in <strong>Positions</strong>, click <strong>Find similar positions</strong> (beside <strong>Open analysis</strong>) to locate the 50 nearest checker boards across your library (25 per page, nearest first).</p>
+<p>Use <strong>Find similar positions</strong> (<strong>S</strong>) on a stored checker position or open <strong>Similar positions</strong> (<strong>3</strong>) and use <strong>Search by ID</strong>. Paste a 14-character GNUbg Position ID to search all available occurrences in the library, including ones without bookmarks. Paste <code>PositionID:MatchID</code> to require both IDs. Choose among repeated occurrences by match, game, move, dice, score and cube. <strong>More occurrences</strong> advances through the results.</p>
+<p>If there is no occurrence, the pasted position becomes a temporary target. You can also choose <strong>Pasted position</strong> from the occurrence picker. Only a combined ID provides score and cube context. A dice filter needs an actual roll. Searching a temporary target leaves the library unchanged.</p>
+<p>The nearest 50 checker boards appear 25 per page. Header sorting, arrow keys and practice follow the same order. <strong>Change target</strong> returns to the ID field. <strong>Back</strong> (<strong>⌘[</strong>) returns to the originating tab.</p>
 <ul>
 <li><strong>Distance metric:</strong> Minimum checker-pip displacement needed to transform one board into the other (from the player-on-roll perspective, so color-reversed identical positions have distance <code>0</code>; bar and borne-off checkers count at full distance). Uses a pip-band index to return exact top-50 results without scanning the entire library.</li>
+<li><strong>Preview &amp; navigation:</strong> Step rows with <strong>j</strong> / <strong>k</strong> / <strong>↑</strong> / <strong>↓</strong>, double-click or press <strong>Enter</strong> to open in <strong>Analysis</strong>, resize the shared preview divider, toggle <strong>Match</strong> vs <strong>Target</strong> boards in the preview, toggle <strong>Save position</strong> (<strong>B</strong>), or click <strong>Add to deck</strong>.</li>
 <li><strong>Default exclusions:</strong> Excludes the source match, its copies, byte-identical imports, and all unfinished Competition matches.</li>
 <li><strong>Combinable filter toggles:</strong></li>
 </ul>
@@ -1841,7 +1996,7 @@
 </tbody>
 </table>
 <h3 id="practice-similar-positions">Practice similar positions</h3>
-<p>Click <strong>Practice results</strong> to drill every decision from the current similar-positions search in list order:</p>
+<p>Click <strong>Practice results</strong> to drill the checker positions with rolls in the current list order.</p>
 <ul>
 <li>Play a complete legal checker move and click <strong>Check my move</strong>. NeonDojo grades it with the configured analysis engine from <strong>Settings → Analysis</strong>, capped at <strong>3-ply for GNUbg and PureTD</strong> or <strong>2-ply for NeonGammon and TachiAI</strong> (failing closed if that engine is unavailable; forced passes require no engine). Scoring leaves displayed match analyses unchanged.</li>
 <li><strong>Reveal answer</strong> displays the best play from the match's displayed analysis without scoring. After checking, switch <strong>Your move</strong> / <strong>Best play</strong> arrows on the board.</li>
@@ -1853,17 +2008,70 @@
 <p>Catalogues every player from imported matches and the human side of NeonDojo bot matches (platform <code>neondojo</code>; bot opponents have no profile).</p>
 <p>Each <strong>player profile</strong> has a display name and may have several <strong>aliases</strong>. An alias pairs a name with its source platform. Matches linked to any of the profile's aliases appear together, and the same handle can identify different players on different platforms.</p>
 <ul>
-<li><strong>Search, sort &amp; disambiguation:</strong> Search by display name or alias; sort by name, matches, or games (default: most matches first). Duplicate display names across platforms show their platform badges underneath.</li>
-<li><strong>Profile view:</strong> Displays known aliases, separate <strong>Overall / Checker / Cube PR</strong> per analysis profile (weighted by unforced checker plays and close cube decisions), opponent summary for the current match page, paginated match list filterable by database, and (from 2+ fully analyzed matches on) a <strong>PR trend chart</strong> with a rolling 10-match weighted average.</li>
+<li><strong>Sidebar, search &amp; sort:</strong> The resizable left sidebar (220–380 px, default 260 px, persisted on this Mac) lists players with search by display name or alias, sort by <strong>Player</strong>, <strong>Matches</strong>, or <strong>Games</strong> (default: most matches first), a <strong>New virtual</strong> action in its header, and pagination. Duplicate display names across platforms show their platform badges underneath. Drag the divider or focus it with Tab and use Left/Right (Shift for larger steps), Home/End, or Enter/double-click to reset.</li>
+<li><strong>Conditional Virtual profiles strip:</strong> Appears above the workspace once at least one virtual profile exists, with quick pills for each virtual profile (badged <strong>My profile</strong> when active) and <strong>New virtual profile …</strong>.</li>
+<li><strong>Sticky detail header &amp; shortcuts:</strong> Pinned above scrolling content, row 1 holds <strong>Back</strong> / <strong>Forward</strong> selection history (<code>⌘[</code> / <code>⌘]</code>), the profile title and badges, match/game counts, and quick actions: <strong>Refresh</strong> (<code>R</code> / <code>⌘R</code>), <strong>Edit</strong>, <strong>Merge …</strong>, and (for unassigned real profiles when virtual profiles exist) <strong>Add to virtual profile …</strong>; virtual profiles show <strong>Set as my profile</strong>, <strong>Add member …</strong>, <strong>Rename …</strong>, and <strong>Delete …</strong>. Row 2 holds the <strong>Profile</strong>, <strong>Stats</strong>, and <strong>Insights</strong> tabs (<code>1</code> / <code>2</code> / <code>3</code>, or arrow keys, <strong>Home</strong>, and <strong>End</strong>).</li>
+<li><strong>Profile tab:</strong> Displays aliases or included members, separate <strong>Overall / Checker / Cube PR</strong> per analysis profile (weighted by unforced checker plays and close cube decisions), and the paginated match list, filterable by database. <a href="#stats-and-insights">Stats and Insights</a></li>
 <li>In <strong>Edit profile</strong>, choose a country by name or three-letter code. The directory and profile display its flag. You can also save a year of birth, a manually entered <strong>Profile PR</strong>, a comment, and tags (one per line). The same dialog edits display names and adds platform-scoped aliases.</li>
 <li><strong>Merge player profiles</strong> moves the absorbed profile's aliases and match history to the retained profile and removes the absorbed entry. The retained profile fills missing country, birth year, <strong>Profile PR</strong>, and comment from the absorbed profile, and combines both sets of tags. The match files retain the original player names.</li>
-<li><strong>Analyze unrated matches …:</strong> Finds every PR-eligible match of the profile across the entire library that lacks both a PR and any queued/running/completed analysis, then opens the batch analysis dialog.</li>
+<li><strong>Analyze unrated matches …:</strong> Finds every PR-eligible match of the profile across the entire library that lacks both a PR and any queued/running/completed analysis, then opens the batch analysis dialog in place without leaving <strong>Player database</strong>.</li>
+<li><strong>Cross-workspace links:</strong> Click either player name in the <strong>Analysis</strong> header, either <strong>White</strong> or <strong>Black</strong> in <strong>Match database</strong>, either player name in the <strong>Positions → All analyzed decisions</strong> preview, or <strong>Open player profile</strong> in <strong>Study → My recurring mistakes</strong> to jump straight to that profile in <strong>Player database</strong>.</li>
 </ul>
+<h3 id="stats-and-insights">Stats and Insights</h3>
+<p>Both tabs work for a player profile and a virtual profile and share a pinned filter bar:</p>
+<ul>
+<li><strong>Period:</strong> <strong>All time</strong>, <strong>12 months</strong>, <strong>90 days</strong>, or <strong>30 days</strong>, counting matches by date played (or import date when none is recorded).</li>
+<li><strong>Only matches played without learning aids:</strong> Keeps the sides that can enter a PR.</li>
+<li><strong>Database:</strong> <strong>All databases</strong> or a single library collection.</li>
+<li><strong>Format:</strong> <strong>All formats</strong>, <strong>Match play</strong>, or <strong>Money game</strong>.</li>
+<li><strong>Recent window:</strong> <strong>All</strong>, <strong>Last 25</strong>, or <strong>Last 50</strong> most recent matches matching the other filters.</li>
+<li><strong>Mixed-sources indicator:</strong> When the displayed analyses combine native and imported results, a warning badge shows <code>native/imported</code> match counts with a tooltip noting that engines or depths differ.</li>
+<li><strong>Preferences</strong> on this Mac include the detail tab, sidebar width, period, eligibility, database, format, recent window, dice phase, luck mode, ranking mode and radar scale. Head-to-head and follow-up filters apply to the selected player. Use <strong>Reset</strong> to clear the selection.</li>
+</ul>
+<p><a href="../../user-guide/reading-results/#player-statistics">Read the Stats chart</a> or <a href="../../user-guide/reading-results/#choosing-a-practice-topic">compare the three rankings in Insights</a> using a worked example.</p>
+<p>A <strong>loss rate</strong> is 500 times the average normalized equity loss per analyzed decision. It includes forced-looking checker plays, trivial cube turns and imported analysis. PR has its own eligibility and decision rules. A match between two members of a virtual profile counts in the record and has no opponent comparison.</p>
+<p><strong>Stats</strong></p>
+<ul>
+<li><strong>Recent PR</strong> uses the last ten rated matches in the selection, or the available sample if smaller. PR is weighted by decision count. The change compares those ten with the preceding ten in the same selection. A negative change indicates lower loss. Career PR uses all rated matches for that analysis profile. The spread is the population standard deviation of individual match PRs.</li>
+<li><strong>PR over time</strong> includes only rated matches in the selected window. A last-25 selection with 14 rated matches plots 14 points. Choose the analysis profile, toggle trend lines, and use the arrow keys or a single click to pin a point. Press <strong>Enter</strong>, double-click a point or choose <strong>Open match</strong> for Analysis.</li>
+<li><strong>Results by match length</strong> shows results, coverage and median per-match loss rates. Select a length to restrict both tabs to that format.</li>
+<li><strong>Rivals</strong> shows the 25 most frequent opponents, pooled loss rates, recent results and a breakdown on hover. <strong>All rivals</strong> expands the list. Open a rival's profile, choose <strong>Head-to-head</strong> for shared matches or <strong>Compare</strong> for a profile comparison in Insights.</li>
+<li><strong>Analyze selection</strong> in either report targets eligible matches in the selection only. The profile action covers the entire profile. Both open the batch dialog before starting analysis. The count of eligible unrated matches may differ from the difference between selected and analyzed matches.</li>
+<li><strong>Luck</strong>: Four display modes (<strong>Per match</strong>, <strong>Per game</strong>, <strong>Per 100 rolls</strong>, <strong>Cumulative</strong>), summary chips (<strong>Net luck per match</strong>, <strong>Per 100 rolls</strong>, <strong>Player luck per match</strong>, <strong>Matches with luck</strong>, and <strong>Skill vs. luck</strong> showing how many paired analyzed-and-luck matches you outplayed your opponent in versus won), hover tooltips, and click-to-open-match on bars/points. The luck of a roll is NeonGammon's 1-ply equity after the best play of the rolled dice minus the average over the 21 distinct rolls, doubles weighted once and other rolls twice; a blocked roll counts as a forced pass. An opening roll averages over the 15 non-doubles. Net luck is the player's summed luck minus the opponent's, in normalized equity. Luck is calculated once per match record (method <code>neongammon_5.0.0_1ply_v1</code>) and stored in the library; while the tab is open it calculates missing matches ten at a time and updates the card in place (<strong>Stop</strong> pauses it; <strong>Continue calculating luck</strong> resumes). Rolls at a score or rule NeonGammon does not support (such as more than 25 away) are left out and counted.</li>
+<li><strong>Dice</strong> includes opening rolls won and lost. Phase selector (<strong>All</strong>, <strong>Opening rolls</strong>, <strong>Contact</strong>, <strong>Race</strong>), summary chips for <strong>Player rolls</strong> and <strong>Opponent rolls</strong> (count and average pips against the expected 8.17, or 7 for an opening roll), <strong>Doubles rate</strong> against expected, and <strong>Pip difference (±SE)</strong>, plus paired 21-roll bars with hover tooltips showing player, opponent, and expected shares and roll counts. A double counts its pips four times.</li>
+</ul>
+<p><strong>Insights</strong></p>
+<ul>
+<li><strong>Compare with</strong> offers recent and virtual profiles. Search the player sidebar for another name or alias and choose <strong>Compare</strong> on the desired result. With <strong>Last 25</strong> or <strong>Last 50</strong>, choose <strong>Previous window</strong> for the immediately preceding matches under the same filters. An incomplete earlier window has fewer matches. With no comparison chosen the reference is the pooled opponents in the current selection.</li>
+<li><strong>Decision groups</strong> shows all six game plans and both cube categories. The circle and square show the two loss rates on a shared scale. The two counts and rates follow the legend order. A dash indicates missing data. An asterisk flags fewer than 30 decisions on either side.</li>
+<li><strong>By contribution</strong> orders groups by total loss. Contribution equals 500 times group loss divided by all the player's analyzed decisions. <strong>By loss rate</strong> uses the group's own decision count as denominator. <strong>By impact</strong> weights the difference between player and reference rates by the player's share of decisions in the group. Positive impact indicates more loss than the reference. <strong>Trend</strong> compares the recent and earlier halves when at least four analyzed matches are available.</li>
+<li><strong>Radar</strong> opens the optional pattern chart. Missing measurements break the outline. The radar and cube quadrant label the actual opponent and comparison series separately.</li>
+<li><strong>Checker themes</strong>: Assigns each checker error one theme from how the best play differs from the one played, checked in this order:</li>
+<li><strong>Bearoff</strong>: no contact before the play and all own checkers in home board <code>1..=6</code> (separated from <strong>Race</strong> in library schema v17).</li>
+<li><strong>Race</strong>: no contact before the play with at least one own checker outside <code>1..=6</code>.</li>
+<li><strong>Hitting</strong>: a different number of checkers sent to the bar.</li>
+<li><strong>Making points</strong>: a different number of held points or different home-board points.</li>
+<li><strong>Back checkers</strong>: a different number of checkers in the opponent's home board or on the bar.</li>
+<li><strong>Safety and risk</strong>: at least four more or fewer hitting rolls for the opponent.</li>
+<li><strong>Flexibility and structure</strong>: different stacked or buried checkers or longest prime.</li>
+<li><strong>Other</strong>: none of the above.
+  Rows show thresholded errors per 100 checker plays (<strong>Player /100</strong>, <strong>Opponents /100</strong> or comparison), <strong>contribution</strong>, <code>n</code>, and <strong>Trend</strong>.</li>
+<li><strong>Coach's notes</strong>: Recurring patterns in checker errors (any number per error; <strong>Race</strong> and <strong>Bearoff</strong> errors carry no notes): <strong>Missed hit</strong>, <strong>Missed loose hit</strong> (best play hits loose on the opponent's blot point in the home board while the played move does not hit), <strong>Needless hit</strong>, <strong>Missed point</strong>, <strong>Too bold</strong> / <strong>Too safe</strong> (at least four more or fewer hitting rolls), <strong>Ran too soon</strong> / <strong>Stayed back</strong> (back checkers brought out), <strong>Broke an anchor</strong> (breaks an existing anchor kept by the best play), <strong>Stacking</strong> (at least two more stacked or buried checkers), and <strong>Missed prime</strong> (best play builds a longer effective prime of four or more points in front of an opponent checker). Each row displays its advice inline alongside <code>/100</code> rates, <strong>contribution</strong>, and <strong>Trend</strong>, with a footnote that a single error can match multiple patterns.</li>
+<li><strong>Match score situations</strong>: Breaks down decisions across <strong>Money game</strong>, <strong>DMP</strong> (<code>1a–1a</code>), <strong>Gammon-Go</strong> (<code>2a</code> vs <code>&gt;2a</code>), <strong>Gammon-Save</strong> (<code>&gt;2a</code> vs <code>2a</code>), <strong>Trailing</strong>, <strong>Even</strong>, and <strong>Leading</strong>, showing <code>n</code>, <strong>Checker play</strong>, <strong>Cube</strong>, <strong>Loss rate</strong>, <strong>contribution</strong> (or <strong>Impact</strong>), and <strong>Blunders</strong> count.</li>
+<li><strong>Cube decisions</strong>:</li>
+<li><strong>Cube quadrant</strong>: Plots equity-loss-weighted doubling bias <code>(wrong doubles loss − missed doubles loss) ÷ total doubling loss</code> horizontally from <strong>Doubles late</strong> to <strong>Doubles early</strong>, against taking bias <code>(wrong takes loss − wrong passes loss) ÷ total taking loss</code> vertically from <strong>Passes too much</strong> to <strong>Takes too much</strong>, with hover tooltips for exact coordinates.</li>
+<li><strong>Error table</strong>: Shows the share of <strong>Missed double</strong>, <strong>Premature double</strong>, <strong>Wrong take</strong>, and <strong>Wrong pass</strong> among opportunities, plus <strong>contribution</strong> and <strong>Trend</strong>.</li>
+<li><strong>Cube stages</strong>: Tiles for <strong>Initial double</strong> (centered cube offers), <strong>Redouble</strong> (owned cube offers), <strong>Initial take/pass</strong> (responses to a 2-cube), and <strong>Redouble take/pass</strong> (responses at cube ≥ 2), each showing its loss rate, error share, and opportunity count.</li>
+<li><strong>Decision inspector</strong> docks when the remaining pane can hold both the report and board. A narrower pane opens the inspector over the report. Use <strong>−</strong> and <strong>+</strong> to adjust its width. Select a category, theme, note, score situation, cube error or cube stage to see up to 20 largest positive losses. Use <strong>Clear focus</strong> for all groups. The severity badge uses your configured thresholds.</li>
+<li><strong>Practice</strong> uses playable decisions from that list. <strong>Practice one per game</strong> takes the largest playable loss in each represented game. <strong>Add to deck</strong> schedules study through the existing deck workflow. <strong>Explore in Positions</strong> carries the player identity, match window and group into a paginated search for all matching positive losses. <strong>Open match</strong> returns to the exact decision.</li>
+<li><strong>Save training view</strong> stores one baseline per profile on this Mac, including the group, filters, comparison, contribution and decision count. <strong>Recall view</strong> reruns the selection with rolling dates. <strong>Added since save</strong> restricts the selection to matches added to this library after the snapshot. An older match imported later qualifies. Reanalyzing an existing match does not. The follow-up shows the group's contribution and the sample sizes before and after the save. A previous-window overlay is omitted for this follow-up. Changes in opponents, decision mix or analysis settings can also move the result.</li>
+</ul>
+<p>Themes and coach's notes are derived with the decision index. Upgrading to library schema v17 rebuilds <code>decision_index</code> automatically on next use to populate the <code>bearoff</code> theme and refined coach's notes. The library keeps luck in <code>match_luck</code>, one row per match, and recalculates it when the match record changes.</p>
 <h3 id="virtual-player-profiles">Virtual player profiles</h3>
 <p>A <strong>virtual player profile</strong> links one or more player profiles as members. Each member contributes all of its aliases. For example, a single member can already include your Galaxy, OpenGammon, and NeonDojo names.</p>
 <ul>
 <li>Each player profile belongs to at most one virtual profile. Members keep their own entries and display <strong>Part of</strong> links to the group. You can remove a member to exclude its matches from the combined view, or delete the virtual profile to remove the group and its membership links.</li>
-<li>The virtual profile shows a combined match list, PR per analysis profile, and PR trend chart. A match between two members appears once in the list and shows both sides.</li>
+<li>The virtual profile shows a combined match list, PR per analysis profile, and the Stats and Insights of all members together. A match between two members appears once in the list and shows both sides.</li>
 <li><strong>Settings → General → My player profile</strong> designates your personal virtual profile. It opens first in <strong>Player database</strong> and preselects your player scope in <strong>Study</strong>, <strong>My recurring mistakes</strong>, and <strong>All analyzed decisions</strong>. This selection applies to every configuration profile in the current library. <a href="../settings/#configuration-profiles">Configuration profiles</a></li>
 <li><strong>Bot-match PR eligibility:</strong> Bot matches count toward PR (real or virtual) only when <strong>completed</strong> in <strong>Competition</strong> mode without hints or other learning aids. Assisted and running bot matches remain listed without contributing to PR or <strong>Analyze unrated matches …</strong>.</li>
 </ul>

@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -519,6 +519,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -761,6 +788,28 @@
   
     <nav class="md-nav" aria-label="Settings and engines">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-provider" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI provider
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#window-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Window size
+      </span>
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#engine-capabilities-at-a-glance" class="md-nav__link">
@@ -1410,6 +1459,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#ai-provider" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI provider
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#window-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Window size
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#engine-capabilities-at-a-glance" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1562,7 +1633,15 @@
 
 
 <h1 id="settings-engines-and-profiles">Settings, engines and profiles</h1>
-<p>Detailed behavior for application settings, engine installations and thread budgets, configuration profiles, board artwork, and interface themes/languages. For a guided overview, see the <a href="../../user-guide/settings-and-extras/">Extras, Profiles &amp; Settings user guide</a>.</p>
+<p>To reproduce the guide, select <a href="../../user-guide/settings-and-extras/#appearance">Ocean and Dark</a>
+for the interface and <a href="../../user-guide/settings-and-extras/#board">Pelagic</a>
+for the board. To keep these choices together, save a <a href="#configuration-profiles">configuration profile</a>.</p>
+<p><strong>Player name</strong> fills in the name for new games. <strong>My player profile</strong>
+tells Study and Positions which games belong to you. See the <a href="../../user-guide/library/#a-worked-example">example with
+several accounts</a>.</p>
+<p>Start with the <a href="#engine-capabilities-at-a-glance">engine table</a> to check
+whether a particular task needs extra software. The <a href="#ply-convention">ply convention</a>
+explains why the same search can have different depth labels.</p>
 <hr />
 <h2 id="settings-and-engines">Settings and engines</h2>
 <p>Open <strong>Settings</strong> (<strong>⌘,</strong>) to access eight categories: <strong>General</strong>, <strong>Appearance</strong>, <strong>Analysis</strong>, <strong>Playing</strong>, <strong>Board</strong>, <strong>Engines</strong>, <strong>AI provider</strong>, and <strong>Profiles</strong>. Navigate categories with <strong>Up</strong>/<strong>Down</strong> and <strong>Home</strong>/<strong>End</strong>.</p>
@@ -1572,6 +1651,55 @@
 <li><strong>Analysis</strong> configures the default <strong>Analysis engine</strong>, <strong>Default analysis profile</strong> (depth), default analysis scope, the four <strong>Error thresholds</strong>, opening books (<strong>Manage opening books</strong>), and a direct link to <strong>Benchmark</strong>.</li>
 <li><strong>Playing</strong> configures the default <strong>Engine for future games</strong>, playing strength, default match length (<strong>Money game</strong> or 3, 5, 7, 9, 11 points), checker color, default play mode (<strong>Competition</strong>, <strong>Training</strong>, <strong>Coach</strong>, <strong>Tutor</strong>), <strong>Open training analysis automatically</strong>, <strong>Game sounds</strong>, and <strong>Bear-off direction</strong> (<strong>Left</strong> or <strong>Right</strong>).</li>
 </ul>
+<h3 id="ai-provider">AI provider</h3>
+<p>Under <strong>Settings → AI provider → Connection</strong>, save your endpoint, model, reasoning effort and key. <strong>Assessment prompt</strong> shows the prompt currently active on this Mac. The selection and library are shared across settings profiles and match libraries, even when you use a key from the environment.</p>
+<ol>
+<li>Choose <strong>Match coach</strong> for the original detailed assessment, <strong>Quick review</strong> for a short debrief, or <strong>Practice plan</strong> for drills. Type in the picker to search by name.</li>
+<li>Edit the selected name and text directly, choose <strong>Duplicate</strong> to keep the original, or choose <strong>New</strong> to start with a blank prompt. Each name must be unique (up to 80 characters). The instructions can span multiple lines (up to 16,000 characters).</li>
+<li>Use <strong>Apply</strong> to save all edits and make the displayed prompt active. Switching tabs keeps the draft. Closing Settings lets you discard it.</li>
+<li><strong>Delete…</strong> asks for confirmation. Deleting the last prompt disables new assessments after you apply the change. <strong>Restore missing examples</strong> adds missing starter texts and keeps your edited versions.</li>
+</ol>
+<p>NeonDojo sends your instructions to the provider with the <a href="../study/#ai-assessment">assessment data</a>. Keep private details and credentials out of the text. Duplicate an example to keep the report requirements while changing the coaching style. The app supplies the JSON format and checks the ten topics, decision references and exercise counts.</p>
+<p>The prompt library is stored in <code>~/Library/Application Support/NeonDojo/assessment-prompts.json</code>, separately from the API key. Removing the saved key leaves the prompts in place. Each queued job keeps its own copy of the selected text in the match library until it completes or fails. Changing the prompt leaves saved assessments available and does not send another request. Retrying a failed assessment uses the current selection.</p>
+<h3 id="window-size">Window size</h3>
+<p>Under <strong>Settings → Appearance → Window size</strong>, choose a preset or enter a <strong>Maximum width</strong> and <strong>Maximum height</strong>. The app starts with <strong>Unlimited</strong> on both axes. Values are whole macOS logical points including the frame and title bar. The screen diagonals are suggestions. Display scaling, the menu bar and the Dock affect the space available.</p>
+<table>
+<thead>
+<tr>
+<th>Window size preset</th>
+<th>Maximum width × height</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>13″–14″ Laptop</td>
+<td>1280 × 800 pt</td>
+</tr>
+<tr>
+<td>15″–16″ Laptop</td>
+<td>1440 × 900 pt</td>
+</tr>
+<tr>
+<td>21″–24″ Desktop</td>
+<td>1600 × 900 pt</td>
+</tr>
+<tr>
+<td>27″ Desktop</td>
+<td>1920 × 1080 pt</td>
+</tr>
+<tr>
+<td>32″ Desktop</td>
+<td>2240 × 1260 pt</td>
+</tr>
+<tr>
+<td>34″+ Ultrawide</td>
+<td>2560 × 1280 pt</td>
+</tr>
+</tbody>
+</table>
+<p>Editing a dimension selects <strong>Custom</strong>. Use <strong>Unlimited</strong> beside either dimension to leave it unrestricted. Up and Down change a value by 1 pt, or 10 pt with Shift. NeonDojo needs at least 1200 × 720 pt of content plus the native window frame. <strong>Effective maximum</strong> shows how much of the requested size fits on this display. Larger limits remain saved for larger displays.</p>
+<p>The first time you select <strong>Custom</strong>, the fields start with the preset dimensions or, from <strong>Unlimited</strong>, the current window size. Later selections recall the last saved custom values. <strong>Use current window size</strong> copies both dimensions into the draft. In fullscreen it uses the previous windowed size. <strong>Reset to Unlimited</strong> clears both limits and keeps the saved custom values.</p>
+<p><strong>Apply</strong> shrinks only oversized dimensions, keeping the top-left corner in place when possible. Raising a limit or returning to a larger display leaves the window at its current size. <strong>Window → Zoom</strong> centers the largest allowed window. Choose it again to restore the prior size and position. Fullscreen is unrestricted. On relaunch the app restores the previous windowed or zoomed state. If the previous display is missing, the window opens centered on the primary display.</p>
 <h3 id="engine-capabilities-at-a-glance">Engine capabilities at a glance</h3>
 <p>New installations default to <strong>NeonGammon</strong> for both analysis and playing. Analysis and playing engines can be chosen independently; NeonDojo never silently falls back to another engine when the selected one is unavailable.</p>
 <table>
@@ -1687,10 +1815,10 @@
 <li><strong>Integrity:</strong> Selecting TachiAI or starting a job hashes the weight and bearoff files and checks the opening position; each job records install path, BGBlitz version, weight set, SHA-256 fingerprint, and port version, failing closed if files change on disk. <strong>About NeonDojo</strong> reports the detected BGBlitz version and weight set.</li>
 </ul>
 <h3 id="puretd">PureTD</h3>
-<p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.2</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
+<p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.5</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
 <ul>
-<li><code>cubeful_money_512_512_256_256.bin</code> (BGNV v2 cubeful money network)</li>
-<li><code>cubeless_prob5_512_512_256_256.bin</code> (BGNV v2 5-outcome cubeless network)</li>
+<li><code>cubeful_money_768_768_512_256_256.bin</code> (BGNV v2 5L-Wide cubeful money network)</li>
+<li><code>cubeless_prob5_768_768_512_256_256.bin</code> (BGNV v2 5L-Wide 5-outcome cubeless network)</li>
 <li><code>bg_bearoff_c.bin</code> (BGBO v1 one-sided and two-sided bearoff tables)</li>
 </ul>
 <p>NeonDojo looks for these files in order:
@@ -1701,7 +1829,7 @@
 <ul>
 <li><strong>Capabilities:</strong> 1–4 ply analysis (PureTD's native 0–3 ply: at 4-ply, cube decisions run threshold-gated native 3-ply <code>Analysis3PlyCube</code> while checker plays cap at 3-ply / native 2-ply, recorded as 3-ply on each candidate), 1–3 ply bot play (<code>play-2ply</code> at 3-ply) and engine duels, practice grading (capped at 3-ply), play feedback, benchmarks, and all-core stratified variance-reduced <a href="../analysis/#puretd-rollouts">PureTD rollouts</a>.</li>
 <li><strong>Money vs match evaluation:</strong> Cubeful money games use <code>cubeful_money</code> for equity and <code>cubeless_prob5</code> for the six outcome probabilities. Match play (up to 25-away) and cubeless games use <code>cubeless_prob5</code> with the Kazaross-XG2 match equity table and recursive match Janowski conversion.</li>
-<li><strong>Integrity:</strong> Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. <strong>About NeonDojo</strong> lists PureTD and its version when assets are available.</li>
+<li><strong>Integrity:</strong> Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. <strong>About NeonDojo</strong> lists PureTD and its version when assets are available. Profiles saved with 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.</li>
 </ul>
 <h3 id="ply-convention">Ply convention</h3>
 <p>NeonDojo stores, displays, and compares every search depth using <strong>XG / NeonGammon ply numbering</strong>: <strong>1-ply is the raw neural-network evaluation</strong>, and each higher ply looks one roll further ahead.</p>
@@ -1717,7 +1845,7 @@
 <li><strong>Switching &amp; reverting:</strong> Switching away from a modified profile prompts <strong>Save and switch</strong>, <strong>Manage profiles</strong>, or <strong>Discard and switch</strong>. <strong>Show changes</strong> lists each changed setting with its category, saved value, and current value, with a one-click revert arrow per field (paired fields like dice or numeric ranges revert together) and <strong>Reset all changes</strong>.</li>
 <li><strong>What a profile stores:</strong> Engines, default depths, error thresholds, playing/training defaults, default player name, language, sound, interface and board appearance, and opening-book references.</li>
 <li><strong>What stays outside profiles:</strong></li>
-<li><strong>Local to this Mac (<code>ui-state.json</code>):</strong> Database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (<code>~/Library/Application Support/NeonDojo/ui-state.json</code>).</li>
+<li><strong>Local to this Mac (<code>ui-state.json</code>):</strong> Window size limits and position, database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (<code>~/Library/Application Support/NeonDojo/ui-state.json</code>).</li>
 <li><strong>Local to this Mac (engine installation):</strong> GNUbg executable path, thread overrides, and simultaneous job limit.</li>
 <li><strong>Shared across all profiles in the library:</strong> <strong>My player profile</strong>.</li>
 <li><strong>Managing profiles:</strong> In <strong>Settings → Profiles</strong>, compare any profile against current settings, update with <strong>Save in profile</strong>, create with <strong>Save as new profile</strong>, restore with <strong>Restore saved profile</strong>, or use <strong>Profile actions</strong> to <strong>Rename</strong> or <strong>Delete</strong> an inactive profile. Running analyses and live matches keep the settings snapshot captured when they started.</li>
@@ -1725,7 +1853,7 @@
 <hr />
 <h2 id="themes-and-language">Themes and language</h2>
 <h3 id="board-artwork">Board artwork</h3>
-<p>NeonDojo ships with ten built-in boards: <strong>Forest</strong>, <strong>Walnut</strong>, <strong>Slate</strong>, <strong>Moonstone</strong>, <strong>Viridian</strong>, <strong>Terra Rossa</strong>, <strong>Ion</strong>, <strong>Pelagic</strong>, <strong>Carbon</strong>, and <strong>Leonie</strong>. Leonie has a pink playing field with a faint unicorn silhouette.</p>
+<p>NeonDojo ships with eleven built-in boards: <strong>Forest</strong>, <strong>Walnut</strong>, <strong>Slate</strong>, <strong>Moonstone</strong>, <strong>Viridian</strong>, <strong>Terra Rossa</strong>, <strong>Ion</strong>, <strong>Pelagic</strong>, <strong>Carbon</strong>, <strong>Leonie</strong>, and <strong>Miami</strong>. Leonie has a pink playing field with a faint unicorn silhouette; Miami pairs a turquoise wood cabinet with coral-pink Alcantara, butter-yellow and seafoam points, and ivory/cobalt marble checkers.</p>
 <ul>
 <li><strong>Independent slots &amp; custom themes:</strong> Under <strong>Settings → Board</strong>, select <strong>Playing surface</strong>, <strong>Checker set</strong>, <strong>Doubling cube</strong>, and <strong>Dice</strong> independently (with searchable dropdowns). <strong>Match board</strong> follows the selected board; <strong>Match checkers</strong> follows the checker set. Click <strong>Save theme…</strong> to store a combination locally in <code>ui-state.json</code> with a miniature gallery preview (updatable, renameable, and deletable).</li>
 <li><strong>Hover move-preview arrows:</strong> Configure <strong>Move preview arrows</strong> color preset (default <strong>Orange</strong>) and <strong>Arrow opacity</strong> (<code>20%</code>–<code>100%</code>, default <code>100%</code>) for live Playing and checker practice; Analysis and review arrows stay green.</li>

@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -507,6 +507,33 @@
     
   
   6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
 
     
   </span>
@@ -1009,6 +1036,105 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#match-and-anki-import-benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Match and Anki import benchmarks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scoped-player-statistics-and-live-match-saves" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Scoped player statistics and live match saves
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#writer-scheduling-under-contention" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Writer scheduling under contention
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#decision-index-job-polling-and-bookmark-query-plans" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision index, job polling and bookmark query plans
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#study-overview-review-streak" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study Overview review streak
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deck-picker-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Deck picker counts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#anki-and-mixed-deck-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Anki and mixed deck counts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#native-study-queues" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native Study queues
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#study-queue-membership-and-anki-scheduling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study queue membership and Anki scheduling
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#study-browser-and-queue-query-plans" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1019,8 +1145,30 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#player-stats-and-insights-query-plans" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Player stats and insights query plans
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rollout-conversion-and-desktop-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rollout conversion and desktop diagnostics
+      </span>
+    </span>
+  </a>
   
 </li>
         
@@ -1109,6 +1257,34 @@
       </span>
     </span>
   </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#study-and-play-workspace-benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study and Play workspace benchmarks
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Study and Play workspace benchmarks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#matching-attempts-after-the-study-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Matching attempts after the Study update
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -1577,6 +1753,105 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#match-and-anki-import-benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Match and Anki import benchmarks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scoped-player-statistics-and-live-match-saves" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Scoped player statistics and live match saves
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#writer-scheduling-under-contention" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Writer scheduling under contention
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#decision-index-job-polling-and-bookmark-query-plans" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision index, job polling and bookmark query plans
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#study-overview-review-streak" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study Overview review streak
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deck-picker-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Deck picker counts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#anki-and-mixed-deck-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Anki and mixed deck counts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#native-study-queues" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native Study queues
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#study-queue-membership-and-anki-scheduling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study queue membership and Anki scheduling
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#study-browser-and-queue-query-plans" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1587,8 +1862,30 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#player-stats-and-insights-query-plans" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Player stats and insights query plans
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rollout-conversion-and-desktop-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rollout conversion and desktop diagnostics
+      </span>
+    </span>
+  </a>
   
 </li>
         
@@ -1681,6 +1978,34 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#study-and-play-workspace-benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study and Play workspace benchmarks
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Study and Play workspace benchmarks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#matching-attempts-after-the-study-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Matching attempts after the Study update
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#native-play-tests" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1745,9 +2070,10 @@ tools/build_local_desktop.sh<span class="w"> </span>--locked
 tools/verify_local.sh<span class="w"> </span>--docs<span class="w"> </span>--neongammon<span class="w"> </span>--tachiai
 tools/verify_local.sh<span class="w"> </span>--in-place
 </code></pre></div>
-<p>By default, the script tests the committed <code>HEAD</code> in the reusable <code>target/worktrees/verify-local</code> checkout under the main checkout. Pass <code>--commit &lt;revision&gt;</code> to verify another commit. The verification directory keeps its build outputs under <code>target/</code> and reuses the handbook builder’s ignored <code>.cache/</code> directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use <code>--in-place</code> when testing uncommitted changes.</p>
+<p>By default, the script tests the committed <code>HEAD</code> in <code>target/worktrees/&lt;PureTD revision&gt;/verify-local</code> under the main checkout. It reads <code>tools/puretd/revision</code> from the commit being tested and exports the Rust and C sources from the sibling PureTD Git repository. Fetch the pinned commit there if needed. The script compares the cached sources on reuse and leaves older checkouts and their links intact. Revisions predating the pin still use <code>target/worktrees/verify-local</code>.</p>
+<p>Pass <code>--commit &lt;revision&gt;</code> to verify another commit. The verification directory keeps its build outputs under <code>target/</code> and reuses the handbook builder’s ignored <code>.cache/</code> directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use <code>--in-place</code> when testing uncommitted changes.</p>
 <p>The default checks cover formatting, workspace Clippy, Rust tests with the SQLite library and Python tool tests.</p>
-<p><code>--neongammon</code> runs NeonGammon on the pinned 5.0.0 assets: live checker, cube, and match analysis (<code>neongammon::native_checker_cube_and_match_analysis</code>) and the comparison with the wheel's recorded answers (<code>native_matches_the_recorded_wheel</code>), both in release. It needs the wheel only for its networks and bearoff database. <code>tools/neongammon/extract_assets.py</code> verifies the wheel's SHA-256 against the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256">wheel manifest</a> and extracts <code>neongammon/_assets/*</code> under <code>target/</code> (reusing <code>local-data/neongammon-5.0.0/assets</code> if present). The script takes the wheel from <code>local-data/neongammon-&lt;version&gt;/wheels</code> of the main checkout (<a href="../../neongammon-native/#download-and-extract-the-verified-wheel">developer setup</a>), or downloads it with the authenticated GitHub CLI. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> to an assets directory to skip extraction. <a href="../../neongammon-native/#parity-with-the-500-wheel">Parity with the 5.0.0 wheel</a></p>
+<p><code>--neongammon</code> runs the Rust port’s 5.0.0 fixture tests up to 4-ply, including the network, bearoff, search and rollout comparisons. The backend uses the same files for live checker, cube, and match analysis (<code>neongammon::native_checker_cube_and_match_analysis</code>) and the comparison with the wheel's recorded answers (<code>native_matches_the_recorded_wheel</code>), both in release. It needs the wheel only for its networks and bearoff database. <code>tools/neongammon/extract_assets.py</code> verifies the wheel's SHA-256 against the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256">wheel manifest</a> and extracts <code>neongammon/_assets/*</code> under <code>target/</code> (reusing <code>local-data/neongammon-5.0.0/assets</code> if present). The script takes the wheel from <code>local-data/neongammon-&lt;version&gt;/wheels</code> of the main checkout (<a href="../../neongammon-native/#download-and-extract-the-verified-wheel">developer setup</a>), or downloads it with the authenticated GitHub CLI. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> to an assets directory to skip extraction. <a href="../../neongammon-native/#parity-with-the-500-wheel">Parity with the 5.0.0 wheel</a></p>
 <p><code>--tachiai</code> runs the <a href="#tachiai-checks-against-bgblitz">TachiAI checks against BGBlitz</a> in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from <code>local-data/tachiai-oracle</code> of the main checkout; set <code>TACHIAI_ORACLE_DIR</code> to use another directory. It needs BGBlitz in <code>/Applications/BGBlitz</code> (<code>BGBLITZ_HOME</code> selects another install).</p>
 <h3 id="pull-requests-and-merges">Pull requests and merges</h3>
 <p>Push the PR branch after bringing it up to date with <code>main</code>. After reviewing the diff, run the local merge command from a checkout containing the PR head.</p>
@@ -1760,7 +2086,7 @@ tools/verify_local.sh<span class="w"> </span>--in-place
 git<span class="w"> </span>pull<span class="w"> </span>--ff-only
 tools/verify_local.sh<span class="w"> </span>--release
 </code></pre></div>
-<p>A successful run includes the <code>--docs</code>, <code>--neongammon</code> and <code>--tachiai</code> checks, so it needs BGBlitz and its results as <a href="#local-verification"><code>--tachiai</code></a> does. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> refuses a bundle that lacks the NeonGammon or <a href="../../reference/settings/#puretd">PureTD</a> files or holds BGBlitz data. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
+<p>A successful run includes the <code>--docs</code>, <code>--neongammon</code> and <code>--tachiai</code> checks, so it needs BGBlitz and its results as <a href="#local-verification"><code>--tachiai</code></a> does. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires 21 NeonGammon networks, both engines’ bearoff tables and the <a href="../../reference/settings/#puretd">PureTD</a> networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span><span class="s2">"/path/to/printed-release-directory"</span>
 shasum<span class="w"> </span>-a<span class="w"> </span><span class="m">256</span><span class="w"> </span>-c<span class="w"> </span>SHA256SUMS
 </code></pre></div>
@@ -1825,11 +2151,414 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--test<span class="w"> </span>library_facade
 </code></pre></div>
 <p>The <a href="../architecture/#main-app-sqlite-store">main-app store</a> tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, and backup and restore. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.</p>
+<h4 id="match-and-anki-import-benchmarks">Match and Anki import benchmarks</h4>
+<p>Run the six import regressions on temporary SQLite libraries. The benchmark flag expands the match and Anki fixtures and prints the timings. The tests check buffer ownership, duplicate identity, position links, the played-record fingerprint, card faces, statement reuse, conflict choices and atomic rollback. They have no machine-specific latency thresholds.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">NEONDOJO_SQLITE_BENCH</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>phase4_<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>Local measurements compare merged Phase 3 at <code>07d4a2c3</code> with Phase 4 on Apple Silicon using bundled SQLite 3.51.3 and the Rust debug profile. Each value is the median of seven run medians. Each run measured seven samples after a warm-up. The order of the two builds alternated between pairs. All four timings improved in each pair.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Latency reduction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fresh SGF import</td>
+<td style="text-align: right;">116.78 ms</td>
+<td style="text-align: right;">99.09 ms</td>
+<td style="text-align: right;">15.1%</td>
+</tr>
+<tr>
+<td>Same SGF imported again</td>
+<td style="text-align: right;">38.48 ms</td>
+<td style="text-align: right;">24.81 ms</td>
+<td style="text-align: right;">35.5%</td>
+</tr>
+<tr>
+<td>Anki writer transaction</td>
+<td style="text-align: right;">154.57 ms</td>
+<td style="text-align: right;">56.90 ms</td>
+<td style="text-align: right;">63.2%</td>
+</tr>
+<tr>
+<td>Anki preparation and persistence</td>
+<td style="text-align: right;">154.71 ms</td>
+<td style="text-align: right;">69.79 ms</td>
+<td style="text-align: right;">54.9%</td>
+</tr>
+</tbody>
+</table>
+<p>The match clock covers <code>BackendFacade::import_match_path</code> from file read through SQLite commit. The fixture repeats the 48 checker plays of the second game in <code>game-results-match.sgf</code> as 40 money games, for 1,920 positions. Each fresh import has different trailing whitespace. An immediate repeat uses identical bytes. A separate trace on <code>analysis-game1.sgf</code> showed the writer's extra position query for fingerprinting dropped from one to zero.</p>
+<p>The Anki fixture uses 1,000 distinct notes and cards, one deck and one two-field template in a fresh library per sample. The total starts with the decoded source and ends when the import returns. It excludes archive decoding, media, scheduling, UI and fixture setup. The writer interval uses the store's <a href="../architecture/#main-app-sqlite-store">transaction timing</a>. A separate trace showed 1,000 source renders on the writer before and zero after. The final card insert statement's SQLite run counter rose from 1 to 1,000, confirming reuse. Packages with conflicting local edits or merged templates can still require rendering inside the transaction.</p>
+<h4 id="scoped-player-statistics-and-live-match-saves">Scoped player statistics and live match saves</h4>
+<p>Run the five regressions on temporary SQLite libraries. The benchmark flag enlarges the fixtures and prints timings and query plans. The default tests check the exact match IDs, write counts and saved records without latency thresholds.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">NEONDOJO_SQLITE_BENCH</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>phase3_<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>These local measurements compare the Phase 2 commit <code>6151b006</code> with Phase 3 using bundled SQLite 3.51.3 and the Rust debug profile on Apple Silicon. Each column gives the median of three runs. Each run took the median of seven samples after a warm-up. Tracing, query plans, fixture creation, engine work and UI rendering were outside the timers.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stats, last 20 of 200 matches, empty decision index</td>
+<td style="text-align: right;">1,165.08 ms</td>
+<td style="text-align: right;">138.72 ms</td>
+</tr>
+<tr>
+<td>Stats, same request with the index current</td>
+<td style="text-align: right;">17.51 ms</td>
+<td style="text-align: right;">18.70 ms</td>
+</tr>
+<tr>
+<td>Append one checker move, writer dispatch through commit</td>
+<td style="text-align: right;">18.71 ms</td>
+<td style="text-align: right;">13.51 ms</td>
+</tr>
+<tr>
+<td>Same append including replay and fingerprint preparation</td>
+<td style="text-align: right;">35.89 ms</td>
+<td style="text-align: right;">32.56 ms</td>
+</tr>
+</tbody>
+</table>
+<p>The Stats timer covers <code>BackendFacade::get_player_stats</code>. The synthetic profile has 200 matches without moves or analyses to isolate the cost of checking and publishing index entries. The test clears the index outside the timer before each pair of requests. The first request indexed 20 matches instead of 200. The repeat request varied across runs and showed no consistent speedup. SQLite still ranks the player's eligible history. The candidate query used indexed lookups for profiles, match sides, matches and index entries, returning 20 rows with 22,623 VM steps and 237 full-scan steps.</p>
+<p>The live fixture appends to 963 events across 21 money games, including a double and take. A separate trace counted 964 move insert attempts and 21 game upserts before the change, then one of each. SQLite looks up games by match and counts saved moves with a covering index on match, game and move number. The writer timer includes validation and the archive transaction. The longer timer also includes SGF normalization, replay and hashing. Both exclude session state and undo serialization. Replay and validation still scale with history, and timings varied more than the statement counts.</p>
+<h4 id="writer-scheduling-under-contention">Writer scheduling under contention</h4>
+<p>The scheduling tests hold the writer, queue prepared work, then queue one foreground edit to the default database's version. They check which writes the edit sees, verify the entire backlog completes, and exercise decision publication, cancellation, lease renewal and timing events. The default tests queue two items and make no machine-specific latency assertions.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">NEONDOJO_SQLITE_BENCH</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>sqlite_store::tests::scheduling<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>With the benchmark flag, each run uses a fresh temporary library and queues 12 transactions before the edit. The import fixture repeats <code>analysis-game1.sgf</code> with different trailing whitespace so each source has a distinct hash. The checkpoint fixture writes 100 decision rows per game for a running match job.</p>
+<table>
+<thead>
+<tr>
+<th>Queued work</th>
+<th style="text-align: right;">Edit before</th>
+<th style="text-align: right;">Edit after</th>
+<th style="text-align: right;">Speedup</th>
+<th style="text-align: right;">All writes before</th>
+<th style="text-align: right;">All writes after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>12 prepared match imports</td>
+<td style="text-align: right;">108.34 ms</td>
+<td style="text-align: right;">4.20 ms</td>
+<td style="text-align: right;">25.8×</td>
+<td style="text-align: right;">108.35 ms</td>
+<td style="text-align: right;">109.12 ms</td>
+</tr>
+<tr>
+<td>12 game checkpoints</td>
+<td style="text-align: right;">57.52 ms</td>
+<td style="text-align: right;">3.88 ms</td>
+<td style="text-align: right;">14.8×</td>
+<td style="text-align: right;">57.53 ms</td>
+<td style="text-align: right;">60.90 ms</td>
+</tr>
+</tbody>
+</table>
+<p>These local measurements compare the Phase 1 writer priorities at <code>553e3a7e</code> with the background scheduling changes. Both runs used bundled SQLite 3.51.3, the Rust debug profile and disabled timing logs. Times are medians of seven samples after one warm-up. Both clocks start when the test releases the writer. Edit latency ends when the store returns the committed edit. Total time ends when all queued calls return. The measurements exclude fixture creation, parsing, the artificial hold and UI work.</p>
+<p>The edit observed 12 prior commits in every baseline run and zero in every updated run. The same transactions still run, and the total time was slightly higher in this sample. Actual edit latency also depends on the remaining duration of any transaction already in progress. For live diagnostics see <a href="../architecture/#main-app-sqlite-store">transaction timings</a>.</p>
+<h4 id="decision-index-job-polling-and-bookmark-query-plans">Decision index, job polling and bookmark query plans</h4>
+<p>The <code>sqlite_work_</code> tests run on temporary libraries. They check results and reject full-scan steps during single-match decision loading, idle worker claims and single-bookmark classification. The normal suite uses small fixtures. To print <code>EXPLAIN QUERY PLAN</code> and measure the same operations on larger fixtures, run</p>
+<div class="highlight"><pre><span></span><code><span class="nv">NEONDOJO_SQLITE_BENCH</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>sqlite_work_<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>Local measurements with bundled SQLite 3.51.3 and the debug Rust profile compared the queries at <code>038b84d6</code> with the scoped lookups and cached statements. Each time is the median of seven warm store calls after one traced execution. The timer includes writer dispatch, the transaction, SQL preparation or cache lookup, Rust decoding and result checks. Fixture setup, tracing, query plans, engine work and UI rendering are excluded.</p>
+<table>
+<thead>
+<tr>
+<th>Operation and synthetic fixture</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Full-scan steps before → after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Load the candidate and 100 selected decisions for one of 500 matches, each with 100 native and 100 imported decisions</td>
+<td style="text-align: right;">710.61 ms</td>
+<td style="text-align: right;">2.14 ms</td>
+<td style="text-align: right;">9,481 → 0</td>
+</tr>
+<tr>
+<td>Recover and claim with 50,000 completed jobs and none active</td>
+<td style="text-align: right;">34.78 ms</td>
+<td style="text-align: right;">0.096 ms</td>
+<td style="text-align: right;">99,998 → 0</td>
+</tr>
+<tr>
+<td>Recover and claim with 5,000 completed assessments and none active</td>
+<td style="text-align: right;">0.924 ms</td>
+<td style="text-align: right;">0.046 ms</td>
+<td style="text-align: right;">9,998 → 0</td>
+</tr>
+<tr>
+<td>Classify one of 50,000 saved positions</td>
+<td style="text-align: right;">31.07 ms</td>
+<td style="text-align: right;">4.95 ms</td>
+<td style="text-align: right;">49,999 → 0</td>
+</tr>
+</tbody>
+</table>
+<p>The decision test runs the source queries on the writer connection to collect their counters together. It stops before SGF replay and index publication. The bookmark test saves an existing bookmark with a missing plan and rolls back a savepoint inside each sample so the next run sees the same data. The assessment worker walks the partial index of active requests, which is empty in this fixture. Timings vary with machine load and statement cache state.</p>
+<h4 id="study-overview-review-streak">Study Overview review streak</h4>
+<p>Run the regression tests and the opt-in benchmark from the repository root.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>learning::reviews::sqlite::streak_tests<span class="w"> </span>--<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>study_streak_benchmark<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>The benchmark creates a temporary library with 1,000 cards in one deck and 100,000 reviews. The three-day streak contains 300 reviews (0.3%), split evenly across today and the previous two local days. The other 99,700 reviews are at least 30 days old.</p>
+<table>
+<thead>
+<tr>
+<th>Measurement</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Time saved</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Streak lookup on an open reader</td>
+<td style="text-align: right;">57.452 ms</td>
+<td style="text-align: right;">0.011 ms</td>
+<td style="text-align: right;">99.98%</td>
+</tr>
+<tr>
+<td>Complete Study summary through the SQLite store</td>
+<td style="text-align: right;">81.878 ms</td>
+<td style="text-align: right;">8.779 ms</td>
+<td style="text-align: right;">89.3%</td>
+</tr>
+</tbody>
+</table>
+<p>The Phase 7 comparison used release builds on Apple Silicon with bundled SQLite 3.51.3. The baseline at <code>251c5730</code> included the same timing harness. Values are medians of ten paired runs with alternating execution order. Each run discarded one warm-up and took the median of seven samples. Both measurements improved in all ten pairs. The streak timer includes statement preparation or cache lookup and decoding. The summary timer also includes reader dispatch, the snapshot, the queue, the daily allowance and the other summary queries. Fixture setup, query plans, counters and UI rendering are outside both timers.</p>
+<p>The original plan scanned a covering index and built a temporary B-tree for distinct local dates. The new query checks today separately and searches <code>card_reviews_by_day</code> for each preceding local day until the first gap. Computing both midnight boundaries independently accommodates daylight saving changes. The work grows with the length of the streak. A separate run of the SQL to completion recorded 99,999 → 0 full-scan steps and 2,612,067 → 137 SQLite VM steps. The regression test adds duplicate reviews and older history and checks the work counts without a timing threshold.</p>
+<h4 id="deck-picker-counts">Deck picker counts</h4>
+<p>Run the count regressions and the opt-in benchmark from the repository root.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>learning::sqlite::deck_tests<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>deck_picker_benchmark<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>The Phase 8 benchmark generates a temporary library with 64 decks and 32,768 cards. Each deck holds 128 due reviews, 128 due new cards and 256 future reviews. Half the cards are due. Each Anki home permits 64 reviews a day. The native run uses the same card distribution without home assignments and allows ten new cards per day. Each run checks deck order and all five counts, including 256 due cards per deck and 64 available today with Anki limits or 138 with native limits.</p>
+<table>
+<thead>
+<tr>
+<th>Complete deck list</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Time saved</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Native cards</td>
+<td style="text-align: right;">37.537 ms</td>
+<td style="text-align: right;">18.283 ms</td>
+<td style="text-align: right;">51.3%</td>
+</tr>
+<tr>
+<td>Cards with Anki home decks</td>
+<td style="text-align: right;">124.986 ms</td>
+<td style="text-align: right;">82.952 ms</td>
+<td style="text-align: right;">33.6%</td>
+</tr>
+</tbody>
+</table>
+<p>The comparison used Apple Silicon release binaries with bundled SQLite 3.51.3 and the same timing harness on baseline <code>dc7cf55e</code>. Each value is the median of ten run medians. Each run discarded one warm-up and timed seven calls. Builds alternated first position across pairs. Both workloads improved in all ten pairs. The timer covers <code>list_decks</code> through the SQLite store, including reader dispatch, the snapshot, daily allowance, deck metadata, count queries and Rust decoding. Setup, query plans, assertions and UI rendering are excluded.</p>
+<p>The metadata query now counts memberships and checks for Anki homes using covering indexes. The native query groups due cards once. The existing preset query also returns the raw due total for Anki and mixed decks. Both count queries seek memberships by deck ID and cards by primary key. Empty decks and decks with no due cards keep zero due counts.</p>
+<p>On a separate fixture, reading one of eight native decks (512 of 4,096 cards) took 47,995 → 23,190 SQLite VM steps. On the <a href="#study-browser-and-queue-query-plans">48,000-card fixture</a> with shared memberships, the combined metadata and preset statements took 15,427,371 → 11,390,654 VM steps. These counts exclude the separate daily allowance query on that fixture. The Mac was under load, and individual timings varied during concurrent compilation. The paired comparison ran before workspace compilation.</p>
+<h4 id="anki-and-mixed-deck-counts">Anki and mixed deck counts</h4>
+<p>Phase 10 reuses the <a href="#deck-picker-counts">deck picker benchmark</a> and the <a href="#study-browser-and-queue-query-plans">mixed-library query fixture</a>. Run both from the repository root.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>preset_counts_<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>deck_picker_benchmark<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>study_query_plans<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>The picker uses separate 64-deck libraries of 32,768 cards. The half-due workloads have 256 due cards in each 512-card deck. The sparse workload has four due reviews and four due new cards per deck (1.56% due). The mixed library has 48,000 cards (40% due), 1,548 shared memberships and 230,400 reviews.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Latency reduction</th>
+<th style="text-align: right;">SQLite VM steps before → after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Anki deck list, half due</td>
+<td style="text-align: right;">60.398 ms</td>
+<td style="text-align: right;">45.021 ms</td>
+<td style="text-align: right;">25.5%</td>
+<td style="text-align: right;">8,534,839 → 5,946,836</td>
+</tr>
+<tr>
+<td>Anki deck list, eight due per deck</td>
+<td style="text-align: right;">35.411 ms</td>
+<td style="text-align: right;">9.535 ms</td>
+<td style="text-align: right;">73.1%</td>
+<td style="text-align: right;">4,885,551 → 972,236</td>
+</tr>
+<tr>
+<td>Mixed library, batched count SQL</td>
+<td style="text-align: right;">92.180 ms</td>
+<td style="text-align: right;">66.700 ms</td>
+<td style="text-align: right;">27.6%</td>
+<td style="text-align: right;">11,239,342 → 7,210,865</td>
+</tr>
+<tr>
+<td>Native deck list, half due (control)</td>
+<td style="text-align: right;">10.042 ms</td>
+<td style="text-align: right;">10.106 ms</td>
+<td style="text-align: right;">−0.6%</td>
+<td style="text-align: right;">1,479,505 → 1,479,505</td>
+</tr>
+</tbody>
+</table>
+<p>Apple Silicon release builds with bundled SQLite 3.51.3 used the same harness on baseline <code>e711bc73</code> and Phase 10. Each value is the median of ten run medians, alternating which build ran first. After one warm-up, each run timed seven complete <code>list_decks</code> calls through the store or five executions of the prepared mixed-library statement. VM counts for deck lists cover <code>read_decks</code> inside the snapshot. Setup, tracing, plans, assertions and UI rendering are outside the timers. All three targeted workloads improved in every pair.</p>
+<p>The native list, mixed overview and selected-deck queue served as controls. Their SQLite instruction counts were unchanged. The mixed overview median went from 82.955 to 83.105 ms and the selected queue from 2.350 to 2.380 ms. A separate 100-pair comparison of the selected queue on one connection measured 2.329 and 2.333 ms. These controls showed no speedup.</p>
+<p>The picker filters on the effective due time before preparing Anki schedules. A full list contains every deck with an Anki home, so it can count distinct waiting reviews from the due memberships. A single deck still checks for reviews in other decks that share the same home budget. <code>EXPLAIN QUERY PLAN</code> shows indexed membership and card lookups and a temporary B-tree for distinct waiting reviews. The sparse regression on 4,096 cards fell from 635,389 to 146,250 VM steps.</p>
+<h4 id="native-study-queues">Native Study queues</h4>
+<p>Run the regressions and the opt-in benchmark from the repository root.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>native_queue_<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>study_queue_benchmark<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>Phase 9 uses the <a href="#deck-picker-counts">deck picker fixture</a> with 32,768 cards across 64 native decks, no review history and ten new cards allowed today. Of the 16,384 due cards, 8,192 are reviews and 8,192 are new. The overview offers 8,202 cards. The selected deck contains 512 cards, of which 256 are due and 138 are available today.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Latency reduction</th>
+<th style="text-align: right;">SQLite VM steps before → after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Complete Study summary</td>
+<td style="text-align: right;">46.870 ms</td>
+<td style="text-align: right;">22.488 ms</td>
+<td style="text-align: right;">52.0%</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td>Overview queue</td>
+<td style="text-align: right;">41.684 ms</td>
+<td style="text-align: right;">17.172 ms</td>
+<td style="text-align: right;">58.8%</td>
+<td style="text-align: right;">7,250,264 → 2,408,535</td>
+</tr>
+<tr>
+<td>Selected deck queue</td>
+<td style="text-align: right;">1.225 ms</td>
+<td style="text-align: right;">0.297 ms</td>
+<td style="text-align: right;">75.7%</td>
+<td style="text-align: right;">114,133 → 37,206</td>
+</tr>
+</tbody>
+</table>
+<p>The summary timer includes the SQLite store read, daily allowance, overview queue, review statistics, forecast and next-deck lookup. Each queue timer measures the Rust <code>queue</code> call inside an open read snapshot, including query selection and result decoding. Fixture creation, assertions, tracing, query plans and UI rendering are outside the timers. The Apple Silicon comparison used release builds with bundled SQLite 3.51.3 and the same timed operations on baseline <code>4672d6ca</code>. Each value is the median of ten run medians. Each run discarded one warm-up and timed seven calls. Builds alternated first position and all three operations improved in every pair.</p>
+<p>With no Anki homes or local Anki schedules, the queue counts due cards directly and orders only to find the first eligible card. The availability view still applies holds and suspensions. <code>EXPLAIN QUERY PLAN</code> shows both membership branches. The overview reads distinct IDs from the covering <code>deck_cards_card</code> index. A selected deck seeks memberships by deck ID and skips the collection scan at runtime. Reading the same 512-card deck took 37,206 VM steps in both the 4,096-card regression fixture and the 32,768-card benchmark. Libraries with Anki homes or local Anki schedules retain the <a href="#study-browser-and-queue-query-plans">preset query</a>.</p>
+<h4 id="study-queue-membership-and-anki-scheduling">Study queue membership and Anki scheduling</h4>
+<p>Phase 11 streams distinct card IDs into the overview and uses the deck membership index for a selected deck. The preset queue keeps the effective due time for every member, including held and suspended cards, so the total and next due date remain available even when no card is due. Only due cards enter Anki preset processing and ranking.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>preset_queue_<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>study_queue_benchmark<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>study_query_plans<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>The queue benchmark uses temporary libraries of 32,768 cards across 64 decks. The sparse case has eight cards due per deck, the half-due cases have 256 and the all-due case has 512. The complete summary includes the store read, daily allowance, queue, review statistics, forecast and next-deck lookup. Each queue timer measures the Rust call within the snapshot, including SQL selection and row decoding. The selected deck contains 512 cards.</p>
+<table>
+<thead>
+<tr>
+<th>Workload</th>
+<th style="text-align: right;">Complete summary before → after</th>
+<th style="text-align: right;">Summary latency reduction</th>
+<th style="text-align: right;">Overview queue before → after</th>
+<th style="text-align: right;">Selected queue before → after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Anki, 1.56% due</td>
+<td style="text-align: right;">35.938 → 18.685 ms</td>
+<td style="text-align: right;">48.0%</td>
+<td style="text-align: right;">33.640 → 16.266 ms</td>
+<td style="text-align: right;">1.195 → 0.946 ms</td>
+</tr>
+<tr>
+<td>Anki, 50% due</td>
+<td style="text-align: right;">60.925 → 49.216 ms</td>
+<td style="text-align: right;">19.2%</td>
+<td style="text-align: right;">59.359 → 46.598 ms</td>
+<td style="text-align: right;">1.662 → 1.465 ms</td>
+</tr>
+<tr>
+<td>Anki, 100% due</td>
+<td style="text-align: right;">89.911 → 83.540 ms</td>
+<td style="text-align: right;">7.1%</td>
+<td style="text-align: right;">85.840 → 78.492 ms</td>
+<td style="text-align: right;">2.124 → 2.033 ms</td>
+</tr>
+<tr>
+<td>Native, 50% due</td>
+<td style="text-align: right;">21.871 → 20.025 ms</td>
+<td style="text-align: right;">8.4%</td>
+<td style="text-align: right;">16.553 → 14.796 ms</td>
+<td style="text-align: right;">0.289 → 0.268 ms</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="#study-browser-and-queue-query-plans">mixed-library fixture</a> has 48,000 cards (40% due), 1,548 shared memberships and 230,400 reviews. Its timings cover execution of prepared SQL through the last row.</p>
+<table>
+<thead>
+<tr>
+<th>Mixed-library SQL</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Latency reduction</th>
+<th style="text-align: right;">SQLite VM steps before → after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Overview queue</td>
+<td style="text-align: right;">82.975 ms</td>
+<td style="text-align: right;">63.980 ms</td>
+<td style="text-align: right;">22.9%</td>
+<td style="text-align: right;">10,619,734 → 8,052,248</td>
+</tr>
+<tr>
+<td>Selected deck queue (775 cards)</td>
+<td style="text-align: right;">2.385 ms</td>
+<td style="text-align: right;">2.095 ms</td>
+<td style="text-align: right;">12.2%</td>
+<td style="text-align: right;">214,655 → 176,905</td>
+</tr>
+<tr>
+<td>Batched deck counts</td>
+<td style="text-align: right;">66.035 ms</td>
+<td style="text-align: right;">62.965 ms</td>
+<td style="text-align: right;">4.6%</td>
+<td style="text-align: right;">7,210,865 → 6,787,587</td>
+</tr>
+</tbody>
+</table>
+<p>The comparison used Apple Silicon release binaries with bundled SQLite 3.51.3 and the same benchmark workloads on baseline <code>965a6e4d</code> and Phase 11. Each value is the median of ten run medians. The builds alternated first position. Each run discarded one warm-up and timed seven calls or five mixed-library SQL executions. Setup, tracing, plans, assertions and UI rendering were outside the timers. Every complete summary improved in all ten pairs. The all-due selected queue improved in nine pairs.</p>
+<p><code>EXPLAIN QUERY PLAN</code> shows <code>CO-ROUTINE members</code> in place of a temporary membership table. The overview reads distinct IDs from the covering <code>deck_cards_card</code> index without a separate temporary tree for membership deduplication. The sparse regression with 64 due cards out of 4,096 fell from 592,857 to 279,261 VM steps. A separate regression checks a shared review at the instant a hold expires, a suspended review and a future due date.</p>
 <h4 id="study-browser-and-queue-query-plans">Study browser and queue query plans</h4>
 <p>Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text <code>anchor</code>. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's <code>EXPLAIN QUERY PLAN</code>, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.</p>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>study_query_plans<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
 </code></pre></div>
-<p>A local Apple M4 Pro run with the pinned SQLite 3.51.3 and the debug Rust profile gave these measurements. Elapsed time varies with host load.</p>
+<p>A local Apple M4 Pro run before Phase 8 with the pinned SQLite 3.51.3 and the debug Rust profile gave these measurements. Elapsed time varies with host load.</p>
 <table>
 <thead>
 <tr>
@@ -1916,6 +2645,130 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 </table>
 <p>A cursor page seeks the card primary key, or <code>(deck_id, card_id)</code> for a selected deck. The SQL result includes one extra row to establish whether another page exists. Question sorting uses a temporary sort over the selected candidates. A collection-wide literal substring total examines every card. The date-leading index restricts daily introductions to recent reviews, and the per-card history index checks for earlier activity. On the same data the previous selected-deck total took 241,563 VM instructions, the previous selected-deck literal text page took 7,495,911, and daily introductions took 928,761.</p>
 <p>The overview counts each card once across shared memberships and applies native and imported budgets in SQL. In two interleaved comparisons on the same connection, the median overview time changed from 618 to 533 ms and from 742 to 538 ms. The selected-deck queue also counts waiting reviews in each affected card's original home deck, because those reviews can reduce its new-card allowance.</p>
+<h4 id="player-stats-and-insights-query-plans">Player stats and insights query plans</h4>
+<p>Point the test at a copy of a library: opening it migrates the file (schema v17 drops and rebuilds <code>decision_index</code> on next use with the separated <code>bearoff</code> checker theme and refined coach's notes) and builds the decision index of the measured profile, so never use a library in use. It measures the virtual profile marked as yours, or else the player profile with the most matches that carry an imported checker analysis, over all time and over 12 months. The production scope CTE binds profile/virtual ID, <code>since</code>, <code>database_id</code>, <code>format</code> (exact length or match/money filter), and <code>last_n_matches</code>, and the decision-groups query also binds the configured error and blunder thresholds to compute thresholded counts, score situations, cube stages, and earlier-vs-recent trend halves. The test prints the library and scope sizes, each production query's <code>EXPLAIN QUERY PLAN</code>, the median of five warm executions after one warm-up, VM instructions and rows returned, and the median of the whole Stats and Insights reads. Decoding rows into Rust values is inside the whole-read timings only. The test fails when a query reads <code>decision_index</code> other than through the scoped match.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">NEONDOJO_INSIGHTS_LIBRARY</span><span class="o">=</span>/path/to/copy.sqlite3<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>insights_query_plans<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
+</code></pre></div>
+<p>A baseline Apple M4 Pro run with the pinned SQLite and the debug Rust profile (schema v16, prior to the v17 threshold, score-situation, cube-stage, and trend columns) used a library of the private demo matches: 222 matches, 50,452 positions and 90 stored luck rows. The measured profile had 21 matches against an opponent, 9.5 % of the library, with 13,389 indexed decisions of both sides and 8,364 recorded rolls.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Median</th>
+<th style="text-align: right;">VM instructions</th>
+<th style="text-align: right;">Rows returned</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Matches of the scope</td>
+<td style="text-align: right;">0.13 ms</td>
+<td style="text-align: right;">3,380</td>
+<td style="text-align: right;">21</td>
+</tr>
+<tr>
+<td>Decision totals per match</td>
+<td style="text-align: right;">17.5 ms</td>
+<td style="text-align: right;">484,875</td>
+<td style="text-align: right;">84</td>
+</tr>
+<tr>
+<td>Dice</td>
+<td style="text-align: right;">9.75 ms</td>
+<td style="text-align: right;">261,092</td>
+<td style="text-align: right;">8,364</td>
+</tr>
+<tr>
+<td>Luck</td>
+<td style="text-align: right;">0.15 ms</td>
+<td style="text-align: right;">3,029</td>
+<td style="text-align: right;">21</td>
+</tr>
+<tr>
+<td>Decision groups</td>
+<td style="text-align: right;">33.0 ms</td>
+<td style="text-align: right;">646,407</td>
+<td style="text-align: right;">520</td>
+</tr>
+<tr>
+<td>Analyzed matches</td>
+<td style="text-align: right;">0.10 ms</td>
+<td style="text-align: right;">2,305</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr>
+<td>Largest errors, all</td>
+<td style="text-align: right;">6.98 ms</td>
+<td style="text-align: right;">109,187</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td>Largest errors, one theme</td>
+<td style="text-align: right;">6.79 ms</td>
+<td style="text-align: right;">104,763</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td>Matches without luck</td>
+<td style="text-align: right;">0.20 ms</td>
+<td style="text-align: right;">2,358</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Whole Stats read</td>
+<td style="text-align: right;">40.9 ms</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td>Whole Insights read</td>
+<td style="text-align: right;">35.4 ms</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table>
+<p>Every query materializes the scoped matches from the profile's aliases and reads the decision index and positions of one match at a time through their primary keys, so its cost grows with the decisions and rolls of the scope, not of the library. A covering index for the decision groups cut that query to 22.4 ms on the same data and was left out for its size: it would hold one entry for every indexed decision of the library.</p>
+<h3 id="rollout-conversion-and-desktop-diagnostics">Rollout conversion and desktop diagnostics</h3>
+<p>Run the position rollout tests and the desktop diagnostics tests with their timing fixtures.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>position_rollouts::<span class="w"> </span>--<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>phase5_rollout_benchmark<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+<span class="nv">NEONDOJO_DIAGNOSTICS_BENCH</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo-desktop<span class="w"> </span>--lib<span class="w"> </span>diagnostics<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>The rollout benchmark decodes a job's saved JSON and applies two prepared TachiAI lines for either a checker comparison or a cube response. PureTD uses the same conversion. The diagnostics benchmark formats an English report with four engines, a failed library connection, one tracked job, a play session, a recorded error and a source URL containing credentials. Neither benchmark includes engine simulation, SQLite I/O, UI rendering or clipboard access.</p>
+<p>The Phase 5 comparison used Apple Silicon debug binaries. The baseline at <code>1ec3e026</code> included the timing fixtures and extracted the original clone-and-decode expression into the same helper. Each run warmed up once and measured seven batches of 5,000 operations. The table shows the median of seven run medians per operation. The builds alternated first position across pairs. All three timings improved in every pair.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Time saved</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decode and apply checker lines</td>
+<td style="text-align: right;">27.500 µs</td>
+<td style="text-align: right;">10.590 µs</td>
+<td style="text-align: right;">61.5%</td>
+</tr>
+<tr>
+<td>Decode and apply cube response</td>
+<td style="text-align: right;">17.982 µs</td>
+<td style="text-align: right;">7.086 µs</td>
+<td style="text-align: right;">60.6%</td>
+</tr>
+<tr>
+<td>Format and redact diagnostics</td>
+<td style="text-align: right;">47.973 µs</td>
+<td style="text-align: right;">34.758 µs</td>
+<td style="text-align: right;">27.5%</td>
+</tr>
+</tbody>
+</table>
+<p>The Mac had other workloads running. Median whole-process CPU time also fell from 1.698 s to 0.696 s for both rollout cases together and from 1.848 s to 1.294 s for the report test. The regression tests check saved data, buffer reuse, paired intervals, responder perspective, redaction and the active job count at copy time without machine-specific timing thresholds.</p>
 <h3 id="neongammon-checker-rollout-reference">NeonGammon checker rollout reference</h3>
 <p>These historical measurements compare two checker plays against the published <a href="https://github.com/HendrikReh/neongammon/issues/54">NeonGammon #54 reference intervals</a>.</p>
 <p>The <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/rollout-54.sgf">SGF fixture</a> reproduces <code>xs7BgCGY88gDQA:cAmvAAAAAAAE</code>. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. The values were recorded with the retired Python engine, NeonGammon 4.0.0. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.</p>
@@ -2078,8 +2931,80 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p>On 2026-12-07, all 437 notes, including their 23,915 fields, original tags, model definitions and card links, matched the reference after SQLite import. The Rust renderer also matched both Anki template faces, reviewer faces and CSS for all 437 cards. The separate full-library comparison includes the editable NeonDojo study tags, which are normalized on import. The source checks include the original tag strings.</p>
 <p>The full snapshot additionally records note GUIDs and field hashes, note types with their templates and CSS, decks, presets, card state and review logs. The reference reads original schema-11 JSON before Anki upgrades it. Use <code>python3 tools/anki_fidelity.py compare-source reference.json library.sqlite</code> to verify stored original data independently of display differences. To compare two full snapshots, run <code>python3 tools/anki_fidelity.py compare reference.json candidate.json</code>. To inspect the manifest entry for a new corpus package, use <code>snapshot --summary</code>. The checked-in manifest contains counts and digests. Keep the third-party packages and per-card snapshots local.</p>
 <h3 id="user-guide-screenshots">User guide screenshots</h3>
-<p>The <a href="https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images">user guide images</a> come from the packaged macOS app with <strong>Graphite</strong>, <strong>Dark</strong> and <strong>BGBlitz X22</strong>. Use a disposable SQLite library and the public <a href="https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures">match fixtures</a>. Import the BGBlitz archive through <strong>Settings → Board</strong> and keep the checker set, cube and dice on <strong>Match board</strong>.</p>
-<p>Capture the native window at a consistent size. Crop to the relevant controls, convert the captures to WebP and update the numbered legends and image descriptions when the controls move. Use the existing filenames so guide links stay valid. Run the <a href="#documentation-site">documentation site checks</a> after replacing images.</p>
+<p>The <a href="https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images">user guide images</a> come from the packaged macOS app with the <strong>Ocean</strong> interface theme in <strong>Dark</strong> mode and the built-in <strong>Pelagic</strong> board, with the checker set, cube and dice on <strong>Match board</strong>. Use a disposable SQLite library. Import <a href="../../user-guide/first-game.sgf">first-game.sgf</a> and follow <a href="../../user-guide/#your-first-decision">the opening lesson</a> to reproduce the candidate, <a href="../../user-guide/analysis/#trying-two-lines">Pin A and Pin B</a>, bookmark and card examples. Use <strong>NeonGammon</strong> at 2-ply for the saved match and 3-ply for the reply comparison. For longer examples use the public <a href="https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures">match fixtures</a>: <code>WC2014.xg</code>, <code>WC1988-final.txt</code>, <code>tutorial.mat</code>, <code>game-results-match.sgf</code> and <code>hedgehog-cdf-analyzed.ogxm</code>.</p>
+<p>Capture the native window at 1800 × 1140 points on a display at 1× scale, for example with <code>screencapture -o -l &lt;window id&gt;</code>. Crop to the relevant controls, convert the captures to WebP and update the linked full-size views, image descriptions and nearby instructions when the controls move. Use the existing filenames so guide links stay valid, and change <code>SCREENSHOT_COUNT</code> in <code>tools/check_docs_site.py</code> when you add or remove an image. Run the <a href="#documentation-site">documentation site checks</a> after replacing images.</p>
+<h3 id="study-and-play-workspace-benchmarks">Study and Play workspace benchmarks</h3>
+<p>Run the desktop regressions and the opt-in microbenchmarks from the repository root.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo-desktop<span class="w"> </span>--lib<span class="w"> </span>--<span class="w"> </span>workspaces::study::<span class="w"> </span>workspaces::play::<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo-desktop<span class="w"> </span>--lib<span class="w"> </span>phase6_<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>The original Phase 6 comparison at <code>83158e6f</code> used Apple Silicon release binaries with identical fixtures. The baseline at <code>69e8fb08</code> included the test harness and the original clone and linear search operations extracted into helpers. Each value is the median of ten run medians. Each run warmed up once and measured seven batches. The builds alternated first position across pairs.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Before</th>
+<th style="text-align: right;">After</th>
+<th style="text-align: right;">Time saved</th>
+<th style="text-align: right;">Faster pairs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Resolve archived positions</td>
+<td style="text-align: right;">5.300 ms</td>
+<td style="text-align: right;">3.814 ms</td>
+<td style="text-align: right;">28.0%</td>
+<td style="text-align: right;">7/10</td>
+</tr>
+<tr>
+<td>Collect human review decisions</td>
+<td style="text-align: right;">1.585 ms</td>
+<td style="text-align: right;">0.159 ms</td>
+<td style="text-align: right;">89.9%</td>
+<td style="text-align: right;">10/10</td>
+</tr>
+<tr>
+<td>Match attempts by notation (original fixture)</td>
+<td style="text-align: right;">0.623 ms</td>
+<td style="text-align: right;">0.140 ms</td>
+<td style="text-align: right;">77.5%</td>
+<td style="text-align: right;">10/10</td>
+</tr>
+<tr>
+<td>Copy Play session and cached review handles</td>
+<td style="text-align: right;">309.1 µs</td>
+<td style="text-align: right;">&lt;0.1 µs</td>
+<td style="text-align: right;">&gt;99.9%</td>
+<td style="text-align: right;">10/10</td>
+</tr>
+</tbody>
+</table>
+<p>Study uses 24 games with 80 checker turns each, a no-double before each turn, 3,840 decisions, 1,920 human rows and 1,920 attempt records with repeating notation. Batches run 12 archive resolutions, 40 decision collections or 10 attempt lookups over all rows. Play copies the session and review state 100 times per batch with 512 turns and cached before/after boards. Sharing that data reduced the copy to a few nanoseconds in this fixture, so the table reports a bound. Regression tests check buffer identity, revision isolation, game ordering, dice, mismatched history and repeated notation.</p>
+<p>The Mac was under load. Median whole-process CPU time for the combined fixtures fell from 423 ms to 170 ms. These timings cover in-memory operations only. They exclude fixture setup from the individual measurements, and exclude rendering, SQLite and engine work throughout.</p>
+<h4 id="matching-attempts-after-the-study-update">Matching attempts after the Study update</h4>
+<p>The current benchmark includes archived turn indices. It compares the lookup added in <code>6fb7a71b</code> with the Phase 6 index. The timing run used a temporary copy of the linear search with the same action classification as the index. Both returned the same decision IDs for all 1,920 rows. The committed benchmark runs the indexed lookup.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Linear search</th>
+<th style="text-align: right;">Indexed lookup</th>
+<th style="text-align: right;">Time saved</th>
+<th style="text-align: right;">Faster pairs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Match by game, turn and decision kind</td>
+<td style="text-align: right;">15.381 ms</td>
+<td style="text-align: right;">0.426 ms</td>
+<td style="text-align: right;">97.2%</td>
+<td style="text-align: right;">10/10</td>
+</tr>
+</tbody>
+</table>
+<p>The ten pairs alternated execution order within one release binary and used the same batch sizes and median calculation as above. The updated lookup consumes each attempt record once and distinguishes a no-double from a checker move on the same turn. The original notation-only timings describe a different operation.</p>
 <h3 id="native-play-tests">Native play tests</h3>
 <p>Run the play-session scenario on a temporary SQLite library. The second test exercises opening rolls, moves, pause, resume, forfeit and review with GNUbg.</p>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>play_sessions_sqlite_facade_scenario

@@ -15,7 +15,7 @@
       
       
       
-        <link rel="prev" href="../../user-guide/reference-and-help/">
+        <link rel="prev" href="../../user-guide/reading-results/">
       
       
         <link rel="next" href="../analysis/">
@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -519,6 +519,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -681,6 +708,28 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Rolls, checker moves, and the cube
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#layout-and-practice-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Layout and practice controls
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reviewing-turns-and-studying-mistakes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reviewing turns and studying mistakes
       </span>
     </span>
   </a>
@@ -1415,6 +1464,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#layout-and-practice-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Layout and practice controls
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reviewing-turns-and-studying-mistakes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reviewing turns and studying mistakes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#decision-dialogs-and-hints" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1506,7 +1577,16 @@
 
 
 <h1 id="playing">Playing</h1>
-<p>Detailed rules and behavior for live matches against <strong>NeonGammon</strong>, <strong>GNU Backgammon (GNUbg)</strong>, <strong>PureTD</strong>, or <strong>TachiAI</strong>, Two Humans play, manual dice, feedback modes, and game results. For a guided walkthrough, see the <a href="../../user-guide/playing/">Playing user guide</a>.</p>
+<p>For a first game, follow <a href="../../user-guide/playing/#starting-a-match">the Tutor walkthrough</a>.
+You need GNU Backgammon with embedded Python for live rules, even if a different
+engine plays against you. <a href="../../user-guide/settings-and-extras/#engines-on-this-computer">Check your installation</a>.</p>
+<ul>
+<li>Set <strong>playing strength</strong> to change how well the <a href="#neongammon-difficulty-presets">opponent plays</a>.</li>
+<li>Pick a <a href="#playing-feedback-modes">feedback mode</a> to decide when you want advice.
+  Start in <strong>Competition</strong> and stay unassisted to keep a bot match eligible for ratings.</li>
+<li>To try a different move with the current dice, use <a href="#layout-and-practice-controls">Explore in Playing</a>.
+  For the opponent’s next roll, use <a href="../analysis/#exploring-alternatives">Explore in Analysis</a>.</li>
+</ul>
 <hr />
 <h2 id="playing-against-an-engine">Playing against an engine</h2>
 <p>Choose <strong>NeonGammon</strong>, <strong>GNUbg</strong>, <strong>PureTD</strong>, or <strong>TachiAI</strong> as the bot engine:</p>
@@ -1532,7 +1612,7 @@
 <tr>
 <td><strong>PureTD</strong></td>
 <td>1–3 ply (native 0–2 ply; uses <code>play-2ply</code> at 3-ply)</td>
-<td>Embedded in process (0.1.2). Evaluates checker plays, cube actions, and resignations while GNUbg runs the game rules.</td>
+<td>Embedded in process (0.1.5). Evaluates checker plays, cube actions, and resignations while GNUbg runs the game rules.</td>
 </tr>
 <tr>
 <td><strong>TachiAI</strong></td>
@@ -1580,7 +1660,7 @@
 </table>
 <p>All four presets were scored on the same 6,912 decisions against the same full-rollout reference (<a href="../../neongammon-native/#five-point-preset-pr-benchmark">Five-point preset PR benchmark</a>). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Full Strength matches started under earlier 2-ply builds continue at their saved depth on resume.</p>
 <h3 id="start-resume-or-end-a-match">Start, resume, or end a match</h3>
-<p>Open <strong>Playing</strong> to start a 1–25-point match or a <strong>Money game</strong>. Setup opens as a dialog over the playing view while keeping the header active and any current board visible behind it. Press <strong>⌘Enter</strong> to start with the selected options, or <strong>Close</strong> / <strong>Escape</strong> to dismiss.</p>
+<p>Open <strong>Playing</strong> to start a 1–25-point match or a <strong>Money game</strong>. Setup opens as a dialog over the playing view while keeping the header active and any current board visible behind it. If the header still has keyboard focus when setup appears, press <strong>⌘N</strong> to focus the dialog. Press <strong>⌘Enter</strong> to start with the selected options, or <strong>Close</strong> / <strong>Escape</strong> to dismiss.</p>
 <ul>
 <li><strong>Matchup (<code>vs Bot</code> vs <code>Two Humans</code>):</strong></li>
 <li><strong>vs Bot:</strong> Player name, bot engine, playing strength, checker color (<strong>White</strong> = light, <strong>Black</strong> = dark on every board including BGBlitz themes), match length, play mode, and <strong>Open training analysis automatically</strong> start from <strong>Settings → Playing</strong> and override defaults for this match only.</li>
@@ -1599,10 +1679,24 @@
 <li><strong>Opening &amp; turn rolls:</strong> Every game opens with an automatic opening roll (tied rolls animate in sequence until decided). During play, both dice use the active player's color on that player's half of the board; mirroring swaps the halves.</li>
 <li><strong>Rolling &amp; doubling:</strong> Click the opponent's faded dice (or the gap between them) or press <strong>Enter</strong> to roll; click the cube or press <strong>D</strong> to double when allowed. Hovering lifts interactive dice or an eligible cube. Disabled <strong>Double</strong> controls explain why (Crawford, opponent cube ownership, or dead cube).</li>
 <li><strong>Moving checkers:</strong> Your checkers sit at the bottom in bot matches, following your saved bear-off direction. Hover any checker to preview its legal steps as curved arrows (up to four chained arrows for doubles; color and opacity configurable under <strong>Settings → Board</strong>). Clicking moves one step (first die takes priority when either die is legal). Click the dice or press <strong>Space</strong> before moving to swap dice order.</li>
-<li><strong>Forced &amp; partial bear-off rules:</strong> A turn must use as many dice as any legal order allows (and the higher die when only one can be played). When only one legal turn exists, the action panel names it and explains why other plays are illegal. Bearing off the last checker ends the turn early only when no opposing blot is bypassed (matching GNUbg: with 5-2 and the last checker on the 3-point, <code>3/off</code> is legal only if no opponent blot sits on the 1-point; otherwise <code>3/1*/off</code> is required).</li>
+<li><strong>Forced &amp; partial bear-off rules:</strong> A turn must use as many dice as any legal order allows (and the higher die when only one can be played). When only one legal turn exists, the action panel shows its notation. Bearing off the last checker ends the turn early only when no opposing blot is bypassed (matching GNUbg: with 5-2 and the last checker on the 3-point, <code>3/off</code> is legal only if no opponent blot sits on the 1-point; otherwise <code>3/1*/off</code> is required).</li>
 <li><strong>Undo, confirm &amp; keyboard play:</strong> <strong>Z</strong>, right-click, or <strong>Undo step</strong> reverses one unconfirmed step. <strong>Confirm turn</strong>, <strong>Enter</strong>, or clicking the dice completes a legal turn (or passes when blocked). For keyboard-only entry, tab to <strong>Choose a checker move</strong>, press <strong>Return</strong>, pick each step with arrow keys and <strong>Return</strong>, and use <strong>Swap dice order</strong> as needed. VoiceOver reads the board figure including mover, dice, cube, score, points, bar, and borne-off checkers.</li>
 <li><strong>Move history inspection:</strong> Selecting any past move in the move history frames the board in the accent color and reveals <strong>Initial</strong>, <strong>Arrows</strong> (for checker moves), <strong>Final</strong>, and <strong>Return to game</strong> (<strong>Escape</strong>). Starting a new game clears the live move history panel while SGF export and Analysis keep all played games.</li>
+<li><strong>Collapsing the move history:</strong> <strong>Collapse move history</strong> in the panel header shrinks it to a rail with the move count and the last notation, and the board takes the freed width. In windows narrower than 900 px, where the panel sits below the board, only its header row remains. <strong>Expand move history</strong> reopens it scrolled to the newest move unless you are reviewing an earlier one. The choice is saved in <code>ui-state.json</code> and restored on the next launch.</li>
 </ul>
+<h3 id="layout-and-practice-controls">Layout and practice controls</h3>
+<p>The match bar cycles through <strong>Classic</strong>, <strong>Compact</strong> and <strong>Focus</strong>. Classic is the default scoreboard. Compact puts scores on the player cards. Focus uses those cards and hides history. The layout, speeds, practice clock preset, legal source highlights and Coach focus are local preferences.</p>
+<ul>
+<li><strong>Moves</strong> controls the local checker speed. <strong>More actions → Bot moves</strong> controls the opponent. Instant, Fast, Normal and Slow take 0, 100, 200 and 325 ms per local checker step, and 0, 200, 325 and 450 ms per bot step.</li>
+<li><strong>More actions → Practice clock</strong> starts disabled. Presets give each local player 3, 10 or 20 minutes of reserve with 6, 12 or 12 seconds of delay respectively. Roll and move share a delay. Time pauses during animations, engine requests, history, exploration and when Playing is hidden. Overtime shows a warning and counts up. Play continues and scoring stays unchanged. Changing presets, switching sessions or restarting resets the in-memory balances.</li>
+<li><strong>More actions → Coach</strong> cycles through All, Checker play, Cube and Races. Outside the selected category, the submitted choice continues automatically. Analysis and history still use the captured engine and thresholds. Races use the pure race classification.</li>
+<li>In learning modes the first preview arrow is strongest. Each landing shows the die, with an asterisk for a hit. <strong>More actions → Legal sources</strong> adds rings to playable checkers. <strong>Explore</strong> starts a separate draft for this roll. <strong>Return to draft</strong> or <strong>Escape</strong> restores your earlier steps and dice order. You cannot confirm from Explore.</li>
+<li><strong>Replay last turn</strong> plays the latest checker turn in this game without sound. If history cannot load, <strong>Retry history</strong> requests that revision again and keeps the live draft intact.</li>
+</ul>
+<h3 id="reviewing-turns-and-studying-mistakes">Reviewing turns and studying mistakes</h3>
+<p>Use <strong>M</strong> or <strong>Mark for study</strong> to flag a turn before confirming it or while inspecting it. Marks identify the session, game and history entry in local desktop preferences. A take-back clears marks on discarded turns. Marks do not request evaluations.</p>
+<p>The history filter cycles through All, Errors, Blunders, Cube and Marked. Errors and Blunders include the original attempt, even after a correction. While Competition is live, grading filters and losses are hidden. <strong>Up</strong> and <strong>Down</strong> move between matching rows in review. Checker and cube decisions can share a row. A short bar shows the larger recorded loss, capped at 0.200 equity. <strong>Final</strong> updates pips and borne-off totals to the resulting position.</p>
+<p>After a match or money game, <strong>Learning review</strong> lists up to three evaluated human decisions with the largest positive losses on played choices. First attempts remain separate. The review also lists your marks. <strong>Open in Analysis</strong> navigates to the recorded turn. Complete an analysis there to add supported decisions to a study deck. <strong>Rematch</strong> repeats the current session’s match settings. The color-swap option changes the human side or exchanges the two local players.</p>
 <h3 id="decision-dialogs-and-hints">Decision dialogs and hints</h3>
 <ul>
 <li><strong>Modal decision dialogs:</strong> Incoming cube offers, Training/Tutor feedback, and game/match results open centered over the board and require an explicit decision (Escape and outside clicks do not dismiss them). Drag the dialog title bar to inspect checkers underneath. Expand <strong>Active mode</strong> inside a dialog to change play mode or Tutor threshold.</li>
@@ -1610,13 +1704,13 @@
 </ul>
 <h3 id="resigning">Resigning</h3>
 <ul>
-<li><strong>Resign game:</strong> Available in the match bar before rolling and while moving (disabled while the bot acts or a decision dialog is pending). Choose <strong>Single game</strong>, <strong>Gammon</strong>, or <strong>Backgammon</strong> to preview awarded points and projected score. The bot engine decides whether to accept; GNUbg applies accepted results. Refusal or cancellation preserves the checkpoint and unconfirmed steps.</li>
+<li><strong>Resign game:</strong> Available under <strong>More actions</strong> before rolling and while moving (disabled while the bot acts or a decision dialog is pending). Choose <strong>Single game</strong>, <strong>Gammon</strong>, or <strong>Backgammon</strong> to preview awarded points and projected score. The bot engine decides whether to accept; GNUbg applies accepted results. Refusal or cancellation preserves the checkpoint and unconfirmed steps.</li>
 <li><strong>Forfeit match:</strong> Available in the <strong>⋯</strong> menu, the resignation dialog, and the between-games dialog for unfinished point matches. Awards the bot the points needed to win the match, retains all completed games and moves, and records the conceding side in the <code>BTFORFEIT</code> SGF property.</li>
 </ul>
 <h3 id="animation-and-game-sounds">Animation and game sounds</h3>
 <ul>
-<li><strong>Animation:</strong> Opening rolls, bot turns, hits to the bar, bear-offs to the tray (stacks over five show a numeric count), and step undos animate smoothly with Core Video pacing on macOS. Wait for a checker to settle before clicking the next source. Reduced-motion mode substitutes short fades.</li>
-<li><strong>Game sounds:</strong> Toggle immediately via <strong>Sounds</strong> in the match bar or <strong>Settings → Playing → Game sounds</strong>. Plays bundled PCM WAV audio decoded from <code>sounds/</code> (<code>rollingDice.au</code>, <code>move.au</code>, <code>hit22.wav</code>, <code>double.au</code>). Loading checkpoints, hovering, undoing, and already-sounded confirmations stay silent; audio errors never interrupt play. To regenerate the bundled WAV files in <code>crates/neondojo-board/assets/play-sounds/</code>, run <code>python3 tools/prepare_play_sounds.py</code> with FFmpeg installed.</li>
+<li><strong>Animation:</strong> Opening rolls, bot turns, hits to the bar, bear-offs to the tray (stacks over five show a numeric count), and step undos animate smoothly with Core Video pacing on macOS. During a local checker flight, one click on a legal next source is queued. A queued step never confirms a turn. macOS Reduce Motion shortens playback. Use <strong>S</strong> or <strong>Skip playback</strong> to finish a bot animation or replay immediately.</li>
+<li><strong>Game sounds:</strong> Toggle immediately via <strong>Game sounds</strong> in the match bar or <strong>Settings → Playing → Game sounds</strong>. Plays bundled PCM WAV audio decoded from <code>sounds/</code> (<code>rollingDice.au</code>, <code>move.au</code>, <code>hit22.wav</code>, <code>double.au</code>). Loading checkpoints, hovering, undoing, and already-sounded confirmations stay silent; audio errors never interrupt play. To regenerate the bundled WAV files in <code>crates/neondojo-board/assets/play-sounds/</code>, run <code>python3 tools/prepare_play_sounds.py</code> with FFmpeg installed.</li>
 </ul>
 <h3 id="session-persistence-and-rules-engine">Session persistence and rules engine</h3>
 <p>Live play sessions run in process through <a href="../../development/api/"><code>BackendFacade</code></a> (<code>backend/src/play/</code>). For each bot action, NeonDojo restores the saved SGF in an isolated GNUbg rules process (with a 3-minute deadline), verifies the exact saved GNUbg ID, obtains GNUbg's complete 0-ply legal move list, asks the chosen bot engine (<code>neongammon</code>, <code>gnubg</code>, <code>puretd</code>, or <code>tachiai</code>) to decide, and commits the updated SGF and snapshot atomically under an optimistic revision check without holding any SQLite transaction open during engine execution. Complete legal checker paths with individual die steps are supplied directly to the interactive board.</p>
@@ -1657,9 +1751,9 @@
 </tbody>
 </table>
 <ul>
-<li><strong>Fixed-width info column:</strong> A fixed column beside the board keeps the board at constant size throughout the match, placing opponent and player cards aligned with the board edges and centering format, turn status, and turn controls or Coach feedback between them.</li>
-<li><strong>Live mode switching:</strong> One-click radio buttons in the match bar switch modes immediately without losing your position, dice order, or unconfirmed steps. In Tutor mode, editing <strong>Tutor warning threshold</strong> rechecks any pending warning immediately.</li>
-<li><strong>Coach interaction flow:</strong> When Coach intercepts a checker error or missed double, choose <strong>Continue</strong>, press <strong>Enter</strong>, or click your dice again to proceed — or open <strong>Details → Try again</strong> to pick another play. Every double, take, and drop also shows Coach feedback (confirm with <strong>Continue</strong>, <strong>Enter</strong>, or clicking the cube). When a retry replaces an earlier choice, the move history records the first attempt and its loss underneath the played row.</li>
+<li><strong>Fixed-width info column:</strong> A fixed column beside the board keeps the board at constant size throughout the match, placing opponent and player cards aligned with the board edges and centering the scoreboard, turn status, and turn controls or Coach feedback between them. In Classic, the scoreboard shows both scores on large tiles around the match length, the points each player still needs, the game number, and the Crawford or post-Crawford game.</li>
+<li><strong>Live mode switching:</strong> The match bar preserves your position, dice order and unconfirmed steps when you change modes. Leaving unassisted Competition in a bot match requires confirmation. Once learning aids are used, switching back keeps that match out of ratings. In Tutor mode, editing <strong>Tutor warning threshold</strong> rechecks any pending warning immediately.</li>
+<li><strong>Coach interaction flow:</strong> When Coach intercepts a checker error or missed double, choose <strong>Continue</strong>, press <strong>Enter</strong>, or click your dice again to proceed — or use <strong>Try again</strong> (<strong>R</strong>) to change the decision. <strong>Explain</strong> (<strong>E</strong>) opens the alternatives. With the default <strong>All</strong> setting, each double, take and drop also shows Coach feedback (confirm with <strong>Continue</strong>, <strong>Enter</strong>, or clicking the cube). When a retry replaces an earlier choice, the move history records the first attempt and its loss underneath the played row.</li>
 <li><strong>Competition protections:</strong> Ongoing Competition matches reopen in Playing rather than Analysis, hide pip counts, and clear cached analysis if switched into Competition mid-match. They become available for review once the match or money game finishes. Until then <strong>Copy</strong> is unavailable for the match in <strong>Match database</strong>, so no copy can be analyzed or rated ahead of it.</li>
 <li><strong>Learning review &amp; first-attempt PR:</strong> Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is <code>500 × original normalized equity loss / native-relevant decisions</code> over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. Because this requires GNUbg's game statistics, reviews analyzed with NeonGammon, PureTD, or TachiAI omit first-attempt PR. The match database omits PR for any match that used learning aids.</li>
 </ul>

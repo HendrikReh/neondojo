@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -507,6 +507,33 @@
     
   
   6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
 
     
   </span>
@@ -1525,116 +1552,161 @@ directly to the ends of the current result set. A new filter or sort starts at
 page 1. Match, saved position and flashcard selections can span pages.
 In Positions, moving to another page previews its first result as soon as the
 page loads. Checkbox selections carry across pages.</p>
-<p>The match database keeps its action icons visible above the results. They
-start disabled and become available for the current selection. Opening,
-editing, and resuming apply to one match. Resume requires a paused or unfinished
-play session. Batch actions are available when the selected matches support them.
-<strong>Filters</strong>, <strong>Notes</strong>, <strong>Position ID</strong> and <strong>Duplicates</strong> toggle the expandable
-search panels above the table. <strong>Duplicates</strong> groups matches with the same
-played record in the selected database (or across <strong>All databases</strong>), separates
-<strong>Identical files</strong> from <strong>Same moves</strong>, and offers <strong>Select copies</strong> to select
-every copy except the oldest match in each listed group (up to 100 matches) for
-the toolbar batch actions. A warning icon next to PR marks matches that carry
-saved import notes.</p>
-<p>The player database uses the Positions layout with a result table on the left
-and the selected profile on the right. Click a row or use the arrow keys to
-change the profile. The column headings sort the result table by name, matches
-or games. The table starts sorted by most matches and shows the first profile.
-The profile header shows the PR, and the match list begins below it. Click a match row or press Enter on it to open the match; the
-opponent's name switches to that player's profile. The database filter and page
-controls sit outside the scrollable table. Edit and merge actions open dialogs
-and return focus to their trigger when closed. The merge dialog focuses its
-search field. <strong>Analyze unrated matches …</strong> beside the PR opens the
-match analysis dialog for the profile's matches without a rating.
-The merge search has its own page controls.</p>
-<p><strong>Virtual profiles</strong> sits between the page title and the player search. Its
-buttons select a virtual profile in place of a real one, and <strong>My player
-profile</strong> opens first when one is chosen. A virtual profile's member names
-switch to that member's profile. <strong>Add member …</strong>, <strong>Rename …</strong>, <strong>Delete …</strong>
-and <strong>New virtual profile …</strong> open dialogs that return focus to their trigger;
-the member and name dialogs focus their field.</p>
+<p>The match database uses a resizable grouped left sidebar (<strong>All databases</strong>, <strong>Smart collections</strong>, <strong>Collections</strong>, and <strong>System</strong>, with <code>analyzed/total</code> cues and <strong>Analyze N unanalyzed…</strong> in the database header; persisted in <code>ui-state.json</code> and resettable via <strong>View → Reset Pane Widths</strong>). Selection batch actions dock cleanly at the bottom of the match list when rows are checked so table rows never shift. Opening, editing, and resuming apply to one match; <strong>Resume</strong> requires a paused or unfinished play session, and <strong>Engine Duels</strong> selections disable <strong>Copy</strong> and <strong>Move</strong> while keeping <strong>Delete</strong> available. Both <strong>White</strong> and <strong>Black</strong> cells link directly to exact profiles in <strong>Player database</strong>, while double-click, <code>#id</code>, or <strong>Enter</strong> opens the match in <strong>Analysis</strong>.
+<strong>Filters</strong>, <strong>Notes</strong>, <strong>Position ID</strong>, and <strong>Duplicates</strong> toggle the expandable search panels above the table alongside one-click quick pills (<strong>Not analysed</strong>, <strong>With warnings</strong>, <strong>PR ≥ 8.0</strong>), an <strong>Unapplied changes</strong> cue, and <strong>Save filter…</strong> for <strong>Smart collections</strong>. <strong>Duplicates</strong> groups matches with the same played record in the selected database (or across <strong>All databases</strong>), separates <strong>Identical files</strong> from <strong>Same moves</strong>, displays each copy's analysis status, PR, tags, comment, and import warnings, and offers <strong>Select copies</strong> (keeps oldest) and <strong>Select unanalyzed copies</strong> (keeps the best analyzed and annotated copy in each group, up to 100 matches). A warning icon next to PR marks matches with saved import notes, and a clickable <strong>Study report</strong> badge opens saved learning reviews. Toggle the resizable right-hand <strong>Match inspector</strong> from the toolbar or with <strong>I</strong> to inspect metadata, tags, full comment, PR profile, net luck, game-by-game scores, and import warnings alongside the table.</p>
+<p>The player database uses a resizable sidebar on the left (220–380 px, default
+260 px, persisted in <code>ui-state.json</code>) and the selected profile on the right.
+Drag the vertical divider or focus it with Tab to resize with Left/Right (Shift
+for larger steps), Home/End, or Enter/double-click to reset; Escape cancels an
+active drag. Click a row or use the arrow keys, <strong>Home</strong>, and <strong>End</strong> to change
+the profile. The sort buttons order the list by <strong>Player</strong>, <strong>Matches</strong>, or
+<strong>Games</strong> (default: most matches first), and the sidebar header keeps a <strong>New
+virtual</strong> button ready even when no virtual profiles exist yet.</p>
+<p>The detail pane pins a two-row sticky header above scrolling content: row 1
+carries <strong>Back</strong> and <strong>Forward</strong> selection history (<code>⌘[</code> / <code>⌘]</code>), title, badges,
+counts, and actions (<strong>Refresh</strong>, <strong>Edit</strong>, <strong>Merge …</strong>, and <strong>Add to virtual
+profile …</strong> for unassigned real profiles; <strong>Set as my profile</strong>, <strong>Add member
+…</strong>, <strong>Rename …</strong>, and <strong>Delete …</strong> for virtual profiles). Row 2 holds the
+<strong>Profile</strong>, <strong>Stats</strong>, and <strong>Insights</strong> tabs, an inline text tab bar reachable
+with <code>1</code> / <code>2</code> / <code>3</code>, arrow keys, <strong>Home</strong>, <strong>End</strong>, or the Command Palette.
+<strong>Profile</strong> shows the PR per analysis profile and the match list below it. Click
+a match row or press Enter on it to open the match; the opponent's name switches
+to that player's profile. <strong>Analyze unrated matches …</strong> opens the bulk analysis
+dialog in place.</p>
+<p><strong>Stats</strong> and <strong>Insights</strong> share one filter bar (<strong>Period</strong>, <strong>Only matches
+played without learning aids</strong>, <strong>Database</strong>, <strong>Format</strong>, and <strong>All</strong> / <strong>Last
+25</strong> / <strong>Last 50</strong>), persisting filter and chart-mode choices locally. In
+<strong>Stats</strong>, clicking a match point in <strong>PR over time</strong> or a bar in <strong>Luck</strong> opens
+that match in <strong>Analysis</strong>, clicking a rival opens their profile, and <strong>Compare</strong>
+(<code>⇄</code>) switches to <strong>Insights</strong> comparing against that rival. In <strong>Insights</strong>,
+the right-hand <strong>Decision inspector</strong> docks beside the scrollable analytics pane
+on wide windows (≥ 1,120 px) and stacks on narrower views. Clicking any radar
+spoke, category, checker theme, coach's note, or cube error focuses the
+inspector on its <code>#1</code>–<code>#20</code> largest errors; clicking it again or <strong>Clear focus
+×</strong> returns to <strong>All decisions</strong>, and <strong>Explore in Positions</strong> opens
+<strong>Positions → All analyzed decisions</strong> pre-filled with the matching filters. The
+database filter and page controls sit outside the scrollable table. Edit and
+merge actions open dialogs and return focus to their trigger when closed. The
+merge dialog focuses its search field, and the merge search has its own page
+controls.</p>
+<p><strong>Virtual profiles</strong> appears as a compact strip above the sidebar and detail
+pane only once at least one virtual profile exists. Its pills select a virtual
+profile in place of a real one, and <strong>My player profile</strong> opens first when one
+is chosen. A virtual profile's member names switch to that member's profile.
+<strong>Add member …</strong>, <strong>Rename …</strong>, <strong>Delete …</strong>, and <strong>New virtual profile …</strong> open
+dialogs that return focus to their trigger; the member and name dialogs focus
+their field.</p>
+<p>Other workspaces link directly into <strong>Player database</strong>: click either player
+name in the <strong>Analysis</strong> header, either <strong>White</strong> or <strong>Black</strong> in <strong>Match
+database</strong>, either player name in the <strong>Positions → All analyzed decisions</strong>
+preview, <strong>Players → Insights</strong> in <strong>Study → Overview</strong>, or <strong>Open player
+profile</strong> in <strong>Study → My recurring mistakes</strong>.</p>
 <h2 id="positions">Positions</h2>
-<p><strong>Saved positions</strong> and <strong>All analyzed decisions</strong> switch the Positions
-workspace between the bookmarked collection and a search over every analyzed
-decision of one player. They stay visible while <strong>Similar positions</strong> is open
-and close it. The decision search keeps its filters above a result
-table with a board preview on the right. <strong>Practice results</strong> opens the
-recurring-mistakes practice dialog with the errors of the current page.</p>
+<p><strong>Saved positions</strong> (<code>1</code>), <strong>All analyzed decisions</strong> (<code>2</code>), and <strong>Similar
+positions</strong> (<code>3</code>) switch the Positions workspace between the bookmarked
+collection, a search over analyzed decisions, and nearest-board search, with
+<strong>New position</strong> (<code>N</code>) in the workspace header bar. All three sub-views share a
+draggable right-hand preview divider persisted in <code>ui-state.json</code> (resettable
+via double-click, <strong>Enter</strong>, or <strong>View → Reset Pane Widths</strong>).</p>
 <p>In <strong>Saved positions</strong>, the header checkbox selects the current page and the
 selection actions appear in the toolbar above the table, so the rows keep
 their place. The remove icon of a row shows for the hovered, focused or
 previewed row and keeps its 44 px target. Removing positions or deleting a
 saved search offers <strong>Undo</strong>. <strong>More filters</strong> groups its fields by match,
-position, analysis, and tags and comments. Missing values show as a dash.</p>
-<p>The page title carries the result count. <strong>Saved searches</strong> is one field in
-the search row: choosing a search loads it, and the three-dot button beside it
-holds save, delete and reload. The preview has no heading of its own, grows
-with the window and shows equity loss, decks, tags and notes below the board;
-only the source details stay collapsed. Deck choice and Anki export belong to
-Study; after adding positions to a deck, <strong>Study this deck</strong> appears beside
-the transfer outcome.</p>
-<p><strong>All analyzed decisions</strong> uses the same filter card and keeps its filters,
-results and chosen row while the saved positions are open. When <strong>My player
-profile</strong> fills in the player, the first visit searches at once; a player chosen
-by hand waits for <strong>Search decisions</strong>, which it names as the next step. The
-preview of every decision offers <strong>Add to deck</strong>, and <strong>Add page to deck</strong> in the
-toolbar adds the whole page. A row is selected
-with a click or the arrow keys; Enter or a double-click opens the decision in
-Analysis (checker decisions in <strong>Checker</strong>, cube decisions in <strong>Cube</strong>). The
-<strong>Loss</strong> heading reverses the order.</p>
+position (with a <strong>Raw score</strong> / <strong>Away score</strong> toggle), analysis, and tags and
+comments. Missing values show as a dash.</p>
+<p>The page title carries the result count. <strong>Saved searches</strong> appears in the
+search row once at least one saved search exists: choosing a search loads it,
+and the three-dot button beside it holds save, delete and reload. The preview
+has no heading of its own, scales with the divider, and shows equity loss,
+decks, tags, inline <strong>Edit position tags</strong>, and notes (with localized
+<strong>Match</strong> / <strong>Game</strong> / <strong>Position</strong> scopes) below the board; only the source
+details stay collapsed. Deck choice and Anki export belong to Study; after
+adding positions to a deck, <strong>Study this deck</strong> appears beside the transfer
+outcome.</p>
+<p><strong>All analyzed decisions</strong> keeps its filters, results, and chosen row across
+sub-view switches and accepts lossless 12-field filter presets from
+<strong>Players → Insights → Explore in Positions</strong> and <strong>Study → My recurring
+mistakes → Explore in Positions</strong>. When <strong>My player profile</strong> fills in the
+player, the first visit searches at once; you can also search <strong>All players</strong>
+or pick a player by hand and press <strong>Enter</strong> or click <strong>Search decisions</strong>.
+<strong>More filters</strong> adds <strong>Theme</strong> (including <strong>Bearoff</strong>), <strong>Coach's note</strong>,
+<strong>Score situation</strong>, <strong>Cube stage</strong>, <strong>Period</strong>, <strong>Crawford</strong>, and <strong>Only
+matches played without learning aids</strong>, and named filter sets save under
+<strong>Saved searches</strong>. Select rows with checkboxes or <strong>Space</strong> for <strong>Practice
+selected (N)</strong> and <strong>Add selected (N)</strong>, or use <strong>Practice results</strong> and <strong>Add
+page to deck</strong>. The preview provides interactive <strong>Showing best</strong> / <strong>Showing
+played</strong> board arrows, theme/coach's-note pills, <strong>Find similar positions</strong>,
+and <strong>Edit position</strong>. Step rows with <strong>j</strong>/<strong>k</strong> or arrow keys; <strong>Enter</strong> or a
+double-click opens the decision in Analysis (checker decisions in <strong>Checker</strong>,
+cube decisions in <strong>Cube</strong>).</p>
+<p><strong>Similar positions</strong> can be launched from <strong>Find similar positions</strong> or opened
+directly with <strong>Paste Position ID</strong> / <strong>Search by ID</strong>; its preview switches
+between <strong>Match</strong> and <strong>Target</strong> boards and offers <strong>Save position</strong> (<strong>B</strong>)
+and <strong>Add to deck</strong>.</p>
 <h2 id="keyboard-shortcuts-in-practice-and-review">Keyboard shortcuts in practice and review</h2>
 <p>Buttons that have a shortcut show it as a keycap badge (↵ for Enter, Esc,
-⇧E for Shift+E), name it in their tooltip, for example <code>Undo step (Z)</code>,
+⇧E for Shift+E), name it in their tooltip, for example <code>Undo step (Z)</code>.
 In the narrow Playing panel the
 badge sits on the button's top corner so labels keep one line; icon-only
-buttons keep the key in the tooltip only. <strong>N</strong>, <strong>D</strong>,
-<strong>T</strong> and <strong>P</strong> choose a cube action, <strong>Enter</strong> checks an answer and then
-continues, <strong>A</strong> shows the answer, <strong>1</strong>–<strong>4</strong> rate a flashcard, and <strong>E</strong> /
-<strong>Shift+E</strong> move to the next or previous error (or decision, without an error
-filter) in Analysis. In <strong>Playing</strong>, <strong>Enter</strong> rolls, confirms a complete turn
-or passes, also after a Coach or Tutor warning, and continues Training and
-Tutor feedback, <strong>D</strong> doubles, <strong>H</strong> requests a hint, <strong>Z</strong> undoes a checker step,
-and <strong>Escape</strong> returns from a reviewed move to the game.</p>
+buttons keep the key in the tooltip only.</p>
+<ul>
+<li><strong>Analysis</strong> (outside text inputs and modals): <strong>←</strong> / <strong>→</strong> unconditionally step to the previous or next position, <strong>E</strong> / <strong>Shift+E</strong> step to the next or previous error match-wide in <strong>Checker</strong> or decision in <strong>Cube</strong>, <strong>V</strong> or <strong>Space</strong> cycles board views (<strong>Initial</strong> / <strong>Arrows</strong> / <strong>Final</strong>), <strong>[</strong> and <strong>]</strong> jump directly to <strong>Initial</strong> and <strong>Final</strong>, <strong>Alt+↑</strong> / <strong>Alt+↓</strong> step candidate rows, <strong>1</strong>–<strong>5</strong> switch <strong>Checker</strong>, <strong>Cube</strong>, <strong>Statistics</strong>, <strong>Notes</strong>, and <strong>Study cards</strong>, <strong>B</strong> toggles <strong>Save position</strong>, and <strong>⌘S</strong> saves the active note draft (even while focused in a <strong>Notes</strong> text field).</li>
+<li><strong>Study &amp; Practice:</strong> <strong>N</strong>, <strong>D</strong>, <strong>T</strong>, and <strong>P</strong> choose a cube action, <strong>Z</strong> undoes a checker step, <strong>Enter</strong> checks an answer and continues, <strong>A</strong> shows the answer, <strong>Space</strong> toggles your move vs. best play in Mistake Practice, and <strong>1</strong>–<strong>4</strong> rate a flashcard. In <strong>Flashcards &amp; Anki</strong>, <strong>j</strong> / <strong>k</strong> or <strong>↑</strong> / <strong>↓</strong> move through rows and <strong>R</strong> / <strong>⌘R</strong> refreshes.</li>
+<li><strong>Positions</strong> (outside text inputs and modals): <strong>1</strong>, <strong>2</strong>, and <strong>3</strong> switch <strong>Saved positions</strong>, <strong>All analyzed decisions</strong>, and <strong>Similar positions</strong>, <strong>j</strong> / <strong>k</strong> / <strong>↑</strong> / <strong>↓</strong> / <strong>Home</strong> / <strong>End</strong> navigate rows, <strong>Space</strong> toggles row selection, <strong>Enter</strong> or double-click opens in <strong>Analysis</strong>, <strong>R</strong> / <strong>⌘R</strong> refreshes, <strong>N</strong> opens <strong>New position</strong>, and <strong>B</strong> toggles <strong>Save position</strong>. Inside the <strong>Position editor</strong>, <strong>1</strong>/<strong>W</strong>, <strong>2</strong>/<strong>B</strong>, and <strong>3</strong>/<strong>X</strong> pick White, Black, or Remove tools, and <strong>⌘Z</strong> / <strong>⌘⇧Z</strong> undo/redo edits.</li>
+<li><strong>Match database</strong> (outside text inputs and modals): <strong>j</strong> / <strong>k</strong> or <strong>↓</strong> / <strong>↑</strong> move row focus, <strong>Space</strong> toggles row selection, <strong>Enter</strong> or double-click opens the focused match, <strong>⌘A</strong> selects the current page, <strong>R</strong> / <strong>⌘R</strong> refreshes, <strong>I</strong> toggles <strong>Match inspector</strong>, and <strong>Esc</strong> closes open search panels or clears the selection.</li>
+<li><strong>Playing:</strong> <strong>Enter</strong> rolls, confirms a complete turn or passes (also after a Coach or Tutor warning, and continues Training and Tutor feedback), <strong>D</strong> doubles, <strong>H</strong> requests a hint, <strong>Z</strong> undoes a checker step, and <strong>Escape</strong> returns from a reviewed move to the game.</li>
+<li><strong>Player database</strong> (outside text inputs and modals): <strong>1</strong>, <strong>2</strong>, and <strong>3</strong> switch <strong>Profile</strong>, <strong>Stats</strong>, and <strong>Insights</strong>, <strong>⌘[</strong> and <strong>⌘]</strong> step Back and Forward through recently selected profiles, and <strong>R</strong> or <strong>⌘R</strong> refreshes the workspace.</li>
+</ul>
 <p>The shortcuts are declared on the button
 (<code>crates/neondojo-desktop/src/ui/action_button.rs</code>). Only visible, enabled buttons
-respond. Shortcuts are ignored in text fields, and <strong>Enter</strong> is left to a
+respond. Shortcuts are ignored in text fields (except <strong>⌘S</strong> in <strong>Analysis</strong>), and <strong>Enter</strong> is left to a
 focused button, link, tab or row. An open dialog confines them to its own
 buttons.</p>
 <p>Table rows that open or select something are tab stops: the reports and
 learning-review decisions in <strong>Study → Reports</strong>, the entries in <strong>Study →
-History</strong>, the hits in <strong>Similar positions</strong>, the opponents of a player in
+History</strong>, the hits in <strong>Similar positions</strong>, the rivals of a player in
 <strong>Player database</strong> and the alternatives in Playing's move feedback. Tab
 reaches each row, <strong>Enter</strong> or <strong>Space</strong> opens or selects it, and the focused
 row shows an accent border.</p>
-<p><strong>Edit → Find…</strong> (⌘F) focuses the search field in <strong>Study</strong>, <strong>Positions</strong>,
-<strong>Match database</strong> and <strong>Player database</strong>. In Home, <strong>Playing</strong>, <strong>Analysis</strong>
-and <strong>Extras</strong> the menu item is disabled and the command palette does not offer
-it. <strong>View → Reset Pane Widths</strong> restores the default pane widths in
-<strong>Analysis</strong> and <strong>Study</strong> and is disabled elsewhere.</p>
+<p><strong>Edit → Find…</strong> (⌘F) focuses the search field in <strong>Study</strong>, <strong>Positions</strong>
+(keeping <strong>Similar positions</strong> on its own sub-view), <strong>Match database</strong>, and
+<strong>Player database</strong>. In Home, <strong>Playing</strong>, <strong>Analysis</strong>, and <strong>Extras</strong> the
+menu item is disabled and the command palette does not offer it. <strong>View → Reset
+Pane Widths</strong> restores the default pane widths in <strong>Analysis</strong>, <strong>Study</strong>,
+<strong>Positions</strong>, and <strong>Match database</strong> and is disabled elsewhere (in <strong>Player
+database</strong>, reset the sidebar divider directly with Enter or double-click).</p>
 <p>The <strong>Analysis</strong> menu and <strong>Edit → GNUbg position ID</strong> are enabled only while
 <strong>Analysis</strong> shows a match; on the Analysis welcome screen and in every other
 view they are disabled. <strong>Profile → Show changes…</strong> is enabled only while the
 active profile has unsaved changes.</p>
-<p>Left and Right have separate handlers. In Analysis, outside controls and tab
-lists, they step to the previous or next position of the game. While a
-candidate or dice-grid preview is selected in Analysis, or a move from the
-history is reviewed in Playing, they show the <strong>Initial</strong> and <strong>Final</strong> board
-instead.</p>
+<p>Left and Right have separate handlers. In <strong>Analysis</strong>, outside controls and
+text inputs, <strong>←</strong> and <strong>→</strong> always step to the previous or next position of
+the game (even while a candidate or dice-grid preview is active; use <strong>V</strong> /
+<strong>Space</strong> to cycle <strong>Initial</strong> / <strong>Arrows</strong> / <strong>Final</strong> or <strong>[</strong> / <strong>]</strong> for
+<strong>Initial</strong> / <strong>Final</strong>). In <strong>Playing</strong> and <strong>Study</strong> board reviews, <strong>←</strong> and
+<strong>→</strong> show the <strong>Initial</strong> and <strong>Final</strong> board.</p>
 <h2 id="match-analysis">Match analysis</h2>
-<p><strong>Checker</strong> places the position analysis beside the board. Its analysis views
+<p><strong>Checker</strong> places the position analysis beside the board (with a score/away/Crawford/score-situation strip and inline cube-action banner above the board). Its analysis views
 are <strong>Candidate moves</strong>, <strong>Compare moves</strong>, <strong>Dice equity</strong>, and <strong>Game rolls</strong>.
 <strong>Game rolls</strong> loads the selected game's recorded roll frequencies on demand
-when opened, so switching games paints the board without waiting for observed
-rolls; failed requests offer <strong>Try again</strong>. Move history defaults to
-<strong>All moves</strong>. Filter by <strong>All errors</strong> or by a specific grade without changing
+when opened, splitting White and Black counts with an expected-frequency tick,
+doubles rate, and average pips; failed requests offer <strong>Try again</strong>. Move history defaults to
+<strong>All moves</strong> with uniform row spacing and an <strong>All | White | Black</strong> player
+filter. Filter by <strong>All errors</strong> or by a specific grade without changing
 the board selection. Unrated moves remain visible under <strong>All moves</strong>.
-<strong>Previous error</strong> and <strong>Next error</strong> sit above the board whenever the
-displayed analysis has matching checker errors.
-<strong>Cube</strong> reviews cube decisions on the board and opens on the next matching
+<strong>Previous error</strong> and <strong>Next error</strong> (<strong>Shift+E</strong> / <strong>E</strong>) step across the
+entire match in <strong>Checker</strong> (<code>Match error i of N</code>) and across matching
+decisions in <strong>Cube</strong>.
+<strong>Cube</strong> reviews cube decisions on the board (with a compact two-row filter
+bar, <code>Showing X of Y</code> + <strong>Load more</strong> pagination, <strong>Played</strong> badges, <code>Loss (Δ)</code>,
+<strong>EMG</strong> / <strong>MWC</strong> toggle in match play, <strong>Doubler</strong> / <strong>Taker gammon values</strong>,
+and <strong>Score situation</strong>) and opens on the next matching
 decision from the board position when none is selected. Native match and
-game statistics are available in <strong>Statistics</strong>. Matches imported with
+game statistics — including match <strong>Luck</strong> KPIs and per-game <strong>Result</strong>,
+<strong>Moves</strong>, <strong>Luck W</strong>, <strong>Luck B</strong>, and color-coded <strong>PR</strong> — are available in <strong>Statistics</strong>. Matches imported with
 irregularities show their <strong>Import notes</strong> count in the analysis header and
-list the read-only <strong>Import notes</strong> above the match or game comment in <strong>Notes</strong>.
+list the read-only <strong>Import notes</strong> above the match or game comment in <strong>Notes</strong> (saved via <strong>⌘S</strong>).
 <strong>Displayed analysis</strong> in the header chooses one saved result for checker and
 cube review, move marks, statistics and new learning cards. The list starts
 with engine and evaluation depth, followed by scope and date. The selected
@@ -1642,14 +1714,20 @@ entry's details include origin and coverage.
 The choice persists per match and is independent of calculation preferences.
 Missing results remain explicitly unavailable. Older results are paginated;
 <strong>Load more analyses</strong> includes them in the same selector. The <strong>Candidate moves</strong>
-table shows rank, equity, outcome probabilities, and evaluation depth for
-imported and local analyses. Imported XG checker moves are ranked by descending
+table places a single-row action bar (<strong>EMG</strong> / <strong>MWC</strong> toggle in match play,
+<strong>Hover preview</strong>, clickable <strong>Rollout (N)</strong> badge, quick flashcard add, and
+<strong>Recalculate position</strong>) above rank, equity, signed loss with severity pills,
+inline win/loss proportion bar, outcome probabilities, and evaluation depth for
+imported and local analyses, plus inline <strong>Theme</strong> and <strong>Coach's note</strong> badges
+in <strong>What the plays do differently</strong>. Imported XG checker moves are ranked by descending
 equity and show the original depth on every row. Older game and match results may
 only show the played and best moves. Recalculate the game or match to save its
 candidates.
-Open <strong>Compare moves</strong> beside <strong>Candidate moves</strong> to see eXtreme Gammon, GNU Backgammon,
-and NeonGammon for the current position. The table aligns moves by their ending
-boards and shows rank, equity, and actual depth per candidate. The XG column
+Open <strong>Compare moves</strong> beside <strong>Candidate moves</strong> to see <strong>eXtreme Gammon</strong>, <strong>GNU Backgammon</strong>,
+<strong>NeonGammon</strong>, <strong>TachiAI</strong>, and <strong>PureTD</strong> for the current position across
+dynamic engine columns. The table aligns moves by their ending
+boards and shows rank, equity (default <strong>3 dec</strong> with a <strong>3 dec</strong> / <strong>6 dec</strong>
+toggle and 6-decimal tooltip), and actual depth per candidate. The XG column
 shows the rank by equity when the saved values are comparable. Choose a
 different saved analysis in a column when available. The comparison starts with the deepest loaded result per engine and prefers the
 latest result at that depth. The local columns show their equity minus XG
@@ -1658,8 +1736,8 @@ local rank with the XG rank by equity. A dash indicates a missing value. Select
 <strong>|Δ|</strong> in a local engine’s Equity column to sort by the largest absolute
 differences to XG, with missing differences at the bottom. Select the active
 sort button again to restore the original order.
-Select a move row or activate its move button to show the route on the board
-in <strong>Arrows</strong> view. Up and Down move the preview to the adjacent row.
+Select a move row, enable <strong>Hover preview</strong>, or press <strong>Alt+↑</strong> / <strong>Alt+↓</strong> to show the route on the board
+in <strong>Arrows</strong> view.
 Select a cell in an engine column to preview that engine's move. Each engine's
 rank button also works with Enter or Space.
 Use <strong>Delete analysis</strong> beside the selector to permanently remove the chosen
@@ -1672,22 +1750,19 @@ Opening <strong>Dice equity</strong> displays the saved calculation or starts a 
 <strong>Recalculate dice equity …</strong> for explicit calculations at a selected depth,
 and <strong>Analyze entire match …</strong>, which opens the whole-match analysis dialog for
 the open match; a completed run opens its <strong>Statistics</strong>.</p>
-<p><strong>Analyze game</strong> in the Analysis header always starts the selected game. Its
+<p><strong>Analyze game</strong> in the Analysis header always starts the selected game (rendered as a secondary action when the match is already completely analyzed). Its
 options show the engine, depth and estimated time. In the <strong>Match database</strong>,
-select matches with the checkboxes and use <strong>Analyze selected matches …</strong> in
-the toolbar above the list. <strong>Open match</strong>, <strong>Resume match</strong> and <strong>Edit match
+select matches with the checkboxes (or <strong>Space</strong> / <strong>⌘A</strong>) and use <strong>Analyze selected matches …</strong> in
+the docked bottom selection bar (or <strong>Analyze N unanalyzed…</strong> in the database header). <strong>Open match</strong>, <strong>Resume match</strong> and <strong>Edit match
 details</strong> are disabled for multiple selected matches. For a single match, the
-analysis dialog shows the engine, depth and estimated time. When the analysis
-finishes with the dialog open, NeonDojo opens <strong>Statistics</strong> for the whole match and
-selects the completed analysis. If you close the dialog during the
+analysis dialog shows the engine, depth, estimated time, and an <strong>Open match when finished</strong> vs <strong>Run in background</strong> option. When <strong>Open match when finished</strong> completes with the dialog open, NeonDojo opens <strong>Statistics</strong> for the whole match and
+selects the completed analysis. If you run in the background or close the dialog during the
 run, the analysis continues in the background. Open the dialog again and
 choose <strong>Show results</strong> to view a saved analysis.
 For multiple matches, the dialog uses the same engine and depth for each
 available match and adds their jobs to the background queue. It reports
 rejected submissions and allows you to retry them from the dialog.
-<strong>Bulk analysis</strong> above the match list shows how many accepted jobs for the
-selected database have completed and counts failed jobs separately, including
-after the dialog closes. <strong>All databases</strong> shows the combined progress.
+<strong>Bulk analysis</strong> in the toolbar opens the <strong>Bulk analysis queue</strong> popover showing per-job progress, error details, <strong>Cancel job</strong>, <strong>Cancel all</strong>, and <strong>Retry</strong> across restarts. <strong>All databases</strong> shows the combined progress.
 The match list refreshes as tracked analyses complete.
 The <strong>Analysis</strong> column shows queued and running whole-match jobs before the
 first game result is saved. Any previous match PR remains visible during a rerun.
@@ -1725,7 +1800,8 @@ board and move history grow. The move history filter stays visible while the
 rows scroll. <strong>Statistics</strong> places the player summaries side by side when
 their pane is wide enough. The comment field in <strong>Notes</strong> grows with the
 available height. On wide screens, <strong>Study cards</strong> gives deck controls more
-room and enlarges the board previews in the suggestions list. The board scales
+room, enlarges the board previews in the suggestions list, and offers <strong>Open on
+board</strong> and <strong>Hide already in deck</strong>. The board scales
 to the available height above the move navigation and position ID in every
 analysis tab. The default width grows
 with the window and leaves room for the analysis pane. A saved manual width
@@ -1766,7 +1842,9 @@ board reopens it.</p>
 and the primary <strong>Return to game</strong> button mark that the board does not show
 the live position.</p>
 <h2 id="study-areas">Study areas</h2>
-<p><strong>Reports → Open report</strong> opens a saved point match in a dedicated view.
+<p><strong>Reports</strong> filters saved reviews by <strong>All</strong>, <strong>Point matches</strong>, <strong>Money</strong>, and
+<strong>Assessed</strong>, badges evaluated point matches with <strong>AI assessed</strong>, and explains
+<code>—</code> PR values in a tooltip. <strong>Reports → Open report</strong> opens a saved point match in a dedicated view.
 <strong>AI assessment</strong> and <strong>Decisions and attempts</strong> use the same underlined
 navigation. Left/Right switches tabs, Home/End selects the first/last tab,
 and Escape returns to the archive. Focus returns to the report opener.
@@ -1780,13 +1858,17 @@ Estudio, Étude, Nauka and Studio.</p>
 mistakes, and Practice history. Left/Right wrap between all five tabs. Home
 selects Overview and End selects Practice history. Opening a deck from another
 workspace still selects Flashcards &amp; Anki.</p>
-<p>Overview counts each due card once across its decks and can start the oldest due
-card directly. When no cards are due, it recommends the selected player's
-eligible mistake group with the highest equity loss per 100 decisions, if
-available. Recommendations require at least 30 evaluable decisions and errors
-in at least two matches. The existing practice dialog opens from the
-recommendation or the group table and returns focus to the button on close. Overview also shows the next scheduled
-card when the due list is empty.</p>
+<p>Overview counts each due card once across its decks, shows a compact FSRS
+strip (<strong>Reviewed today</strong>, <strong>7-day retention</strong>, <strong>Streak</strong>, and <strong>Upcoming
+reviews (7 days)</strong>) alongside inline <strong>New cards per day</strong>, <strong>Recent reports</strong>,
+<strong>Recent practice</strong>, <strong>Practice top leak</strong>, and <strong>Players → Insights</strong>, and can
+start the oldest due card directly. When no cards are due, it recommends the
+selected player's eligible mistake group with the highest equity loss per 100
+decisions, if available. Recommendations require at least 30 evaluable
+decisions and errors in at least two matches. The existing practice dialog
+opens from the recommendation or the group table and returns focus to the
+button on close. Overview also shows the next scheduled card when the due list
+is empty.</p>
 <p>In Flashcards &amp; Anki, <strong>Manage decks</strong> opens a list searchable by deck name.
 <strong>Deck actions → Import deck package</strong> accepts several <code>.apkg</code>, <code>.colpkg</code> or
 <code>.ndeck</code> files and merges them into the current library. Use <strong>Import deck package
@@ -1832,36 +1914,58 @@ from the collection after confirmation. Select a deck to move cards or remove
 its memberships, or choose <strong>Without a deck</strong> to find unassigned cards. <strong>Find duplicates</strong>
 shows shared deck memberships and duplicate records, with confirmation before
 removing a membership or deleting a copy.</p>
-<p>In Flashcards &amp; Anki, Study now opens the next due card. Checker cards accept a
+<p>In Flashcards &amp; Anki, each deck shows <code>{today} today / {total}</code> counts, and the
+scannable five-column table displays decoded position summaries (with game plan
+and FSRS stability), color-coded due status (<strong>New</strong>, <strong>Due</strong>, <strong>In
+<interval></strong>), <strong>Reviews</strong>, and merged card + source <strong>Tags</strong> (sortable by
+column header, navigable with <strong>j</strong>/<strong>k</strong> or <strong>↑</strong>/<strong>↓</strong>, refreshable with
+<strong>R</strong> / <strong>⌘R</strong>). The preview displays the match/away/cube context strip, decks,
+merged tags, comment excerpt, <strong>Review card</strong>, and <strong>Open in Analysis</strong>.
+<strong>Study now</strong> opens the next due card with the decoded match/away/cube context
+header. Checker cards accept a
 complete turn on the board, with <strong>Z</strong> to undo a step before submission. Cube cards use separate
 offer and response choices and show the offered cube on response cards. Check
-the answer to see your choice, the best answer and the analysis source, or use
+the answer to see your choice, the best answer, a subtle <strong>Suggested rating</strong>
+hint, inline <strong>Edit tags</strong>, <strong>Open in Analysis</strong>, and the analysis source, or use
 Show answer for self-assessment. A checked answer reopens at the review step
 after a reload. The four FSRS buttons schedule the next review.</p>
-<p><strong>Practice results</strong> starts a shuffled round from the applied card filters.
+<p><strong>Practice (20)</strong> / <strong>Practice results</strong> starts a shuffled round from the applied card filters.
 After an answer, <strong>Mark for review</strong> adds that card to the optional second
 pass alongside incorrect answers. <strong>Resume practice</strong> reopens the latest
 round. Practice rounds leave FSRS reviews and due dates untouched.</p>
 <p><strong>Transfer practice and saved topics</strong>, folded between the search and the
 results, holds both tools. <strong>Saved topics</strong> restores applied card filters
-and their deck scope. Edit
+and their deck or <strong>Without a deck</strong> scope. Edit
 <strong>Card tags</strong> from selected rows or after revealing a solution. Use the
 transfer panel for baseline and follow-up sessions. Select one card for pip
 count practice, or a cube card for score variants. The timed preview uses
 the current search and has separate question and answer durations.</p>
-<p>My recurring mistakes requires a player selection and offers database, game-plan
-and minimum-loss filters. Players in the selected database remain selectable
-before their matches are analyzed. The view reports when the current filters
-yield no evaluable decisions. The table shows the number of evaluable decisions,
-error rate, and equity loss per 100 decisions where the error type has a defined
-denominator. Smaller samples are labeled and remain available for practice.
-Practice opens a modal from the selected group. Missed-double rounds can include
+<p>My recurring mistakes requires a player selection and offers database,
+game-plan, <strong>Theme</strong> (including <strong>Bearoff</strong>), <strong>Score situation</strong>, and
+minimum-loss filters, plus a <strong>By impact</strong> / <strong>By loss rate</strong> toggle. Players in
+the selected database remain selectable before their matches are analyzed. The
+view reports when the current filters yield no evaluable decisions. The table
+shows <strong>Decisions</strong>, error rate, <strong>Total normalized equity loss</strong>, earlier →
+recent trend, and equity loss per 100 decisions, with per-row <strong>Explore in
+Positions</strong> and <strong>Add to deck</strong> actions; smaller samples (<code>n &lt; 30</code>) dim with a
+tooltip and remain available for practice. Selecting a row opens the sticky
+right-hand <strong>Group Inspector</strong> (docked on windows ≥ 1,120 px, stacked below on
+narrower views) showing <code>#1</code>–<code>#20</code> decisions on a live board with match context,
+<strong>Showing best</strong> / <strong>Showing played</strong>, <strong>Practice</strong>, <strong>Add to deck</strong>, and
+<strong>Explore in Positions</strong>.
+Practice opens a modal from the selected group with full keyboard shortcuts
+(<strong>Enter</strong>, <strong>A</strong>, <strong>Z</strong>, <strong>N</strong>/<strong>D</strong>/<strong>T</strong>/<strong>P</strong>, <strong>Space</strong>), inline move
+explanations, <strong>Add to deck</strong>, <strong>Open in Analysis</strong>, and a <strong>Session summary</strong>
+screen at round end. Missed-double rounds can include
 correct rolls. Wrong-take rounds can include correct takes, and wrong-pass rounds
 can include correct passes. These rounds use saved examples from the selected
 player, database, and game plan and present them in shuffled order.
 Play a checker move on the original board or choose a cube action and check it.
 The evaluation and the original decision are shown together. Reveal is also
 available. Next hides the solution again.
+<strong>Practice history</strong> pairs a segmented chart switcher (<strong>Mistakes</strong>, <strong>Practice
+similar positions</strong>, <strong>Transfer practice</strong>) with player/group filters, hover
+tooltips, <strong>Practice again</strong>, and a 6-column Transfer table.
 Drag the vertical divider between the board and the controls panel to resize the
 board proportionally within the window's width and height limits; the centered
 dialog scales with the board and shares its saved width with Study card reviews,
@@ -1974,7 +2078,8 @@ Changing position requests missing results while this tab is visible.
 Running jobs keep their captured depth and configuration.
 The grid starts on the roll shown on the board and outlines it. Selecting a
 cell previews that roll's best play on the board with its dice; <strong>Reset
-preview</strong> and the left and right arrow keys work as for candidate previews.
+preview</strong>, <strong>V</strong> / <strong>Space</strong>, and <strong>[</strong> / <strong>]</strong> work as for candidate previews
+while <strong>←</strong> / <strong>→</strong> continue stepping positions.
 After a submission or engine failure, selecting <strong>Dice equity</strong> again retries
 once. Use <strong>Analysis options → Recalculate dice equity …</strong> to choose a different
 depth explicitly. <strong>Delete dice equity</strong> removes the displayed finished

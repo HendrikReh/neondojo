@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -507,6 +507,33 @@
     
   
   6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
 
     
   </span>
@@ -2292,7 +2319,7 @@
 
 
 <h1 id="neongammon">NeonGammon</h1>
-<p><strong>NeonGammon</strong> (engine ID <code>neongammon</code>) is NeonDojo's Rust port of <a href="https://github.com/HendrikReh/neongammon">NeonGammon</a> 5.0.0 (tag <code>v5.0.0</code>, commit <code>4433ebe4</code>), the Open Sage fork. The engine lives in <code>crates/neongammon-engine</code> and runs inside the NeonDojo process through <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs"><code>backend/src/engines/native.rs</code></a>. It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the <a href="https://hendrikreh.github.io/neongammon/">NeonGammon manual</a>.</p>
+<p><strong>NeonGammon</strong> (engine ID <code>neongammon</code>) is NeonDojo's Rust port of <a href="https://github.com/HendrikReh/neongammon">NeonGammon</a> 5.0.0 (tag <code>v5.0.0</code>, commit <code>4433ebe1</code>), the Open Sage fork. The engine lives in <code>crates/neongammon-engine</code> and runs inside the NeonDojo process through <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs"><code>backend/src/engines/native.rs</code></a>. It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the <a href="https://hendrikreh.github.io/neongammon/">NeonGammon manual</a>.</p>
 <p>Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (<code>bgsage</code>): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. The retiring release updated the engine selection of existing settings and profiles. <a href="#retirement-of-the-python-engine">Retirement of the Python engine</a> · <a href="#history-of-the-python-engine">History of the Python engine</a></p>
 <h2 id="what-it-offers">What it offers</h2>
 <table>
@@ -2339,7 +2366,7 @@
 </ol>
 <p>The files are loaded once per process and verified against the SHA-256 digests NeonGammon 5.0.0 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.</p>
 <h2 id="developer-setup">Developer setup</h2>
-<p>Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit <code>4433ebe4e28c3b972882f737f8470a2ea329e20e</code>, cp312 wheel SHA-256 <code>ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7</code>). Extract them once under <code>local-data/</code> of the main checkout; NeonDojo does not need a Python virtual environment, <code>pip</code>, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling <code>../puretd</code> checkout for the embedded PureTD crates declared in <code>backend/Cargo.toml</code>. Run the commands from the repository root.</p>
+<p>Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit <code>4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f</code>, cp312 wheel SHA-256 <code>ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7</code>). Extract them once under <code>local-data/</code> of the main checkout; NeonDojo does not need a Python virtual environment, <code>pip</code>, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling <code>../puretd</code> checkout at v0.1.5 for the embedded PureTD crates declared in <code>backend/Cargo.toml</code>. Run the commands from the repository root.</p>
 <h3 id="download-and-extract-the-verified-wheel">Download and extract the verified wheel</h3>
 <p>On a connected ARM64 Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in <code>local-data/neongammon-5.0.0/wheels/</code> and skip the <code>gh</code> command.</p>
 <div class="highlight"><pre><span></span><code><span class="nv">engine_dir</span><span class="o">=</span>local-data/neongammon-5.0.0
@@ -2484,7 +2511,7 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 <div class="highlight"><pre><span></span><code>tools/verify_local.sh<span class="w"> </span>--neongammon
 cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--test<span class="w"> </span>library_facade<span class="w"> </span>neongammon::<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
 </code></pre></div>
-<p>In addition to the default checks, <code>tools/verify_local.sh --neongammon</code> verifies the pinned wheel's SHA-256 and extracts its assets under <code>target/</code> (reusing <code>local-data/neongammon-5.0.0/assets</code> if present), unless <code>NEONDOJO_NEONGAMMON_ASSETS</code> is set. It then runs <code>neongammon::native_checker_cube_and_match_analysis</code> and <code>native_matches_the_recorded_wheel</code>. <a href="../development/testing/#local-verification">Local verification</a></p>
+<p>In addition to the default checks, <code>tools/verify_local.sh --neongammon</code> verifies the pinned wheel's SHA-256 and extracts its assets under <code>target/</code> (reusing <code>local-data/neongammon-5.0.0/assets</code> if present), unless <code>NEONDOJO_NEONGAMMON_ASSETS</code> is set. It sets <code>NEONGAMMON_MODELS_DIR</code> for the port’s 5.0.0 fixture tests at up to 4-ply and passes the same assets to the live facade, library workers, recorded-answer comparison and release packager. <a href="../development/testing/#local-verification">Local verification</a></p>
 <h2 id="retirement-of-the-python-engine">Retirement of the Python engine</h2>
 <p>On December 5, 2026, NeonDojo retired the Python engine <code>bgsage</code>. NeonGammon gives the same results as the 4.1.0 wheel and is as fast or faster at every depth, so it replaces the wheel for all work. The <strong>Settings → Engines</strong> card for its Python path, the <code>/api/engines/bgsage</code> endpoint, the installation probe, the release manifest and the rule that ran one NeonGammon analysis at a time were removed. API requests and configuration profiles that name <code>bgsage</code> are rejected.</p>
 <p>The retiring release applied migration <code>0113_retire_python_neongammon.sql</code>.</p>

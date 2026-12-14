@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -507,6 +507,33 @@
     
   
   6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
 
     
   </span>
@@ -1044,6 +1071,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#study-and-play-workspaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study and Play workspaces
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#native-desktop-tables" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1416,6 +1454,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#study-and-play-workspaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study and Play workspaces
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#native-desktop-tables" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1575,7 +1624,7 @@
 </tr>
 <tr>
 <td><code>../puretd/rust/puretd-{nn,search,sys}</code></td>
-<td>Sibling-repository embedded PureTD 0.1.2 Rust engine (linked via path dependencies in <code>backend/Cargo.toml</code>)</td>
+<td>Sibling-repository embedded PureTD 0.1.5 Rust engine (linked via path dependencies in <code>backend/Cargo.toml</code>)</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-rules"><code>crates/neondojo-rules/</code></a></td>
@@ -1642,6 +1691,12 @@
 <p>The desktop starts <code>CoreRuntime</code> on its SQLite library and obtains a typed <code>BackendFacade</code>. Each running instance owns its opening-book caches and its Study, Play and Anki operation limits.</p>
 <h3 id="engine-providers">Engine providers</h3>
 <p>Stored snapshots and settings use the engine ID strings <code>gnubg</code>, <code>neongammon</code> (NeonGammon, the in-process Rust port in <code>crates/neongammon-engine</code>), <code>tachiai</code> (TachiAI, the in-process port in <code>crates/neondojo-tachiai</code>) and <code>puretd</code> (PureTD, embedded in process via <code>puretd-search</code> and <code>puretd-nn</code>). The retired Python engine's ID <code>bgsage</code> is rejected. <a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/provider.rs"><code>engines/provider.rs</code></a> parses them into <code>EngineId</code>, which owns the display and product names, the verified depths and thread minimums from <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration options</a>, and every capability that differs between engines: GNUbg as the rules engine, use of the GNUbg thread settings, verified NeonGammon profiles, difficulty presets, top-2 play and practice depth caps. Unknown IDs parse to nothing and fail; nothing falls back to another engine. <code>AnalysisEngine</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/dispatch.rs"><code>engines/dispatch.rs</code></a> dispatches the operations the engines share (analysis, cube equities, installation checks, benchmark binary identity, cold-worker restart). Feature modules that need an engine-specific implementation, such as play feedback, duel turns, the play benchmark and practice checker scoring, match <code>AnalysisEngine</code> exhaustively, so a new engine is a compile error at each of them.</p>
+<h3 id="study-and-play-workspaces">Study and Play workspaces</h3>
+<p>The GPUI entities in <code>workspaces/study/mod.rs</code> and <code>workspaces/play/mod.rs</code> own view state, subscriptions and the workspace lifecycle. Their child modules implement the workflows. The <a href="../testing/#study-and-play-workspace-benchmarks">desktop tests and benchmarks</a> exercise the boundaries between them.</p>
+<ul>
+<li><strong>Study</strong> routes keyboard and splitter events through <code>navigation.rs</code>. <code>loading.rs</code> handles overview, card and history reads. <code>report_actions.rs</code> handles the report archive and assessment requests. <code>reports/decisions.rs</code> borrows decisions from the saved review and resolves checker ordinals within each game. A no-double uses the same archived turn as the following checker play, with the dice hidden. The original history index identifies the preview. Attempts match by game, history index and decision kind. If no archived match is available, the next unused occurrence of the same notation and kind in that game supplies the attempts.</li>
+<li><strong>Play</strong> handles accepted revisions in <code>session_events.rs</code>, actions in <code>actions.rs</code> and history selection in <code>history_review.rs</code>. <code>stage_sync.rs</code> shares immutable session and history data with the board through GPUI-thread <code>Rc</code> handles. Selection and display mode belong to each snapshot. A cached history is valid only for the corresponding session ID, version and history length.</li>
+</ul>
 <h3 id="native-desktop-tables">Native desktop tables</h3>
 <p>The Match Library uses GPUI Kit’s virtualized DataTable. Its delegate renders the visible match rows and forwards sorting to the SQLite library query. Bounded reports and settings previews use the stateless Table. Interactive comparisons and reports use the same semantic table primitives with NeonDojo’s row styling, shared column widths and per-cell actions. In Compare Moves, populated engine columns expand to fill the inspector and the table scrolls horizontally at its minimum width. <a href="https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/table.rs">Shared renderer</a> · <a href="https://gpui-kit.com/component/table/">GPUI Kit Table</a> · <a href="https://gpui-kit.com/component/data-table/">GPUI Kit DataTable</a></p>
 <h3 id="retired-react-client">Retired React client</h3>
@@ -1653,9 +1708,16 @@
 <p><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/mod.rs"><code>sqlite_store</code></a> provides transactions, readers and a writer for the main application. <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/mod.rs"><code>library</code></a> defines the schema, opens and locks the library file, and handles backups.</p>
 <p><strong>Running on a library.</strong> The desktop starts the core on its selected library. The process owns the sibling <code>&lt;library&gt;.lock</code> file while open. Shutdown closes the database connections and releases the lock. Keep the active library on a local volume.</p>
 <p><strong>Writes and reads.</strong> One thread (<code>neondojo-sqlite-writer</code>) owns the only read-write connection. A write is a closure passed to <code>Store::write</code>: it runs inside <code>BEGIN IMMEDIATE</code>, commits when it returns <code>Ok</code>, and rolls back on an error, a panic, or a caller that stopped waiting. Because the closure already holds the write lock, it reads its preconditions itself, and the store needs neither row locks nor advisory locks. Writes wait in two lanes; foreground writes overtake queued background writes, so an edit does not wait behind import or worker commits. A read is a closure passed to <code>Store::read</code> on one of four read-only connections and sees one snapshot; a read whose caller stopped waiting is interrupted. Nothing holds a transaction across an <code>.await</code>: engine calls, parsing and file work run between closures, followed by one write that compares and commits.</p>
+<p><strong>Writer priority.</strong> Use <code>Store::write</code> for interactive edits, job submissions, cancellations, lease renewals and shutdown releases. Use <code>Store::write_background</code> for match imports, worker claims and results, progress and checkpoints, Anki synchronization and derived index maintenance. The writer takes the oldest foreground entry first. Once a transaction starts it runs to completion. Sustained foreground traffic can delay background work. Keep ownership and revision checks inside the write so a cancellation or edit can safely overtake a pending update.</p>
+<p><strong>Transaction timings.</strong> Set <code>RUST_LOG=neondojo=info,neondojo::sqlite_store::timing=debug</code> when starting the desktop to log store operations. Each event identifies the Rust operation, lane (<code>Foreground</code>, <code>Background</code> or <code>Read</code>) and outcome (<code>ok</code>, <code>error</code> or <code>panic</code>). The operation comes from the Rust callable's type name and can change with refactoring. The events omit SQL, argument values and error text.</p>
+<ul>
+<li><code>wait_us</code> measures submission to the start of the transaction attempt. For reads it includes waiting for a permit, blocking thread dispatch and connection setup.</li>
+<li><code>transaction_us</code> measures the transaction attempt through commit or rollback, including work inside the closure. Post-commit hooks run outside that interval. Requests dropped before starting a transaction produce no timing event.</li>
+</ul>
+<p>Timing is off at the normal log level. Enable it briefly when investigating contention because writing diagnostic logs can itself delay later work. See the <a href="../testing/#writer-scheduling-under-contention">writer scheduling benchmarks</a>.</p>
 <p><strong>Time and notifications.</strong> <code>WriteTx::now()</code> supplies the transaction's timestamp. Hooks registered with <code>WriteTx::after_commit</code> run after the commit, so subscribers never see an uncommitted change.</p>
 <p><strong>Durability.</strong> The writer uses WAL with 4 KiB pages, <code>synchronous=FULL</code>, <code>fullfsync=ON</code>, enforced foreign keys, <code>trusted_schema=OFF</code> and a five-second busy timeout. A separate thread (<code>neondojo-sqlite-checkpoint</code>) runs a passive checkpoint after 128 commits or about 4 MiB of new WAL. <code>ensure_supported_sqlite()</code> refuses to run on a linked SQLite older than 3.51.3.</p>
-<p><strong>Schema versions.</strong> A <code>Schema</code> names the library's <code>application_id</code> (<code>0x4e444a32</code>, <code>NDJ2</code>), its ordered upgrade steps (<code>version_1</code> through <code>version_11</code>), and the SQL functions it needs. Step <em>n</em> upgrades a library from <code>user_version</code> <em>n</em> − 1 to <em>n</em>. Opening an older library writes a <code>NeonDojo-before-v…-to-v…-….neondojo-sqlite</code> snapshot beside the file first, then applies all missing steps in one transaction so an interrupted upgrade leaves the previous version intact. A file with another application ID or a newer version is refused before anything is written to it. Released steps are immutable. Subsequent schema changes must append a new step and upgrade existing files cleanly.</p>
+<p><strong>Schema versions.</strong> A <code>Schema</code> names the library's <code>application_id</code> (<code>0x4e444a32</code>, <code>NDJ2</code>), its ordered upgrade steps (<code>version_1</code> through <code>version_18</code>), and the SQL functions it needs. Step <em>n</em> upgrades a library from <code>user_version</code> <em>n</em> − 1 to <em>n</em>. Opening an older library writes a <code>NeonDojo-before-v…-to-v…-….neondojo-sqlite</code> snapshot beside the file first, then applies all missing steps in one transaction so an interrupted upgrade leaves the previous version intact. A file with another application ID or a newer version is refused before anything is written to it. Released steps are immutable. Subsequent schema changes must append a new step and upgrade existing files cleanly.</p>
 <p><strong>Schema functions.</strong> SQLite's <code>lower()</code> folds ASCII only. <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/functions.rs"><code>functions.rs</code></a> registers <code>nd_lower</code>, a deterministic Unicode lowercase, on every connection for case-insensitive names, search keys and unique indexes. A registered function is part of the file format: its results must stay stable once a released schema version uses it.</p>
 <p><strong>Column codecs.</strong> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/codec.rs"><code>codec.rs</code></a> fixes one encoding per type.</p>
 <table>
@@ -1698,6 +1760,10 @@
 <h2 id="how-matches-and-positions-are-stored">How matches and positions are stored</h2>
 <p>Imports store the original file, canonical SGF, resolved import warnings (<code>import_warnings</code>), and normalized positions together in the SQLite library. A position records 26 signed checker counts including the bar, the player on roll, the dice, the game and move numbers, and the played move. Each library match also stores a <code>played_record_fingerprint</code> derived from its positions and updated in the same write transaction for duplicate match detection. The game catalog also records games without checker moves, with their opening score and Crawford status. On first access, older imports build the catalog from stored SGF.</p>
 <p>The <strong>80-bit GNUbg Position ID</strong> encodes checker counts as 14 Base64 characters. Exact board searches use its B-tree index without reparsing the original file. The separate <strong>72-bit GNUbg Match ID</strong> records match length, score, cube, dice and rules. A match, game and move-order index gives direct access to a late game without loading earlier games. Derived read models (<code>decision_index</code>, <code>decision_index_matches</code>, <code>native_analysis_revisions</code>, <code>imported_analysis_revisions</code>, <code>review_hits</code>, <code>review_hit_sets</code>) are included in the exported snapshot. Restore clears their rows, rebuilds analysis revisions before activation, and lets the app rebuild browse indexes as needed.</p>
+<p>For file imports and engine duels, a blocking task parses the canonical SGF once and shares that replay across metadata, move, fingerprint and analysis extraction. The writer receives one owned <code>PreparedImport</code> and checks the destination and duplicate hash in the transaction.</p>
+<p>Anki imports prepare source faces on a blocking thread within the package's card-size budget. The writer resolves conflicts for each note and reuses a face only when its model digest, fields, tags and template number match the selected version. It renders changed projections as needed and publishes cards, schedules, memberships and media atomically. See the <a href="../testing/#match-and-anki-import-benchmarks">match and Anki import benchmarks</a>.</p>
+<p>Live play prepares the played-record fingerprint during SGF replay. The writer verifies the surviving checker positions in ordinal order and reuses their UUIDs. An append skips each game's contiguous sequence of saved events, including cube and resignation actions. A gap causes that game to be replayed with conflict-safe inserts. Rewinds prune the removed tail while retaining notes and analyses on surviving occurrences.</p>
+<p>Player Stats and Insights use the same match selection for decision-index refresh and reporting. Profile membership, eligibility, date, database and format filters apply before the last-N limit. Only stale matches in that selection are rebuilt. See the <a href="../testing/#scoped-player-statistics-and-live-match-saves">SQLite regression tests and benchmarks</a>.</p>
 <h2 id="private-demo-data">Private demo data</h2>
 <p>The Git-ignored folders <code>games/bgf</code>, <code>games/mat</code> and <code>games/xg</code> are for private matches. To build a demo library with the current schema, create <strong>Demo BGF</strong>, <strong>Demo MAT</strong> and <strong>Demo XG</strong> in <strong>Match database</strong> and import each folder's files into its corresponding database. The importer reports duplicates and rejected files individually.</p>
 <p>The local rebuild on November 8, 2026 imported 5 BGF, 5 MAT and 23 XG matches, with 72,959 checker and cube analysis records and 98 additional source-statistics records. The private report lists nine XG files rejected for invalid or inconsistent moves. The previous library was backed up and the rebuild preserved the flashcards and review history. Public sources and product research are listed in the <a href="https://github.com/HendrikReh/neondojo/blob/main/docs/research/2026-11-08-backgammondb-product-ux.md">BackgammonDB comparison</a>.</p>

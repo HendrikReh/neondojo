@@ -198,7 +198,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -249,7 +249,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
       </ul>
     
   </div>
@@ -411,10 +411,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#chapters" class="md-nav__link">
+  <a href="#first-launch" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Chapters
+        First launch
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#your-first-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Your first decision
       </span>
     </span>
   </a>
@@ -468,6 +479,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chapters" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Chapters
+      </span>
+    </span>
+  </a>
   
 </li>
       
@@ -630,6 +652,33 @@
     
   
   6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
 
     
   </span>
@@ -1337,10 +1386,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#chapters" class="md-nav__link">
+  <a href="#first-launch" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Chapters
+        First launch
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#your-first-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Your first decision
       </span>
     </span>
   </a>
@@ -1397,6 +1457,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#chapters" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Chapters
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1418,203 +1489,227 @@
 
 
 <h1 id="neondojo-user-guide">NeonDojo User Guide</h1>
-<p>Use NeonDojo on your Apple Silicon Mac to play against strong backgammon engines, analyze matches move by move, and drill decisions from your own games. Everything — matches, analyses, notes, and flashcard history — lives in a local SQLite library on your Mac. The only optional network feature is <strong>AI assessment</strong>, which sends the game and decision data for a requested point-match report to your configured provider (<a href="../reference/study/#ai-assessment">AI assessment</a>).</p>
-<p>The chapters follow the workspaces in the macOS app. Screenshots show the native app with the <strong>Graphite</strong> interface theme in <strong>Dark</strong> mode and the <strong>BGBlitz X22</strong> board. For exact rules, limits, and engine behavior, see the <a href="../#feature-reference">Feature Reference</a>.</p>
+<p><strong>What would you play with an opening 3–1?</strong> Try one move, see what the opponent
+can do next, then turn the position into a question you can answer tomorrow.
+You can do this with the practice game below, even with an empty library.</p>
 <h2 id="choose-your-starting-point">Choose your starting point</h2>
 <table>
 <thead>
 <tr>
-<th>Skill level</th>
-<th>You are …</th>
-<th>Start here</th>
+<th>What do you have?</th>
+<th>What to do first</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Novice</strong></td>
-<td>learning rules and basic strategy, or new to engine analysis</td>
-<td><a href="playing/">Playing</a>, <a href="playing/#play-modes">Play modes</a>, and the <a href="reference-and-help/#glossary">Glossary</a></td>
+<td>Just the app</td>
+<td><a href="#your-first-decision">Try the opening 3–1</a> with the example file.</td>
 </tr>
 <tr>
-<td><strong>Advanced</strong></td>
-<td>playing online or in tournaments and hunting recurring leaks</td>
-<td><a href="analysis/">Analysis</a>, <a href="study/#my-recurring-mistakes">My recurring mistakes</a>, and <a href="study/#flashcards--anki">Flashcards &amp; Anki</a></td>
+<td>A match file</td>
+<td><a href="analysis/#opening-a-match">Open it and find one decision</a>.</td>
 </tr>
 <tr>
-<td><strong>Professional</strong></td>
-<td>preparing seriously, comparing engines, or managing a large library</td>
-<td><a href="analysis/#compare-moves">Compare moves</a>, <a href="analysis/#displayed-analysis-and-new-calculations">Displayed analysis</a>, <a href="library/#all-analyzed-decisions">All analyzed decisions</a>, and <a href="settings-and-extras/#engine-duels">Engine duels</a></td>
+<td>A board from a book or a match ID and a position ID</td>
+<td><a href="library/#build-a-position-without-a-match">Set up a position</a>.</td>
+</tr>
+<tr>
+<td>Time for a game</td>
+<td><a href="playing/#starting-a-match">Play a short match with Tutor</a>.</td>
+</tr>
+<tr>
+<td>A collection of analyzed games</td>
+<td><a href="study/#my-recurring-mistakes">Pick a recurring mistake</a> and try it again.</td>
+</tr>
+<tr>
+<td>Numbers I do not understand</td>
+<td><a href="reading-results/">Choose a report or metric</a> and work through an example.</td>
+</tr>
+<tr>
+<td>An Anki deck</td>
+<td><a href="study/#exporting-importing-and-syncing-with-anki">Preview and import your cards</a>.</td>
 </tr>
 </tbody>
 </table>
-<p>Tips for a particular level are marked throughout the guide:</p>
-<blockquote>
-<p><strong>Novice:</strong> basic tips for getting started.</p>
-<p><strong>Advanced:</strong> working more efficiently and drawing better conclusions.</p>
-<p><strong>Pro:</strong> precise details about sources, search depth, and units.</p>
-</blockquote>
+<h2 id="first-launch">First launch</h2>
+<ol>
+<li>On an Apple Silicon Mac running macOS 14 or later, open <strong>NeonDojo.app</strong>
+   in Finder. If you have the release ZIP, double-click it to unpack the app first.
+   In <strong>Choose a profile</strong>, keep <strong>Standard</strong> and click <strong>Continue</strong>.
+   A profile here is a group of settings. You can play and study before setting up a player identity.</li>
+<li>On <strong>Home</strong>, look for the workspace names across the top. Click the NeonDojo
+   logo or press <strong>⌘0</strong> to come back here. <strong>⌘</strong> means the Command key.</li>
+<li>For this lesson, use the built-in <strong>NeonGammon</strong> engine. An engine is the
+   program that evaluates possible plays. You can leave the other engines alone.
+   <a href="settings-and-extras/#engines-on-this-computer">Live play and MAT imports</a> also need GNU Backgammon.</li>
+</ol>
+<p><a href="images/startup.webp"><img alt="The profile chooser on first launch with Standard selected and Continue available" src="images/startup.webp" /></a></p>
+<p>NeonDojo creates a <strong>library</strong> on your Mac to hold your matches, analyses,
+notes and cards. The default file is
+<code>~/Library/Application Support/NeonDojo/library.sqlite3</code>.
+To keep exercises separate, use <strong>File → Library File…</strong> to create a practice
+library. You can return to your original library from the same menu.</p>
+<h2 id="your-first-decision">Your first decision</h2>
+<p>A <strong>checker</strong> is one of your playing pieces. A <strong>point</strong> is a numbered
+triangle on the board. In this example you play White. Follow the numbers
+along the bottom edge toward 1. <a href="reference-and-help/#reading-a-move">How to read moves</a></p>
+<p><strong>Start with a short recording.</strong> Save <a href="first-game.sgf">first-game.sgf</a> to
+your Mac. If your browser shows text, use <strong>Save Link As</strong> on the link and
+keep the <code>.sgf</code> extension. This invented game contains one checker move,
+a double and a pass. It ends early so you can examine both kinds of decision.
+The recording is deliberately imperfect.</p>
+<ol>
+<li>In NeonDojo, press <strong>⌘O</strong> and choose <code>first-game.sgf</code>. <strong>Analysis</strong> opens.
+   Look for <strong>Lesson White</strong> and <strong>Lesson Black</strong>. Importing the same file
+   again into the same collection opens the existing copy.</li>
+<li>Select White’s <strong>3–1</strong> in the move history. Under <strong>Checker</strong>, choose
+   <strong>Initial</strong> to see the board before White moved. Which two checkers would
+   you move to put a pair on point 5?</li>
+<li>Click the <strong>Analysis options</strong> gear beside <strong>Analyze</strong>. Choose <strong>NeonGammon</strong>,
+   <strong>2-ply</strong> and <strong>Entire match</strong>, then <strong>Start</strong>. The depth controls how far
+   the engine looks ahead. This shallow search is enough for the exercise.</li>
+<li>When the job finishes, choose its result in <strong>Displayed analysis</strong>.
+   In <strong>Checker → Candidate moves</strong>, select <strong>Played</strong>, then <strong>Best</strong>.
+   Use <strong>Final</strong> to count White’s checkers on point 5 after each play.</li>
+</ol>
+<p><strong>Check your answer.</strong> White played <code>13/10 6/5</code>. The 3 moved a checker
+from 13 to 10 and the 1 moved another from 6 to 5. Only one checker landed
+on 5. Try <code>8/5 6/5</code> instead. Now <strong>two</strong> checkers occupy point 5. Black
+cannot land there. You have found a reason for preferring a move that you
+can recognize on another board.</p>
+<p><a href="images/first-move.webp"><img alt="White’s best move with 3–1. Both green arrows point to 5, one from 8 and the other from 6" src="images/first-move.webp" /></a></p>
+<p>Select <strong>Arrows</strong> to see the paths shown here. The green arrows meet on
+point 5. Switch to <strong>Final</strong> to see the pair there.</p>
+<p><strong>Try the next roll.</strong> Use <strong>Pin A</strong>, <strong>Pin B</strong> and <strong>Explore</strong> to
+<a href="analysis/#trying-two-lines">give Black 4–2 on both boards</a>.
+Which board leaves a checker open to a hit?
+Then <a href="analysis/#study-cards">make a card</a> and <a href="study/#studying-a-card">answer it</a>
+without looking at the solution. If you cannot download the file, you can
+<a href="library/#build-a-position-without-a-match">recreate the opening</a> and compare
+candidates without a recording.</p>
+<h2 id="finding-your-way-around">Finding your way around</h2>
+<p><a href="images/header.webp"><img alt="The workspace tabs on the left and Help, the active profile and Settings on the right" src="images/header.webp" /></a></p>
+<p>This guide uses English labels. <strong>Analysis → Checker</strong> means open Analysis,
+then select its Checker tab. You can change languages under <strong>Settings →
+General</strong>. The pictures use <strong>Ocean</strong> in <strong>Dark</strong> mode with the <strong>Pelagic</strong>
+board. A different theme keeps the same controls.
+Click any screenshot to view it at full size. Use your browser’s Back button
+to return to the instructions.</p>
+<h3 id="workspace-map">Workspace map</h3>
+<table>
+<thead>
+<tr>
+<th>English</th>
+<th>Deutsch</th>
+<th>What you can do there</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Playing</strong> · ⌘1</td>
+<td>Spielen</td>
+<td>Play a game and ask for help with a turn.</td>
+</tr>
+<tr>
+<td><strong>Analysis</strong> · ⌘2</td>
+<td>Analyse</td>
+<td>Find a mistake and compare two ways to play.</td>
+</tr>
+<tr>
+<td><strong>Study</strong> · ⌘3</td>
+<td>Lernen</td>
+<td>Answer saved questions and review your progress.</td>
+</tr>
+<tr>
+<td><strong>Positions</strong> · ⌘4</td>
+<td>Positionen</td>
+<td>Return to a board, set one up or find others like it.</td>
+</tr>
+<tr>
+<td><strong>Match database</strong> · ⌘5</td>
+<td>Matchdatenbank</td>
+<td>Find a recording, resume a match or import a folder.</td>
+</tr>
+<tr>
+<td><strong>Player database</strong> · ⌘6</td>
+<td>Spielerdatenbank</td>
+<td>Bring your accounts together and track results.</td>
+</tr>
+<tr>
+<td><strong>Extras</strong> · ⌘7</td>
+<td>Extras</td>
+<td>Back up the library or measure engine speed.</td>
+</tr>
+<tr>
+<td><strong>Help</strong></td>
+<td>Hilfe</td>
+<td>Open this guide or the separate NeonGammon manual.</td>
+</tr>
+<tr>
+<td><strong>Profile</strong></td>
+<td>Profil</td>
+<td>Switch saved settings.</td>
+</tr>
+<tr>
+<td><strong>Settings</strong> · ⌘,</td>
+<td>Einstellungen</td>
+<td>Change the language, board, sounds or engines.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="quick-navigation-tips">Quick navigation tips</h3>
+<p>Hover over an icon to read its name. Press <strong>⌘K</strong> to search for a command.
+When a tab has focus, use <strong>←</strong> and <strong>→</strong> to change tabs or <strong>Home</strong> and <strong>End</strong>
+to reach the ends of the row. If a shortcut types a letter, click outside
+the text field first.</p>
+<h3 id="the-typical-study-loop">The typical study loop</h3>
+<p>After a game, find one decision you were unsure about. Predict the opponent’s
+reply before looking at <strong>Best</strong>. Write down what you missed, then revisit the
+position later. If the answer feels familiar, <a href="library/#similar-positions">test it on a similar board</a>.</p>
 <h2 id="chapters">Chapters</h2>
 <table>
 <thead>
 <tr>
 <th>Chapter</th>
-<th>What it covers</th>
+<th>What you will be able to do</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><a href="playing/">1. Playing</a></td>
-<td>Starting bot or two-human matches, manual dice, difficulty presets, play modes, moving checkers, cube, hints, and resigning</td>
+<td>Finish a turn, respond to a double and retry a choice.</td>
 </tr>
 <tr>
 <td><a href="analysis/">2. Analysis</a></td>
-<td>Screen layout, candidate moves, opening books, comparing engines, position rollouts, dice equity, statistics, cube review, notes, and study cards</td>
+<td>Explain a move, try other rolls and keep a useful question.</td>
 </tr>
 <tr>
 <td><a href="study/">3. Study &amp; Flashcards</a></td>
-<td>Daily overview, FSRS flashcards, <code>.ndeck</code> and Anki packages, AnkiConnect sync, learning reports, AI assessments, recurring mistakes, and practice history</td>
+<td>Check a decision, schedule a review and practice a recurring mistake.</td>
 </tr>
 <tr>
 <td><a href="library/">4. Library, Positions &amp; Players</a></td>
-<td>Saved positions, searching all analyzed decisions, similar positions, match collections, importing, duplicate detection, bulk actions, and player profiles</td>
+<td>Find a game or position again and combine your player names.</td>
 </tr>
 <tr>
 <td><a href="settings-and-extras/">5. Extras, Profiles &amp; Settings</a></td>
-<td>Engine benchmarks, engine duels, database backup and restore, About NeonDojo, configuration profiles, themes, error grades, and engine settings</td>
+<td>Protect your work, tune the board and choose an engine.</td>
 </tr>
 <tr>
 <td><a href="reference-and-help/">6. Learning Paths, Shortcuts &amp; Help</a></td>
-<td>Structured study paths by skill level, full keyboard reference, troubleshooting, and backgammon glossary</td>
+<td>Plan a session, fix a problem or look up a term.</td>
+</tr>
+<tr>
+<td><a href="reading-results/">7. Reading Numbers and Reports</a></td>
+<td>Interpret a comparison, see what the numbers leave out and choose a practice topic.</td>
 </tr>
 </tbody>
 </table>
-<hr />
-<h2 id="finding-your-way-around">Finding your way around</h2>
-<p>Open <strong>NeonDojo.app</strong> in Finder. On first launch, NeonDojo creates your local library at <code>~/Library/Application Support/NeonDojo/library.sqlite3</code> (use <strong>File → Library File…</strong> at any time to create or switch libraries). <strong>Home</strong> offers quick match import, computer play, and resuming your last analysis.</p>
-<ul>
-<li>To try NeonDojo with a sample match right away, press <strong>⌘O</strong> and import a match file (<code>.xg</code>, <code>.mat</code>, <code>.txt</code>, <code>.sgf</code>, <code>.bgf</code>, or <code>.ogxm</code>). It opens straight in <strong>Analysis</strong>.</li>
-<li><strong>NeonGammon</strong> (5.0.0) and <strong>PureTD</strong> (0.1.2) run directly inside the app. Open <strong>Settings → Engines</strong> and click <strong>Check installation</strong> to verify <strong>GNU Backgammon (GNUbg)</strong>, which is needed for GNUbg analysis, MAT conversion, and play rules. Optional <strong>TachiAI</strong> works automatically when BGBlitz is installed in <code>/Applications/BGBlitz</code>.</li>
-</ul>
-<p><img alt="The NeonDojo header with its seven workspaces, Help, the profile selector and Settings" src="images/header.webp" /></p>
-<table>
-<thead>
-<tr>
-<th>#</th>
-<th>Header item</th>
-<th>What you do there</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>1</td>
-<td><strong>Playing</strong></td>
-<td>Play a point match or money session against NeonGammon, GNUbg, PureTD, or TachiAI — or play Two Humans with optional manual dice.</td>
-</tr>
-<tr>
-<td>2</td>
-<td><strong>Analysis</strong></td>
-<td>Review a match move by move, compare candidates across engines, run rollouts, and inspect cube decisions and statistics.</td>
-</tr>
-<tr>
-<td>3</td>
-<td><strong>Study</strong></td>
-<td>Review FSRS flashcards, exchange decks with Anki, read learning reports, and drill recurring mistakes.</td>
-</tr>
-<tr>
-<td>4</td>
-<td><strong>Positions</strong></td>
-<td>Browse bookmarked positions, search every analyzed decision of a player, and find similar boards.</td>
-</tr>
-<tr>
-<td>5</td>
-<td><strong>Match database</strong></td>
-<td>Import matches or folders, organize collections, filter, detect duplicates, export, and run bulk analyses.</td>
-</tr>
-<tr>
-<td>6</td>
-<td><strong>Player database</strong></td>
-<td>Track players, merge aliases, create virtual profiles across online platforms, and view PR trends.</td>
-</tr>
-<tr>
-<td>7</td>
-<td><strong>Extras</strong></td>
-<td>Run engine benchmarks and engine duels, and export or restore database backups.</td>
-</tr>
-<tr>
-<td>8</td>
-<td><strong>Help</strong></td>
-<td>Open the <strong>NeonDojo manual</strong> or <strong>NeonGammon manual</strong> in your browser.</td>
-</tr>
-<tr>
-<td>9</td>
-<td><strong>Profile</strong></td>
-<td>Switch configuration profiles and see whether your current settings differ from the saved profile.</td>
-</tr>
-<tr>
-<td>10</td>
-<td><strong>Settings</strong> (gear)</td>
-<td>Configure language, appearance, analysis defaults, playing defaults, board artwork, engines, AI provider, and profiles.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="workspace-map">Workspace map</h3>
-<pre class="mermaid"><code>flowchart LR
-  H["Header"] --&gt; P["Playing"]
-  H --&gt; A["Analysis"]
-  H --&gt; S["Study"]
-  H --&gt; PO["Positions"]
-  H --&gt; M["Match database"]
-  H --&gt; PL["Player database"]
-  H --&gt; E["Extras"]
-  H --&gt; HELP["Help"]
-  H --&gt; SET["Settings"]
-
-  A --&gt; A1["Checker"]
-  A --&gt; A2["Statistics"]
-  A --&gt; A3["Cube"]
-  A --&gt; A4["Notes"]
-  A --&gt; A5["Study cards"]
-  A1 --&gt; A11["Candidate moves"]
-  A1 --&gt; A12["Compare moves"]
-  A1 --&gt; A13["Dice equity"]
-  A1 --&gt; A14["Game rolls"]
-
-  S --&gt; S1["Overview"]
-  S --&gt; S2["Flashcards &amp; Anki"]
-  S --&gt; S3["Reports"]
-  S --&gt; S4["My recurring mistakes"]
-  S --&gt; S5["Practice history"]
-
-  PO --&gt; PO1["Saved positions"]
-  PO --&gt; PO2["All analyzed decisions"]
-
-  E --&gt; E1["Benchmark"]
-  E --&gt; E2["Engine duels"]
-  E --&gt; E3["Database backup"]
-  E --&gt; E4["Versions"]
-
-  SET --&gt; SET1["General · Appearance · Analysis · Playing · Board · Engines · AI provider · Profiles"]</code></pre>
-<h3 id="quick-navigation-tips">Quick navigation tips</h3>
-<ul>
-<li><strong>Shortcuts:</strong> Press <strong>⌘0</strong> (or click the NeonDojo logo) to return <strong>Home</strong>. Press <strong>⌘1</strong> through <strong>⌘7</strong> to jump to the seven workspaces in header order. Press <strong>⌘K</strong> to open the command palette and search for any workspace or action.</li>
-<li><strong>Tab bars:</strong> Focus any header or workspace tab and use <strong>Left</strong>/<strong>Right</strong> to move between tabs, or <strong>Home</strong>/<strong>End</strong> for the first and last tab. Press <strong>Tab</strong> from the active workspace tab to reach <strong>Help</strong>, then <strong>Enter</strong> to open or <strong>Escape</strong> to close.</li>
-<li><strong>Visual cues:</strong> The active tab uses the theme accent color and a 2 px underline. Icon-only buttons show a tooltip (with their keyboard shortcut, if any) on hover or keyboard focus.</li>
-<li><strong>Saved state:</strong> NeonDojo remembers your last match, game, position, window bounds, and table/board widths locally in <code>~/Library/Application Support/NeonDojo/ui-state.json</code>. Preferences such as engines, depths, and error thresholds live in configuration profiles inside your library (<a href="../reference/settings/#configuration-profiles">Configuration profiles</a>).</li>
-</ul>
-<h3 id="the-typical-study-loop">The typical study loop</h3>
-<p>Most players follow the same cycle — you can enter it at any step:</p>
-<pre class="mermaid"><code>flowchart LR
-  I["Import a match&lt;br/&gt;(Match database)"] --&gt; AN["Analyze it&lt;br/&gt;(Analysis options / Bulk analysis)"]
-  PL["Play an engine&lt;br/&gt;(Playing)"] --&gt; AN
-  AN --&gt; R["Review errors&lt;br/&gt;(Analysis: Checker, Cube, Statistics)"]
-  R --&gt; SV["Save positions&lt;br/&gt;and create flashcards"]
-  R --&gt; RM["Find recurring mistakes&lt;br/&gt;(Study)"]
-  SV --&gt; ST["Study due cards&lt;br/&gt;(Study: Flashcards &amp; Anki)"]
-  RM --&gt; PR["Practice a mistake group"]
-  ST --&gt; PL
-  PR --&gt; PL</code></pre>
-<hr />
-<p><strong>Next:</strong> <a href="playing/">Playing →</a> · Looking for QA checklists? See the <a href="../testing/">Tester &amp; QA Guide</a>. Building from source? See <a href="../development/architecture/">Architecture &amp; Storage</a>.</p>
+<p>The <a href="../#feature-reference">feature reference</a> explains exact limits,
+calculations and exceptions. The exercises work locally. An optional
+<a href="study/#reports">AI assessment</a> sends your instructions and game data to
+the provider you choose.</p>
+<p><a href="playing/">Next → Play a short match</a></p>
 
 
 
