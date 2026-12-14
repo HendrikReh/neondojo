@@ -72,6 +72,9 @@ impl CubeStage {
 #[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionSearchQuery {
+    /// Stable player identity and match window for a drill-down from Insights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<crate::player_insights::PlayerStatsQuery>,
     /// Exact player name, ignoring case and surrounding spaces.
     /// Omit or leave blank to search across all players in scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -281,6 +284,7 @@ impl DecisionHit {
 /// One validated decision search: $1 the player's lowercase names (optional), $2 the
 /// database, then the filters.
 pub(super) struct Search {
+    pub(super) report: Option<crate::player_insights::PlayerStatsQuery>,
     pub(super) player: Option<Vec<String>>,
     pub(super) database: Option<Uuid>,
     pub(super) kind: Option<&'static str>,
@@ -354,6 +358,7 @@ impl Search {
             )));
         }
         Ok(Self {
+            report: q.report,
             player,
             database: q.database_id,
             kind: q.kind.map(DecisionKind::name),

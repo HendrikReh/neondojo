@@ -3,7 +3,7 @@ use super::*;
 mod sqlite;
 pub(crate) use sqlite::{
     analysis_statuses as library_analysis_statuses_on_connection, browse_library,
-    library_analysis_statuses_on_library, library_match, library_matches,
+    library_analysis_statuses_on_library, library_match, library_matches, scoped_unrated,
     unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
 };
 

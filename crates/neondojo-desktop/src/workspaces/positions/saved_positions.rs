@@ -3238,7 +3238,9 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use crate::tokio_bridge::TokioBridge;
-        use gpui_kit::{BorrowAppContext, Bounds, WindowBounds, base::Root, point, size};
+        use gpui_kit::{
+            BorrowAppContext, Bounds, WindowBounds, base::Root, component::WindowExt, point, size,
+        };
         use neondojo::runtime::{CoreConfig, CoreRuntime};
         use std::{
             sync::Arc,
@@ -3310,12 +3312,17 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(8);
         let original = loop {
             cx.run_until_parked();
-            if let Some(hit) = list().pop() {
+            // The row can be visible before the save callback closes the dialog.
+            // Wait until the next click can reach the preview's Edit button.
+            let editing = cx
+                .update_window(window, |_, window, cx| window.has_active_dialog(cx))
+                .unwrap();
+            if !editing && let Some(hit) = list().pop() {
                 break hit;
             }
             assert!(
                 Instant::now() < deadline,
-                "the editor did not save the clicked board"
+                "the editor did not save the clicked board and close"
             );
             std::thread::sleep(Duration::from_millis(10));
         };

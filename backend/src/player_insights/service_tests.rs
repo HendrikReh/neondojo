@@ -196,6 +196,15 @@ async fn insights_split_decisions_by_category_theme_and_side() {
     assert_eq!(theirs.own.decisions, insights.opponent.decisions);
     assert!((theirs.own.loss - insights.opponent.loss).abs() < 1e-9);
     assert_eq!(theirs.cube, insights.opponent_cube_tendency);
+    for (own, other) in insights.themes.iter().zip(&theirs.themes) {
+        assert_eq!(own.opponent_errors_ge_error, other.errors_ge_error);
+    }
+    assert!(
+        insights
+            .themes
+            .iter()
+            .any(|t| t.own.decisions > 0 && t.errors_ge_error == 0)
+    );
 
     // The largest themed errors come first.
     let theme = insights
@@ -614,6 +623,15 @@ async fn insights_compute_trend_deltas_score_situations_cube_stages_and_sources(
     assert_eq!(stats.skill_vs_luck.won_matches, 4);
     assert_eq!(stats.rivals[0].analysed_matches, 4);
     assert!((stats.rivals[0].avg_net_luck.unwrap() - 0.40).abs() < 1e-12);
+
+    let mut patched = stats.clone();
+    let mut empty = stats.luck.clone();
+    empty.points.clear();
+    patched.replace_luck(empty);
+    assert_eq!(patched.rivals[0].avg_net_luck, None);
+    patched.replace_luck(stats.luck.clone());
+    assert_eq!(patched.rivals, stats.rivals);
+    assert_eq!(patched.skill_vs_luck, stats.skill_vs_luck);
 
     // Last-N filter narrows to the 2 most recent matches (both imported).
     let last2 = PlayerStatsQuery {

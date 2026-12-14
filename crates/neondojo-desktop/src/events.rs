@@ -22,6 +22,8 @@ pub enum PlayersTab {
 /// Filter preset routed from Players/Insights into Positions → All Analyzed Decisions.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecisionSearchPreset {
+    pub report: Option<neondojo::player_insights::PlayerStatsQuery>,
+    pub cube_stage: Option<neondojo::recurring_mistakes::CubeStage>,
     /// Player display name or virtual profile name (`DecisionSearchQuery::player`).
     pub player_name: Option<String>,
     pub database_id: Option<Uuid>,
