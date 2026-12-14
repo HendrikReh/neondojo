@@ -3341,7 +3341,9 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use crate::tokio_bridge::TokioBridge;
-        use gpui_kit::{BorrowAppContext, Bounds, WindowBounds, base::Root, point, size};
+        use gpui_kit::{
+            BorrowAppContext, Bounds, WindowBounds, base::Root, component::WindowExt, point, size,
+        };
         use neondojo::runtime::{CoreConfig, CoreRuntime};
         use std::{
             sync::Arc,
@@ -3409,11 +3411,16 @@ mod tests {
         // the refreshed preview so the next click reaches the saved row.
         let original_position = loop {
             cx.run_until_parked();
-            if let Some(position) = cx.update(|cx| {
-                view.read(cx)
-                    .active_preview()
-                    .map(|hit| hit.position.clone())
-            }) {
+            let editing = cx
+                .update_window(window, |_, window, cx| window.has_active_dialog(cx))
+                .unwrap();
+            if !editing
+                && let Some(position) = cx.update(|cx| {
+                    view.read(cx)
+                        .active_preview()
+                        .map(|hit| hit.position.clone())
+                })
+            {
                 break position;
             }
             assert!(

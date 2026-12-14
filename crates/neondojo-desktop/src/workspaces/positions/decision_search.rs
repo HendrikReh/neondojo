@@ -238,6 +238,7 @@ pub(crate) fn period_to_played_from(period: Option<&str>) -> Option<chrono::Naiv
 /// Filter draft for All Analyzed Decisions.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecisionFilterDraft {
+    pub report: Option<neondojo::player_insights::PlayerStatsQuery>,
     pub player: String,
     pub database_id: Option<Uuid>,
     pub kind: Option<DecisionKind>,
@@ -264,6 +265,7 @@ impl DecisionFilterDraft {
     pub fn from_saved(def: &DecisionFilterDefinition) -> Self {
         let q = &def.query;
         Self {
+            report: q.report,
             player: q.player.clone().unwrap_or_default(),
             database_id: q.database_id,
             kind: q.kind,
@@ -350,9 +352,22 @@ impl DecisionFilterDraft {
         let opponent_away = parse_opt_away(&self.opponent_away).ok()?;
         let trimmed_player = self.player.trim();
         let player = (!trimmed_player.is_empty()).then(|| trimmed_player.to_owned());
-        let played_from = period_to_played_from(self.period.as_deref());
+        // The player report measures a calendar year, including a leap day.
+        let played_from = if self.report.is_some() && self.period.as_deref() == Some("year") {
+            Local::now()
+                .date_naive()
+                .checked_sub_months(chrono::Months::new(12))
+        } else {
+            period_to_played_from(self.period.as_deref())
+        };
 
         Some(DecisionSearchQuery {
+            report: self.report.map(|mut scope| {
+                scope.database_id = self.database_id;
+                scope.since = played_from;
+                scope.independent_only = self.independent_only;
+                scope
+            }),
             player,
             database_id: self.database_id,
             kind: self.kind,
@@ -428,6 +443,38 @@ impl DecisionFilterDraft {
         let ds = |k: &'static str| I18n::t(locale, "decision-search", k);
         let rm = |k: &'static str| I18n::t(locale, "recurring-mistakes", k);
         let mut chips = Vec::new();
+        if let Some(scope) = self.report {
+            use neondojo::player_insights::MatchFormatFilter;
+            let mut labels = vec![match scope.format {
+                MatchFormatFilter::ExactLength(n) => I18n::format_points(locale, i64::from(n)),
+                format => I18n::t(
+                    locale,
+                    "player-directory",
+                    match format {
+                        MatchFormatFilter::Money => "moneyOnly",
+                        MatchFormatFilter::MatchPlay => "matchPlayOnly",
+                        _ => "allFormats",
+                    },
+                )
+                .to_owned(),
+            }];
+            if let Some(n) = scope.last_n_matches {
+                labels.push(format!(
+                    "{} {n}",
+                    I18n::t(locale, "player-insights", "latest")
+                ));
+            }
+            if scope.opponent.is_some() {
+                labels.push(I18n::t(locale, "player-insights", "headToHead").to_owned());
+            }
+            if scope.added_after.is_some() {
+                labels.push(I18n::t(locale, "player-insights", "sinceSave").to_owned());
+            }
+            chips.push(
+                AppliedFilterChip::new("report", I18n::t(locale, "player-insights", "tabInsights"))
+                    .value(labels.join(" · ")),
+            );
+        }
         if let Some(db_id) = self.database_id {
             let name = databases
                 .iter()
@@ -789,6 +836,7 @@ impl DecisionSearchView {
             databases: Vec::new(),
             player_picker: PlayerPicker::new(window, cx, |v, player, cx| {
                 v.player_manually_chosen = true;
+                v.draft.report = None;
                 v.draft.player = player;
                 cx.notify();
             }),
@@ -1382,7 +1430,8 @@ impl DecisionSearchView {
         self.draft.theme = preset.checker_theme;
         self.draft.coach_note = preset.coach_note;
         self.draft.score_situation = preset.score_situation;
-        self.draft.cube_stage = None;
+        self.draft.cube_stage = preset.cube_stage;
+        self.draft.report = preset.report;
         self.draft.crawford = None;
         self.draft.independent_only = preset.independent_only.unwrap_or(false);
         self.draft.period = preset
@@ -1564,6 +1613,7 @@ impl DecisionSearchView {
                 self.draft.database_id = None;
                 database_changed = true;
             }
+            "report" => self.draft.report = None,
             "kind" => self.draft.kind = None,
             "mistake_kind" => self.draft.mistake_kind = None,
             "game_plan" => self.draft.game_plan = None,
@@ -3621,7 +3671,15 @@ mod tests {
             .unwrap()
         });
         cx.update_window(window, |_, window, cx| {
+            use neondojo::player_insights::{InsightPlayer, MatchFormatFilter, PlayerStatsQuery};
+            let scope = PlayerStatsQuery {
+                format: MatchFormatFilter::ExactLength(7),
+                last_n_matches: Some(25),
+                opponent: Some(Uuid::new_v4()),
+                ..PlayerStatsQuery::new(InsightPlayer::Virtual(Uuid::new_v4()))
+            };
             let preset = DecisionSearchPreset {
+                report: Some(scope),
                 player_name: Some("Alice".into()),
                 database_id: Some(db_id),
                 kind: Some(DecisionKind::Checker),
@@ -3634,6 +3692,7 @@ mod tests {
                 period: Some("quarter".into()),
                 min_loss: Some(0.05),
                 score_situation: Some(ScoreSituation::GammonGo),
+                ..Default::default()
             };
             view.update(cx, |v, cx| v.apply_preset(preset, window, cx));
             let draft = view.read(cx).draft().clone();
@@ -3653,6 +3712,13 @@ mod tests {
                 .to_query(0.02, LossDirection::Desc, 1, 50)
                 .expect("valid query");
             assert_eq!(query.player.as_deref(), Some("Alice"));
+            let report = query.report.unwrap();
+            assert_eq!(report.player, scope.player);
+            assert_eq!(report.format, scope.format);
+            assert_eq!(report.opponent, scope.opponent);
+            assert_eq!(report.last_n_matches, Some(25));
+            assert_eq!(report.database_id, Some(db_id));
+            assert_eq!(report.since, query.played_from);
             assert_eq!(query.theme, Some(CheckerTheme::Bearoff));
             assert_eq!(query.coach_note, Some(CoachNote::MissedLooseHit));
             assert_eq!(query.score_situation, Some(ScoreSituation::GammonGo));

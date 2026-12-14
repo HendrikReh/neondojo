@@ -1330,6 +1330,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::app_context::AnalysisThresholds::publish(
+            cfg.current_configuration.analysis.error_thresholds,
+            cx,
+        );
         self.set_play_defaults(
             SavedPlayDefaults::from_profile(&cfg.current_configuration.play, cfg.revision),
             cx,

@@ -38,7 +38,7 @@ const PLAYED: &str =
 /// The CTEs `player_sides` and `scoped`. Binds `?1` (the profile or virtual
 /// profile id), `?2` (the first played date or NULL), `?3` (database id or NULL),
 /// `?4` (exact match length or NULL), and `?5` (last_n_matches limit or NULL).
-fn scope_sql(query: &PlayerStatsQuery) -> String {
+pub(crate) fn scope_sql(query: &PlayerStatsQuery) -> String {
     let virtual_profile = matches!(query.player, InsightPlayer::Virtual(_));
     let sides = crate::player_scope::sqlite::sides(virtual_profile, query.independent_only);
     let format_clause = match query.format {
@@ -47,7 +47,21 @@ fn scope_sql(query: &PlayerStatsQuery) -> String {
         MatchFormatFilter::Money => "AND m.match_length = 0 AND ?4 IS NULL",
         MatchFormatFilter::ExactLength(_) => "AND m.match_length = ?4",
     };
-    let limit_clause = if query.last_n_matches.is_some() {
+    // UUID::simple() is a fixed-width hex value matching the SQLite Id codec.
+    let rival = query.opponent.map_or_else(String::new, |id| {
+        format!(
+            "AND x.sides = 1 AND EXISTS (SELECT 1 FROM match_players mp
+         JOIN player_aliases a ON a.id = mp.alias_id WHERE mp.match_id = m.id
+         AND mp.side = 1 - x.side AND a.profile_id = x'{}')",
+            id.simple()
+        )
+    });
+    let after = query
+        .added_after
+        .map_or_else(String::new, |stamp| format!("AND m.created_at > {stamp}"));
+    let limit_clause = if query.last_n_matches.is_some() && query.previous_window {
+        "ORDER BY played DESC, m.created_at DESC, m.id LIMIT ?5 OFFSET ?5"
+    } else if query.last_n_matches.is_some() {
         "ORDER BY played DESC, m.created_at DESC, m.id LIMIT ?5"
     } else {
         "AND (?5 IS NULL OR 1 = 1)"
@@ -61,6 +75,8 @@ fn scope_sql(query: &PlayerStatsQuery) -> String {
          scoped AS MATERIALIZED (
              SELECT m.id, x.side, x.sides, m.match_length, m.source_revision, m.created_at,
                  {PLAYED} AS played,
+                 CASE x.side WHEN 0 THEN m.white_score ELSE m.black_score END AS own_score,
+                 CASE x.side WHEN 0 THEN m.black_score ELSE m.white_score END AS other_score,
                  CASE WHEN m.result_state = 'completed' AND m.white_score IS NOT NULL
                           AND m.black_score IS NOT NULL AND m.white_score <> m.black_score
                       THEN m.white_score < m.black_score END AS winner,
@@ -72,7 +88,7 @@ fn scope_sql(query: &PlayerStatsQuery) -> String {
              WHERE NOT m.collection_only
                AND (?2 IS NULL OR {PLAYED} >= ?2)
                AND (?3 IS NULL OR m.database_id = ?3)
-               {format_clause}
+               {format_clause} {rival} {after}
              {limit_clause}
          )"
     )
@@ -85,9 +101,9 @@ fn scope_sql(query: &PlayerStatsQuery) -> String {
 /// its primary key. A unary `+` keeps `player_name` out of that lookup:
 /// otherwise SQLite may seek the player's decisions across the whole library
 /// once per match.
-const VERSUS: &str = "s.sides = 1 AND s.own_name <> s.opponent_name";
+pub(crate) const VERSUS: &str = "s.sides = 1 AND s.own_name <> s.opponent_name";
 
-struct ScopeParams {
+pub(crate) struct ScopeParams {
     id: Id,
     since: Option<String>,
     database_id: Option<Id>,
@@ -96,7 +112,7 @@ struct ScopeParams {
 }
 
 impl ScopeParams {
-    fn from_query(query: &PlayerStatsQuery) -> Self {
+    pub(crate) fn from_query(query: &PlayerStatsQuery) -> Self {
         let id = match query.player {
             InsightPlayer::Profile(id) | InsightPlayer::Virtual(id) => id,
         };
@@ -116,7 +132,7 @@ impl ScopeParams {
         }
     }
 
-    fn values(&self) -> [&dyn ToSql; 5] {
+    pub(crate) fn values(&self) -> [&dyn ToSql; 5] {
         [
             &self.id,
             &self.since,
@@ -191,6 +207,7 @@ struct MatchRow {
     outcome: MatchOutcome,
     opponent_profile: Option<Uuid>,
     opponent_name: String,
+    score: Option<[i32; 2]>,
     analysis_source: Option<AnalysisSource>,
 }
 
@@ -201,7 +218,7 @@ fn match_rows_sql(query: &PlayerStatsQuery) -> String {
              a.profile_id,
              coalesce((SELECT {DISPLAY_NAME} FROM player_profiles p WHERE p.id = a.profile_id),
                  trim(s.opponent_text)),
-             dim.fingerprint
+             dim.fingerprint, s.own_score, s.other_score
          FROM scoped s
          LEFT JOIN match_players mp ON mp.match_id = s.id AND mp.side = 1 - s.side
          LEFT JOIN player_aliases a ON a.id = mp.alias_id
@@ -228,6 +245,10 @@ fn match_rows(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<Vec
                 },
                 opponent_profile: row.get::<_, Option<Id>>(4)?.map(|id| id.0),
                 opponent_name: row.get(5)?,
+                score: row
+                    .get::<_, Option<i32>>(7)?
+                    .zip(row.get(8)?)
+                    .map(|(a, b)| [a, b]),
                 analysis_source: parse_analysis_source(fingerprint.as_deref()),
             })
         })?
@@ -350,6 +371,7 @@ fn rivals(
     matches: &[MatchRow],
     rates: &HashMap<Uuid, MatchRates>,
     luck: &LuckStats,
+    all: bool,
 ) -> Vec<RivalStats> {
     let luck_by_match: HashMap<Uuid, f64> = luck
         .points
@@ -369,13 +391,10 @@ fn rivals(
         luck_matches: usize,
         recent: Vec<MatchOutcome>,
     }
-    let mut rivals: HashMap<String, Acc> = HashMap::new();
+    let mut rivals: HashMap<super::RivalKey, Acc> = HashMap::new();
     // Latest matches come first, so the first results seen are the recent ones.
     for row in matches.iter().filter(|row| row.sides == 1) {
-        let key = match row.opponent_profile {
-            Some(id) => format!("id:{id}"),
-            None => format!("name:{}", row.opponent_name.trim().to_lowercase()),
-        };
+        let key = super::rival_key(row.opponent_profile, &row.opponent_name);
         let acc = rivals.entry(key).or_insert_with(|| Acc {
             profile_id: row.opponent_profile,
             name: row.opponent_name.clone(),
@@ -438,32 +457,23 @@ fn rivals(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.profile_id.cmp(&b.profile_id))
     });
-    rivals.truncate(MAX_RIVALS);
+    if !all {
+        rivals.truncate(MAX_RIVALS);
+    }
     rivals
 }
 
-fn skill_vs_luck(
-    matches: &[MatchRow],
-    rates: &HashMap<Uuid, MatchRates>,
-    luck: &LuckStats,
-) -> SkillVsLuckStats {
-    let outcomes: HashMap<Uuid, MatchOutcome> =
-        matches.iter().map(|row| (row.id, row.outcome)).collect();
+pub(super) fn skill_vs_luck(matches: &[super::StatsMatch], luck: &LuckStats) -> SkillVsLuckStats {
+    let by_id: HashMap<_, _> = matches.iter().map(|m| (m.id, m)).collect();
     let mut result = SkillVsLuckStats::default();
     for point in &luck.points {
-        let Some(match_rates) = rates.get(&point.match_id) else {
+        let Some(m) = by_id.get(&point.match_id) else {
             continue;
         };
-        let (Some(own_rate), Some(opponent_rate)) = (
-            sum(&match_rates.own).value(),
-            sum(&match_rates.opponent).value(),
-        ) else {
+        let (Some(own_rate), Some(opponent_rate)) = (m.own_rate, m.opponent_rate) else {
             continue;
         };
-        let outcome = outcomes
-            .get(&point.match_id)
-            .copied()
-            .unwrap_or(MatchOutcome::Undecided);
+        let outcome = m.outcome;
         result.paired_matches += 1;
         if own_rate < opponent_rate {
             result.outplayed_matches += 1;
@@ -560,7 +570,7 @@ fn luck_sql(query: &PlayerStatsQuery) -> String {
 }
 
 /// The scope's matches against an opponent with their calculated luck.
-pub(super) fn luck_stats(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<LuckStats> {
+pub(crate) fn luck_stats(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<LuckStats> {
     let scope = ScopeParams::from_query(query);
     let values = scope.values();
     let method: &dyn ToSql = &luck::METHOD;
@@ -635,12 +645,29 @@ pub(super) fn stats(db: &Connection, query: PlayerStatsQuery) -> Result<PlayerSt
             analysis_sources.add(row.analysis_source);
         }
     }
+    let selection: Vec<_> = matches
+        .iter()
+        .map(|m| {
+            let r = rates.get(&m.id);
+            super::StatsMatch {
+                id: m.id,
+                opponent: (m.sides == 1).then(|| m.opponent_name.clone()),
+                opponent_profile: m.opponent_profile,
+                score: m.score,
+                outcome: m.outcome,
+                own_rate: r.and_then(|r| sum(&r.own).value()),
+                opponent_rate: r.and_then(|r| sum(&r.opponent).value()),
+            }
+        })
+        .collect();
     Ok(PlayerStats {
+        unrated: crate::databases::scoped_unrated(db, &query)?,
+        skill_vs_luck: skill_vs_luck(&selection, &luck),
+        selection,
         record,
         lengths: lengths(&matches, &rates),
-        rivals: rivals(&matches, &rates, &luck),
+        rivals: rivals(&matches, &rates, &luck, query.all_rivals),
         dice: dice(db, &query)?,
-        skill_vs_luck: skill_vs_luck(&matches, &rates, &luck),
         luck,
         analysis_sources,
     })
@@ -680,27 +707,7 @@ fn decision_groups_sql(query: &PlayerStatsQuery) -> String {
          )
          SELECT d.player_name = h.own_name, h.half, d.question_kind, d.game_plan,
              d.opportunity, d.mistake_kind, d.theme, d.theme_notes,
-             CASE
-                 WHEN d.match_length = 0 THEN 'money'
-                 WHEN d.away_own IS NULL OR d.away_opponent IS NULL THEN NULL
-                 WHEN d.away_own = 1 AND d.away_opponent = 1 THEN 'dmp'
-                 WHEN d.away_own = 2 AND d.away_opponent > 2 THEN 'gammon_go'
-                 WHEN d.away_own > 2 AND d.away_opponent = 2 THEN 'gammon_save'
-                 WHEN d.away_own > d.away_opponent THEN 'trailing'
-                 WHEN d.away_own = d.away_opponent THEN 'even'
-                 ELSE 'leading'
-             END,
-             CASE
-                 WHEN d.question_kind = 'cube_offer' AND d.cube_owner = 'centered'
-                     THEN 'initial_double'
-                 WHEN d.question_kind = 'cube_offer' AND d.cube_owner = 'self'
-                     THEN 'redouble'
-                 WHEN d.question_kind = 'cube_response' AND d.cube_value = 1
-                     THEN 'initial_take'
-                 WHEN d.question_kind = 'cube_response' AND d.cube_value >= 2
-                     THEN 'recube_take'
-                 ELSE NULL
-             END,
+             {score}, {stage},
              count(*) FILTER (WHERE d.equity_loss > 0),
              coalesce(sum(d.equity_loss) FILTER (WHERE d.equity_loss > 0), 0.0),
              count(*) FILTER (WHERE d.equity_loss >= ?6),
@@ -710,7 +717,9 @@ fn decision_groups_sql(query: &PlayerStatsQuery) -> String {
          FROM halves h JOIN decision_index d ON d.match_id = h.id
          WHERE +d.player_name IN (h.own_name, h.opponent_name)
          GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10",
-        scope_sql(query)
+        scope_sql(query),
+        score = decision_index::SCORE_SITUATION_EXPR,
+        stage = decision_index::CUBE_STAGE_EXPR
     )
 }
 
@@ -855,6 +864,8 @@ pub(super) fn insights(
     let mut categories: HashMap<(bool, InsightCategory), Rate> = HashMap::new();
     let mut category_sev: HashMap<InsightCategory, SeverityTotals> = HashMap::new();
     let mut themes: HashMap<(bool, CheckerTheme), Rate> = HashMap::new();
+    let mut opponent_theme_errors = HashMap::<CheckerTheme, u64>::new();
+    let mut opponent_note_errors = HashMap::<CoachNote, u64>::new();
     let mut theme_sev: HashMap<CheckerTheme, SeverityTotals> = HashMap::new();
     let mut notes: HashMap<(bool, CoachNote), Rate> = HashMap::new();
     let mut note_sev: HashMap<CoachNote, SeverityTotals> = HashMap::new();
@@ -912,6 +923,8 @@ pub(super) fn insights(
             if group.own {
                 theme_sev.entry(theme).or_default().add_group(group);
                 *half_theme_loss[half].entry(theme).or_default() += group.error_loss;
+            } else {
+                *opponent_theme_errors.entry(theme).or_default() += group.errors_ge_error;
             }
         }
         for note in CoachNote::from_bits(group.theme_notes) {
@@ -923,6 +936,8 @@ pub(super) fn insights(
             if group.own {
                 note_sev.entry(note).or_default().add_group(group);
                 *half_note_loss[half].entry(note).or_default() += group.error_loss;
+            } else {
+                *opponent_note_errors.entry(note).or_default() += group.errors_ge_error;
             }
         }
         if let Some(kind) = group
@@ -1042,6 +1057,7 @@ pub(super) fn insights(
                 })
                 .flatten();
             ThemeInsight {
+                opponent_errors_ge_error: *opponent_theme_errors.get(&theme).unwrap_or(&0),
                 theme,
                 own: mine,
                 opponent: theirs,
@@ -1080,6 +1096,7 @@ pub(super) fn insights(
                 })
                 .flatten();
             NoteInsight {
+                opponent_errors_ge_error: *opponent_note_errors.get(&note).unwrap_or(&0),
                 note,
                 own: mine,
                 opponent: theirs,
@@ -1128,6 +1145,10 @@ pub(super) fn insights(
         .then(|| 100.0 * own_severity.blunders as f64 / own[0].decisions as f64);
     let blunder_loss_share = (own[0].loss > 0.0).then(|| own_severity.blunder_loss / own[0].loss);
     Ok(PlayerInsights {
+        thresholds,
+        luck_matches: luck.points.len(),
+        luck_pending: luck.pending,
+        unrated: crate::databases::scoped_unrated(db, &query)?,
         record,
         matches: matches.len(),
         analysed_matches,
@@ -1186,7 +1207,13 @@ pub(super) fn decisions(
 
 /// The condition of an insight on `decision_index d`, binding `?7`.
 fn focus_filter(focus: InsightFocus) -> (&'static str, Box<dyn ToSql>) {
+    static SCORE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("({}) = ?7", decision_index::SCORE_SITUATION_EXPR));
+    static STAGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("({}) = ?7", decision_index::CUBE_STAGE_EXPR));
     match focus {
+        InsightFocus::Score(score) => (SCORE.as_str(), Box::new(score.label())),
+        InsightFocus::Stage(stage) => (STAGE.as_str(), Box::new(stage.label())),
         InsightFocus::All => ("?7 IS NOT NULL", Box::new(true)),
         InsightFocus::Category(InsightCategory::Doubling) => {
             ("d.question_kind = ?7", Box::new("cube_offer"))
@@ -1247,7 +1274,7 @@ pub(super) fn pending_luck(
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-pub(super) fn require(db: &Connection, player: InsightPlayer) -> Result<(), DomainError> {
+pub(crate) fn require(db: &Connection, player: InsightPlayer) -> Result<(), DomainError> {
     require_player(db, player)
 }
 

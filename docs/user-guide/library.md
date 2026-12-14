@@ -131,19 +131,21 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 ![Insights with the radar of loss rates against opponents and the strengths and weaknesses list](images/players-insights.webp)
 
-Open a player or virtual profile and choose **Stats** (`2`) or **Insights** (`3`). Both tabs share one filter bar — **period** (**All time**, **12 months**, **90 days**, **30 days**), **Only matches played without learning aids**, **Database**, **Format** (**All formats**, **Match play**, **Money game**), and **All** / **Last 25** / **Last 50** matches — and remember your choices on this Mac. If the displayed analyses mix native and imported results, a warning badge shows the native/imported split.
+Open a player or virtual profile and choose **Stats** (`2`) or **Insights** (`3`). Both tabs share one filter bar. Use **Filters** to expand the database, eligibility and format options. The available choices include **period** (**All time**, **12 months**, **90 days**, **30 days**), **Only matches played without learning aids**, **Database**, **Format** (**All formats**, **Match play**, **Money game**), and **All** / **Last 25** / **Last 50** matches. NeonDojo remembers these choices on this Mac. If the displayed analyses mix native and imported results, a warning badge shows the native/imported split.
 
-- **Stats** uses a two-column desktop layout:
-  - **KPIs & PR over time:** Record, win rate, opening rolls won, and **Recent form** (last 10 rated matches vs. career PR), above a single **PR over time** chart with an analysis-profile selector. Click any point (or press **Enter**) to open that match in **Analysis**.
-  - **Results by match length & Rivals:** Length rows include an **Analyzed** count alongside record and median loss rates. **Rivals** lists up to 25 frequent opponents with hover tooltips for checker/cube rates and net luck; click a rival to open their profile or click **Compare** (`⇄`) to jump straight into **Insights** comparing against them.
-  - **Luck & Dice:** Switch **Luck** between **Per match**, **Per game**, **Per 100 rolls**, and **Cumulative**, check the **Skill vs. luck** outplayed summary, and click any bar to open that match. Luck calculates in the background while the tab is open (**Stop** pauses and keeps saved results). **Dice** lets you view **All**, **Opening rolls**, **Contact**, or **Race**, with **Doubles rate**, **Pip difference (±SE)**, and hover tooltips on all 21 rolls.
-- **Insights** pairs scrollable analytics on the left with a live **Decision inspector** docked on the right:
-  - **KPIs & Compare with:** Compare overall, checker, and cube loss rates against opponents alongside **Blunder rate** (and blunder share of loss), **Win rate**, **Net luck per match** (with inline **Calculate luck**), and **Analyzed matches**. **Compare with** searches the entire player directory to overlay any other profile across the page.
-  - **Hero Radar & Strengths and weaknesses:** The radar covers all six game plans plus **Doubling** and **Taking** (switch between **Capped scale** and **True scale**, and click any spoke to focus). **Strengths and weaknesses** lists all eight categories **By loss rate** (sorted by **PR cost**) or **By impact**, with earlier-vs-recent **Trend** deltas and dimmed `n < 30` small-sample cues.
-  - **Checker themes, Coach's notes, Score situations & Cube:** **Checker themes** (including **Bearoff**) and **Coach's notes** show `/100` rates, **PR cost**, and **Trend**. **Match score situations** breaks play down across **Money game**, **DMP**, **Gammon-Go**, **Gammon-Save**, **Trailing**, **Even**, and **Leading**. **Cube decisions** pairs the equity-loss **Cube quadrant** and error table with **Cube stages** (**Initial double**, **Redouble**, **Initial take/pass**, **Redouble take/pass**).
-  - **Sticky Decision inspector:** Click any spoke, category, theme, coach's note, or cube error to browse its `#1`–`#20` largest errors on a live board with pip counts, toggle **Showing played** / **Showing best** arrows, open a match, click **Practice**, **Add to deck …**, or **Explore in Positions**.
+#### Check your progress in Stats
 
-Loss rates use the PR scale but count every analyzed decision, so they are not the same number as your PR. Insights need analyzed matches; use **Analyze unrated matches …** on the **Profile** tab or the **Analyzed matches** tile first. [Definitions](../reference/library.md#stats-and-insights)
+Choose **Last 25** to see how many of those matches have a performance rating. The chart skips unrated matches and leaves older results outside the window. Choose an analysis profile to see its recent and all-time PR. With 20 rated matches you can compare the latest ten to the previous ten. Lower PR means less loss.
+
+Click a trend point to pin it. Double-click or press **Enter** to open that match. Select a length or **Head-to-head** beside a rival to narrow the selection. **All rivals** expands the list. Check the coverage before reading the luck results. Dice includes opening rolls.
+
+#### Choose what to practice in Insights
+
+1. Sort **Decision groups** by contribution to find where you lose the most equity overall. Switch to loss rate for cost per decision or impact for a comparison. Check both sample sizes before drawing conclusions. Loss rate includes all analyzed decisions, so it can differ from PR.
+2. Choose **Previous window** with **Last 25** or **Last 50** to compare consecutive samples. To compare profiles, search the sidebar by name or alias and use **Compare**. **Radar** shows the shape of the differences.
+3. Select a group, theme, coach's note, score situation or cube stage. The inspector shows the 20 largest losses at most. Use the arrow keys in the ranked list or inspector, **Space** for played and best checker moves, and **Enter** in the inspector to open Analysis. **Explore in Positions** finds all matching positive losses.
+4. Save the training view. Practice the largest playable errors or choose **Practice one per game** for more variety. Use **Add to deck** to revisit a decision in Study.
+5. After adding more matches, choose **Added since save**. Compare the contribution to loss rate and decision count with the saved sample. Use **Recall view** to return to the original filters. Saving again replaces this player's baseline.
 
 ### Aliases, merges, and virtual profiles
 

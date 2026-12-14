@@ -289,7 +289,9 @@ async fn deck_picker_benchmark() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn queue_counts(q: &Queue) -> (i64, i64, i64, i64, i64) {
+type QueueCounts = (i64, i64, i64, i64, i64);
+
+fn queue_counts(q: &Queue) -> QueueCounts {
     (q.total, q.raw_due, q.reviews, q.new, q.new_available)
 }
 
@@ -377,15 +379,136 @@ async fn native_queue_avoids_preset_ranking() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "generates a temporary library with 64 decks and 32,768 cards"]
+async fn preset_queue_preserves_shared_held_and_suspended_cards() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("holds.sqlite")).await?;
+    seed(&store, 1, 1).await?;
+    // One new card is due at zero. The two shared reviews have a temporary
+    // hold and a suspension. The final review is due at 20.
+    store.write(|tx| -> anyhow::Result<()> {
+        tx.execute_batch(
+            "DELETE FROM deck_cards WHERE card_id NOT IN
+                (SELECT id FROM learning_cards WHERE rowid IN (1,129,130,257));
+             UPDATE learning_cards SET due_at=20 WHERE rowid=257;
+             INSERT INTO decks(id,name,created_at) VALUES(unhex(printf('%032x',2)),'Shared',0);
+             INSERT INTO deck_cards SELECT d.id,c.id FROM decks d CROSS JOIN learning_cards c
+                WHERE d.name='Shared' AND c.rowid IN (129,130);
+             INSERT INTO anki_note_types VALUES ('fixture',1,'{}');
+             INSERT INTO anki_collection_timing VALUES ('fixture',0,NULL,4);
+             INSERT INTO anki_notes SELECT 'fixture',hex(id),rowid,1,0,0,0,0,0,'','','prompt'
+                FROM learning_cards WHERE rowid IN (129,130);
+             INSERT INTO anki_card_schedules SELECT 'fixture',rowid,rowid,1,0,0,-1,2,2,0,5,2500,1,0,0,0,0,0,''
+                FROM learning_cards WHERE rowid IN (129,130);
+             INSERT INTO anki_imported_progress SELECT id,'fixture',rowid,
+                iif(rowid=129,10,9223372036854775807) FROM learning_cards WHERE rowid IN (129,130);"
+        )?;
+        Ok(())
+    }).await?;
+    store
+        .read(|db| -> anyhow::Result<()> {
+            let at = |t| Micros(chrono::DateTime::from_timestamp_micros(t).unwrap());
+            let read = |deck, t| queue(db, deck, at(t), 10).unwrap();
+            let all = read(None, 0);
+            assert_eq!(queue_counts(&all), (4, 1, 0, 1, 1));
+            assert_eq!(
+                (all.first, all.next_due),
+                (Some(Id(Uuid::from_u128(1))), Some(at(10)))
+            );
+            let shared = Some(Id(Uuid::from_u128(2)));
+            let waiting = read(shared, 9);
+            assert_eq!(queue_counts(&waiting), (2, 0, 0, 0, 0));
+            assert_eq!((waiting.first, waiting.next_due), (None, Some(at(10))));
+            let due = read(None, 10);
+            assert_eq!(queue_counts(&due), (4, 2, 1, 1, 1));
+            assert_eq!(
+                (due.first, due.next_due),
+                (Some(Id(Uuid::from_u128(129))), Some(at(20)))
+            );
+            let last = read(shared, 10);
+            assert_eq!(queue_counts(&last), (2, 1, 1, 0, 0));
+            assert_eq!(last.next_due, None);
+            Ok(())
+        })
+        .await?;
+    store.close().await
+}
+
+#[tokio::test]
+async fn preset_queue_limits_schedule_work_to_due_cards() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("sparse-queue.sqlite")).await?;
+    seed(&store, 8, 8).await?;
+    sparse_due_cards(&store).await?;
+    store
+        .read(|db| -> anyhow::Result<()> {
+            let now = Micros(Utc::now());
+            let (all, steps) = measure_steps(db, || queue(db, None, now, 10).unwrap());
+            assert_eq!(queue_counts(&all), (4096, 64, 32, 32, 32));
+            assert_eq!(all.first, Some(Id(Uuid::from_u128(129))));
+            assert_eq!(all.next_due.unwrap().0.timestamp_micros(), 4102444800000000);
+            println!("Sparse preset overview: {steps} VM steps");
+            assert!(
+                (1..370_000).contains(&steps),
+                "sparse overview took {steps} VM steps"
+            );
+            Ok(())
+        })
+        .await?;
+    store.close().await
+}
+
+#[tokio::test]
+#[ignore = "generates temporary libraries with 64 decks and 32,768 cards"]
 async fn study_queue_benchmark() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    let store = crate::library::open(dir.path().join("overview.sqlite")).await?;
-    seed(&store, 64, 0).await?;
+    // Total, raw due, eligible reviews, due new and available new.
+    for (name, all, one) in [
+        (
+            "native",
+            (32768, 16384, 8192, 8192, 10),
+            (512, 256, 128, 128, 10),
+        ),
+        (
+            "anki",
+            (32768, 16384, 4096, 8192, 0),
+            (512, 256, 64, 128, 0),
+        ),
+        ("sparse", (32768, 512, 256, 256, 256), (512, 8, 4, 4, 4)),
+        (
+            "dense",
+            (32768, 32768, 4096, 8192, 0),
+            (512, 512, 64, 128, 0),
+        ),
+    ] {
+        let store = crate::library::open(dir.path().join(format!("{name}.sqlite"))).await?;
+        seed(&store, 64, if name == "native" { 0 } else { 64 }).await?;
+        if name == "sparse" {
+            sparse_due_cards(&store).await?;
+        } else if name == "dense" {
+            store
+                .write(|tx| -> anyhow::Result<()> {
+                    tx.execute_batch("UPDATE learning_cards SET due_at=0; ANALYZE")?;
+                    Ok(())
+                })
+                .await?;
+        }
+        benchmark_queue(&store, name, all, one).await?;
+        store.close().await?;
+    }
+    Ok(())
+}
+
+async fn benchmark_queue(
+    store: &Store,
+    name: &'static str,
+    all: QueueCounts,
+    one: QueueCounts,
+) -> anyhow::Result<()> {
+    let (total, due, reviews, new, available) = all;
     let mut times = Vec::new();
     for _ in 0..8 {
         let start = Instant::now();
-        let s = summary(&store).await.unwrap();
+        let s = summary(store).await.unwrap();
         times.push(start.elapsed());
         assert_eq!(
             (
@@ -395,25 +518,25 @@ async fn study_queue_benchmark() -> anyhow::Result<()> {
                 s.new_count,
                 s.today_count
             ),
-            (32768, 16384, 8192, 8192, 8202)
+            (total, due, reviews, new, reviews + available)
         );
         assert_eq!(s.next_deck.unwrap().id, Uuid::from_u128(1));
     }
     times[1..].sort();
-    println!("summary_ns={}", times[4].as_nanos());
+    println!("{name}_summary_ns={}", times[4].as_nanos());
     store
-        .read(|db| -> anyhow::Result<()> {
+        .read(move |db| -> anyhow::Result<()> {
             let now = Micros(Utc::now());
-            for (label, deck, n, first) in [
-                ("overview", None, 64, 129),
-                ("selected", Some(Id(Uuid::from_u128(4))), 1, 1665),
+            for (label, deck, expected, first) in [
+                ("overview", None, all, 129),
+                ("selected", Some(Id(Uuid::from_u128(4))), one, 1665),
             ] {
                 let sql = queue_sql(db)?;
                 let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
                 for detail in plan.query_map(rusqlite::params![deck, now, 10], |row| {
                     row.get::<_, String>(3)
                 })? {
-                    println!("{label} {}", detail?);
+                    println!("{name} {label} {}", detail?);
                 }
                 let read = || queue(db, deck, now, 10).unwrap();
                 let (_, steps) = measure_steps(db, read);
@@ -422,15 +545,20 @@ async fn study_queue_benchmark() -> anyhow::Result<()> {
                     let start = Instant::now();
                     let q = read();
                     times.push(start.elapsed());
-                    assert_eq!(queue_counts(&q), (512 * n, 256 * n, 128 * n, 128 * n, 10));
+                    assert_eq!(queue_counts(&q), expected);
                     assert_eq!(q.first, Some(Id(Uuid::from_u128(first))));
-                    assert_eq!(q.next_due.unwrap().0.timestamp_micros(), 4102444800000000);
+                    assert_eq!(
+                        q.next_due.map(|t| t.0.timestamp_micros()),
+                        (due < total).then_some(4102444800000000)
+                    );
                 }
                 times[1..].sort();
-                println!("{label}_ns={} {label}_steps={steps}", times[4].as_nanos());
+                println!(
+                    "{name}_{label}_ns={} {name}_{label}_steps={steps}",
+                    times[4].as_nanos()
+                );
             }
             Ok(())
         })
-        .await?;
-    store.close().await
+        .await
 }

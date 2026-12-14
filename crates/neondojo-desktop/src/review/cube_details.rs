@@ -393,6 +393,15 @@ impl RenderOnce for CubeDecisionDetailsView {
                 CubeOutcome::DoublePass
             };
             let best_val = eval.value(best);
+            // The doubler controls the offer, never the reply. Price the offer
+            // against optimal opposition, even when the recorded reply was wrong.
+            let action_loss = |outcome| {
+                let value = eval.value(outcome);
+                (self.response
+                    || outcome == CubeOutcome::NoDouble
+                    || value == eval.double_take.min(eval.double_pass))
+                .then_some((best_val - value).max(0.0))
+            };
             let played_outcome =
                 self.played_action
                     .as_deref()
@@ -400,14 +409,9 @@ impl RenderOnce for CubeDecisionDetailsView {
                         (true, "take") => Some(CubeOutcome::DoubleTake),
                         (true, "drop" | "pass") => Some(CubeOutcome::DoublePass),
                         (false, "no_double" | "no double") => Some(CubeOutcome::NoDouble),
-                        (false, "double") => {
-                            // Opponent chooses the lower value for the doubler between take and pass.
-                            if eval.double_take <= eval.double_pass {
-                                Some(CubeOutcome::DoubleTake)
-                            } else {
-                                Some(CubeOutcome::DoublePass)
-                            }
-                        }
+                        // An offer alone tells us nothing about the recorded reply.
+                        (false, "double_take") => Some(CubeOutcome::DoubleTake),
+                        (false, "double_pass") => Some(CubeOutcome::DoublePass),
                         _ => None,
                     });
 
@@ -501,12 +505,12 @@ impl RenderOnce for CubeDecisionDetailsView {
             let rows = layout.sorted(rows.iter().copied(), |outcome, col| match col {
                 0 => table::SortKey::text(label_for(*outcome)),
                 1 => table::SortKey::number(convert_val(eval.value(*outcome))),
-                _ => table::SortKey::number((best_val - eval.value(*outcome)).max(0.0)),
+                _ => table::SortKey::optional(action_loss(*outcome)),
             });
             for (index, outcome) in rows.into_iter().enumerate() {
                 let is_best = outcome == best;
                 let is_played = played_outcome == Some(outcome);
-                let native_loss = (best_val - eval.value(outcome)).max(0.0);
+                let native_loss = action_loss(outcome);
                 table = table.child(
                     table::row(("outcome", index), index + 2, p)
                         .justify_between()
@@ -576,12 +580,12 @@ impl RenderOnce for CubeDecisionDetailsView {
                                 .text_right()
                                 .text_table()
                                 .tabular_nums()
-                                .text_color(if native_loss > 0.0005 {
+                                .text_color(if native_loss.is_some_and(|v| v > 0.0005) {
                                     p.danger_text
                                 } else {
                                     p.muted
                                 })
-                                .child(fmt_loss(native_loss)),
+                                .child(native_loss.map_or_else(|| "—".into(), fmt_loss)),
                         ),
                 );
             }
