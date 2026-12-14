@@ -709,6 +709,15 @@ impl AppShell {
             _config_load_task: None,
             _restore_watch_task: None,
         };
+        // A window reopened after ⌘W reuses the runtime and skips the startup probe.
+        if let Some(BackendConnectionState::Connected { runtime, .. }) = cx
+            .try_global::<DesktopAppContext>()
+            .map(|ctx| &ctx.connection)
+        {
+            let runtime = Arc::clone(runtime);
+            shell.set_engine_status(FooterEngineStatus::all(EngineHealth::Busy), cx);
+            shell.check_engine_health(runtime, cx);
+        }
         shell.sync_window_title(window, cx);
         shell.sync_menus(cx);
         shell
@@ -4327,6 +4336,58 @@ mod tests {
     use super::*;
     use neondojo::configuration::{ConfigurationLocale, UpdateConfiguration};
     use neondojo::runtime::CoreConfig;
+
+    #[gpui_kit::test]
+    async fn reopened_window_checks_engines_on_the_connected_runtime(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            gpui_kit::init(cx);
+            TokioBridge::init(cx).unwrap();
+            crate::configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::handle(cx)
+        });
+        let path = dir.path().join("library.sqlite3");
+        let (runtime, facade) = handle
+            .block_on(boot_core_runtime(None, CoreConfig::on_library(path)))
+            .unwrap();
+        let (shell, initial) = cx.update(|cx| {
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.set_connected(runtime, facade));
+            let (_, shell) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap();
+            let initial = shell.read(cx).engine_status.clone();
+            (shell, initial)
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let checked = loop {
+            cx.run_until_parked();
+            let status = cx.read(|cx| shell.read(cx).engine_status.clone());
+            if status != initial || std::time::Instant::now() >= deadline {
+                break status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let runtime = cx.update(|cx| {
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+        });
+        handle.block_on(shutdown_core_runtime(runtime.unwrap()));
+        assert_eq!(initial, FooterEngineStatus::all(EngineHealth::Busy));
+        for health in [
+            checked.gnubg_health,
+            checked.neongammon_health,
+            checked.puretd_health,
+            checked.tachiai_health,
+        ] {
+            assert!(matches!(
+                health,
+                EngineHealth::Ready | EngineHealth::Unavailable
+            ));
+        }
+    }
 
     #[gpui_kit::test]
     fn footer_fits_all_engine_indicators_at_minimum_width(cx: &mut gpui_kit::TestAppContext) {

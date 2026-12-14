@@ -25,6 +25,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 - **Analysis** refreshes saved engine comparisons and active jobs when you return to a match. Board drags release correctly and the selected move keeps its full outline. The match list shows import warnings after analysis status.
 - **Player reports** apply the selected analysis profile before grouping trend points, keep the same figures in CSV exports and preserve manual PRs in merge previews. Returning to a profile restores its match range and scroll position.
 - **Study** keeps forecast bars clear of review counts and flashcard tags inside their row. Assessment submissions survive refreshes and the report archive reflects saved results.
+- **Engine status.** Reopening a window after ⌘W checks all four engines again so the footer reflects the active library.
 - **Packaged engines.** If the NeonGammon directory is missing, a release build reports it unavailable even on the build Mac. The verified NeonGammon 5.0.0 source and models are unchanged.
 
 ## [2.10.1] - 2026-12-14
