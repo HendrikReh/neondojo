@@ -2479,6 +2479,15 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
+            for (button, hint) in [
+                ("candidates-unit-emg", "emgHint"),
+                ("candidates-unit-mwc", "mwcHint"),
+            ] {
+                assert_eq!(
+                    window.find(button).description(),
+                    Some(neondojo_i18n::I18n::t(locale, "candidate", hint))
+                );
+            }
             let radios = window.within(filters).find_all_by_role(Role::RadioButton);
             assert_eq!(radios.len(), 6);
             assert_eq!(radios[1].label(), Some(errors_label));
@@ -2998,10 +3007,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
 
         // Hide & show workspace -> hidden placeholder has 0x0 bounds while job_controller stays alive.
         let jc_id_before = entity.read(cx).job_controller.entity_id();
-        entity.update(cx, |ws, cx| ws.set_visible(false, cx));
+        entity.update(cx, |ws, cx| ws.set_visible(false, window, cx));
         window.render_frame(cx);
         assert!(!window.find("analysis-workspace-hidden").visible());
-        entity.update(cx, |ws, cx| ws.set_visible(true, cx));
+        entity.update(cx, |ws, cx| ws.set_visible(true, window, cx));
         window.render_frame(cx);
         assert!(window.find("analysis-workspace").visible());
         let jc_id_after = entity.read(cx).job_controller.entity_id();
@@ -3023,6 +3032,170 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-welcome-drop-screen").visible());
     })
     .expect("run headless analysis workspace test");
+}
+
+#[gpui_kit::test]
+async fn returning_to_the_same_match_compares_newly_saved_engines(cx: &mut TestAppContext) {
+    use crate::{
+        app_context::DesktopAppContext,
+        shell::{AppShell, WorkspaceId},
+    };
+    use gpui_kit::BorrowAppContext;
+    use neondojo::{
+        api::PositionQuery,
+        library::Library,
+        runtime::{CoreConfig, CoreRuntime},
+        sqlite_store::codec::{Id, Json, Micros},
+    };
+    use std::{
+        path::Path,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let dir = tempdir().unwrap();
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let (rt, summary, position, cached) = handle.block_on(async {
+        let path = dir.path().join("library.sqlite3");
+        let rt = CoreRuntime::start(CoreConfig::on_library(path.clone()))
+            .await
+            .unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../backend/tests/fixtures/game-results-match.sgf");
+        let facade = rt.facade();
+        let summary = facade.import_match_path(&fixture, None).await.unwrap().r#match;
+        let position = facade.list_positions(PositionQuery {
+            match_id: Some(summary.id),
+            game_no: Some(1),
+            limit: Some(1),
+            ..Default::default()
+        }).await.unwrap().items.remove(0);
+        rt.shutdown().await.unwrap();
+
+        // Seed saved results without installing engines or running a search.
+        let library = Library::open_existing(path.clone()).await.unwrap();
+        let gnu_id = Uuid::new_v4();
+        let pid = position.id;
+        let notation = position.notation.clone();
+        library.store().write(move |tx| -> anyhow::Result<()> {
+            for (id, engine, equity) in [
+                (gnu_id, "gnubg", 0.1),
+                (Uuid::new_v4(), "tachiai", 0.2),
+                (Uuid::new_v4(), "puretd", 0.3),
+            ] {
+                let mut snapshot = neondojo::settings::EngineSnapshot::gnubg("gnubg");
+                snapshot.engine_id = engine.into();
+                let result = serde_json::json!({
+                    "engine": engine,
+                    "plies": 3,
+                    "candidates": [{"rank": 1, "notation": notation, "equity": equity, "probabilities": []}]
+                });
+                tx.execute(
+                    "INSERT INTO jobs(id, position_uuid, kind, plies, status, engine_config,
+                         engine_snapshot, created_at, updated_at, source_revision, result)
+                     SELECT ?1, p.id, 'analysis', 3, 'completed', ?2, ?3, ?4, ?4, m.source_revision, ?5
+                     FROM positions p JOIN matches m ON m.id = p.match_uuid WHERE p.id = ?6",
+                    (Id(id), engine, Json(snapshot), Micros(tx.now()), Json(result), Id(pid)),
+                )?;
+            }
+            Ok(())
+        }).await.unwrap();
+        library.close().await.unwrap();
+        let rt = Arc::new(CoreRuntime::start(CoreConfig::on_existing_library(path)).await.unwrap());
+        let facade = rt.facade();
+        facade.select_displayed_analysis(summary.id, Some(format!("job:{gnu_id}"))).await.unwrap();
+        let mut page = facade.list_analysis_catalog(summary.id, Default::default()).await.unwrap();
+        // Analysis was left open when only GNUbg was available.
+        page.items.retain(|entry| entry.engine == "gnubg");
+        (rt, summary, position, page)
+    });
+    let (window, shell) = cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+            ctx.set_connected(rt.clone(), rt.facade())
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AppShell::new(None, window, cx))
+        })
+        .unwrap()
+    });
+    let match_id = summary.id;
+    let position_id = position.id;
+    let analysis = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_workspace(WorkspaceId::Analysis, window, cx);
+                let analysis = shell.analysis_workspace().unwrap();
+                analysis.update(cx, |ws, cx| {
+                    ws.match_id = Some(match_id);
+                    ws.match_summary = Some(summary);
+                    ws.welcome_mode = false;
+                    ws.current_game_no = Some(1);
+                    ws.positions = vec![position];
+                    ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
+                    assert!(ws.apply_catalog_page(ws.catalog_epoch, cached, false));
+                    ws.checker_subtab = super::CheckerSubTab::Compare;
+                    ws.load_visible_comparison(window, cx);
+                });
+                shell.select_workspace(WorkspaceId::Library, window, cx);
+                shell.handle_workspace_event(
+                    crate::events::WorkspaceEvent::OpenMatchInAnalysis {
+                        match_id,
+                        game_no: None,
+                        position_id: None,
+                        decision_no: None,
+                    },
+                    window,
+                    cx,
+                );
+                analysis
+            })
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        cx.run_until_parked();
+        if analysis.read_with(cx, |ws, _| {
+            !ws.catalog_loading && !ws.position_result_loading && ws.comparison.task.is_none()
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "comparison did not finish loading"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    analysis.read_with(cx, |ws, _| {
+        assert_eq!(ws.active_checker_position_id(), Some(position_id));
+        assert_eq!(ws.catalog_selected.as_ref().unwrap().engine, "gnubg");
+        assert_eq!(
+            ws.compare_slots
+                .each_ref()
+                .map(|list| list.first().and_then(|c| c.equity)),
+            [None, Some(0.1), None, Some(0.2), Some(0.3)]
+        );
+    });
+    cx.simulate_window_resize(
+        window,
+        gpui_kit::size(gpui_kit::px(2280.), gpui_kit::px(1400.)),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for id in [
+            "compare-equity-0-1",
+            "compare-equity-0-3",
+            "compare-equity-0-4",
+        ] {
+            assert!(window.find(id).visible(), "{id}");
+        }
+    })
+    .unwrap();
+    cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+    });
+    handle.block_on(crate::app_context::shutdown_core_runtime(rt));
 }
 
 #[gpui_kit::test]
@@ -3189,9 +3362,15 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 other.xg_equity_rank = Some(2);
                 candidates.push(other);
             }
+            ws.compare_slots[1][1].rank = 12;
             cx.notify();
         });
         window.render_frame(cx);
+        assert_eq!(
+            window.find("compare-equity-0-1").bounds().left(),
+            window.find("compare-equity-1-1").bounds().left(),
+            "a two-digit rank and arrow must leave the equity aligned",
+        );
         window.click("compare-cell-0-0", cx);
         assert!(
             window
@@ -3274,6 +3453,10 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 let xg = window.find("compare-cell-0-0").bounds();
                 let gnu = window.find("compare-cell-0-1").bounds();
                 let empty = window.find("compare-cell-0-2").bounds();
+                let rank = window.find("compare-rank-0-1").bounds();
+                let equity = window.find("compare-equity-0-1").bounds();
+                assert!(equity.left() - rank.right() >= gpui_kit::px(10.));
+                assert!(equity.right() <= gnu.right());
                 if width == 1024.0 {
                     assert!(table.size.width > inspector.size.width);
                 } else if width >= 1920.0 {
@@ -5757,6 +5940,20 @@ async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestA
             cx.notify();
         });
         window.render_frame(cx);
+        for (button, term, scale) in [
+            ("candidates-unit-emg", "Equivalent Money Game", "cube"),
+            (
+                "candidates-unit-mwc",
+                "Match Winning Chance",
+                "percentage point",
+            ),
+        ] {
+            let control = window.find(button);
+            let help = control
+                .description()
+                .expect("unit toggle explains the scale");
+            assert!(help.contains(term) && help.contains(scale), "{help}");
+        }
         entity.update(cx, |ws, cx| ws.step_candidate_preview(1, cx));
         window.render_frame(cx);
         assert_eq!(
