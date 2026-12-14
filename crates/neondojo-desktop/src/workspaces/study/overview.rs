@@ -1145,7 +1145,13 @@ fn render_fsrs_retention_strip(
     let upcoming = &activity.upcoming[..horizon];
     let max_bar = upcoming.iter().copied().max().unwrap_or(0).max(1) as f32;
 
-    let mut forecast_bars = div().h_flex().items_end().gap(px(4.0)).h(px(34.0));
+    // Keep an empty forecast compact and let the tallest bar plus its label set the row height.
+    let mut forecast_bars = div()
+        .h_flex()
+        .items_end()
+        .gap(px(4.0))
+        .min_h(px(34.0))
+        .flex_shrink_0();
     for (idx, &count) in upcoming.iter().enumerate() {
         let bar_h = if count == 0 {
             3.0
@@ -1169,6 +1175,7 @@ fn render_fsrs_retention_strip(
             forecast_bars.child(
                 div()
                     .id(SharedString::from(format!("study-overview-forecast-{idx}")))
+                    .test_support()
                     .v_flex()
                     .items_center()
                     .justify_end()
@@ -1277,6 +1284,8 @@ fn render_fsrs_retention_strip(
                 .child(horizons)
                 .child(
                     div()
+                        .id("study-overview-forecast-count")
+                        .test_support()
                         .text_meta()
                         .text_color(palette.muted)
                         .child(I18n::format(

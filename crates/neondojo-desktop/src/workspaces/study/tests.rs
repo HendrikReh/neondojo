@@ -3462,7 +3462,7 @@ fn flashcards_table_and_preview_render_merged_user_card_tags_and_match_context(
 }
 
 #[gpui_kit::test]
-fn overview_new_cards_input_defaults_to_10_and_syncs_from_summary(
+fn overview_syncs_new_card_limit_and_keeps_forecast_clear_of_summary(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (window, study) = cx.update(|cx| {
@@ -3492,21 +3492,23 @@ fn overview_new_cards_input_defaults_to_10_and_syncs_from_summary(
         study.update(cx, |ws, cx| {
             {
                 let mut ov = ws.overview.as_mut(cx);
+                let mut activity = neondojo::learning::ReviewActivity::default();
+                activity.upcoming[0] = 10;
                 ov.summary = Some(neondojo::learning::LearningSummary {
-                    card_count: 5,
-                    due_count: 2,
-                    review_due_count: 1,
+                    card_count: 11,
+                    due_count: 11,
+                    review_due_count: 10,
                     new_count: 1,
                     new_cards_per_day: 25,
                     new_available_today: 1,
-                    today_count: 2,
+                    today_count: 11,
                     next_due_at: None,
                     next_deck: None,
                     reviews_today: 4,
                     retention_7d: Some(0.85),
                     streak_days: 3,
-                    activity: Default::default(),
-                    upcoming_7d: [2, 1, 0, 1, 0, 0, 0],
+                    activity,
+                    upcoming_7d: [10, 0, 0, 0, 0, 0, 0],
                 });
                 ov.pending_input_sync = Some(25);
             }
@@ -3534,9 +3536,17 @@ fn overview_new_cards_input_defaults_to_10_and_syncs_from_summary(
             window.find("study-overview-retention-strip").visible(),
             "FSRS retention & forecast strip must render when summary has retention/upcoming data"
         );
-        window.click("forecast-30", cx);
-        window.render_frame(cx);
-        assert_eq!(study.read(cx).overview.read(cx).horizon, 30);
+        for horizon in [7, 14, 30] {
+            window.click(SharedString::from(format!("forecast-{horizon}")), cx);
+            window.render_frame(cx);
+            assert_eq!(study.read(cx).overview.read(cx).horizon, horizon);
+            let count = window.find("study-overview-forecast-count").bounds();
+            let today = window.find("study-overview-forecast-0").bounds();
+            assert!(
+                count.bottom() + px(4.0) <= today.top(),
+                "{horizon} days: forecast must clear the review count, {count:?}, {today:?}"
+            );
+        }
         window.click("study-accuracy-goal", cx);
         window.render_frame(cx);
         assert_eq!(cx.global::<LocalUiState>().study.accuracy_goal, Some(80));
