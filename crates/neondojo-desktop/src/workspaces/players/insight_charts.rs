@@ -441,10 +441,20 @@ pub(super) fn radar(
                         at(index, fraction)
                     })
                     .collect();
-                if entry.filled {
-                    polygon(&shape, entry.color.opacity(0.18), true, window);
+                if entry.values.iter().all(Option::is_some) {
+                    if entry.filled {
+                        polygon(&shape, entry.color.opacity(0.18), true, window);
+                    }
+                    polygon(&shape, entry.color, false, window);
+                } else {
+                    // A missing observation is a gap, never a zero-loss vertex.
+                    for (i, pt) in shape.iter().enumerate() {
+                        let j = (i + 1) % shape.len();
+                        if entry.values[i].is_some() && entry.values[j].is_some() {
+                            line(*pt, shape[j], entry.color, 1.5, window);
+                        }
+                    }
                 }
-                polygon(&shape, entry.color, false, window);
                 for (index, (pt, value)) in shape.iter().zip(&entry.values).enumerate() {
                     let Some(v) = value else {
                         continue;
@@ -642,11 +652,11 @@ pub(super) enum LuckBarStyle {
 pub(super) struct SignedBarPoint {
     pub value: f64,
     pub match_id: Option<Uuid>,
-    pub tooltip: SharedString,
 }
 
 /// Configuration for [`signed_bars`].
-pub(super) struct SignedBarsConfig {
+pub(super) struct SignedBarsConfig<'a> {
+    pub tooltip: &'a dyn Fn(usize, f64) -> SharedString,
     pub id: SharedString,
     pub points: Vec<SignedBarPoint>,
     pub average: Option<f64>,
@@ -686,11 +696,11 @@ fn resolve_slot_index(
 /// Interactive signed bars (with crisp lollipop stems for `n <= 5`) or cumulative
 /// area/line chart around zero, with inline mean pill, hover tooltip, and click-to-open-match.
 pub(super) fn signed_bars(
-    config: SignedBarsConfig,
+    config: SignedBarsConfig<'_>,
     p: NeonPalette,
     window: &mut Window,
     cx: &mut App,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let count = config.points.len();
     let state = window.use_keyed_state(
         SharedString::from(format!("{}-signed-bars-hover", config.id)),
@@ -699,9 +709,7 @@ pub(super) fn signed_bars(
     );
     let hovered = state.read(cx).hovered.filter(|&i| i < count);
     let bounds_slot = Arc::clone(&state.read(cx).bounds);
-    let tooltip_text = hovered
-        .and_then(|i| config.points.get(i))
-        .map(|pt| pt.tooltip.clone());
+    let tooltip_text = hovered.map(|i| (config.tooltip)(i, config.points[i].value));
 
     let values: Vec<f64> = config.points.iter().map(|pt| pt.value).collect();
     let match_ids: Vec<Option<Uuid>> = config.points.iter().map(|pt| pt.match_id).collect();
@@ -1828,17 +1836,16 @@ mod tests {
                     ))
                     .child(signed_bars(
                         SignedBarsConfig {
+                            tooltip: &|i, _| format!("Match {}", i + 1).into(),
                             id: "test-luck-lollipop".into(),
                             points: vec![
                                 SignedBarPoint {
                                     value: 0.45,
                                     match_id: Some(Uuid::new_v4()),
-                                    tooltip: "Match 1".into(),
                                 },
                                 SignedBarPoint {
                                     value: -0.25,
                                     match_id: Some(Uuid::new_v4()),
-                                    tooltip: "Match 2".into(),
                                 },
                             ],
                             average: Some(0.10),
@@ -1853,17 +1860,16 @@ mod tests {
                     ))
                     .child(signed_bars(
                         SignedBarsConfig {
+                            tooltip: &|i, _| format!("Match {}", i + 1).into(),
                             id: "test-luck-cumulative".into(),
                             points: vec![
                                 SignedBarPoint {
                                     value: 0.45,
                                     match_id: Some(Uuid::new_v4()),
-                                    tooltip: "Match 1".into(),
                                 },
                                 SignedBarPoint {
                                     value: 0.20,
                                     match_id: Some(Uuid::new_v4()),
-                                    tooltip: "Match 2".into(),
                                 },
                             ],
                             average: None,

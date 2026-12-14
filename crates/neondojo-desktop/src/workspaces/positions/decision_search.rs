@@ -73,7 +73,7 @@ use neondojo::recurring_mistakes::{
     CubeOwnerFilter, CubeStage, DecisionKind, DecisionSearchPage, DecisionSearchQuery,
     LossDirection, MistakeKind, MistakeReference, MistakesQuery,
 };
-use neondojo_board::{BoardView, BoardViewMode, MovePreview, project_move};
+use neondojo_board::{BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, localize_decision};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -238,6 +238,7 @@ pub(crate) fn period_to_played_from(period: Option<&str>) -> Option<chrono::Naiv
 /// Filter draft for All Analyzed Decisions.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecisionFilterDraft {
+    pub report: Option<neondojo::player_insights::PlayerStatsQuery>,
     pub player: String,
     pub database_id: Option<Uuid>,
     pub kind: Option<DecisionKind>,
@@ -264,6 +265,7 @@ impl DecisionFilterDraft {
     pub fn from_saved(def: &DecisionFilterDefinition) -> Self {
         let q = &def.query;
         Self {
+            report: q.report,
             player: q.player.clone().unwrap_or_default(),
             database_id: q.database_id,
             kind: q.kind,
@@ -350,9 +352,22 @@ impl DecisionFilterDraft {
         let opponent_away = parse_opt_away(&self.opponent_away).ok()?;
         let trimmed_player = self.player.trim();
         let player = (!trimmed_player.is_empty()).then(|| trimmed_player.to_owned());
-        let played_from = period_to_played_from(self.period.as_deref());
+        // The player report measures a calendar year, including a leap day.
+        let played_from = if self.report.is_some() && self.period.as_deref() == Some("year") {
+            Local::now()
+                .date_naive()
+                .checked_sub_months(chrono::Months::new(12))
+        } else {
+            period_to_played_from(self.period.as_deref())
+        };
 
         Some(DecisionSearchQuery {
+            report: self.report.map(|mut scope| {
+                scope.database_id = self.database_id;
+                scope.since = played_from;
+                scope.independent_only = self.independent_only;
+                scope
+            }),
             player,
             database_id: self.database_id,
             kind: self.kind,
@@ -428,6 +443,38 @@ impl DecisionFilterDraft {
         let ds = |k: &'static str| I18n::t(locale, "decision-search", k);
         let rm = |k: &'static str| I18n::t(locale, "recurring-mistakes", k);
         let mut chips = Vec::new();
+        if let Some(scope) = self.report {
+            use neondojo::player_insights::MatchFormatFilter;
+            let mut labels = vec![match scope.format {
+                MatchFormatFilter::ExactLength(n) => I18n::format_points(locale, i64::from(n)),
+                format => I18n::t(
+                    locale,
+                    "player-directory",
+                    match format {
+                        MatchFormatFilter::Money => "moneyOnly",
+                        MatchFormatFilter::MatchPlay => "matchPlayOnly",
+                        _ => "allFormats",
+                    },
+                )
+                .to_owned(),
+            }];
+            if let Some(n) = scope.last_n_matches {
+                labels.push(format!(
+                    "{} {n}",
+                    I18n::t(locale, "player-insights", "latest")
+                ));
+            }
+            if scope.opponent.is_some() {
+                labels.push(I18n::t(locale, "player-insights", "headToHead").to_owned());
+            }
+            if scope.added_after.is_some() {
+                labels.push(I18n::t(locale, "player-insights", "sinceSave").to_owned());
+            }
+            chips.push(
+                AppliedFilterChip::new("report", I18n::t(locale, "player-insights", "tabInsights"))
+                    .value(labels.join(" · ")),
+            );
+        }
         if let Some(db_id) = self.database_id {
             let name = databases
                 .iter()
@@ -572,7 +619,7 @@ pub struct DecisionSearchView {
     more_filters_open: bool,
 
     // Applied query & results
-    applied_query: Option<DecisionFilterDraft>,
+    pub(super) applied_query: Option<DecisionFilterDraft>,
     pub(super) direction: LossDirection,
     pub(super) sort_column: DecisionTableColumn,
     page: usize,
@@ -586,7 +633,13 @@ pub struct DecisionSearchView {
     selected_hit_cache: HashMap<String, DecisionHitRow>,
 
     // Preview pane & interactive board
+    pub(super) blind: bool,
+    revealed: bool,
     preview_board: Entity<BoardView>,
+    previews: super::comparison::CheckerPreviews,
+    highlight_changes: bool,
+    explanation: Option<neondojo::move_explanation::MoveExplanation>,
+    coaching: (Option<CheckerTheme>, Vec<CoachNote>),
     preview_mode: BoardViewMode,
     preview_show_played: bool,
     preview_bookmarked: Option<bool>,
@@ -783,6 +836,7 @@ impl DecisionSearchView {
             databases: Vec::new(),
             player_picker: PlayerPicker::new(window, cx, |v, player, cx| {
                 v.player_manually_chosen = true;
+                v.draft.report = None;
                 v.draft.player = player;
                 cx.notify();
             }),
@@ -813,7 +867,13 @@ impl DecisionSearchView {
             selected_key: None,
             selected_keys: Vec::new(),
             selected_hit_cache: HashMap::new(),
+            blind: false,
+            revealed: false,
             preview_board,
+            previews: Default::default(),
+            highlight_changes: false,
+            explanation: None,
+            coaching: Default::default(),
             preview_mode: BoardViewMode::Arrows,
             preview_show_played: false,
             preview_bookmarked: None,
@@ -1021,17 +1081,60 @@ impl DecisionSearchView {
             .collect()
     }
 
-    fn active_preview(&self) -> Option<&DecisionHitRow> {
+    pub(super) fn active_preview(&self) -> Option<&DecisionHitRow> {
         self.selected_key
             .as_deref()
             .and_then(|k| self.items.iter().find(|h| h.ref_key() == k))
             .or_else(|| self.items.first())
     }
 
+    pub(super) fn set_blind(&mut self, blind: bool, cx: &mut Context<Self>) {
+        self.blind = blind;
+        self.revealed = false;
+        self.update_board(cx);
+        self.sync_table(cx);
+        if self.visible {
+            self.execute_search(cx);
+        } else if self.applied_query.is_some() {
+            self.dirty = true;
+        }
+        cx.notify();
+    }
+
     fn sync_preview_board(&mut self, cx: &mut Context<Self>) {
+        self.revealed = false;
+        self.explanation = None;
+        self.previews = Default::default();
+        self.coaching = Default::default();
         self.bookmark_read = None;
         self.preview_bookmarked = None;
         let Some(hit) = self.active_preview().cloned() else {
+            return;
+        };
+        self.coaching = hit.resolved_theme_and_notes();
+        if hit.kind == "checker" {
+            self.previews =
+                super::comparison::CheckerPreviews::new(&hit.position, &hit.played, &hit.best);
+            let bp = position_to_board_position(&hit.position, true);
+            if hit.best != hit.played
+                && let [a, b, ..] = bp.dice.as_slice()
+            {
+                self.explanation = explain_checker_plays(
+                    bp.board,
+                    i32::from(bp.player),
+                    [i32::from(*a), i32::from(*b)],
+                    &hit.best,
+                    &hit.played,
+                )
+                .ok();
+            }
+        }
+        self.load_preview_bookmark_state(&hit, cx);
+        self.update_board(cx);
+    }
+
+    fn update_board(&mut self, cx: &mut Context<Self>) {
+        let Some(hit) = self.active_preview() else {
             return;
         };
         let bp = position_to_board_position(&hit.position, true);
@@ -1039,20 +1142,25 @@ impl DecisionSearchView {
         let black = hit.players[1].clone();
         let pending_cube = hit.kind == "cube_response";
 
-        let notation = if self.preview_show_played {
-            &hit.played
+        let hidden = self.blind && !self.revealed;
+        let preview = if hidden {
+            None
+        } else if self.preview_show_played {
+            self.previews.played.clone()
         } else {
-            &hit.best
+            self.previews.best.clone()
         };
-        let preview = (hit.kind == "checker" && bp.dice.len() >= 2)
-            .then(|| {
-                let proj = project_move(&bp.board, bp.player, &bp.dice, notation);
-                match proj {
-                    MovePreview::Unavailable(_) => None,
-                    other => Some(other),
-                }
-            })
-            .flatten();
+        let markers = self
+            .previews
+            .after
+            .as_ref()
+            .filter(|_| self.highlight_changes && !hidden)
+            .map(|[a, b]| {
+                (
+                    super::comparison::changed_points(a, b, hit.position.player),
+                    NeonTheme::current_palette(cx).accent,
+                )
+            });
         let mode = if preview.is_some() {
             self.preview_mode
         } else {
@@ -1065,8 +1173,8 @@ impl DecisionSearchView {
             bv.set_players(white, black, cx);
             bv.set_cube_offer_pending(pending_cube, cx);
             bv.set_preview(preview, mode, cx);
+            bv.set_review_points(markers, cx);
         });
-        self.load_preview_bookmark_state(&hit, cx);
     }
 
     fn load_preview_bookmark_state(&mut self, hit: &DecisionHitRow, cx: &mut Context<Self>) {
@@ -1220,6 +1328,33 @@ impl DecisionSearchView {
         cx.notify();
     }
 
+    pub(super) fn batch_ids(&self) -> Vec<Uuid> {
+        let mut seen = HashSet::new();
+        self.selected_keys
+            .iter()
+            .filter_map(|key| self.selected_hit_cache.get(key))
+            .filter(|h| {
+                h.kind == "checker"
+                    && h.has_position()
+                    && matches!(h.position.dice.as_slice(), [1..=6, 1..=6])
+            })
+            .map(|h| h.position.id)
+            .filter(|id| seen.insert(*id))
+            .collect()
+    }
+
+    pub(super) fn apply_pattern(
+        &mut self,
+        pattern: DecisionFilterDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_saved_search_id = None;
+        self.draft = pattern;
+        self.sync_inputs_from_draft(window, cx);
+        self.submit_search(cx);
+    }
+
     fn sync_inputs_from_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let min_loss_display = self
             .draft
@@ -1295,7 +1430,8 @@ impl DecisionSearchView {
         self.draft.theme = preset.checker_theme;
         self.draft.coach_note = preset.coach_note;
         self.draft.score_situation = preset.score_situation;
-        self.draft.cube_stage = None;
+        self.draft.cube_stage = preset.cube_stage;
+        self.draft.report = preset.report;
         self.draft.crawford = None;
         self.draft.independent_only = preset.independent_only.unwrap_or(false);
         self.draft.period = preset
@@ -1477,6 +1613,7 @@ impl DecisionSearchView {
                 self.draft.database_id = None;
                 database_changed = true;
             }
+            "report" => self.draft.report = None,
             "kind" => self.draft.kind = None,
             "mistake_kind" => self.draft.mistake_kind = None,
             "game_plan" => self.draft.game_plan = None,
@@ -1526,6 +1663,12 @@ impl DecisionSearchView {
         {
             return;
         }
+        if self.applied_query.as_ref() != Some(&self.draft) {
+            self.clear_selection(cx);
+            self.selected_key = None;
+            self.items.clear();
+            self.sync_table(cx);
+        }
         self.applied_query = Some(self.draft.clone());
         self.page = 1;
         self.execute_search(cx);
@@ -1563,6 +1706,9 @@ impl DecisionSearchView {
     }
 
     pub fn toggle_sort(&mut self, column: DecisionTableColumn, cx: &mut Context<Self>) {
+        if self.blind {
+            return;
+        }
         self.direction = if column == self.sort_column {
             match self.direction {
                 LossDirection::Desc => LossDirection::Asc,
@@ -1612,7 +1758,7 @@ impl DecisionSearchView {
         let Some(applied) = &self.applied_query else {
             return;
         };
-        let Some(query) = applied.to_query(
+        let Some(mut query) = applied.to_query(
             self.error_thresholds.error,
             self.direction,
             self.page,
@@ -1620,7 +1766,12 @@ impl DecisionSearchView {
         ) else {
             return;
         };
-        let sort = self.sort_column.sort();
+        let sort = if self.blind {
+            query.direction = Some(LossDirection::Asc);
+            DecisionTableColumn::Move.sort()
+        } else {
+            self.sort_column.sort()
+        };
         let generation = self.begin_search();
         let Some(task) = spawn_facade_read(cx, move || async move {
             facade.search_decisions_sorted(query, sort).await
@@ -1735,7 +1886,21 @@ impl DecisionSearchView {
     }
 
     fn open_practice_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let questions = self.practicable_page_items();
+        self.practice_questions(self.practicable_page_items(), window, cx);
+    }
+
+    pub(super) fn practice_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(hit) = self.active_preview().filter(|h| h.practicable).cloned() {
+            self.practice_questions(vec![hit], window, cx);
+        }
+    }
+
+    fn practice_questions(
+        &mut self,
+        questions: Vec<DecisionHitRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if questions.is_empty() {
             return;
         }
@@ -1808,6 +1973,21 @@ impl DecisionSearchView {
             }
             "end" => {
                 self.move_selection(self.items.len() - 1, cx);
+                cx.stop_propagation();
+            }
+            "left" | "right" | "v" if !self.blind || self.revealed => {
+                match event.keystroke.key.as_str() {
+                    "v" => {
+                        self.preview_mode = match self.preview_mode {
+                            BoardViewMode::Before => BoardViewMode::Arrows,
+                            BoardViewMode::Arrows => BoardViewMode::After,
+                            BoardViewMode::After => BoardViewMode::Before,
+                        }
+                    }
+                    key => self.preview_show_played = key == "left",
+                }
+                self.update_board(cx);
+                cx.notify();
                 cx.stop_propagation();
             }
             "space" => {
@@ -2479,7 +2659,21 @@ impl DecisionSearchView {
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
 
         let selected_count = self.selected_keys.len();
-        let practicable_count = self.practicable_page_items().len();
+        let eligible = if selected_count == 0 {
+            self.items.iter().filter(|h| h.practicable).count()
+        } else {
+            self.selected_hit_cache
+                .values()
+                .filter(|h| h.practicable)
+                .count()
+        };
+        let practicable_count = eligible.min(MAX_PRACTICE_ERRORS);
+        let off_page = selected_count.saturating_sub(
+            self.items
+                .iter()
+                .filter(|h| self.selected_hit_cache.contains_key(&h.ref_key()))
+                .count(),
+        );
         let deck_refs = self.selected_or_page_refs();
         let practice_label = if selected_count > 0 {
             I18n::format(
@@ -2527,6 +2721,18 @@ impl DecisionSearchView {
                             ))
                         },
                     )
+                    .when(selected_count > 0, |el| {
+                        el.child(div().text_meta().text_color(p.muted).child(format!(
+                            "{selected_count}/{POSITION_SELECTION_LIMIT} · {off_page} {}",
+                            pb("offPage")
+                        )))
+                    })
+                    .when(eligible > MAX_PRACTICE_ERRORS, |el| {
+                        el.child(div().text_meta().text_color(p.muted).child(format!(
+                            "{} {MAX_PRACTICE_ERRORS}/{eligible}",
+                            pb("practiceFirst")
+                        )))
+                    })
                     .child({
                         let ent_pr = ent.clone();
                         ActionButton::new("ds-practice-page-btn")
@@ -2782,6 +2988,7 @@ impl DecisionSearchView {
 
     fn render_preview_pane(
         &self,
+        window: &Window,
         p: NeonPalette,
         locale: Locale,
         cx: &mut Context<Self>,
@@ -2790,7 +2997,7 @@ impl DecisionSearchView {
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
         let pi = |k: &'static str| I18n::t(locale, "player-insights", k);
         let ent = cx.entity();
-        let preview_w = px(self.splitter.width);
+        let preview_w = super::pane_width(self.splitter.width, window);
 
         let Some(hit) = self.active_preview() else {
             return div()
@@ -2833,38 +3040,24 @@ impl DecisionSearchView {
             true,
         );
         let sev = SeverityStyle::resolve(self.error_thresholds.classify(hit.equity_loss), &p);
-        let (resolved_theme, resolved_notes) = hit.resolved_theme_and_notes();
+        let hidden = self.blind && !self.revealed;
+        let (resolved_theme, resolved_notes) = (self.coaching.0, &self.coaching.1);
 
         let is_checker_preview = hit.kind == "checker" && hit.position.dice.len() >= 2;
         let show_best_played_toggle = is_checker_preview && hit.best != hit.played;
 
-        // Synchronous in-process MoveExplanation for checker mistakes
-        let explanation_view = if show_best_played_toggle {
-            let bp = position_to_board_position(&hit.position, true);
-            explain_checker_plays(
-                bp.board,
-                i32::from(bp.player),
-                [i32::from(bp.dice[0]), i32::from(bp.dice[1])],
+        let explanation_view = self.explanation.as_ref().filter(|_| !hidden).map(|expl| {
+            MoveExplanationView::from_explanation(
+                "ds-preview-explanation",
                 &hit.best,
                 &hit.played,
+                expl,
+                None,
+                None,
             )
-            .ok()
-            .map(|expl| {
-                MoveExplanationView::from_explanation(
-                    "ds-preview-explanation",
-                    &hit.best,
-                    &hit.played,
-                    &expl,
-                    None,
-                    None,
-                )
-                .palette(p)
-            })
-        } else {
-            None
-        };
-
-        let kind_label = match hit.mistake_kind {
+            .palette(p)
+        });
+        let kind_label = match hit.mistake_kind.filter(|_| !hidden) {
             Some(mk) => mistake_kind_label(locale, mk),
             None => decision_kind_label(locale, &hit.kind),
         };
@@ -2946,10 +3139,25 @@ impl DecisionSearchView {
             .child(
                 div()
                     .w_full()
-                    .h(px(264.0))
+                    .h(super::board_height(f32::from(preview_w), window))
+                    .flex_shrink_0()
                     .child(self.preview_board.clone()),
             )
-            .when(is_checker_preview, |pane| {
+            .when(hidden, |el| {
+                el.child(
+                    ActionButton::new("decision-reveal")
+                        .label(pb("revealOne"))
+                        .palette(p)
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |v, cx| {
+                                v.revealed = true;
+                                v.update_board(cx);
+                                cx.notify();
+                            })
+                        }),
+                )
+            })
+            .when(is_checker_preview && !hidden, |pane| {
                 pane.child(
                     div()
                         .h_flex()
@@ -2966,7 +3174,7 @@ impl DecisionSearchView {
                             .on_mode(move |mode, _, cx| {
                                 ent_mode.update(cx, |v, cx| {
                                     v.preview_mode = mode;
-                                    v.sync_preview_board(cx);
+                                    v.update_board(cx);
                                     cx.notify();
                                 });
                             }),
@@ -2980,10 +3188,22 @@ impl DecisionSearchView {
                                     .on_change(move |&idx, _, cx| {
                                         ent_bp.update(cx, |v, cx| {
                                             v.preview_show_played = idx == 1;
-                                            v.sync_preview_board(cx);
+                                            v.update_board(cx);
                                             cx.notify();
                                         });
                                     }),
+                            )
+                        })
+                        .when(self.previews.after.is_some(), |row| {
+                            row.child(
+                                Checkbox::new("ds-highlight-changes")
+                                    .label(pb("pointChanges"))
+                                    .checked(self.highlight_changes)
+                                    .on_change(cx.listener(|v, &checked, _, cx| {
+                                        v.highlight_changes = checked;
+                                        v.update_board(cx);
+                                        cx.notify();
+                                    })),
                             )
                         }),
                 )
@@ -3098,92 +3318,120 @@ impl DecisionSearchView {
             })
             // 4. Context, Metrics, Game plan / Theme / Coach-note pills, MoveExplanation
             .child(div().text_meta().text_color(p.muted).child(cube_line))
-            .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .text_body()
-                    .text_color(p.text)
-                    .child(format!(
-                        "{}: {} · {}: {}",
-                        ds("played"),
-                        localize_decision(locale, &hit.played),
-                        ds("best"),
-                        localize_decision(locale, &hit.best)
-                    ))
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(sev.bg)
-                            .text_label()
-                            .tabular_nums()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(sev.fg)
-                            .child(format!(
-                                "{}: {}",
-                                ds("loss"),
-                                format_decimal(locale, hit.equity_loss, 3, 3)
-                            )),
-                    ),
-            )
-            .child({
-                let mut pills = div()
-                    .id("ds-preview-theme-pills")
-                    .h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface_alt)
-                            .text_meta()
-                            .text_color(p.text)
-                            .child(game_plan_label(locale, hit.game_plan)),
-                    );
-                if let Some(theme) = resolved_theme {
-                    pills = pills.child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(p.accent)
-                            .bg(p.selected)
-                            .text_meta()
-                            .text_color(p.accent)
-                            .child(format!(
-                                "{}: {}",
-                                pi("theme"),
-                                checker_theme_label(locale, theme)
-                            )),
-                    );
-                }
-                for note in &resolved_notes {
-                    pills = pills.child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(p.surface_alt)
-                            .border_1()
-                            .border_color(p.control_border)
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(coach_note_label(locale, *note)),
-                    );
-                }
-                pills
+            .child(div().text_meta().text_color(p.muted).child(format!(
+                "{} · {}",
+                if hit.reference.imported_analysis_id.is_some() {
+                    pb("sourceImported")
+                } else {
+                    pb("sourceLocal")
+                },
+                super::decision_grid::format_compact_source(hit).1
+            )))
+            .when(!hidden, |el| {
+                el.child(
+                    div()
+                        .id("decision-details")
+                        .v_flex()
+                        .flex_1()
+                        .min_h(px(88.))
+                        .gap(px(6.))
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.0))
+                                .text_body()
+                                .text_color(p.text)
+                                .child(format!(
+                                    "{}: {} · {}: {}",
+                                    ds("played"),
+                                    localize_decision(locale, &hit.played),
+                                    ds("best"),
+                                    localize_decision(locale, &hit.best)
+                                ))
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(2.0))
+                                        .rounded(px(4.0))
+                                        .bg(sev.bg)
+                                        .text_label()
+                                        .tabular_nums()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(sev.fg)
+                                        .child(format!(
+                                            "{}: {}",
+                                            ds("loss"),
+                                            format_decimal(locale, hit.equity_loss, 3, 3)
+                                        )),
+                                ),
+                        )
+                        .child({
+                            let mut pills = div()
+                                .id("ds-preview-theme-pills")
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(2.0))
+                                        .rounded(px(4.0))
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .bg(p.surface_alt)
+                                        .text_meta()
+                                        .text_color(p.text)
+                                        .child(game_plan_label(locale, hit.game_plan)),
+                                );
+                            if let Some(theme) = resolved_theme {
+                                pills = pills.child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(2.0))
+                                        .rounded(px(4.0))
+                                        .border_1()
+                                        .border_color(p.accent)
+                                        .bg(p.selected)
+                                        .text_meta()
+                                        .text_color(p.accent)
+                                        .child(format!(
+                                            "{}: {}",
+                                            pi("theme"),
+                                            checker_theme_label(locale, theme)
+                                        )),
+                                );
+                            }
+                            for note in resolved_notes {
+                                pills = pills.child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(2.0))
+                                        .rounded(px(4.0))
+                                        .bg(p.surface_alt)
+                                        .border_1()
+                                        .border_color(p.control_border)
+                                        .text_meta()
+                                        .text_color(p.muted)
+                                        .child(coach_note_label(locale, *note)),
+                                );
+                            }
+                            pills
+                        })
+                        .when_some(self.explanation.as_ref(), |el, ex| {
+                            el.child(super::comparison::move_facts(
+                                ex,
+                                self.previews.after.as_ref(),
+                                locale,
+                                p,
+                            ))
+                        })
+                        .when_some(explanation_view, |this, expl| this.child(expl)),
+                )
             })
-            .when_some(explanation_view, |this, expl| this.child(expl))
             .into_any_element()
     }
 }
@@ -3227,7 +3475,15 @@ impl Render for DecisionSearchView {
                     }
                 }),
             )
-            .child(self.render_filter_bar(p, locale, window, cx))
+            .child(
+                div()
+                    .id("decision-search-filters-scroll")
+                    .test_support()
+                    .flex_shrink_0()
+                    .max_h(window.viewport_size().height * 0.5)
+                    .overflow_y_scroll()
+                    .child(self.render_filter_bar(p, locale, window, cx)),
+            )
             .child(
                 div()
                     .h_flex()
@@ -3245,7 +3501,7 @@ impl Render for DecisionSearchView {
                         |v| &mut v.splitter,
                         cx,
                     ))
-                    .child(self.render_preview_pane(p, locale, cx)),
+                    .child(self.render_preview_pane(window, p, locale, cx)),
             )
     }
 }
@@ -3415,7 +3671,15 @@ mod tests {
             .unwrap()
         });
         cx.update_window(window, |_, window, cx| {
+            use neondojo::player_insights::{InsightPlayer, MatchFormatFilter, PlayerStatsQuery};
+            let scope = PlayerStatsQuery {
+                format: MatchFormatFilter::ExactLength(7),
+                last_n_matches: Some(25),
+                opponent: Some(Uuid::new_v4()),
+                ..PlayerStatsQuery::new(InsightPlayer::Virtual(Uuid::new_v4()))
+            };
             let preset = DecisionSearchPreset {
+                report: Some(scope),
                 player_name: Some("Alice".into()),
                 database_id: Some(db_id),
                 kind: Some(DecisionKind::Checker),
@@ -3428,6 +3692,7 @@ mod tests {
                 period: Some("quarter".into()),
                 min_loss: Some(0.05),
                 score_situation: Some(ScoreSituation::GammonGo),
+                ..Default::default()
             };
             view.update(cx, |v, cx| v.apply_preset(preset, window, cx));
             let draft = view.read(cx).draft().clone();
@@ -3447,6 +3712,13 @@ mod tests {
                 .to_query(0.02, LossDirection::Desc, 1, 50)
                 .expect("valid query");
             assert_eq!(query.player.as_deref(), Some("Alice"));
+            let report = query.report.unwrap();
+            assert_eq!(report.player, scope.player);
+            assert_eq!(report.format, scope.format);
+            assert_eq!(report.opponent, scope.opponent);
+            assert_eq!(report.last_n_matches, Some(25));
+            assert_eq!(report.database_id, Some(db_id));
+            assert_eq!(report.since, query.played_from);
             assert_eq!(query.theme, Some(CheckerTheme::Bearoff));
             assert_eq!(query.coach_note, Some(CoachNote::MissedLooseHit));
             assert_eq!(query.score_situation, Some(ScoreSituation::GammonGo));

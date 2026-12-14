@@ -1100,6 +1100,10 @@ impl SettingsDialogView {
     }
 
     fn commit_live_ui_effects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::app_context::AnalysisThresholds::publish(
+            self.draft.saved_config.analysis.error_thresholds,
+            cx,
+        );
         let locale = config_locale_to_locale(&self.draft.saved_config.general.locale);
         let palette_id = ui_theme_to_palette_id(&self.draft.saved_config.appearance.ui_theme);
         let mode = config_mode_to_theme_mode(&self.draft.saved_config.appearance.mode);

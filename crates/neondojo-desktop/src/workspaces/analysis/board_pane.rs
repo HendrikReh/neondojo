@@ -62,6 +62,61 @@ impl Default for BoardPreviewState {
 }
 
 impl BoardPreviewState {
+    pub fn effective_candidate(&self) -> Option<CandidatePreview> {
+        if self.hypothetical_dice.is_some() {
+            return None;
+        }
+        self.hover_candidate
+            .clone()
+            .map(CandidatePreview::move_only)
+            .or_else(|| self.candidate.clone())
+    }
+
+    fn effective_mode(&self) -> BoardViewMode {
+        if self.mode == BoardViewMode::Before
+            && (self.hover_candidate.is_some() || self.hypothetical_dice.is_some())
+        {
+            BoardViewMode::Arrows
+        } else {
+            self.mode
+        }
+    }
+
+    fn projection(&self, pos: &Position) -> Option<MovePreview> {
+        let board = pos.board.as_slice().try_into().ok()?;
+        let (dice, route) = self.play(pos);
+        (dice.len() == 2 && !route.trim().is_empty())
+            .then(|| project_move(board, pos.player as u8, &dice, route))
+    }
+
+    fn play<'a>(&'a self, pos: &'a Position) -> (Vec<u8>, &'a str) {
+        if let Some(hyp) = &self.hypothetical_dice {
+            return (hyp.dice.to_vec(), &hyp.best_notation);
+        }
+        let route = self
+            .hover_candidate
+            .as_deref()
+            .or_else(|| self.candidate.as_ref().map(|c| c.route.as_str()))
+            .unwrap_or(&pos.notation);
+        (
+            pos.dice
+                .iter()
+                .filter_map(|&v| u8::try_from(v).ok())
+                .collect(),
+            route,
+        )
+    }
+
+    pub(super) fn final_board(&self, pos: &Position) -> Option<[i32; 26]> {
+        if self.effective_mode() == BoardViewMode::After
+            && let Some(MovePreview::Ok { board, .. }) = self.projection(pos)
+        {
+            Some(board)
+        } else {
+            None
+        }
+    }
+
     pub fn is_custom_preview(&self) -> bool {
         self.candidate.is_some() || self.hypothetical_dice.is_some()
     }
@@ -124,53 +179,13 @@ pub fn sync_board_view(
 
     let (dice, notation, move_preview, view_mode) = if is_cube_view {
         (Vec::new(), String::new(), None, BoardViewMode::Before)
-    } else if let Some(hyp) = &preview_state.hypothetical_dice {
-        let d = vec![hyp.dice[0], hyp.dice[1]];
-        let projected = project_move(&board_arr, player_u8, &d, &hyp.best_notation);
-        let mode = if preview_state.mode == BoardViewMode::Before {
-            BoardViewMode::Arrows
-        } else {
-            preview_state.mode
-        };
-        (d, hyp.best_notation.clone(), Some(projected), mode)
-    } else if let Some(hover_route) = &preview_state.hover_candidate {
-        let d: Vec<u8> = pos
-            .dice
-            .iter()
-            .filter_map(|&v| u8::try_from(v).ok())
-            .collect();
-        let projected = if !hover_route.trim().is_empty() && d.len() == 2 {
-            Some(project_move(&board_arr, player_u8, &d, hover_route))
-        } else {
-            None
-        };
-        let mode = if preview_state.mode == BoardViewMode::Before {
-            BoardViewMode::Arrows
-        } else {
-            preview_state.mode
-        };
-        (d, hover_route.clone(), projected, mode)
     } else {
-        let d: Vec<u8> = pos
-            .dice
-            .iter()
-            .filter_map(|&v| u8::try_from(v).ok())
-            .collect();
-        let active_notation = preview_state
-            .candidate
-            .as_ref()
-            .map(|c| c.route.as_str())
-            .unwrap_or(pos.notation.as_str());
-        let projected = if !active_notation.trim().is_empty() && d.len() == 2 {
-            Some(project_move(&board_arr, player_u8, &d, active_notation))
-        } else {
-            None
-        };
+        let (dice, notation) = preview_state.play(pos);
         (
-            d,
-            active_notation.to_string(),
-            projected,
-            preview_state.mode,
+            dice,
+            notation.to_owned(),
+            preview_state.projection(pos),
+            preview_state.effective_mode(),
         )
     };
 
@@ -280,12 +295,13 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     let player_idx = effective_pos
         .map(|pos| usize::try_from(pos.player).unwrap_or(0).min(1))
         .unwrap_or(0);
+    let effective_candidate = props.preview.effective_candidate();
     let preview_move_label = if let Some(hyp) = &props.preview.hypothetical_dice {
         Some(format!(
             "{}–{}: {}",
             hyp.dice[0], hyp.dice[1], hyp.best_notation
         ))
-    } else if let Some(cand) = &props.preview.candidate {
+    } else if let Some(cand) = &effective_candidate {
         Some(cand.caption())
     } else {
         effective_pos
@@ -635,7 +651,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         let on_mode = props.callbacks.on_view_mode.clone();
         let on_reset = props.callbacks.on_reset_preview.clone();
         let mut controls =
-            PreviewBoardControls::new("analysis-preview-controls", props.preview.mode)
+            PreviewBoardControls::new("analysis-preview-controls", props.preview.effective_mode())
                 .can_reset(props.preview.is_custom_preview())
                 .bracket_shortcuts(true)
                 .palette(p)
@@ -761,6 +777,35 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         );
     }
 
+    if props.cube_decision.is_none()
+        && let Some(pos) = effective_pos
+        && let Some(after) = props.preview.final_board(pos)
+        && let Ok(before) = <&[i32; 26]>::try_from(pos.board.as_slice())
+    {
+        let pips = neondojo_rules::backgammon::board::pip_counts;
+        let (start, end) = (pips(before), pips(&after));
+        let changed = (1..=24)
+            .filter(|&i| before[i] != after[i])
+            .map(|i| (if player_idx == 0 { i } else { 25 - i }).to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        root = root.child(
+            div()
+                .id("analysis-final-diff")
+                .test_support()
+                .text_meta()
+                .text_color(p.text)
+                .child(format!(
+                    "{} · {}    Δ {} {:+}  /  {} {:+}",
+                    I18n::t(locale, "candidate", "changed"),
+                    changed,
+                    props.players[0],
+                    end[0] - start[0],
+                    props.players[1],
+                    end[1] - start[1]
+                )),
+        );
+    }
     // Synchronous GamePlanPanel
     if let Some(plans) = props.game_plans {
         root = root.child(render_game_plan_panel(&plans, &props.players, p, locale));
@@ -769,7 +814,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     // Validate projection errors subtly if any
     if let Some(pos) = effective_pos
         && props.cube_decision.is_none()
-        && let Some(cand) = props.preview.candidate.as_ref().map(|c| c.route.as_str())
+        && let Some(cand) = effective_candidate.as_ref().map(|c| c.route.as_str())
         && let Ok(board_arr) = <&[i32; 26]>::try_from(pos.board.as_slice())
     {
         let d: Vec<u8> = pos

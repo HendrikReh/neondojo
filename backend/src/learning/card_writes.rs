@@ -22,11 +22,15 @@ macro_rules! card_signature_sql {
 pub(crate) use card_signature_sql;
 
 pub(super) fn card_signature(content: &CardContent) -> String {
+    decision_signature(&content.position, &content.kind)
+}
+
+pub(super) fn decision_signature(position: &crate::model::Position, kind: &str) -> String {
     let mut signature = format!(
-        "{}:{}:{}",
-        content.position.position_id, content.position.gnubg_match_id, content.kind
+        "{}:{}:{kind}",
+        position.position_id, position.gnubg_match_id
     );
-    if content.position.cube_enabled == Some(false) {
+    if position.cube_enabled == Some(false) {
         signature.push_str(NOCUBE_SIGNATURE_SUFFIX);
     }
     signature

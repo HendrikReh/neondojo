@@ -79,11 +79,13 @@ pub(in crate::learning) struct Queue {
     pub(in crate::learning) first: Option<Id>,
 }
 
+// Keep each member's effective due time for the total and next due date.
+// Only due members need Anki scheduling details and a position in the queue.
 const PRESET_QUEUE_SQL: &str = concat!(
-    "WITH scope AS (
-        SELECT deck_id,card_id FROM deck_cards WHERE deck_id=?1
-        UNION ALL
-        SELECT DISTINCT NULL,card_id FROM deck_cards WHERE ?1 IS NULL
+    include_str!("queue_members.sql"),
+    ", scope AS MATERIALIZED (
+        SELECT ?1 AS deck_id,c.id,c.version,c.study_due_at,c.study_is_new,c.review_count
+        FROM members m JOIN study_card_availability c ON c.id=m.card_id
 ",
     include_str!("preset_cards.sql"),
     "), overview_reviews AS (
@@ -96,12 +98,9 @@ const PRESET_QUEUE_SQL: &str = concat!(
 // A native queue has one daily allowance and no home-specific ordering.
 // The first new card is eligible whenever the allowance is positive. With
 // zero remaining, only a selected deck can resume a checked answer.
-const NATIVE_QUEUE_SQL: &str = "
-    WITH members AS (
-        SELECT card_id FROM deck_cards WHERE deck_id=?1
-        UNION ALL
-        SELECT DISTINCT card_id FROM deck_cards WHERE ?1 IS NULL
-    ), cards AS MATERIALIZED (
+const NATIVE_QUEUE_SQL: &str = concat!(
+    include_str!("queue_members.sql"),
+    ", cards AS MATERIALIZED (
         SELECT c.id,c.version,c.study_due_at AS due,c.study_is_new AS is_new
         FROM members m JOIN study_card_availability c ON c.id=m.card_id
     )
@@ -115,7 +114,8 @@ const NATIVE_QUEUE_SQL: &str = "
                 SELECT 1 FROM review_sessions r WHERE r.card_id=c.id AND r.card_version=c.version
                 AND r.attempt_request_id IS NOT NULL)))
             ORDER BY is_new,due,id LIMIT 1)
-    FROM cards";
+    FROM cards"
+);
 
 pub(in crate::learning) fn queue_sql(db: &Connection) -> rusqlite::Result<&'static str> {
     // Check once per snapshot. Imported holds still apply through the availability view.
@@ -138,12 +138,12 @@ pub(in crate::learning) fn queue_sql(db: &Connection) -> rusqlite::Result<&'stat
 // against its home budget, even when it appears in more than one deck.
 pub(in crate::learning) const DECK_COUNTS_SQL: &str = concat!(
     "WITH scope AS (
-        SELECT deck_id,card_id FROM deck_cards
-        WHERE deck_id IN (SELECT unhex(value) FROM json_each(?4))
+        SELECT dc.deck_id,c.id,c.version,c.study_due_at,c.study_is_new,c.review_count
+        FROM deck_cards dc JOIN study_card_availability c ON c.id=dc.card_id
+        WHERE dc.deck_id IN (SELECT unhex(value) FROM json_each(?4))
 ",
     include_str!("preset_cards.sql"),
-    "    WHERE c.study_due_at<=?2
-    ), overview_reviews AS (
+    "), overview_reviews AS (
         SELECT d.name AS home_name,count(DISTINCT c.id) AS waiting FROM cards c
 ",
     include_str!("preset_eligibility.sql"),
@@ -439,6 +439,41 @@ fn require_review_available(db: &Connection, card: &CardRow) -> ApiResult<()> {
         ));
     }
     Ok(())
+}
+
+pub(crate) async fn decision_history(
+    library: &Store,
+    position: crate::model::Position,
+    kind: String,
+) -> ApiResult<Option<crate::learning::DecisionHistory>> {
+    let signature = crate::learning::card_writes::decision_signature(&position, &kind);
+    library
+        .read(move |db| {
+            let id: Option<Id> = db
+                .query_row(
+                    "SELECT id FROM learning_cards WHERE signature = ?1",
+                    [signature],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(id) = id else {
+                return Ok(None);
+            };
+            let row = read_card(db, id.0)?.ok_or_else(ApiError::missing)?;
+            require_review_available(db, &row)?;
+            let mut statement = db.prepare(
+                "SELECT reviewed_at, rating FROM card_reviews WHERE card_id=?1
+                 ORDER BY reviewed_at DESC, request_id DESC LIMIT 10",
+            )?;
+            let ratings = statement
+                .query_map([id], |r| Ok((r.get::<_, Micros>(0)?.0, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Some(crate::learning::DecisionHistory {
+                card: row.question(),
+                ratings,
+            }))
+        })
+        .await
 }
 
 /// [`preview`](super::super::exercises::preview) on a library.

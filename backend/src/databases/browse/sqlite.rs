@@ -307,13 +307,33 @@ pub(crate) async fn unrated_match_ids_on_library(
     player_id: Uuid,
     virtual_profile: bool,
 ) -> ApiResult<Vec<Uuid>> {
+    use crate::player_insights::{InsightPlayer, PlayerStatsQuery};
+    let player = if virtual_profile {
+        InsightPlayer::Virtual(player_id)
+    } else {
+        InsightPlayer::Profile(player_id)
+    };
     library
-        .read(move |db| -> ApiResult<_> {
-            let sql = format!(
-                "WITH sides AS MATERIALIZED ({sides}),
+        .read(move |db| -> ApiResult<_> { Ok(scoped_unrated(db, &PlayerStatsQuery::new(player))?) })
+        .await
+}
+
+/// Apply the report window before testing whether a side can receive a new PR.
+pub(crate) fn scoped_unrated(
+    db: &Connection,
+    query: &crate::player_insights::PlayerStatsQuery,
+) -> rusqlite::Result<Vec<Uuid>> {
+    use crate::player_insights::{
+        InsightPlayer,
+        sqlite::{ScopeParams, scope_sql},
+    };
+    let virtual_profile = matches!(query.player, InsightPlayer::Virtual(_));
+    let params = ScopeParams::from_query(query);
+    let sql = format!(
+                "WITH {selection}, sides AS MATERIALIZED ({sides}),
                  candidates AS MATERIALIZED (SELECT m.id, m.played_on, m.source_revision
-                     FROM matches m
-                     WHERE NOT m.collection_only AND m.id IN (SELECT match_id FROM sides)),
+                     FROM matches m JOIN scoped sel ON sel.id=m.id
+                     WHERE m.id IN (SELECT match_id FROM sides)),
                  {analyzed}
                  SELECT x.id FROM analyzed x
                  WHERE coalesce(x.analysis_status, '') NOT IN ('queued', 'running', 'completed')
@@ -324,14 +344,13 @@ pub(crate) async fn unrated_match_ids_on_library(
                        WHEN 0 THEN x.pr_result->>'$.performance_rating.players[0].value'
                        WHEN 1 THEN x.pr_result->>'$.performance_rating.players[1].value' END IS NULL)
                  ORDER BY x.played_on DESC NULLS LAST, x.id",
+                selection=scope_sql(query),
                 sides = crate::player_scope::sqlite::sides(virtual_profile, true),
                 analyzed = analysis_ctes("candidates", "analyzed"),
             );
-            let mut statement = db.prepare(&sql)?;
-            let rows = statement.query_map([uuid(player_id)], |row| Ok(row.get::<_, Id>(0)?.0))?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-        .await
+    db.prepare(&sql)?
+        .query_map(params.values(), |row| Ok(row.get::<_, Id>(0)?.0))?
+        .collect()
 }
 
 /// Shared by the collection counter and queue preparation. The outer match is m.

@@ -1309,6 +1309,7 @@ impl CompareEngineSlot {
 
     pub fn from_sort_column(column: &str) -> Option<Self> {
         match column {
+            "delta:xg" => Some(Self::Xg),
             "delta:gnubg" => Some(Self::Gnubg),
             "delta:neongammon" => Some(Self::NeonGammon),
             "delta:tachiai" => Some(Self::Tachiai),

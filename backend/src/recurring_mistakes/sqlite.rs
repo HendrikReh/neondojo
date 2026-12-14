@@ -617,7 +617,7 @@ fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResul
     Ok(Published::Current)
 }
 
-const SCORE_SITUATION_EXPR: &str = "CASE
+pub(crate) const SCORE_SITUATION_EXPR: &str = "CASE
     WHEN d.match_length = 0 THEN 'money'
     WHEN d.away_own IS NULL OR d.away_opponent IS NULL THEN NULL
     WHEN d.away_own = 1 AND d.away_opponent = 1 THEN 'dmp'
@@ -1005,7 +1005,7 @@ pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory
 
 // The decision search.
 
-const CUBE_STAGE_EXPR: &str = "CASE
+pub(crate) const CUBE_STAGE_EXPR: &str = "CASE
     WHEN d.question_kind = 'cube_offer' AND d.cube_owner = 'centered' THEN 'initial_double'
     WHEN d.question_kind = 'cube_offer' AND d.cube_owner = 'self' THEN 'redouble'
     WHEN d.question_kind = 'cube_response' AND d.cube_value = 1 THEN 'initial_take'
@@ -1087,6 +1087,10 @@ fn sort_keys(sort: DecisionSearchSort) -> &'static [&'static str] {
             "d.away_opponent",
             "CASE d.hit ->> '$.crawford' WHEN 1 THEN 'true' WHEN 0 THEN 'false' END",
         ],
+        DecisionSearchSort::Dice => &[
+            "CASE WHEN d.question_kind='checker' THEN max(d.hit ->> '$.position.dice[0]',d.hit ->> '$.position.dice[1]') END",
+            "CASE WHEN d.question_kind='checker' THEN min(d.hit ->> '$.position.dice[0]',d.hit ->> '$.position.dice[1]') END",
+        ],
         DecisionSearchSort::Cube => &["d.cube_value"],
         DecisionSearchSort::Played => &["nd_lower(d.hit ->> '$.played')"],
         DecisionSearchSort::Best => &["nd_lower(d.hit ->> '$.best')"],
@@ -1138,9 +1142,27 @@ fn search_sql(search: &Search) -> (String, String) {
             ""
         };
     let filter = filter_sql(search);
-    let filtered = format!(
-        "FROM decision_index d {index_hint} {join} WHERE {names} AND {db_scope} AND {indep_scope} AND {filter}"
-    );
+    let (filtered, paging) = if let Some(report) = &search.report {
+        use crate::player_insights::sqlite::{VERSUS, scope_sql};
+        // Parameters 1..19 are the ordinary decision filters. Bind the report
+        // separately at 21..25, after the strict positive-loss boundary at 20.
+        let scope = scope_sql(report).replace('?', "?2");
+        (
+            format!(
+                "FROM (WITH {scope} SELECT s.id,s.own_name FROM scoped s WHERE {VERSUS}) selected
+            JOIN decision_index d ON d.match_id=selected.id AND +d.player_name=selected.own_name
+            {join} WHERE d.equity_loss > ?20 AND {db_scope} AND {indep_scope} AND {filter}"
+            ),
+            "LIMIT ?26 OFFSET ?27",
+        )
+    } else {
+        (
+            format!(
+                "FROM decision_index d {index_hint} {join} WHERE {names} AND {db_scope} AND {indep_scope} AND {filter}"
+            ),
+            "LIMIT ?20 OFFSET ?21",
+        )
+    };
     let count = format!("SELECT count(*) {filtered}");
     if search.sort == DecisionSearchSort::Loss {
         let order = search.direction.order_by();
@@ -1149,7 +1171,7 @@ fn search_sql(search: &Search) -> (String, String) {
             format!(
                 "SELECT hit.hit, hit.theme, hit.theme_notes, hit.played_on FROM (
                      SELECT d.match_id, d.seq, d.equity_loss, d.game_no, d.decision_no
-                     {filtered} ORDER BY {order} LIMIT ?20 OFFSET ?21
+                     {filtered} ORDER BY {order} {paging}
                  ) d JOIN decision_index hit ON hit.match_id = d.match_id AND hit.seq = d.seq
                  ORDER BY {order}"
             ),
@@ -1168,7 +1190,7 @@ fn search_sql(search: &Search) -> (String, String) {
         count,
         format!(
             "SELECT d.hit, d.theme, d.theme_notes, d.played_on {filtered}
-             ORDER BY {keys}, d.match_id, d.seq LIMIT ?20 OFFSET ?21"
+             ORDER BY {keys}, d.match_id, d.seq {paging}"
         ),
     )
 }
@@ -1203,6 +1225,14 @@ fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::V
     let (count, page) = search_sql(search);
     let filters = search_values(search);
     let mut values: Vec<&dyn ToSql> = filters.iter().map(|value| &**value as &dyn ToSql).collect();
+    let scope = search
+        .report
+        .as_ref()
+        .map(crate::player_insights::sqlite::ScopeParams::from_query);
+    if let Some(params) = &scope {
+        values.push(&0.0);
+        values.extend(params.values());
+    }
     let total: i64 = db.query_row(&count, values.as_slice(), |row| row.get(0))?;
     let total = usize::try_from(total).unwrap_or(0);
     if search.offset() >= total {
@@ -1249,19 +1279,35 @@ pub(super) async fn search(
     library: &Store,
     mut search: Search,
 ) -> ApiResult<(Vec<serde_json::Value>, usize, Search)> {
-    if let Some(raw_players) = search.player.take() {
-        search.player = Some(names(library, raw_players[0].clone()).await?);
-    }
     if let Some(id) = search.database {
         library.read(move |db| require_database(db, id)).await?;
     }
-    refresh_scope_opt(
-        library,
-        search.database,
-        search.player.clone(),
-        search.independent_only,
-    )
-    .await?;
+    if let Some(report) = &search.report {
+        let report = *report;
+        let stale = library
+            .read(move |db| -> ApiResult<_> {
+                use crate::player_insights::sqlite::{ScopeParams, scope_sql};
+                let params = ScopeParams::from_query(&report);
+                Ok(stale_matches(
+                    db,
+                    &report_candidates_sql(&scope_sql(&report)),
+                    rusqlite::params_from_iter(params.values()),
+                )?)
+            })
+            .await?;
+        publish_stale(library, stale).await?;
+    } else {
+        if let Some(raw_players) = search.player.take() {
+            search.player = Some(names(library, raw_players[0].clone()).await?);
+        }
+        refresh_scope_opt(
+            library,
+            search.database,
+            search.player.clone(),
+            search.independent_only,
+        )
+        .await?;
+    }
     library
         .read(move |db| -> ApiResult<_> {
             let (items, total) = search_read(db, &search)?;

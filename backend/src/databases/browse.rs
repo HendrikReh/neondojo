@@ -4,7 +4,7 @@ mod sqlite;
 pub(crate) use sqlite::{
     ELIGIBLE, analysis_statuses as library_analysis_statuses_on_connection, browse_library,
     filtered_analysis_ids, library_analysis_statuses_on_library, library_insights, library_match,
-    library_matches, unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
+    library_matches, scoped_unrated, unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
 };
 
 // Select the PR source independently of any active whole-match job.

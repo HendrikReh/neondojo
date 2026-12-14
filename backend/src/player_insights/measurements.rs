@@ -464,6 +464,7 @@ async fn phase3_virtual_insights_apply_filters_before_the_limit() {
         database_id: Some(database),
         format: MatchFormatFilter::ExactLength(7),
         last_n_matches: Some(0),
+        ..PlayerStatsQuery::new(InsightPlayer::Virtual(group))
     };
     let empty = app.facade.get_player_insights(request).await.unwrap();
     assert_eq!(empty.matches, 0);

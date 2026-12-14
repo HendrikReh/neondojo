@@ -292,6 +292,37 @@ The summary timer includes the SQLite store read, daily allowance, overview queu
 
 With no Anki homes or local Anki schedules, the queue counts due cards directly and orders only to find the first eligible card. The availability view still applies holds and suspensions. `EXPLAIN QUERY PLAN` shows both membership branches. The overview reads distinct IDs from the covering `deck_cards_card` index. A selected deck seeks memberships by deck ID and skips the collection scan at runtime. Reading the same 512-card deck took 37,206 VM steps in both the 4,096-card regression fixture and the 32,768-card benchmark. Libraries with Anki homes or local Anki schedules retain the [preset query](#study-browser-and-queue-query-plans).
 
+#### Study queue membership and Anki scheduling
+
+Phase 11 streams distinct card IDs into the overview and uses the deck membership index for a selected deck. The preset queue keeps the effective due time for every member, including held and suspended cards, so the total and next due date remain available even when no card is due. Only due cards enter Anki preset processing and ranking.
+
+```sh
+cargo test --locked --release -p neondojo --lib preset_queue_ -- --nocapture --test-threads=1
+cargo test --locked --release -p neondojo --lib study_queue_benchmark -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p neondojo --lib study_query_plans -- --ignored --nocapture --test-threads=1
+```
+
+The queue benchmark uses temporary libraries of 32,768 cards across 64 decks. The sparse case has eight cards due per deck, the half-due cases have 256 and the all-due case has 512. The complete summary includes the store read, daily allowance, queue, review statistics, forecast and next-deck lookup. Each queue timer measures the Rust call within the snapshot, including SQL selection and row decoding. The selected deck contains 512 cards.
+
+| Workload | Complete summary before → after | Summary latency reduction | Overview queue before → after | Selected queue before → after |
+|---|---:|---:|---:|---:|
+| Anki, 1.56% due | 35.938 → 18.685 ms | 48.0% | 33.640 → 16.266 ms | 1.195 → 0.946 ms |
+| Anki, 50% due | 60.925 → 49.216 ms | 19.2% | 59.359 → 46.598 ms | 1.662 → 1.465 ms |
+| Anki, 100% due | 89.911 → 83.540 ms | 7.1% | 85.840 → 78.492 ms | 2.124 → 2.033 ms |
+| Native, 50% due | 21.871 → 20.025 ms | 8.4% | 16.553 → 14.796 ms | 0.289 → 0.268 ms |
+
+The [mixed-library fixture](#study-browser-and-queue-query-plans) has 48,000 cards (40% due), 1,548 shared memberships and 230,400 reviews. Its timings cover execution of prepared SQL through the last row.
+
+| Mixed-library SQL | Before | After | Latency reduction | SQLite VM steps before → after |
+|---|---:|---:|---:|---:|
+| Overview queue | 82.975 ms | 63.980 ms | 22.9% | 10,619,734 → 8,052,248 |
+| Selected deck queue (775 cards) | 2.385 ms | 2.095 ms | 12.2% | 214,655 → 176,905 |
+| Batched deck counts | 66.035 ms | 62.965 ms | 4.6% | 7,210,865 → 6,787,587 |
+
+The comparison used Apple Silicon release binaries with bundled SQLite 3.51.3 and the same benchmark workloads on baseline `965a6e4d` and Phase 11. Each value is the median of ten run medians. The builds alternated first position. Each run discarded one warm-up and timed seven calls or five mixed-library SQL executions. Setup, tracing, plans, assertions and UI rendering were outside the timers. Every complete summary improved in all ten pairs. The all-due selected queue improved in nine pairs.
+
+`EXPLAIN QUERY PLAN` shows `CO-ROUTINE members` in place of a temporary membership table. The overview reads distinct IDs from the covering `deck_cards_card` index without a separate temporary tree for membership deduplication. The sparse regression with 64 due cards out of 4,096 fell from 592,857 to 279,261 VM steps. A separate regression checks a shared review at the instant a hold expires, a suspended review and a future due date.
+
 #### Study browser and queue query plans
 
 Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.

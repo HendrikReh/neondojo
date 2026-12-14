@@ -645,6 +645,18 @@ pub struct DesktopAppContext {
 
 impl Global for DesktopAppContext {}
 
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(crate) struct AnalysisThresholds(pub neondojo::configuration::ErrorThresholds);
+impl Global for AnalysisThresholds {}
+
+impl AnalysisThresholds {
+    pub fn publish(value: neondojo::configuration::ErrorThresholds, cx: &mut gpui_kit::App) {
+        if cx.try_global::<Self>().copied().unwrap_or_default().0 != value {
+            cx.set_global(Self(value));
+        }
+    }
+}
+
 impl DesktopAppContext {
     pub fn new(bootstrap: ResolvedBootstrap) -> Self {
         let themes_dir = bootstrap.custom_themes_dir.clone();

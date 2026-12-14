@@ -118,6 +118,10 @@ actions!(
         PositionsRefresh,
         PositionsNewPosition,
         PositionsToggleBookmark,
+        PositionsPractice,
+        PositionsSimilar,
+        PositionsPin,
+        PositionsReturn,
         // Library
         LibraryRefresh,
         LibrarySelectPage,
@@ -226,6 +230,10 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("r", PositionsRefresh, positions_ctx),
         KeyBinding::new("n", PositionsNewPosition, positions_ctx),
         KeyBinding::new("b", PositionsToggleBookmark, positions_ctx),
+        KeyBinding::new("p", PositionsPractice, positions_ctx),
+        KeyBinding::new("s", PositionsSimilar, positions_ctx),
+        KeyBinding::new("c", PositionsPin, positions_ctx),
+        KeyBinding::new("cmd-[", PositionsReturn, positions_ctx),
         // Library shortcuts (outside text inputs and modals)
         KeyBinding::new("j", LibraryRowNext, library_ctx),
         KeyBinding::new("down", LibraryRowNext, library_ctx),

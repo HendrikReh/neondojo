@@ -28,7 +28,8 @@ use actions::*;
 use browse::*;
 pub(crate) use browse::{
     ANALYSIS_STATUS_FILTERS, DATE_FIELDS, MATCH_TYPES, RESULT_STATES, filtered_analysis_ids,
-    library_insights, library_matches, sort_spec, valid_match_points_range, valid_pr_range,
+    library_insights, library_matches, scoped_unrated, sort_spec, valid_match_points_range,
+    valid_pr_range,
 };
 use repo::*;
 pub(crate) use routes::{

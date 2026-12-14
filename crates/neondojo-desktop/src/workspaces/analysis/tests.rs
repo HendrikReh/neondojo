@@ -421,6 +421,50 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         position_id: "4HPwATDgc/ABMA".to_string(),
         gnubg_match_id: "cInlAAAAAAAE".to_string(),
     };
+    let mut reply = StoredMove {
+        id: Uuid::new_v4(),
+        player: 1,
+        move_no: 2,
+        notation: "drop".into(),
+        ..stored_cube.clone()
+    };
+    let recorded = |reply: &StoredMove| {
+        super::cube_stats::recorded_reply(&[stored_cube.clone(), reply.clone()], cube_move_id)
+    };
+    assert_eq!(recorded(&reply), Some("drop"));
+    // WC2014.xg, game 1, catalog moves 9 and 10.
+    let offer = StoredMove {
+        notation: "Double".into(),
+        move_no: 9,
+        ..stored_cube.clone()
+    };
+    for (action, expected) in [
+        ("Drop", Some("drop")),
+        ("Pass", Some("drop")),
+        ("Take", Some("take")),
+        ("Double", None),
+    ] {
+        let response = StoredMove {
+            notation: action.into(),
+            move_no: 10,
+            ..reply.clone()
+        };
+        assert_eq!(
+            super::cube_stats::recorded_reply(&[offer.clone(), response], cube_move_id),
+            expected
+        );
+    }
+    reply.notation = "take".into();
+    assert_eq!(recorded(&reply), Some("take"));
+    reply.game_no += 1;
+    assert_eq!(recorded(&reply), None);
+    reply.game_no -= 1;
+    reply.player = 0;
+    assert_eq!(recorded(&reply), None);
+    assert_eq!(
+        super::cube_stats::recorded_reply(std::slice::from_ref(&stored_cube), cube_move_id),
+        None
+    );
     let mut cube_review = ReviewDecision {
         imported_rollout_id: None,
         id: "native:101".to_string(),
@@ -775,6 +819,9 @@ fn imported_and_native_comparison_retains_equities_depths_rank_paths_and_source_
         "+0.019616"
     );
     assert!(rows[2].delta(1).is_none());
+    let mut reversed = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], None);
+    reversed[0].reference = 1;
+    assert_eq!(reversed[0].delta(0), rows[0].delta(1).map(|d| -d));
     let sorted = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], Some(Gnubg));
     assert_eq!(sorted[0].display_notation, "24/16");
     assert_eq!(sorted[2].display_notation, "24/18 6/4");
@@ -5248,6 +5295,177 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decis
         window.press("]", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).preview.mode, BoardViewMode::After);
+    })
+    .unwrap();
+}
+
+#[test]
+fn percentile_includes_ties_forced_passes_and_all_ordered_rolls() {
+    use super::candidates::weighted_percentile;
+    let mut snapshot = DiceDistributionSnapshot::from(sample_distribution(0.));
+    assert_eq!(weighted_percentile(&snapshot, 0.), Some(6. / 36.));
+    snapshot.rolls[1].best.notation = "pass".into();
+    snapshot.rolls[1].best.equity = 0.;
+    assert_eq!(weighted_percentile(&snapshot, 0.), Some(8. / 36.));
+    assert_eq!(weighted_percentile(&snapshot, 1.), Some(1.));
+    snapshot.rolls[1].dice = [1, 1];
+    assert_eq!(weighted_percentile(&snapshot, 0.), None);
+    snapshot.rolls.pop();
+    assert_eq!(weighted_percentile(&snapshot, 0.), None);
+}
+
+#[test]
+fn blind_choices_are_unique_legal_boards_and_equivalent_routes_agree() {
+    use super::{candidate_data::board_key, session::legal_plays};
+    let mut pos = sample_position(Uuid::new_v4(), 1, 1);
+    pos.dice = vec![5, 1];
+    assert_eq!(board_key(&pos, "24/23 23/18"), board_key(&pos, "24/18"));
+    for player in [0, 1] {
+        pos.player = player;
+        for dice in [[5, 1], [4, 4]] {
+            pos.dice = dice.to_vec();
+            let choices = legal_plays(&pos);
+            assert!(!choices.is_empty());
+            let mut seen = std::collections::HashSet::new();
+            for (play, board) in choices {
+                assert!(seen.insert(board));
+                assert_eq!(board_key(&pos, &play), format!("board:{board:?}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn transient_hover_and_final_use_the_same_route_without_losing_selection() {
+    use super::{board_pane::BoardPreviewState, candidate_data::CandidatePreview};
+    let pos = sample_position(Uuid::new_v4(), 1, 1);
+    let mut preview = BoardPreviewState {
+        mode: BoardViewMode::After,
+        candidate: Some(CandidatePreview::move_only("8/5 6/5".into())),
+        hover_candidate: Some("13/10 6/5".into()),
+        ..Default::default()
+    };
+    assert_eq!(preview.effective_candidate().unwrap().route, "13/10 6/5");
+    let hovered = preview.final_board(&pos).unwrap();
+    preview.hover_candidate = None;
+    assert_eq!(preview.effective_candidate().unwrap().route, "8/5 6/5");
+    assert_ne!(preview.final_board(&pos).unwrap(), hovered);
+    preview.mode = BoardViewMode::Before;
+    assert!(preview.final_board(&pos).is_none());
+}
+
+#[gpui_kit::test]
+async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestAppContext) {
+    use gpui_kit::{Bounds, WindowBounds, px, size};
+    init_headless_test_env(cx);
+    let (window, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        size(px(1440.), px(900.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                |w, cx| cx.new(|cx| AnalysisWorkspace::new(w, cx)),
+            )
+        })
+        .unwrap();
+    let mid = Uuid::new_v4();
+    let mut pos = sample_position(mid, 1, 1);
+    pos.gnubg_match_id =
+        neondojo_rules::backgammon::ids::match_id(7, [0, 0], 1, 3, false, false, 0, [3, 1]);
+    let plays = super::session::legal_plays(&pos);
+    let last = plays.last().unwrap().0.clone();
+    let candidates = plays
+        .into_iter()
+        .enumerate()
+        .map(|(i, (notation, _))| Candidate {
+            rank: i as i32 + 1,
+            notation,
+            path: None,
+            equity: 0.25 - i as f64 / 100.0,
+            probabilities: vec![0.5, 0.12, 0.01, 0.5, 0.10, 0.01],
+            plies: Some(2),
+        })
+        .collect();
+    cx.update_window(window, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(mid);
+            ws.match_summary = Some(MatchSummary {
+                id: mid,
+                manual_position: false,
+                source_available: true,
+                filename: "review.sgf".into(),
+                format: "sgf".into(),
+                white: "Alice".into(),
+                black: "Bob".into(),
+                match_length: 7,
+                position_count: 1,
+                created_at: Utc::now(),
+            });
+            ws.current_game_no = Some(1);
+            ws.games = vec![MatchGame {
+                cube_enabled: Some(true),
+                result: None,
+                game_no: 1,
+                position_count: 1,
+                white_score: 0,
+                black_score: 0,
+                crawford: false,
+            }];
+            ws.positions = vec![pos.clone()];
+            ws.select_checker_position(pos.id, window, cx);
+            ws.position_result = Some(SelectedPositionAnalysis {
+                analysis_id: "job:test".into(),
+                position_id: pos.id,
+                engine: "GNUbg".into(),
+                depth: Some("2-ply".into()),
+                native_checker_equity_kind: Some(
+                    neondojo::analysis_catalog::NativeCheckerEquityKind::Cubeful,
+                ),
+                records: vec![],
+                decision: None,
+                analysis: Some(Analysis {
+                    engine: "GNUbg".into(),
+                    cube_enabled: Some(true),
+                    plies: 2,
+                    candidates,
+                }),
+            });
+            crate::ui::table::update_preferences("analysis-candidate-table", cx, |prefs| {
+                prefs.sort = Some(crate::local_state::TableSort::new("0", true));
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        entity.update(cx, |ws, cx| ws.step_candidate_preview(1, cx));
+        window.render_frame(cx);
+        assert_eq!(
+            entity.read(cx).preview.candidate.as_ref().unwrap().route,
+            last
+        );
+        window.click("pin-A", cx);
+        window.render_frame(cx);
+        window.click("variations-open", cx);
+        window.render_frame(cx);
+        assert!(window.find("analysis-variations").visible());
+        window.click("return-analysis", cx);
+        window.render_frame(cx);
+        window.click("analysis-test", cx);
+        window.render_frame(cx);
+        assert!(window.find("analysis-blind").visible());
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Before);
+        window.click("attempt-0", cx);
+        window.render_frame(cx);
+        let ws = entity.read(cx);
+        assert!(!ws.session.testing);
+        assert_eq!(ws.selected_checker_decision(), Some(pos.id));
+        assert_eq!(ws.active_position().unwrap().board, pos.board);
+        assert!(window.find("analysis-review-card").visible());
     })
     .unwrap();
 }

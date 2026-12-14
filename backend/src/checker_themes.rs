@@ -203,6 +203,17 @@ pub fn classify(
     best: &str,
     played: &str,
 ) -> Option<Classification> {
+    compare(board, player, dice, best, played).map(|(_, classification)| classification)
+}
+
+/// Produce both inspector views from the same two legal boards and roll counts.
+pub fn compare(
+    board: &[i32; 26],
+    player: i32,
+    dice: [i32; 2],
+    best: &str,
+    played: &str,
+) -> Option<(crate::move_explanation::MoveExplanation, Classification)> {
     if !(0..=1).contains(&player) || dice.iter().any(|die| !(1..=6).contains(die)) {
         return None;
     }
@@ -294,7 +305,10 @@ pub fn classify(
     if matches!(theme, CheckerTheme::Race | CheckerTheme::Bearoff) {
         notes = 0;
     }
-    Some(Classification { theme, notes })
+    Some((
+        crate::move_explanation::MoveExplanation { best: b, played: p },
+        Classification { theme, notes },
+    ))
 }
 
 #[cfg(test)]
