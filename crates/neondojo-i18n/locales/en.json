@@ -650,6 +650,8 @@
     "compareMoves": "Compare moves",
     "cubefulUnit": "Cubeful",
     "cubelessUnit": "Cubeless",
+    "emgHint": "EMG (Equivalent Money Game)\nAt the current cube value, a single win is +1 and a single loss is −1.\nLoss shows how much equity the move gives up compared with the best move.",
+    "mwcHint": "MWC (Match Winning Chance)\nThe player’s chance of winning the whole match after this move.\nIf the best move gives 55% and this move gives 54%, the loss is −1 percentage point (pp).",
     "hoverPreview": "Hover preview",
     "hoverPreviewHint": "Show board arrows while hovering over a candidate move",
     "loss": "Loss",

@@ -650,6 +650,8 @@
     "compareMoves": "Zugvergleich",
     "cubefulUnit": "Mit Doppler",
     "cubelessUnit": "Ohne Doppler",
+    "emgHint": "EMG (Moneygame-Equity)\nBeim aktuellen Dopplerwert zählt ein einfacher Sieg +1 und eine einfache Niederlage −1.\nDer Verlust zeigt, wie viel Equity der Zug gegenüber dem besten Zug kostet.",
+    "mwcHint": "MWC (Matchgewinnchance)\nDie Chance, nach diesem Zug das gesamte Match zu gewinnen.\nBringt der beste Zug 55 % und dieser Zug 54 %, beträgt der Verlust −1 Prozentpunkt (Pp.).",
     "hoverPreview": "Hover-Vorschau",
     "hoverPreviewHint": "Zeigt Zugpfeile auf dem Brett beim Überfahren eines Kandidaten",
     "loss": "Verlust",

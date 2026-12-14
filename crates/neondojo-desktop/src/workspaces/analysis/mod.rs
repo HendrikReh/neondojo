@@ -661,9 +661,20 @@ impl AnalysisWorkspace {
 
     /// Toggles visibility when switching workspaces. Preserves all state and
     /// NEVER cancels or drops `job_controller` background subscriptions!
-    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    pub fn set_visible(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
         let became_visible = visible && !self.visible;
         self.visible = visible;
+        // Library and Players can start analyses while this match stays mounted.
+        // Reopening the same decision does not trigger a position change.
+        if became_visible
+            && let Some(match_id) = self.match_id
+            && self.match_summary.is_some()
+        {
+            self.job_controller.update(cx, |jobs, cx| {
+                jobs.attach_existing_match_jobs(match_id, cx);
+            });
+            self.refresh_catalog(match_id, None, window, cx);
+        }
         if became_visible
             && self.active_tab == AnalysisDetailTab::Notes
             && let Some(key) = self.current_note_target_key()
@@ -1061,12 +1072,16 @@ impl AnalysisWorkspace {
                 {
                     self.refresh_catalog(*match_id, None, window, cx);
                     if let Some(gno) = self.current_game_no {
-                        let target =
-                            self.active_recorded_move()
-                                .map(|mv| AnalysisTarget::RecordedMove {
-                                    id: mv.id,
-                                    show_note: false,
-                                });
+                        let target = self
+                            .active_recorded_move()
+                            .map(|mv| AnalysisTarget::RecordedMove {
+                                id: mv.id,
+                                show_note: false,
+                            })
+                            .or_else(|| {
+                                self.selected_checker_decision()
+                                    .map(AnalysisTarget::Checker)
+                            });
                         self.load_game_data(*match_id, gno, target, window, cx);
                     }
                     if self.active_tab == AnalysisDetailTab::Statistics {

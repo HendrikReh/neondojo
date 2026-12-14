@@ -488,6 +488,7 @@ fn render_candidates_subtab(
                             .child(
                                 ActionButton::new("candidates-unit-emg")
                                     .label("EMG")
+                                    .tooltip(I18n::t(locale, "candidate", "emgHint"))
                                     .active(display_mode == EquityDisplayMode::Emg)
                                     .palette(p)
                                     .on_click(move |_, w, cx| {
@@ -497,6 +498,7 @@ fn render_candidates_subtab(
                             .child(
                                 ActionButton::new("candidates-unit-mwc")
                                     .label("MWC")
+                                    .tooltip(I18n::t(locale, "candidate", "mwcHint"))
                                     .active(display_mode == EquityDisplayMode::Mwc)
                                     .palette(p)
                                     .on_click(move |_, w, cx| {
@@ -1415,7 +1417,7 @@ fn render_opening_book_section(
     box_el
 }
 
-// ── 3-Engine Compare Moves Matrix ────────────────────────────────────────────
+// ── Compare Moves Matrix ─────────────────────────────────────────────────────
 
 fn render_compare_subtab(
     props: &CheckerViewProps<'_>,
@@ -1724,6 +1726,25 @@ fn render_compare_subtab(
     let loss_label = I18n::t(locale, "candidate", "loss");
     let depth_label = I18n::t(locale, "app", "analysis.depth");
     let has_comparison = loaded.len() > 1;
+    // Reserve room for the widest rank and its arrow so equity stays aligned down a column.
+    let rank_gap = px(12.);
+    let rank_heading = table_text_width(window, rank_label, FONT_SIZE_MICRO, FontWeight::MEDIUM);
+    let rank_widths = CompareEngineSlot::ALL.map(|slot| {
+        let largest = props.compare_slots[slot as usize]
+            .iter()
+            .filter_map(|c| rank_of(slot, c))
+            .max()
+            .unwrap_or(1);
+        let arrow = if slot == reference { "" } else { " ↓" };
+        table_text_width(
+            window,
+            &format!("#{largest}{arrow}"),
+            FONT_SIZE_TABLE,
+            FontWeight::NORMAL,
+        )
+        .max(rank_heading)
+        .ceil()
+    });
     let best = props
         .compare_slots
         .map(|list| list.iter().find(|candidate| candidate.rank() == 1));
@@ -1739,7 +1760,7 @@ fn render_compare_subtab(
         let default = if props.compare_slots[si].is_empty() {
             Fixed(124.)
         } else {
-            Fill(124.)
+            Fill(184.)
         };
         widths.push(layout.width(col_idx + 1, default));
     }
@@ -1811,10 +1832,19 @@ fn render_compare_subtab(
                                     )
                                 },
                             ))
-                            .child(div().text_micro().child(match source {
-                                Some(unit) => format!("{rank_label} · {equity_label} ({unit})"),
-                                None => format!("{rank_label} · {equity_label}"),
-                            }))
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .text_micro()
+                                    .gap(rank_gap)
+                                    .child(
+                                        div().w(rank_widths[si]).flex_shrink_0().child(rank_label),
+                                    )
+                                    .child(div().min_w_0().child(match source {
+                                        Some(unit) => format!("{equity_label} ({unit})"),
+                                        None => equity_label.to_owned(),
+                                    })),
+                            )
                     }),
             ),
     );
@@ -1956,14 +1986,20 @@ fn render_compare_subtab(
                                 .h_flex()
                                 .flex_wrap()
                                 .items_center()
-                                .gap_x(px(8.))
+                                .gap_x(px(12.))
+                                .gap_y(px(3.))
                                 .child(
                                     div()
                                         .h_flex()
                                         .items_center()
-                                        .gap(px(5.))
+                                        .gap(rank_gap)
                                         .flex_shrink_0()
-                                        .child(field("rank", rank_text).text_color(p.muted))
+                                        .child(
+                                            field("rank", rank_text)
+                                                .w(rank_widths[si])
+                                                .whitespace_nowrap()
+                                                .text_color(p.muted),
+                                        )
                                         .child(
                                             field("equity", candidate.equity_text(locale, digits))
                                                 .font_weight(FontWeight::MEDIUM),
