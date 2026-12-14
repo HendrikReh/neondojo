@@ -2669,7 +2669,7 @@ impl AnalysisWorkspace {
                     .await?;
                 collected.extend(
                     page.items
-                        .iter()
+                        .into_iter()
                         .filter_map(session::ErrorPoint::from_review),
                 );
                 after = page.next_cursor;
@@ -2690,7 +2690,7 @@ impl AnalysisWorkspace {
                         .iter()
                         .filter_map(session::ErrorPoint::checker)
                         .collect();
-                    ws.session.points = errors;
+                    ws.session.points = errors.into_iter().map(Rc::new).collect();
                 } else {
                     ws.session.failed = true;
                 }
@@ -4602,6 +4602,15 @@ impl AnalysisWorkspace {
         cx.notify();
     }
 
+    fn finish_splitter_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging_splitter {
+            self.dragging_splitter = false;
+            self.board_widths.commit_edit();
+            self.persist_board_widths(cx);
+            cx.notify();
+        }
+    }
+
     fn adjust_splitter(&mut self, delta: i32, cx: &mut Context<Self>) {
         self.board_widths
             .adjust(self.active_tab, delta, self.last_viewport_width);
@@ -6070,24 +6079,30 @@ impl Render for AnalysisWorkspace {
                 }
             }))
             .on_mouse_move(cx.listener(|ws, ev: &MouseMoveEvent, _window, cx| {
-                if ws.dragging_splitter {
-                    let dx = f32::from(ev.position.x) - ws.drag_start_x;
-                    let target = (ws.drag_start_width + dx).round() as i32;
-                    ws.board_widths
-                        .set_width(ws.active_tab, target, ws.last_viewport_width);
-                    cx.notify();
+                if !ws.dragging_splitter {
+                    return;
+                }
+                if !ev.dragging() {
+                    // A release can be lost when the window loses focus.
+                    ws.finish_splitter_drag(cx);
+                    return;
+                }
+                let dx = f32::from(ev.position.x) - ws.drag_start_x;
+                let target = (ws.drag_start_width + dx).round() as i32;
+                ws.board_widths
+                    .set_width(ws.active_tab, target, ws.last_viewport_width);
+                cx.notify();
+            }))
+            // The resize handle occludes the workspace hitbox, so a release
+            // right over the divider counts as outside the workspace.
+            .capture_any_mouse_up(cx.listener(|ws, ev: &MouseUpEvent, _, cx| {
+                if ev.button == MouseButton::Left {
+                    ws.finish_splitter_drag(cx);
                 }
             }))
-            .on_mouse_up(
+            .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|ws, _ev: &MouseUpEvent, _window, cx| {
-                    if ws.dragging_splitter {
-                        ws.dragging_splitter = false;
-                        ws.board_widths.commit_edit();
-                        ws.persist_board_widths(cx);
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|ws, _: &MouseUpEvent, _, cx| ws.finish_splitter_drag(cx)),
             )
             .child(header_el)
             .when(
@@ -6095,7 +6110,7 @@ impl Render for AnalysisWorkspace {
                     self.active_tab,
                     AnalysisDetailTab::Overview | AnalysisDetailTab::Cube
                 ),
-                |el| el.child(self.session_bar(p, cx)),
+                |el| el.child(self.session_bar(f32::from(window.viewport_size().height), p, cx)),
             )
             .when_some(
                 self.game_error.as_ref().or_else(|| {

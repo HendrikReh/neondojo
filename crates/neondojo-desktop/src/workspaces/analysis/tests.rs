@@ -1294,12 +1294,12 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
     .unwrap();
 }
 
-#[gpui_kit::test]
-async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
+fn open_analysis_with_position(
     cx: &mut TestAppContext,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<AnalysisWorkspace>,
 ) {
-    use gpui_kit::{px, size};
-
     init_headless_test_env(cx);
     let (window, workspace) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -1319,6 +1319,236 @@ async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
         });
     })
     .unwrap();
+    (window, workspace)
+}
+
+#[gpui_kit::test]
+fn board_splitter_commits_on_release_over_the_handle(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px, size};
+
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, size(px(1440.), px(900.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let start = window.find("analysis-board-splitter").bounds().center();
+        let width = window.find("analysis-board-pane").bounds().size.width;
+        window.drag(start, point(start.x - px(80.), start.y), cx);
+        let resized = width - px(80.);
+        assert_eq!(
+            window.find("analysis-board-pane").bounds().size.width,
+            resized
+        );
+        assert_eq!(
+            cx.global::<LocalUiState>().analysis_board_widths.overview,
+            Some(f32::from(resized) as u32)
+        );
+        window.click("analysis-board-splitter", cx);
+        window.simulate_mouse_move(start, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("analysis-board-pane").bounds().size.width,
+            resized
+        );
+        assert!(!workspace.read(cx).dragging_splitter);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn board_splitter_ignores_hover_after_a_missed_release(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, point, px, size};
+
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, size(px(1440.), px(900.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let start = window.find("analysis-board-splitter").bounds().center();
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                pressed_button: Some(MouseButton::Left),
+                position: point(start.x - px(40.), start.y),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+        let resized = workspace.read(cx).board_widths.widths.overview;
+        assert!(resized.is_some());
+        // The window never received mouse-up. The next movement has no button down.
+        window.simulate_mouse_move(start, cx);
+        assert_eq!(workspace.read(cx).board_widths.widths.overview, resized);
+        assert_eq!(
+            cx.global::<LocalUiState>().analysis_board_widths.overview,
+            resized
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn loss_timeline_shows_each_filtered_play_and_jumps_to_its_decision(cx: &mut TestAppContext) {
+    use super::session::ErrorPoint;
+    use gpui_kit::{px, size};
+    use neondojo_i18n::Locale;
+
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, size(px(1280.), px(800.)));
+    cx.update_window(window, |_, window, cx| {
+        crate::i18n::set_locale(Locale::En, cx);
+        let target = workspace.update(cx, |ws, cx| {
+            let position = sample_position(ws.match_id.unwrap(), 1, 2);
+            let target = position.id;
+            ws.current_game_no = Some(1);
+            ws.positions.push(position);
+            ws.games = vec![MatchGame {
+                game_no: 1,
+                position_count: 2,
+                white_score: 0,
+                black_score: 0,
+                crawford: false,
+                cube_enabled: Some(true),
+                result: None,
+            }];
+            let mut row = ReviewDecision {
+                id: "offer".into(),
+                game_no: 1,
+                position_uuid: None,
+                move_id: None,
+                review_position: None,
+                next_checker_no: None,
+                imported_rollout_id: None,
+                decision: Decision {
+                    decision_no: 3,
+                    checker_no: None,
+                    player: 0,
+                    kind: "cube".into(),
+                    played: "no double".into(),
+                    best: "double".into(),
+                    played_equity: Some(0.1),
+                    best_equity: Some(0.351234),
+                    equity_loss: 0.251234,
+                    severity: "blunder".into(),
+                    dice: None,
+                    evaluation_status: "evaluated".into(),
+                    checker_candidates: vec![],
+                    cube_evaluation: None,
+                },
+                source: AssessmentSource::Native,
+                engine: "GNUbg".into(),
+                depth: None,
+                depth_plies: None,
+                job_id: None,
+            };
+            ws.session
+                .points
+                .push(ErrorPoint::from_review(row.clone()).unwrap().into());
+            row.id = "play".into();
+            row.position_uuid = Some(target);
+            row.decision.decision_no = 4;
+            row.decision.checker_no = Some(2);
+            row.decision.kind = "checker".into();
+            row.decision.player = 1;
+            row.decision.dice = Some([3, 1]);
+            row.decision.played = "13/10 6/5".into();
+            row.decision.best = "8/5 6/5".into();
+            row.decision.best_equity = Some(0.185);
+            row.decision.equity_loss = 0.085;
+            ws.session
+                .points
+                .push(ErrorPoint::from_review(row.clone()).unwrap().into());
+            for ply in 3..=12 {
+                let position = sample_position(ws.match_id.unwrap(), 1, ply);
+                row.id = format!("play-{ply}");
+                row.position_uuid = Some(position.id);
+                row.decision.decision_no = ply * 2;
+                row.decision.checker_no = Some(ply);
+                ws.positions.push(position);
+                ws.session
+                    .points
+                    .push(ErrorPoint::from_review(row.clone()).unwrap().into());
+            }
+            cx.notify();
+            target
+        });
+        window.click("analysis-timeline", cx);
+        let offer = window.find("loss-offer");
+        let play = window.find("loss-play");
+        for (row, fields) in [
+            (
+                &offer,
+                [
+                    "Game 1",
+                    "#3",
+                    "White",
+                    "No double",
+                    "Double",
+                    "0.251234 EMG",
+                ],
+            ),
+            (
+                &play,
+                ["Game 1", "#4", "Black", "13/10 6/5", "8/5 6/5", "0.085 EMG"],
+            ),
+        ] {
+            for field in fields {
+                assert!(row.label().unwrap().contains(field), "missing {field}");
+            }
+            assert!(row.bounds().right() <= window.viewport_size().width);
+        }
+        assert!(offer.bounds().bottom() <= play.bounds().top());
+        window.click("loss-play", cx);
+        assert_eq!(
+            workspace.read(cx).active_checker_position_id(),
+            Some(target)
+        );
+        assert_eq!(window.find("loss-play").selected(), Some(true));
+
+        // The clicked row eventually leaves the virtual list. Keyboard navigation
+        // must continue to move the board and keep each new selection in view.
+        window.click("analysis-mixed", cx);
+        window.click("loss-play", cx);
+        for ply in 3..=12 {
+            window.press("e", cx);
+            assert_eq!(workspace.read(cx).active_position().unwrap().ply, ply);
+            let current = window.find(format!("loss-play-{ply}"));
+            assert_eq!(current.selected(), Some(true));
+            assert!(current.visible());
+        }
+
+        crate::i18n::set_locale(Locale::De, cx);
+        workspace.update(cx, |ws, cx| {
+            ws.move_player_filter = Some(0);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("loss-play").is_none());
+        let offer = window.find("loss-offer");
+        let label = offer.label().unwrap();
+        assert!(label.contains("Nicht doppeln") && label.contains("0,251234 EMG"));
+        window.click("loss-offer", cx);
+        assert_eq!(workspace.read(cx).active_tab, AnalysisDetailTab::Cube);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    let (window, workspace) = open_analysis_with_position(cx);
 
     for (width, height) in crate::tests::supported_desktop_viewports() {
         cx.simulate_window_resize(window, size(px(width), px(height)));
