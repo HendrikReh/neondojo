@@ -42,7 +42,7 @@ Use **Rows per page** below the match table, Player Directory, player match list
 - **Selection & study** shows checked matches across pages with scores, PR, profiles, luck, analysis, tags and review state. Choose **Compare losses** to fetch coverage and checker and cube loss by player for the selected analyses. Only complete results contribute whole-match totals. Uncheck any row to remove it. Enter a name and choose **Create deck** to use the existing Study suggestions for both sides, up to 10 native mistakes per match at a normalized equity loss of at least 0.040. Existing cards share their review schedule. The deck is created first and can be empty. Check the added, skipped and failed counts after the operation.
 - Stop preparation to discard a pending bulk preview. During submission, **Stop adding jobs** finishes the current request and leaves accepted jobs in the queue. Retry unsubmitted or failed matches from the dialog.
 
-See the [Match database review](../review/match-database.md) for the assessment and performance experiments.
+See the [Match database review](https://github.com/HendrikReh/neondojo/blob/main/docs/review/match-database.md) for the assessment and performance experiments.
 
 ### Duplicate match finder
 

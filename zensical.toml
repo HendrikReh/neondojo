@@ -10,7 +10,6 @@ exclude_docs = """
 /research/
 /review/
 /reviews/
-/review/
 /design/logo/
 """
 nav = [
