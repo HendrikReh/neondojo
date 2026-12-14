@@ -23,7 +23,7 @@ pub(super) struct Preset {
     min_lapse: u32,
     graduate_good: u32,
     graduate_easy: u32,
-    retention: f32,
+    pub(super) retention: f32,
     historical_retention: f32,
     parameters: Vec<f32>,
 }

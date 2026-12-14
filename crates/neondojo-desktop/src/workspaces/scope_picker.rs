@@ -253,5 +253,6 @@ pub(super) fn test_database(name: &str) -> Database {
         updated_at: now,
         match_count: 0,
         analyzed_count: 0,
+        eligible_count: 0,
     }
 }

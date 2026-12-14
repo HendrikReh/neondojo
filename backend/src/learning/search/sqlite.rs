@@ -103,6 +103,10 @@ pub(in crate::learning) fn filters(
                 let now = sql.bind(now.timestamp_micros());
                 sql.push(&format!(" AND c.due_at <= {now} AND EXISTS (SELECT 1 FROM study_card_availability a WHERE a.id=c.id AND a.study_due_at <= {now})"))
             }
+            CardReviewState::Difficult => sql.push(" AND (
+                EXISTS (SELECT 1 FROM card_reviews r WHERE r.card_id=c.id AND r.rating='again' LIMIT 1 OFFSET 1)
+                OR EXISTS (SELECT 1 FROM review_sessions r WHERE r.card_id=c.id
+                    AND r.attempt_result ->> 'verdict'='error' LIMIT 1 OFFSET 1))"),
             CardReviewState::Reviewed => sql.push(" AND c.review_count + c.anki_review_count > 0"),
         };
     }
@@ -288,6 +292,27 @@ fn page_queries(
     (count, sql)
 }
 
+fn study_holds(
+    db: &Connection,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> rusqlite::Result<Vec<(Uuid, super::StudyHold)>> {
+    db.prepare(
+        "SELECT card_id,held_until FROM anki_imported_progress
+                 WHERE card_id IN (SELECT unhex(value) FROM json_each(?1)) AND held_until>?2",
+    )?
+    .query_map(params![Ids(ids), now.timestamp_micros()], |r| {
+        let until: i64 = r.get(1)?;
+        let hold = if until == i64::MAX {
+            super::StudyHold::Suspended
+        } else {
+            super::StudyHold::BuriedUntil(r.get::<_, crate::sqlite_store::codec::Micros>(1)?.0)
+        };
+        Ok((r.get::<_, Id>(0)?.0, hold))
+    })?
+    .collect::<rusqlite::Result<_>>()
+}
+
 pub(super) async fn page(
     library: &Store,
     q: CardQuery,
@@ -295,6 +320,7 @@ pub(super) async fn page(
     limit: i64,
     offset: Option<i64>,
     sort: Option<(CardTableSort, bool)>,
+    exact: bool,
 ) -> ApiResult<PageRows> {
     library
         .read(move |db| {
@@ -303,15 +329,20 @@ pub(super) async fn page(
             }
             let now = Utc::now();
             let (count, sql) = page_queries(&q, deck, now, limit, offset, sort);
-            let total: i64 = db.query_row(
-                &count.text,
-                rusqlite::params_from_iter(&count.params),
-                |row| row.get(0),
-            )?;
             let mut rows = db
                 .prepare(&sql.text)?
                 .query_map(rusqlite::params_from_iter(&sql.params), card_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            // A window needs just a lower bound. Keep the existing API's exact snapshot count.
+            let total = if exact {
+                db.query_row(
+                    &count.text,
+                    rusqlite::params_from_iter(&count.params),
+                    |r| r.get(0),
+                )?
+            } else {
+                offset.unwrap_or_default() + rows.len() as i64
+            };
             let more = PageRows::cut(&mut rows, limit);
             let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
             let (memberships, notes) = if ids.is_empty() {
@@ -345,13 +376,34 @@ pub(super) async fn page(
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 (memberships, notes)
             };
+            let holds = study_holds(db, &ids, now)?;
             Ok(PageRows {
+                holds,
                 total,
                 rows,
                 more,
                 memberships,
                 notes,
             })
+        })
+        .await
+}
+
+pub(super) async fn count(library: &Store, query: CardQuery) -> ApiResult<i64> {
+    prepare_game_plans(library, &query).await?;
+    library
+        .read(move |db| {
+            if let Some(deck) = query.deck_id {
+                require_deck(db, deck)?;
+            }
+            let mut sql = Sql::default();
+            sql.push("SELECT count(*) FROM learning_cards c");
+            filters(&mut sql, &query, query.deck_id, Utc::now());
+            Ok(
+                db.query_row(&sql.text, rusqlite::params_from_iter(&sql.params), |r| {
+                    r.get(0)
+                })?,
+            )
         })
         .await
 }
@@ -418,7 +470,15 @@ pub(super) async fn card(library: &Store, id: Uuid) -> ApiResult<Option<CardRows
                 .query_map([Id(id)], |row| Ok((row.get::<_, Id>(0)?.0, row.get(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let notes = notes(db, id)?;
-            Ok(Some(CardRows { row, decks, notes }))
+            let hold = study_holds(db, &[id], Utc::now())?
+                .pop()
+                .map(|(_, hold)| hold);
+            Ok(Some(CardRows {
+                row,
+                decks,
+                notes,
+                hold,
+            }))
         })
         .await
 }

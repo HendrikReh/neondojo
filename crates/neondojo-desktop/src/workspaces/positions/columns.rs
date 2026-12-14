@@ -523,6 +523,7 @@ pub fn toggle_position_selection(
 pub const DEFAULT_DECISION_VISIBLE_COLUMNS: &[DecisionTableColumn] = &[
     DecisionTableColumn::Match,
     DecisionTableColumn::Move,
+    DecisionTableColumn::Dice,
     DecisionTableColumn::Kind,
     DecisionTableColumn::Score,
     DecisionTableColumn::Cube,
@@ -535,6 +536,7 @@ pub const DEFAULT_DECISION_VISIBLE_COLUMNS: &[DecisionTableColumn] = &[
 /// Columns of the All Analyzed Decisions table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DecisionTableColumn {
+    Dice,
     Match,
     Move,
     Kind,
@@ -553,6 +555,7 @@ impl DecisionTableColumn {
     pub const ALL: &'static [Self] = &[
         Self::Match,
         Self::Move,
+        Self::Dice,
         Self::Kind,
         Self::GamePlan,
         Self::Theme,
@@ -574,6 +577,7 @@ impl DecisionTableColumn {
         match self {
             Self::Match => Sort::Match,
             Self::Move => Sort::Move,
+            Self::Dice => Sort::Dice,
             Self::Kind => Sort::Kind,
             Self::GamePlan => Sort::GamePlan,
             Self::Theme => Sort::Theme,
@@ -598,6 +602,11 @@ impl DecisionTableColumn {
                 id: "move",
                 min_width: 48,
                 default_width: 62,
+            },
+            Self::Dice => ColumnSpec {
+                id: "dice",
+                min_width: 42,
+                default_width: 56,
             },
             Self::Kind => ColumnSpec {
                 id: "kind",
@@ -659,7 +668,7 @@ impl DecisionTableColumn {
     pub const fn is_numeric(self) -> bool {
         matches!(
             self,
-            Self::Move | Self::Score | Self::Cube | Self::Loss | Self::PlayedOn
+            Self::Move | Self::Dice | Self::Score | Self::Cube | Self::Loss | Self::PlayedOn
         )
     }
 }

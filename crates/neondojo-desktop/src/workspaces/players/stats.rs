@@ -1,16 +1,5 @@
-//! Stats tab of a player profile — 2-column desktop bento grid.
-//!
-//! Layout:
-//! - Unified single-row filter bar (Period, Without learning aids, Database, Format, Last N,
-//!   inline loading state, mixed-sources badge, and `(i)` tooltip)
-//! - Row 1: Stretched equal-width KPI strip (`Matches`, `Won–lost`, `Win rate`,
-//!   `Opening % (won–lost)`, `Form Δ`)
-//! - Row 2: `PR over time` (compact 1-line banner + inline `Analyze unrated matches…` when
-//!   `< 2` rated matches; single `PlayerRatingTrendView` with profile selector when `>= 2`)
-//! - Row 3 (2-column bento): `Results by match length` + `Rivals` (with `Compare ⇄` shortcut)
-//! - Row 4 (2-column bento): `Luck` (4 display modes + `Skill vs. luck` summary + interactive
-//!   click-to-open-match chart) + `Dice` (`All | Opening | Contact | Race`, inline summary strip
-//!   with doubles % and pip diff ± SE, and interactive roll-shares chart)
+//! Player Stats. The scoped match selection drives the record, trends, analysis
+//! actions, rivals, and dice. Career PR uses the complete active profile history.
 
 use super::insight_charts::{
     LuckBarStyle, RollShareItem, SignedBarPoint, SignedBarsConfig, roll_shares, signed_bars,
@@ -46,7 +35,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::databases::{Database, MatchDate};
+use neondojo::databases::Database;
 use neondojo::player_directory::PlayerRatingPoint;
 use neondojo::player_insights::{
     DicePhase, InsightPlayer, MatchOutcome, PlayerStats, ROLLS, RollCounts, luck::LuckProgress,
@@ -74,14 +63,40 @@ enum LuckState {
     Failed,
 }
 
-/// Recent-10 rated matches PR vs career PR summary for the `Form Δ` KPI.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct FormDelta {
-    pub recent_pr: f64,
-    pub career_pr: f64,
-    /// `recent_pr - career_pr`: negative means improving (lower PR).
-    pub delta: f64,
-    pub has_delta: bool,
+/// Computed on profile and report changes, outside the render path.
+#[derive(Clone, Copy, Debug, Default)]
+struct Form {
+    recent: Option<f64>,
+    previous: Option<f64>,
+    career: Option<f64>,
+    spread: Option<f64>,
+    rated: usize,
+}
+
+impl Form {
+    fn new(points: &[PlayerRatingPoint], history: &[PlayerRatingPoint]) -> Self {
+        let profile = points.first().map(|pt| &pt.profile);
+        let career = profile.and_then(|name| {
+            let mut n = 0;
+            let mut total = 0.;
+            for pt in history.iter().filter(|pt| &pt.profile == name) {
+                n += pt.decisions.max(0);
+                total += pt.value * pt.decisions.max(0) as f64;
+            }
+            (n > 0).then(|| total / n as f64)
+        });
+        Self {
+            recent: weighted_pr(&points[points.len().saturating_sub(RATING_WINDOW)..]),
+            previous: previous_ten_delta(points),
+            career,
+            spread: pr_spread(points),
+            rated: points
+                .iter()
+                .map(|p| p.match_id)
+                .collect::<HashSet<_>>()
+                .len(),
+        }
+    }
 }
 
 /// Decision-weighted mean PR over `points` (plain mean if decisions sum to `<= 0`).
@@ -102,21 +117,27 @@ fn weighted_pr(points: &[PlayerRatingPoint]) -> Option<f64> {
     }
 }
 
-/// Computes last-10 rated matches PR vs career PR from chronological rating points.
-pub(super) fn compute_form_delta(points: &[PlayerRatingPoint]) -> Option<FormDelta> {
+fn previous_ten_delta(points: &[PlayerRatingPoint]) -> Option<f64> {
+    let split = points.len().checked_sub(RATING_WINDOW)?;
+    let start = split.checked_sub(RATING_WINDOW)?;
+    Some(weighted_pr(&points[split..])? - weighted_pr(&points[start..split])?)
+}
+
+/// Descriptive population standard deviation of per-match PR within the selection.
+fn pr_spread(points: &[PlayerRatingPoint]) -> Option<f64> {
     if points.len() < 2 {
         return None;
     }
-    let career_pr = weighted_pr(points)?;
-    let start = points.len().saturating_sub(RATING_WINDOW);
-    let recent_pr = weighted_pr(&points[start..])?;
-    let has_delta = points.len() > RATING_WINDOW;
-    Some(FormDelta {
-        recent_pr,
-        career_pr,
-        delta: recent_pr - career_pr,
-        has_delta,
-    })
+    let n = points.len() as f64;
+    let mean = points.iter().map(|pt| pt.value).sum::<f64>() / n;
+    Some(
+        (points
+            .iter()
+            .map(|pt| (pt.value - mean).powi(2))
+            .sum::<f64>()
+            / n)
+            .sqrt(),
+    )
 }
 
 /// Sample mean, doubles share, and sample variance of roll pips from [`RollCounts`].
@@ -164,7 +185,9 @@ pub struct PlayerStatsView {
     history: Vec<PlayerRatingPoint>,
     match_contexts: HashMap<Uuid, RatingPointContext>,
     trend_view: Option<(Entity<PlayerRatingTrendView>, Subscription)>,
+    form: Form,
     stats: Option<PlayerStats>,
+    all_rivals: bool,
     loading: bool,
     error: Option<SharedString>,
     dice_phase: DicePhaseFilter,
@@ -203,7 +226,9 @@ impl PlayerStatsView {
             history,
             match_contexts: HashMap::new(),
             trend_view: None,
+            form: Form::default(),
             stats: None,
+            all_rivals: false,
             loading: false,
             error: None,
             dice_phase,
@@ -215,7 +240,7 @@ impl PlayerStatsView {
             _luck_patch_task: None,
         };
         view.rebuild_trend(cx);
-        view.load(cx);
+        view.load(false, cx);
         view
     }
 
@@ -223,7 +248,6 @@ impl PlayerStatsView {
         self.player
     }
 
-    #[allow(dead_code)]
     pub fn filter(&self) -> StatsFilter {
         self.filter
     }
@@ -249,28 +273,16 @@ impl PlayerStatsView {
         }
     }
 
-    /// Updates optional opponent/score metadata shown in the PR trend tooltip.
-    #[allow(dead_code)]
-    pub fn set_match_contexts(
-        &mut self,
-        contexts: HashMap<Uuid, RatingPointContext>,
-        cx: &mut Context<Self>,
-    ) {
-        self.match_contexts = contexts.clone();
-        if let Some((trend, _)) = &self.trend_view {
-            trend.update(cx, |view, cx| view.set_match_contexts(contexts, cx));
-        }
-    }
-
-    /// Updates filters in place without re-emitting [`PlayerDetailEvent::FilterChanged`].
     pub fn set_filter(&mut self, filter: StatsFilter, cx: &mut Context<Self>) {
         if self.filter == filter {
             return;
         }
         self.filter = filter;
+        self.stats = None;
         self.cancel_luck_work();
-        self.rebuild_trend(cx);
-        self.load(cx);
+        self.luck_error = None;
+        self.form = Form::default();
+        self.load(true, cx);
     }
 
     /// Pauses background luck calculation while the Stats tab or Players workspace
@@ -299,7 +311,7 @@ impl PlayerStatsView {
     #[allow(dead_code)]
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.cancel_luck_work();
-        self.load(cx);
+        self.load(false, cx);
     }
 
     /// Starts or resumes luck calculation on user request (e.g. from Insights).
@@ -330,10 +342,13 @@ impl PlayerStatsView {
     }
 
     fn filtered_history(&self) -> Vec<PlayerRatingPoint> {
-        let since = self.filter.since().map(MatchDate::from);
+        let Some(stats) = &self.stats else {
+            return Vec::new();
+        };
+        let ids: HashSet<_> = stats.selection.iter().map(|m| m.id).collect();
         self.history
             .iter()
-            .filter(|point| since.is_none_or(|since| point.date >= since))
+            .filter(|point| ids.contains(&point.match_id))
             .cloned()
             .collect()
     }
@@ -347,6 +362,7 @@ impl PlayerStatsView {
 
         if profiles.is_empty() {
             self.trend_view = None;
+            self.form = Form::new(&points[..points.len().min(1)], &self.history);
             return;
         }
 
@@ -364,19 +380,31 @@ impl PlayerStatsView {
                 trend.set_match_contexts(contexts, cx);
                 trend
             });
-            let sub = cx.subscribe(&view, |_, _, event: &RatingTrendEvent, cx| match event {
-                RatingTrendEvent::OpenMatch(match_id) => {
-                    cx.emit(PlayerDetailEvent::OpenMatch(*match_id));
-                }
-            });
+            let sub = cx.subscribe(
+                &view,
+                |stats, trend, event: &RatingTrendEvent, cx| match event {
+                    RatingTrendEvent::ProfileChanged => {
+                        stats.form = Form::new(trend.read(cx).points(), &stats.history);
+                        cx.notify();
+                    }
+                    RatingTrendEvent::OpenMatch(match_id) => {
+                        cx.emit(PlayerDetailEvent::OpenMatch(*match_id));
+                    }
+                },
+            );
             self.trend_view = Some((view, sub));
         }
+        self.form = Form::new(self.active_trend_points(cx), &self.history);
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
-        let query = self.filter.query(self.player);
+    fn load(&mut self, debounce: bool, cx: &mut Context<Self>) {
+        let mut query = self.filter.query(self.player);
+        query.all_rivals = self.all_rivals;
         let locale = current_locale(cx);
         let Some(task) = spawn_facade_read(cx, move |facade| async move {
+            if debounce {
+                tokio::time::sleep(std::time::Duration::from_millis(110)).await;
+            }
             facade.get_player_stats(query).await
         }) else {
             return;
@@ -393,7 +421,21 @@ impl PlayerStatsView {
                 match result {
                     Ok(stats) => {
                         let pending = stats.luck.pending > 0;
+                        view.match_contexts = stats
+                            .selection
+                            .iter()
+                            .map(|m| {
+                                (
+                                    m.id,
+                                    RatingPointContext {
+                                        opponent_name: m.opponent.clone(),
+                                        score_label: m.score.map(|[a, b]| format!("{a}–{b}")),
+                                    },
+                                )
+                            })
+                            .collect();
                         view.stats = Some(stats);
+                        view.rebuild_trend(cx);
                         if view.active && pending && view.luck == LuckState::Idle {
                             view.calculate_luck(cx);
                         }
@@ -458,25 +500,56 @@ impl PlayerStatsView {
 
     /// Quietly refreshes `stats.luck` and `stats.skill_vs_luck` after a luck batch
     /// finishes, avoiding full-page loading flicker.
+    pub fn apply_luck(
+        &mut self,
+        filter: StatsFilter,
+        luck: neondojo::player_insights::LuckStats,
+        cx: &mut Context<Self>,
+    ) {
+        if self.filter == filter
+            && let Some(stats) = &mut self.stats
+        {
+            stats.replace_luck(luck);
+            cx.notify();
+        }
+    }
+
     fn patch_luck_only(&mut self, continue_next_batch: bool, cx: &mut Context<Self>) {
         let query = self.filter.query(self.player);
         let Some(task) = spawn_facade_read(cx, move |facade| async move {
-            facade.get_player_stats(query).await
+            facade.get_player_luck(query).await
         }) else {
             return;
         };
         self._luck_patch_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(fresh)) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update(cx, |view, cx| {
-                let pending = fresh.luck.pending;
+                let fresh = match result {
+                    Ok(Ok(luck)) => luck,
+                    error => {
+                        view.luck = LuckState::Failed;
+                        view.luck_error = Some(match error {
+                            Ok(Err(err)) => format_domain_error(current_locale(cx), &err).into(),
+                            Err(err) => err.to_string().into(),
+                            _ => unreachable!(),
+                        });
+                        cx.notify();
+                        return;
+                    }
+                };
+                let pending = fresh.pending;
+                let done = fresh.points.len();
+                let avg = (done > 0)
+                    .then(|| fresh.points.iter().map(|p| p.net()).sum::<f64>() / done as f64);
                 if let Some(stats) = &mut view.stats {
-                    stats.luck = fresh.luck;
-                    stats.skill_vs_luck = fresh.skill_vs_luck;
-                } else {
-                    view.stats = Some(fresh);
+                    stats.replace_luck(fresh);
                 }
+                cx.emit(PlayerDetailEvent::LuckUpdated(
+                    view.filter,
+                    avg,
+                    done,
+                    pending,
+                ));
                 if continue_next_batch && view.active && pending > 0 && view.luck == LuckState::Idle
                 {
                     view.calculate_luck(cx);
@@ -498,12 +571,10 @@ impl PlayerStatsView {
         self.calculate_luck(cx);
     }
 
-    fn active_trend_points<'a>(&'a self, cx: &'a Context<Self>) -> Vec<PlayerRatingPoint> {
-        if let Some((trend, _)) = &self.trend_view {
-            trend.read(cx).points().to_vec()
-        } else {
-            self.filtered_history()
-        }
+    fn active_trend_points<'a>(&'a self, cx: &'a Context<Self>) -> &'a [PlayerRatingPoint] {
+        self.trend_view
+            .as_ref()
+            .map_or(&[], |(trend, _)| trend.read(cx).points())
     }
 
     fn render_summary(
@@ -511,58 +582,42 @@ impl PlayerStatsView {
         stats: &PlayerStats,
         locale: Locale,
         p: NeonPalette,
-        cx: &Context<Self>,
+        _cx: &Context<Self>,
     ) -> impl IntoElement {
         let record = &stats.record;
-        let openings = stats.dice.opening_rolls_won + stats.dice.opening_rolls_lost;
-        let (opening_val, opening_sub) = if openings > 0 {
-            (
-                format_percent(
-                    locale,
-                    stats.dice.opening_rolls_won as f64 / openings as f64,
-                    0,
-                ),
-                Some(SharedString::from(format!(
-                    "{}–{}",
-                    stats.dice.opening_rolls_won, stats.dice.opening_rolls_lost
-                ))),
-            )
-        } else {
-            ("—".to_owned(), None)
-        };
-
-        let trend_pts = self.active_trend_points(cx);
-        let form = compute_form_delta(&trend_pts);
-        let (form_val, form_sub, form_color) = match form {
-            Some(f) if f.has_delta => {
-                let color = if f.delta < -0.05 {
-                    p.success_text
-                } else if f.delta > 0.05 {
-                    p.bad_text
-                } else {
-                    p.text
-                };
-                (
-                    format_signed_decimal(locale, f.delta, 2, 2),
-                    Some(SharedString::from(format!(
-                        "{} vs {}",
-                        format_pr(locale, f.recent_pr),
-                        format_pr(locale, f.career_pr)
-                    ))),
-                    color,
-                )
-            }
-            Some(f) => (
-                format_pr(locale, f.recent_pr),
-                Some(SharedString::from(format_int(
-                    locale,
-                    trend_pts.len() as i64,
-                ))),
-                p.text,
-            ),
-            None => ("—".to_owned(), None, p.muted),
-        };
-
+        let Form {
+            recent: last,
+            previous,
+            career,
+            spread: sd,
+            rated,
+        } = self.form;
+        let (form_val, form_sub, form_color) = (
+            last.map_or_else(|| "—".to_owned(), |v| format_pr(locale, v)),
+            previous
+                .map(|delta| {
+                    SharedString::from(format!(
+                        "{} {}",
+                        format_signed_decimal(locale, delta, 2, 2),
+                        t(locale, "previousTen")
+                    ))
+                })
+                .or_else(|| {
+                    Some(
+                        format!(
+                            "{} {}",
+                            (2 * RATING_WINDOW).saturating_sub(rated),
+                            t(locale, "moreForComparison")
+                        )
+                        .into(),
+                    )
+                }),
+            match previous {
+                Some(v) if v < 0. => p.success_text,
+                Some(v) if v > 0. => p.bad_text,
+                _ => p.text,
+            },
+        );
         div()
             .id("player-stats-kpi-strip")
             .test_support()
@@ -570,38 +625,47 @@ impl PlayerStatsView {
             .flex_wrap()
             .items_stretch()
             .gap(px(8.0))
-            .child(figure(
-                I18n::t(locale, "player-directory", "matches"),
-                format_int(locale, record.matches as i64),
+            .child(figure_with_subtext(
+                t(locale, "lastTen"),
+                form_val,
+                form_sub,
+                form_color,
+                p,
+            ))
+            .child(figure_with_subtext(
+                t(locale, "career"),
+                career.map_or_else(|| "—".to_owned(), |v| format_pr(locale, v)),
+                last.zip(career).map(|(r, c)| {
+                    format!("Δ {}", format_signed_decimal(locale, r - c, 2, 2)).into()
+                }),
                 p.text,
                 p,
             ))
             .child(figure(
-                t(locale, "wonLost"),
-                format!("{}–{}", record.wins, record.losses),
+                t(locale, "consistency"),
+                sd.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 2, 2)),
                 p.text,
                 p,
             ))
             .child(figure(
+                t(locale, "ratedCount"),
+                format!("{rated} / {}", record.matches),
+                p.text,
+                p,
+            ))
+            .child(figure(
+                t(locale, "analysedMatches"),
+                format!("{} / {}", stats.analysis_sources.total(), record.matches),
+                p.text,
+                p,
+            ))
+            .child(figure_with_subtext(
                 t(locale, "winRate"),
                 record
                     .win_rate()
                     .map_or_else(|| "—".to_owned(), |rate| format_percent(locale, rate, 0)),
+                Some(format!("{} {}–{}", t(locale, "wonLost"), record.wins, record.losses).into()),
                 p.text,
-                p,
-            ))
-            .child(figure_with_subtext(
-                t(locale, "openingRollsWon"),
-                opening_val,
-                opening_sub,
-                p.text,
-                p,
-            ))
-            .child(figure_with_subtext(
-                t(locale, "recentFormDelta"),
-                form_val,
-                form_sub,
-                form_color,
                 p,
             ))
     }
@@ -612,19 +676,13 @@ impl PlayerStatsView {
         p: NeonPalette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        if let Some((trend, _)) = &self.trend_view {
-            return trend.clone().into_any_element();
+        let unrated_count = self.stats.as_ref().map_or(0, |s| s.unrated.len());
+        let trend = self.trend_view.as_ref().map(|(trend, _)| trend.clone());
+        if let Some(chart) = &trend
+            && unrated_count == 0
+        {
+            return chart.clone().into_any_element();
         }
-        let rated_in_period = self
-            .filtered_history()
-            .iter()
-            .map(|pt| pt.match_id)
-            .collect::<HashSet<_>>()
-            .len();
-        let unrated_count = self
-            .stats
-            .as_ref()
-            .map_or(0, |s| s.record.matches.saturating_sub(rated_in_period));
         let entity = cx.entity().downgrade();
         div()
             .id("player-stats-trend-empty")
@@ -654,7 +712,9 @@ impl PlayerStatsView {
                             .text_color(p.text)
                             .child(I18n::t(locale, "player-directory", "prTrend")),
                     )
-                    .child(note(t(locale, "noTrend"), p)),
+                    .when(trend.is_none(), |row| {
+                        row.child(note(t(locale, "noTrend"), p))
+                    }),
             )
             .when(unrated_count > 0, |this| {
                 this.child(
@@ -662,18 +722,23 @@ impl PlayerStatsView {
                         .icon(ActionIconName::Analysis)
                         .label(I18n::format(
                             locale,
-                            "player-directory",
-                            "analyzeRest",
+                            "player-insights",
+                            "analysisSelection",
                             &[("count", Param::from(unrated_count as i64))],
                         ))
                         .palette(p)
                         .on_click(move |_, _, cx| {
-                            let _ = entity.update(cx, |_, cx| {
-                                cx.emit(PlayerDetailEvent::AnalyzeUnrated);
+                            let _ = entity.update(cx, |v, cx| {
+                                if let Some(stats) = &v.stats {
+                                    cx.emit(PlayerDetailEvent::AnalyzeUnrated(
+                                        stats.unrated.clone(),
+                                    ));
+                                }
                             });
                         }),
                 )
             })
+            .when_some(trend, |row, chart| row.child(div().w_full().child(chart)))
             .into_any_element()
     }
 
@@ -755,13 +820,31 @@ impl PlayerStatsView {
             } else {
                 p.muted
             };
+            let ent = cx.entity().downgrade();
+            let points = length.match_length;
             tbl = tbl.child(
-                table::row(
-                    SharedString::from(format!("player-stats-length-{}", length.match_length)),
-                    index + 2,
+                table::activatable(
+                    table::row(
+                        SharedString::from(format!("player-stats-length-{}", length.match_length)),
+                        index + 2,
+                        p,
+                    ),
                     p,
                 )
-                .child(cell(1).text_color(p.text).child(name))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    let _ = ent.update(cx, |v, cx| {
+                        let format = if points == 0 {
+                            neondojo::player_insights::MatchFormatFilter::Money
+                        } else if let Ok(n) = u16::try_from(points) {
+                            neondojo::player_insights::MatchFormatFilter::ExactLength(n)
+                        } else {
+                            return;
+                        };
+                        v.on_user_filter_change(StatsFilter { format, ..v.filter }, cx);
+                    });
+                })
+                .child(cell(1).text_color(p.accent).child(name))
                 .child(
                     cell(2)
                         .tabular_nums()
@@ -832,7 +915,40 @@ impl PlayerStatsView {
     ) -> impl IntoElement {
         let section = card_with_header(
             t(locale, "rivals"),
-            info_icon_tooltip("player-stats-rivals-info", t(locale, "rivalsHint"), p),
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(4.))
+                .when(
+                    self.all_rivals || stats.rivals.len() >= neondojo::player_insights::MAX_RIVALS,
+                    |row| {
+                        let ent = cx.entity().downgrade();
+                        row.child(
+                            ActionButton::new("player-all-rivals")
+                                .ghost()
+                                .palette(p)
+                                .label(t(
+                                    locale,
+                                    if self.all_rivals {
+                                        "topRivals"
+                                    } else {
+                                        "allRivals"
+                                    },
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    let _ = ent.update(cx, |v, cx| {
+                                        v.all_rivals = !v.all_rivals;
+                                        v.reload(cx);
+                                    });
+                                }),
+                        )
+                    },
+                )
+                .child(info_icon_tooltip(
+                    "player-stats-rivals-info",
+                    t(locale, "rivalsHint"),
+                    p,
+                )),
             p,
         )
         .flex_1()
@@ -850,7 +966,7 @@ impl PlayerStatsView {
             (Fixed(58.), t(locale, "ownRate")),
             (Fixed(64.), t(locale, "theirRate")),
             (Fixed(98.), t(locale, "recent")),
-            (Fixed(30.), ""),
+            (Fixed(62.), ""),
         ]);
         let cell = table::cells(&columns);
         let rows = layout.sorted(stats.rivals.iter(), |rival, col| match col {
@@ -988,38 +1104,66 @@ impl PlayerStatsView {
                 let cmp_entity = entity.clone();
                 let cmp_tip: SharedString =
                     format!("{} · {}", t(locale, "compareShort"), rival.name).into();
-                cell(9).h_flex().justify_end().child(
-                    gpui_kit::base::Button::new(SharedString::from(format!(
-                        "player-stats-rival-compare-{index}"
-                    )))
-                    .accessibility_label(cmp_tip.clone())
+                let h2h = entity.clone();
+                cell(9)
                     .h_flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.0))
-                    .h(px(22.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .text_meta()
-                    .text_color(p.muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.selected).border_color(p.accent).text_color(p.accent))
-                    .tooltip(move |window, cx| Tooltip::new(cmp_tip.clone()).build(window, cx))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let _ = cmp_entity.update(cx, |_, cx| {
-                            cx.emit(PlayerDetailEvent::CompareWith(PlayerSelection::Real(
-                                profile_id,
-                            )));
-                        });
-                    })
-                    .child("⇄"),
-                )
+                    .justify_end()
+                    .child(
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "rival-only-{index}"
+                        )))
+                        .accessibility_label(t(locale, "headToHead"))
+                        .text_meta()
+                        .px(px(4.))
+                        .child("H2H")
+                        .tooltip(move |w, cx| Tooltip::new(t(locale, "headToHead")).build(w, cx))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = h2h.update(cx, |v, cx| {
+                                v.on_user_filter_change(
+                                    StatsFilter {
+                                        opponent: Some(profile_id),
+                                        ..v.filter
+                                    },
+                                    cx,
+                                )
+                            });
+                        }),
+                    )
+                    .child(
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "player-stats-rival-compare-{index}"
+                        )))
+                        .accessibility_label(cmp_tip.clone())
+                        .h_flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(24.0))
+                        .h(px(22.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surface)
+                        .text_meta()
+                        .text_color(p.muted)
+                        .cursor_pointer()
+                        .hover(move |s| {
+                            s.bg(p.selected).border_color(p.accent).text_color(p.accent)
+                        })
+                        .tooltip(move |window, cx| Tooltip::new(cmp_tip.clone()).build(window, cx))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = cmp_entity.update(cx, |_, cx| {
+                                cx.emit(PlayerDetailEvent::CompareWith(PlayerSelection::Real(
+                                    profile_id,
+                                )));
+                            });
+                        })
+                        .child("⇄"),
+                    )
             } else {
                 cell(9)
             };
@@ -1186,26 +1330,9 @@ impl PlayerStatsView {
                         running_sum
                     }
                 };
-                let fmt_label = if pt.match_length == 0 {
-                    I18n::t(locale, "app", "common.moneyGame").to_owned()
-                } else {
-                    I18n::format_points(locale, i64::from(pt.match_length))
-                };
-                let tip = format!(
-                    "{} · {} · {} {} ({} {} / {} {})",
-                    pt.played,
-                    fmt_label,
-                    self.luck_mode.label(locale),
-                    format_equity(locale, value),
-                    t(locale, "legendOwn"),
-                    format_equity(locale, pt.own),
-                    t(locale, "legendOpponents"),
-                    format_equity(locale, pt.opponent),
-                );
                 SignedBarPoint {
                     value,
                     match_id: Some(pt.match_id),
-                    tooltip: tip.into(),
                 }
             })
             .collect();
@@ -1352,6 +1479,26 @@ impl PlayerStatsView {
                     SignedBarsConfig {
                         id: "player-stats-luck-bars".into(),
                         points: bar_points,
+                        tooltip: &|index, value| {
+                            let pt = &luck.points[index];
+                            let fmt_label = if pt.match_length == 0 {
+                                I18n::t(locale, "app", "common.moneyGame").to_owned()
+                            } else {
+                                I18n::format_points(locale, i64::from(pt.match_length))
+                            };
+                            format!(
+                                "{} · {} · {} {} ({} {} / {} {})",
+                                pt.played,
+                                fmt_label,
+                                self.luck_mode.label(locale),
+                                format_equity(locale, value),
+                                t(locale, "legendOwn"),
+                                format_equity(locale, pt.own),
+                                t(locale, "legendOpponents"),
+                                format_equity(locale, pt.opponent),
+                            )
+                            .into()
+                        },
                         average: chart_avg,
                         average_label: avg_label,
                         style: chart_style,
@@ -1669,6 +1816,22 @@ impl PlayerStatsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
+                    .child(compact_metric(
+                        t(locale, "openingRollsWon"),
+                        {
+                            let won = stats.dice.opening_rolls_won;
+                            let lost = stats.dice.opening_rolls_lost;
+                            if won + lost > 0 {
+                                format!(
+                                    "{} ({won}–{lost})",
+                                    format_percent(locale, won as f64 / (won + lost) as f64, 0)
+                                )
+                            } else {
+                                "—".to_owned()
+                            }
+                        },
+                        p.text,
+                    ))
                     .child(compact_metric(t(locale, "ownRolls"), own_summary, p.text))
                     .child(compact_metric(
                         t(locale, "opponentRolls"),
@@ -1729,12 +1892,21 @@ impl Render for PlayerStatsView {
                 let _ = entity.update(cx, |view, cx| view.on_user_filter_change(filter, cx));
             },
         );
-        let mut root = div()
+        let frame = div()
             .id("player-stats")
+            .size_full()
+            .min_h(px(0.))
             .test_support()
             .v_flex()
             .gap(px(14.0))
-            .child(filters)
+            .child(filters);
+        let mut root = div()
+            .id("stats-content")
+            .v_flex()
+            .gap(px(12.))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
             .when_some(self.error.clone(), |this, error| {
                 this.child(
                     StatusBanner::new("player-stats-error", BannerKind::Error, error).palette(p),
@@ -1745,38 +1917,37 @@ impl Render for PlayerStatsView {
             root = root.child(self.render_summary(stats, locale, p, cx));
         }
 
-        root = root.child(self.render_trend_section(locale, p, cx));
-
-        let Some(stats) = self.stats.clone() else {
-            return root.child(note(
+        let Some(stats) = &self.stats else {
+            return frame.child(root.child(note(
                 if self.loading {
                     I18n::t(locale, "player-directory", "loading")
                 } else {
                     t(locale, "noMatches")
                 },
                 p,
-            ));
+            )));
         };
 
-        // Row 3: 2-column desktop bento (Match lengths + Rivals)
+        root = root.child(self.render_trend_section(locale, p, cx));
+        // Match lengths and rivals
         let row_tables = div()
             .h_flex()
             .flex_wrap()
             .items_start()
             .gap(px(14.0))
-            .child(self.render_lengths(&stats, locale, p, cx))
-            .child(self.render_rivals(&stats, locale, p, cx));
+            .child(self.render_lengths(stats, locale, p, cx))
+            .child(self.render_rivals(stats, locale, p, cx));
 
-        // Row 4: 2-column desktop bento (Luck + Dice)
+        // Luck and dice
         let row_charts = div()
             .h_flex()
             .flex_wrap()
             .items_start()
             .gap(px(14.0))
-            .child(self.render_luck(&stats, locale, p, window, cx))
-            .child(self.render_dice(&stats, locale, p, window, cx));
+            .child(self.render_luck(stats, locale, p, window, cx))
+            .child(self.render_dice(stats, locale, p, window, cx));
 
-        root.child(row_tables).child(row_charts)
+        frame.child(root.child(row_tables).child(row_charts))
     }
 }
 
@@ -1806,6 +1977,8 @@ mod tests {
             losses: 1,
         };
         PlayerStats {
+            selection: Vec::new(),
+            unrated: vec![Uuid::new_v4()],
             record: record.clone(),
             lengths: vec![LengthStats {
                 match_length: 7,
@@ -1885,11 +2058,15 @@ mod tests {
                 cube_value: None,
             });
         }
-        let form = compute_form_delta(&pts).expect("form delta");
-        assert!(form.has_delta);
-        assert!((form.recent_pr - 4.0).abs() < 1e-6);
-        assert!((form.career_pr - 5.0).abs() < 1e-6);
-        assert!((form.delta - (-1.0)).abs() < 1e-6);
+        let form = Form::new(&pts, &pts);
+        assert!(form.previous.is_none());
+        assert_eq!(form.recent, Some(4.));
+        assert_eq!(form.career, Some(5.));
+        let mut history = pts.clone();
+        history.extend(pts.iter().skip(2).cloned());
+        assert!((Form::new(&history[..20], &history).previous.unwrap() + 1.2).abs() < 1e-8);
+        assert_eq!(Form::new(&pts[2..3], &pts).recent, Some(4.));
+        assert_eq!(Form::new(&pts[2..], &pts).spread, Some(0.));
     }
 
     #[gpui_kit::test]
@@ -1921,12 +2098,44 @@ mod tests {
             cx.subscribe(&view, move |_, event: &PlayerDetailEvent, _| match event {
                 PlayerDetailEvent::OpenPlayer(sel) => opened.lock().unwrap().push(*sel),
                 PlayerDetailEvent::CompareWith(sel) => compared.lock().unwrap().push(*sel),
-                PlayerDetailEvent::AnalyzeUnrated => *analyzed.lock().unwrap() += 1,
+                PlayerDetailEvent::AnalyzeUnrated(_) => *analyzed.lock().unwrap() += 1,
                 _ => {}
             })
             .detach();
             view.update(cx, |view, cx| {
-                view.stats = Some(sample_stats(rival));
+                let mut report = sample_stats(rival);
+                let mut points = vec![];
+                for index in 0..4 {
+                    let id = Uuid::new_v4();
+                    points.push(PlayerRatingPoint {
+                        match_id: id,
+                        date: NaiveDate::from_ymd_opt(2026, 1, index + 1).unwrap().into(),
+                        profile: "2-ply".into(),
+                        value: if index == 0 { 10. } else { 2. },
+                        decisions: 100,
+                        checker_value: None,
+                        cube_value: None,
+                    });
+                    if index > 0 {
+                        report
+                            .selection
+                            .push(neondojo::player_insights::StatsMatch {
+                                id,
+                                opponent: None,
+                                opponent_profile: Some(rival),
+                                score: None,
+                                outcome: neondojo::player_insights::MatchOutcome::Undecided,
+                                own_rate: None,
+                                opponent_rate: None,
+                            });
+                    }
+                }
+                view.stats = Some(report);
+                view.set_history(points, cx);
+                assert_eq!(view.active_trend_points(cx).len(), 3);
+                assert_eq!(view.form.recent, Some(2.));
+                assert_eq!(view.form.career, Some(4.));
+
                 view.luck = LuckState::Stopped;
                 cx.notify();
             });

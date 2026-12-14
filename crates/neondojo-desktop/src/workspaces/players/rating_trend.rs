@@ -45,6 +45,7 @@ pub enum RatingTrendEvent {
     /// User clicked a match point, pressed Enter on a selected point, or clicked
     /// the tooltip's "Open match" button.
     OpenMatch(Uuid),
+    ProfileChanged,
 }
 
 /// Optional per-match context (opponent name & formatted score) displayed in
@@ -295,10 +296,11 @@ pub struct PlayerRatingTrendView {
     profiles: Vec<(String, Vec<PlayerRatingPoint>)>,
     active_profile_idx: usize,
     profile_label: String,
-    points: Vec<PlayerRatingPoint>,
-    averages: Vec<f64>,
-    checker_averages: Vec<Option<f64>>,
-    cube_averages: Vec<Option<f64>>,
+    visible_series: [bool; 3],
+    points: Arc<[PlayerRatingPoint]>,
+    averages: Arc<[f64]>,
+    checker_averages: Arc<[Option<f64>]>,
+    cube_averages: Arc<[Option<f64>]>,
     y_max: f64,
     match_contexts: HashMap<Uuid, RatingPointContext>,
     selected_index: Option<usize>,
@@ -331,11 +333,12 @@ impl PlayerRatingTrendView {
             id: id.into(),
             profiles,
             active_profile_idx: active_idx,
+            visible_series: [true; 3],
             profile_label: String::new(),
-            points: Vec::new(),
-            averages: Vec::new(),
-            checker_averages: Vec::new(),
-            cube_averages: Vec::new(),
+            points: Arc::from([]),
+            averages: Arc::from([]),
+            checker_averages: Arc::from([]),
+            cube_averages: Arc::from([]),
             y_max: 5.0,
             match_contexts: HashMap::new(),
             selected_index: None,
@@ -386,6 +389,7 @@ impl PlayerRatingTrendView {
             self.selected_index = None;
             self.hovered_index = None;
             self.recompute_active_series();
+            cx.emit(RatingTrendEvent::ProfileChanged);
             cx.notify();
         }
     }
@@ -401,16 +405,16 @@ impl PlayerRatingTrendView {
     fn recompute_active_series(&mut self) {
         if let Some((label, pts)) = self.profiles.get(self.active_profile_idx) {
             self.profile_label = label.clone();
-            self.points = pts.clone();
+            self.points = pts.clone().into();
         } else {
             self.profile_label.clear();
-            self.points.clear();
+            self.points = Arc::from([]);
         }
-        self.averages = rolling_ratings(&self.points, RATING_WINDOW);
+        self.averages = rolling_ratings(&self.points, RATING_WINDOW).into();
         let checker_raw: Vec<Option<f64>> = self.points.iter().map(|p| p.checker_value).collect();
         let cube_raw: Vec<Option<f64>> = self.points.iter().map(|p| p.cube_value).collect();
-        self.checker_averages = rolling_mean(&checker_raw, RATING_WINDOW);
-        self.cube_averages = rolling_mean(&cube_raw, RATING_WINDOW);
+        self.checker_averages = rolling_mean(&checker_raw, RATING_WINDOW).into();
+        self.cube_averages = rolling_mean(&cube_raw, RATING_WINDOW).into();
         self.y_max = TrendChartGeometry::compute_y_max(
             &self.points,
             &self.averages,
@@ -633,10 +637,11 @@ impl Focusable for PlayerRatingTrendView {
 
 #[derive(Clone)]
 struct ChartPaintState {
-    points: Vec<PlayerRatingPoint>,
-    averages: Vec<f64>,
-    checker_averages: Vec<Option<f64>>,
-    cube_averages: Vec<Option<f64>>,
+    visible_series: [bool; 3],
+    points: Arc<[PlayerRatingPoint]>,
+    averages: Arc<[f64]>,
+    checker_averages: Arc<[Option<f64>]>,
+    cube_averages: Arc<[Option<f64>]>,
     y_max: f64,
     active_index: Option<usize>,
     palette: NeonPalette,
@@ -660,6 +665,7 @@ impl Render for PlayerRatingTrendView {
         let cube_color = cube_series_color(p);
 
         let paint_state = ChartPaintState {
+            visible_series: self.visible_series,
             points: self.points.clone(),
             averages: self.averages.clone(),
             checker_averages: self.checker_averages.clone(),
@@ -715,7 +721,22 @@ impl Render for PlayerRatingTrendView {
                     .child(div().w(px(3.0)).h(px(2.0)).bg(color))
                     .into_any_element(),
             };
-            div()
+            let idx = match style {
+                LegendStroke::Solid => 0,
+                LegendStroke::LongDash => 1,
+                LegendStroke::ShortDash => 2,
+            };
+            let ent = entity.downgrade();
+            gpui_kit::base::Button::new(SharedString::from(format!("{}-series-{idx}", self.id)))
+                .aria_selected(self.visible_series[idx])
+                .accessibility_label(label.clone())
+                .opacity(if self.visible_series[idx] { 1. } else { 0.55 })
+                .on_click(move |_, _, cx| {
+                    let _ = ent.update(cx, |v, cx| {
+                        v.visible_series[idx] = !v.visible_series[idx];
+                        cx.notify();
+                    });
+                })
                 .h_flex()
                 .items_center()
                 .gap(px(6.0))
@@ -873,7 +894,9 @@ impl Render for PlayerRatingTrendView {
                                 if let Some(idx) = chart.resolve_mouse_index(event.position) {
                                     chart.selected_index = Some(idx);
                                     chart.hovered_index = Some(idx);
-                                    if let Some(pt) = chart.points.get(idx) {
+                                    if event.click_count >= 2
+                                        && let Some(pt) = chart.points.get(idx)
+                                    {
                                         cx.emit(RatingTrendEvent::OpenMatch(pt.match_id));
                                     }
                                     cx.notify();
@@ -980,32 +1003,35 @@ fn paint_rating_trend_canvas(
     }
 
     // Long-dashed checker PR rolling mean
-    paint_dashed_optional_series(
-        window,
-        &geom,
-        ox,
-        oy,
-        &s.checker_averages,
-        checker_color,
-        1.75,
-        7.0,
-        4.0,
-    );
+    if s.visible_series[1] {
+        paint_dashed_optional_series(
+            window,
+            &geom,
+            ox,
+            oy,
+            &s.checker_averages,
+            checker_color,
+            1.75,
+            7.0,
+            4.0,
+        );
+    }
     // Short-dashed cube PR rolling mean
-    paint_dashed_optional_series(
-        window,
-        &geom,
-        ox,
-        oy,
-        &s.cube_averages,
-        cube_color,
-        1.75,
-        2.5,
-        3.5,
-    );
-
+    if s.visible_series[2] {
+        paint_dashed_optional_series(
+            window,
+            &geom,
+            ox,
+            oy,
+            &s.cube_averages,
+            cube_color,
+            1.75,
+            2.5,
+            3.5,
+        );
+    }
     // Solid decision-weighted 10-match rolling total PR curve
-    if s.averages.len() >= 2 {
+    if s.visible_series[0] && s.averages.len() >= 2 {
         let local_pts: Vec<(f32, f32)> = s
             .averages
             .iter()
@@ -1038,7 +1064,9 @@ fn paint_rating_trend_canvas(
         paint_marker_dot(window, raw_pt, px(3.5), p.text, Some((p.surface, px(1.0))));
 
         // Checker rolling highlight
-        if let Some(c) = s.checker_averages[idx] {
+        if s.visible_series[1]
+            && let Some(c) = s.checker_averages[idx]
+        {
             paint_marker_dot(
                 window,
                 to_pt(lx, geom.y_at(c)),
@@ -1048,7 +1076,9 @@ fn paint_rating_trend_canvas(
             );
         }
         // Cube rolling highlight
-        if let Some(cu) = s.cube_averages[idx] {
+        if s.visible_series[2]
+            && let Some(cu) = s.cube_averages[idx]
+        {
             paint_marker_dot(
                 window,
                 to_pt(lx, geom.y_at(cu)),
@@ -1058,6 +1088,9 @@ fn paint_rating_trend_canvas(
             );
         }
         // Total rolling highlight with halo
+        if !s.visible_series[0] {
+            return;
+        }
         let avg_pt = to_pt(lx, geom.y_at(s.averages[idx]));
         let mut halo = p.accent;
         halo.a = 0.25;
@@ -1257,7 +1290,9 @@ mod tests {
         cx.update(|cx| {
             let opened = Arc::clone(&opened);
             cx.subscribe(&view, move |_, event: &RatingTrendEvent, _| {
-                let RatingTrendEvent::OpenMatch(id) = event;
+                let RatingTrendEvent::OpenMatch(id) = event else {
+                    return;
+                };
                 opened.lock().unwrap().push(*id);
             })
             .detach();

@@ -118,6 +118,13 @@ impl Home {
         }))
     }
 
+    pub(super) fn schedule(&self) -> crate::learning::HomeSchedule {
+        crate::learning::HomeSchedule {
+            name: self.name.clone(),
+            retention: self.fsrs.then_some(self.preset.retention),
+        }
+    }
+
     fn next(&self, row: &CardRow, rating: Rating, now: DateTime<Utc>) -> Result<Transition> {
         let today = study_date(now, self.rollover);
         let elapsed = row.last_review.map_or(0, |at| {

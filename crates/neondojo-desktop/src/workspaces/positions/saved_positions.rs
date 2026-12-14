@@ -474,6 +474,7 @@ pub fn clone_saved_filter(filter: &SavedPositionFilter) -> SavedPositionFilter {
 /// Compact metadata retained across pages for selected positions (up to 200 items).
 #[derive(Debug, Clone)]
 struct SelectedPositionMeta {
+    checker: bool,
     match_id: Uuid,
     game_no: i32,
     ply: i32,
@@ -485,6 +486,7 @@ struct SelectedPositionMeta {
 impl SelectedPositionMeta {
     fn from_hit(hit: &PositionBrowserHit) -> Self {
         Self {
+            checker: matches!(hit.position.dice.as_slice(), [1..=6, 1..=6]),
             match_id: hit.position.match_uuid,
             game_no: hit.position.game_no,
             ply: hit.position.ply,
@@ -548,6 +550,8 @@ pub struct SavedPositionsView {
     load_error: Option<SharedString>,
     preview_id: Option<Uuid>,
     preview_details_expanded: bool,
+    pub(super) blind: bool,
+    revealed: bool,
     preview_board: Entity<BoardView>,
     splitter: PreviewSplitterState,
 
@@ -794,6 +798,8 @@ impl SavedPositionsView {
             load_error: None,
             preview_id: None,
             preview_details_expanded: false,
+            blind: false,
+            revealed: false,
             preview_board,
             splitter,
             table_layout,
@@ -939,6 +945,13 @@ impl SavedPositionsView {
         &self.table_layout
     }
 
+    pub(super) fn batch_ids(&self) -> Vec<Uuid> {
+        self.selected_ids
+            .iter()
+            .copied()
+            .filter(|id| self.selected_cache.get(id).is_some_and(|m| m.checker))
+            .collect()
+    }
     pub fn selected_ids(&self) -> &[Uuid] {
         &self.selected_ids
     }
@@ -1099,11 +1112,14 @@ impl SavedPositionsView {
         match self.draft.to_definition() {
             Some(def) => {
                 self.invalid_filter = false;
+                if !same_position_definition(&def, &self.definition) {
+                    self.clear_selection(cx);
+                    self.items.clear();
+                    self.preview_id = None;
+                    self.sync_table(cx);
+                }
                 self.definition = def;
                 self.persist_sort(cx);
-                self.selected_ids.clear();
-                self.selected_cache.clear();
-                self.preview_id = None;
                 self.load_page(1, cx);
             }
             None => {
@@ -1131,6 +1147,9 @@ impl SavedPositionsView {
     }
 
     pub fn apply_sort(&mut self, clicked: PositionBrowserSort, cx: &mut Context<Self>) {
+        if self.blind {
+            return;
+        }
         if self.removing || self.restoring {
             return;
         }
@@ -1185,8 +1204,27 @@ impl SavedPositionsView {
             .or_else(|| self.items.first())
     }
 
+    pub(super) fn set_blind(&mut self, blind: bool, cx: &mut Context<Self>) {
+        self.blind = blind;
+        self.sync_preview_board(cx);
+        self.sync_table(cx);
+        if self.visible {
+            self.load_page(self.page, cx);
+        }
+        cx.notify();
+    }
+
     fn sync_preview_board(&mut self, cx: &mut Context<Self>) {
-        let hide_notation = !self.table_layout.show_played;
+        self.revealed = false;
+        self.update_board(cx);
+    }
+
+    fn update_board(&mut self, cx: &mut Context<Self>) {
+        let hide_notation = if self.blind {
+            !self.revealed
+        } else {
+            !self.table_layout.show_played
+        };
         let Some((bp, white, black)) = self.active_preview().map(|hit| {
             (
                 position_to_board_position(&hit.position, hide_notation),
@@ -1207,19 +1245,24 @@ impl SavedPositionsView {
             return;
         };
         let Some(task) = spawn_facade_read(cx, move || async move {
-            let dbs = facade.list_databases().await;
-            let filters = facade.list_saved_searches().await;
-            (dbs, filters)
+            tokio::join!(
+                facade.list_databases(),
+                facade.list_saved_searches(),
+                facade.annotation_tag_styles()
+            )
         }) else {
             return;
         };
         let weak = cx.weak_entity();
         self.meta_task = Some(cx.spawn(async move |_this, cx| {
-            let Ok((dbs_res, filters_res)) = task.await else {
+            let Ok((dbs_res, filters_res, styles)) = task.await else {
                 return;
             };
             let _ = weak.update(cx, |view, cx| {
                 let locale = current_locale(cx);
+                if let Ok(styles) = styles {
+                    view.tag_styles = styles;
+                }
                 if let Ok(dbs) = dbs_res {
                     view.databases = dbs;
                 }
@@ -1245,15 +1288,18 @@ impl SavedPositionsView {
         self.page = page.max(1);
         self.loading = true;
         self.load_error = None;
-        let filters = self.definition.clone();
+        let mut filters = self.definition.clone();
+        if self.blind {
+            filters.sort = PositionBrowserSort::Match;
+            filters.direction = None;
+        }
         let req_page = self.page;
         let limit = self.page_size as i64;
 
         let Some(task) = spawn_facade_read(cx, move || async move {
-            tokio::join!(
-                facade.search_saved_positions(filters, None, Some(req_page), Some(limit)),
-                facade.annotation_tag_styles(),
-            )
+            facade
+                .search_saved_positions(filters, None, Some(req_page), Some(limit))
+                .await
         }) else {
             self.loading = false;
             return;
@@ -1264,10 +1310,7 @@ impl SavedPositionsView {
             let _ = weak.update(cx, |view, cx| {
                 view.loading = false;
                 let result = match res {
-                    Ok((result, styles)) => {
-                        if let Ok(styles) = styles {
-                            view.tag_styles = styles;
-                        }
+                    Ok(result) => {
                         result.map_err(|err| format_domain_error(current_locale(cx), &err))
                     }
                     Err(_) => {
@@ -2267,6 +2310,12 @@ impl SavedPositionsView {
         let lib = |k: &'static str| I18n::t(locale, "library", k);
 
         let sel_count = self.selected_ids.len();
+        let off_page = sel_count.saturating_sub(
+            self.items
+                .iter()
+                .filter(|h| self.selected_cache.contains_key(&h.position.id))
+                .count(),
+        );
         let sort_dir = effective_sort_direction(self.definition.sort, self.definition.direction);
 
         // Toolbar above table
@@ -2307,7 +2356,7 @@ impl SavedPositionsView {
                         crate::ui::tags::open_tag_manager(
                             facade,
                             move |cx| {
-                                parent.update(cx, |view, cx| view.load_page(view.page, cx));
+                                parent.update(cx, |view, cx| view.mark_dirty_or_refresh(cx));
                             },
                             window,
                             cx,
@@ -2327,6 +2376,12 @@ impl SavedPositionsView {
                             .text_color(p.muted)
                             .child(result_count),
                     )
+                    .when(sel_count > 0, |el| {
+                        el.child(div().text_meta().text_color(p.muted).child(format!(
+                            "{sel_count}/{POSITION_SELECTION_LIMIT} · {off_page} {}",
+                            pb("offPage")
+                        )))
+                    })
                     .when(sel_count > 0, |this| {
                         let ent_add = ent.clone();
                         let ent_rm = ent.clone();
@@ -2400,13 +2455,14 @@ impl SavedPositionsView {
                     .child(
                         Switch::new("saved-show-played-toggle")
                             .label(pb("showPlayed"))
-                            .checked(self.table_layout.show_played)
+                            .disabled(self.blind)
+                            .checked(self.table_layout.show_played && !self.blind)
                             .on_change(
                                 cx.listener(|view, &show, _, cx| view.set_show_played(show, cx)),
                             ),
                     )
                     .when(
-                        !self.table_layout.is_sort_visible(self.definition.sort),
+                        !self.blind && !self.table_layout.is_sort_visible(self.definition.sort),
                         |this| {
                             let dir_label = lib(match sort_dir {
                                 PositionBrowserDirection::Asc => "ascending",
@@ -2754,6 +2810,7 @@ impl SavedPositionsView {
 
     fn render_preview_pane(
         &self,
+        window: &Window,
         p: NeonPalette,
         locale: Locale,
         cx: &mut Context<Self>,
@@ -2761,7 +2818,7 @@ impl SavedPositionsView {
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
         let ent = cx.entity();
 
-        let preview_w = px(self.splitter.width);
+        let preview_w = super::pane_width(self.splitter.width, window);
         let Some(hit) = self.active_preview() else {
             return div()
                 .id("saved-preview-empty")
@@ -2794,7 +2851,7 @@ impl SavedPositionsView {
         let ent_det = ent.clone();
         let ent_edit = ent.clone();
 
-        let mut pane = div()
+        let pane = div()
             .id("saved-positions-preview-pane")
             .test_support()
             .v_flex()
@@ -2871,7 +2928,8 @@ impl SavedPositionsView {
             .child(
                 div()
                     .w_full()
-                    .h(px(270.0))
+                    .h(super::board_height(f32::from(preview_w), window))
+                    .flex_shrink_0()
                     .child(self.preview_board.clone()),
             )
             // Primary actions (compact single-row bar matching Decision Search & Similar)
@@ -2947,9 +3005,36 @@ impl SavedPositionsView {
                     ),
             );
 
+        if self.blind && !self.revealed {
+            let owner = cx.entity();
+            return pane
+                .child(
+                    ActionButton::new("saved-reveal")
+                        .label(pb("revealOne"))
+                        .palette(p)
+                        .on_click(move |_, _, cx| {
+                            owner.update(cx, |v, cx| {
+                                v.revealed = true;
+                                v.update_board(cx);
+                                cx.notify();
+                            })
+                        }),
+                )
+                .into_any_element();
+        }
+        let header = pane;
+        let mut pane = div()
+            .id("saved-preview-details")
+            .v_flex()
+            .flex_1()
+            .min_h(px(88.))
+            .gap(px(6.))
+            .overflow_y_scroll();
         // Played move (when enabled) + Native equity loss
         let mut stats = div().v_flex().gap(px(4.0));
-        if self.table_layout.show_played && !hit.position.notation.trim().is_empty() {
+        if (self.table_layout.show_played || self.revealed)
+            && !hit.position.notation.trim().is_empty()
+        {
             stats = stats.child(div().text_body().text_color(p.text).child(format!(
                 "{}: {}",
                 pb("playedMove"),
@@ -2969,7 +3054,10 @@ impl SavedPositionsView {
                         &[("plies", Param::from(i64::from(pl)))],
                     )
                 ),
-                None => ne.engine.clone(),
+                None => ne.depth.as_ref().map_or_else(
+                    || ne.engine.clone(),
+                    |depth| format!("{} · {depth}", ne.engine),
+                ),
             };
             stats = stats.child(
                 div()
@@ -2998,7 +3086,14 @@ impl SavedPositionsView {
                                 sev.label(locale)
                             )),
                     )
-                    .child(div().text_meta().text_color(p.muted).child(prov)),
+                    .child(div().text_meta().text_color(p.muted).child(format!(
+                        "{} · {prov}",
+                        if ne.imported_analysis_id.is_some() {
+                            pb("sourceImported")
+                        } else {
+                            pb("sourceLocal")
+                        }
+                    ))),
             );
         } else {
             stats = stats.child(div().text_meta().text_color(p.muted).child(pb("needed")));
@@ -3125,7 +3220,7 @@ impl SavedPositionsView {
                 )
             });
 
-        pane.into_any_element()
+        header.child(pane).into_any_element()
     }
 }
 
@@ -3154,7 +3249,15 @@ impl Render for SavedPositionsView {
                     }
                 }),
             )
-            .child(self.render_filter_controls(p, locale, window, cx))
+            .child(
+                div()
+                    .id("saved-positions-filters-scroll")
+                    .test_support()
+                    .flex_shrink_0()
+                    .max_h(window.viewport_size().height * 0.5)
+                    .overflow_y_scroll()
+                    .child(self.render_filter_controls(p, locale, window, cx)),
+            )
             .child(
                 div()
                     .h_flex()
@@ -3172,7 +3275,7 @@ impl Render for SavedPositionsView {
                         |v| &mut v.splitter,
                         cx,
                     ))
-                    .child(self.render_preview_pane(p, locale, cx)),
+                    .child(self.render_preview_pane(window, p, locale, cx)),
             )
     }
 }
@@ -3238,7 +3341,9 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use crate::tokio_bridge::TokioBridge;
-        use gpui_kit::{BorrowAppContext, Bounds, WindowBounds, base::Root, point, size};
+        use gpui_kit::{
+            BorrowAppContext, Bounds, WindowBounds, base::Root, component::WindowExt, point, size,
+        };
         use neondojo::runtime::{CoreConfig, CoreRuntime};
         use std::{
             sync::Arc,
@@ -3301,28 +3406,32 @@ mod tests {
         })
         .unwrap();
 
-        let list = || {
-            handle
-                .block_on(facade.search_saved_positions(Default::default(), None, None, None))
-                .unwrap()
-                .items
-        };
         let deadline = Instant::now() + Duration::from_secs(8);
-        let original = loop {
+        // The SQLite commit can precede the editor's close callback. Wait for
+        // the refreshed preview so the next click reaches the saved row.
+        let original_position = loop {
             cx.run_until_parked();
-            if let Some(hit) = list().pop() {
-                break hit;
+            let editing = cx
+                .update_window(window, |_, window, cx| window.has_active_dialog(cx))
+                .unwrap();
+            if !editing
+                && let Some(position) = cx.update(|cx| {
+                    view.read(cx)
+                        .active_preview()
+                        .map(|hit| hit.position.clone())
+                })
+            {
+                break position;
             }
             assert!(
                 Instant::now() < deadline,
-                "the editor did not save the clicked board"
+                "the saved position did not reach the preview"
             );
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert_eq!(original.position.dice, [3, 1]);
+        assert_eq!(original_position.dice, [3, 1]);
         assert_eq!(
-            original
-                .position
+            original_position
                 .board
                 .iter()
                 .filter(|&&c| c > 0)
@@ -3331,8 +3440,7 @@ mod tests {
             1
         );
         assert_eq!(
-            original
-                .position
+            original_position
                 .board
                 .iter()
                 .filter(|&&c| c < 0)
@@ -3341,12 +3449,7 @@ mod tests {
             -1
         );
 
-        let original_position = original.position.clone();
         cx.update_window(window, |_, window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_items_for_test(vec![original], cx);
-                view.select_preview_row(original_position.id, window, cx);
-            });
             window.render_frame(cx);
             window.click("saved-preview-edit-position", cx);
         })
@@ -3380,18 +3483,22 @@ mod tests {
         .unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(8);
-        let saved = loop {
+        loop {
             cx.run_until_parked();
-            let items = list();
-            if items.len() == 2 {
-                break items;
+            if cx.update(|cx| view.read(cx).items.len() == 2) {
+                break;
             }
             assert!(
                 Instant::now() < deadline,
-                "the editor did not save the variant"
+                "the editor did not refresh the variant"
             );
             std::thread::sleep(Duration::from_millis(10));
-        };
+        }
+        let saved = handle
+            .block_on(facade.search_saved_positions(Default::default(), None, None, None))
+            .unwrap()
+            .items;
+        assert_eq!(saved.len(), 2);
         let variant = saved
             .iter()
             .find(|hit| hit.position.id != original_position.id)

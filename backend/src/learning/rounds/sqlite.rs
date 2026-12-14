@@ -110,7 +110,11 @@ fn snapshot(db: &Connection, round: Round) -> ApiResult<PracticeRound> {
                 count(*) FILTER (WHERE result IS NOT NULL AND result ->> '$.evaluation' IS NULL),
                 count(*) FILTER (WHERE advanced AND result IS NULL),
                 count(*) FILTER (WHERE pass = 1
-                    AND (marked OR result ->> '$.evaluation.verdict' = 'error'))
+                    AND (marked OR result ->> '$.evaluation.verdict' = 'error')),
+                count(*) FILTER (WHERE result ->> 'confidence'=1 AND result ->> '$.evaluation.verdict' IN ('best','playable','forced')),
+                count(*) FILTER (WHERE result ->> 'confidence'=1 AND result ->> '$.evaluation' IS NOT NULL),
+                count(*) FILTER (WHERE result ->> 'confidence'=0 AND result ->> '$.evaluation.verdict' IN ('best','playable','forced')),
+                count(*) FILTER (WHERE result ->> 'confidence'=0 AND result ->> '$.evaluation' IS NOT NULL)
          FROM card_practice_items WHERE round_id = ?1 AND pass = ?2",
         params![Id(round.id), round.pass],
         |row| {
@@ -120,6 +124,7 @@ fn snapshot(db: &Connection, round: Round) -> ApiResult<PracticeRound> {
                 revealed: row.get(2)?,
                 skipped: row.get(3)?,
                 retry_count: row.get(4)?,
+                sure:[row.get(5)?,row.get(6)?], unsure:[row.get(7)?,row.get(8)?],
             })
         },
     )?;
@@ -159,6 +164,24 @@ fn require_review_available(db: &Connection, content: &CardContent) -> ApiResult
     Ok(())
 }
 
+/// Deliberately omit the browser's filters and third-party faces in a blind drill.
+pub(crate) async fn start_mixed(library: &Store) -> ApiResult<PracticeRound> {
+    library
+        .write(|tx| {
+            let cards = tx
+                .prepare(
+                    "SELECT id FROM learning_cards
+            WHERE payload ->> 'kind' IN ('checker','cube_offer','cube_response')
+            AND EXISTS(SELECT 1 FROM deck_cards dc WHERE dc.card_id=learning_cards.id)
+            ORDER BY random() LIMIT 10",
+                )?
+                .query_map([], |row| Ok(row.get::<_, Id>(0)?.0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            create_round(tx, cards)
+        })
+        .await
+}
+
 /// [`start`](super::start) on a library.
 pub(super) async fn start(
     library: &Store,
@@ -182,27 +205,50 @@ pub(super) async fn start(
                     Ok(row.get::<_, Id>(0)?.0)
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            if cards.is_empty() {
-                return Err(ApiError::invalid("No cards match the practice filters"));
-            }
-            let id = Uuid::new_v4();
-            let now = Micros(tx.now());
-            tx.execute(
-                "INSERT INTO card_practice_rounds (id, started_at) VALUES (?1, ?2)",
-                params![Id(id), now],
-            )?;
-            let mut insert = tx.prepare(
-                "INSERT INTO card_practice_items (round_id, pass, ordinal, card_id)
-                 VALUES (?1, 1, ?2, ?3)",
-            )?;
-            for (ordinal, card) in cards.into_iter().enumerate() {
-                insert.execute(params![Id(id), ordinal as i64, Id(card)])?;
-            }
-            drop(insert);
-            let round = round(tx, id)?;
-            snapshot(tx, round)
+            create_round(tx, cards)
         })
         .await
+}
+
+/// Start an unscheduled drill for explicit card identities, preserving their order.
+pub(crate) async fn start_cards(library: &Store, cards: Vec<Uuid>) -> ApiResult<PracticeRound> {
+    if cards.is_empty() || cards.len() > 200 {
+        return Err(ApiError::invalid("Choose between 1 and 200 practice cards"));
+    }
+    library.write(move |tx| {
+        let count: usize = tx.query_row(
+            "SELECT count(*) FROM learning_cards WHERE id IN (SELECT unhex(value) FROM json_each(?1))",
+            [crate::sqlite_store::codec::Ids(&cards)], |row| row.get(0))?;
+        if count != cards.len() {
+            return Err(conflict("Practice cards changed or repeated. Refresh the selection."));
+        }
+        create_round(tx, cards)
+    }).await
+}
+
+fn create_round(
+    tx: &crate::sqlite_store::WriteTx<'_>,
+    cards: Vec<Uuid>,
+) -> ApiResult<PracticeRound> {
+    if cards.is_empty() {
+        return Err(ApiError::invalid("No cards match the practice filters"));
+    }
+    let id = Uuid::new_v4();
+    let now = Micros(tx.now());
+    tx.execute(
+        "INSERT INTO card_practice_rounds (id, started_at) VALUES (?1, ?2)",
+        params![Id(id), now],
+    )?;
+    let mut insert = tx.prepare(
+        "INSERT INTO card_practice_items (round_id, pass, ordinal, card_id)
+         VALUES (?1, 1, ?2, ?3)",
+    )?;
+    for (ordinal, card) in cards.into_iter().enumerate() {
+        insert.execute(params![Id(id), ordinal as i64, Id(card)])?;
+    }
+    drop(insert);
+    let round = round(tx, id)?;
+    snapshot(tx, round)
 }
 
 /// Start the transfer round in the transaction that chose its questions.

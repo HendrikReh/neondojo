@@ -128,3 +128,55 @@ pub(crate) async fn load_move(state: &AppState, id: Uuid) -> Result<StoredMove, 
         })
         .await
 }
+
+/// One indexed read per game. Card identity includes Match ID and the
+/// no-cube rule. A note or bookmark belongs to an occurrence instead.
+pub(crate) async fn history_marks(
+    state: &AppState,
+    match_id: Uuid,
+    game_no: i32,
+) -> Result<std::collections::HashMap<Uuid, super::HistoryMarks>, DomainError> {
+    const SIGNATURE: &str = crate::learning::card_signature_sql!(
+        "p.position_id",
+        "p.gnubg_match_id",
+        "'checker'",
+        "g.cube_enabled IS FALSE"
+    );
+    state
+        .library()
+        .read(move |db| {
+            review_blocked(db, match_id)?;
+            let mut stmt = db.prepare(&format!(
+                "SELECT coalesce(p.id, e.id),
+                    EXISTS(SELECT 1 FROM annotations a
+                        WHERE a.position_uuid = p.id AND (a.comment <> '' OR a.tags <> '[]'))
+                    OR EXISTS(SELECT 1 FROM annotations a
+                        WHERE a.move_uuid = e.id AND (a.comment <> '' OR a.tags <> '[]')),
+                    EXISTS(SELECT 1 FROM saved_positions s WHERE s.position_uuid = p.id),
+                    EXISTS(SELECT 1 FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
+                        WHERE c.signature = {SIGNATURE}),
+                    EXISTS(SELECT 1 FROM jobs j WHERE j.match_uuid = e.match_uuid AND j.kind = 'rollout'
+                        AND j.result ->> 'occurrence_id' = nd_uuid(coalesce(p.id, e.id))
+                        AND j.status = 'completed')
+                 FROM match_moves e
+                 LEFT JOIN positions p ON p.id = e.position_uuid
+                 JOIN match_games g ON g.match_uuid = e.match_uuid AND g.game_no = e.game_no
+                 WHERE e.match_uuid = ?1 AND e.game_no = ?2"
+            ))?;
+            let rows = stmt
+                .query_map(params![Id(match_id), game_no], |row| {
+                    Ok((
+                        row.get::<_, Id>(0)?.0,
+                        super::HistoryMarks {
+                            note: row.get(1)?,
+                            bookmark: row.get(2)?,
+                            card: row.get(3)?,
+                            rollout: row.get(4)?,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        })
+        .await
+}

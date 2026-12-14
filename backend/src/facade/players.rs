@@ -163,6 +163,23 @@ impl BackendFacade {
         })
     }
 
+    /// Lightweight read after a batch. Does not rescan decisions, dice or eligibility.
+    pub fn get_player_luck(
+        &self,
+        query: PlayerStatsQuery,
+    ) -> FacadeFuture<'_, player_insights::LuckStats> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            self.state
+                .library()
+                .read(move |db| -> Result<_, crate::domain_error::DomainError> {
+                    player_insights::sqlite::require(db, query.player)?;
+                    Ok(player_insights::sqlite::luck_stats(db, &query)?)
+                })
+                .await
+        })
+    }
+
     /// The player's rates by game plan, cube side, theme and coach's note
     /// against their opponents.
     pub fn get_player_insights(&self, query: PlayerStatsQuery) -> FacadeFuture<'_, PlayerInsights> {

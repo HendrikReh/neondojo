@@ -202,6 +202,7 @@ pub struct StudyWorkspace {
     _push_tasks: Vec<Task<()>>,
     overview_read: Option<Task<()>>,
     decks_load_task: Option<Task<()>>,
+    card_count_task: Option<Task<()>>,
     cards_load_task: Option<Task<()>>,
     cards_load_gen: u64,
     auto_sync_task: Option<Task<()>>,
@@ -628,6 +629,7 @@ impl StudyWorkspace {
             _push_tasks: Vec::new(),
             overview_read: None,
             decks_load_task: None,
+            card_count_task: None,
             cards_load_task: None,
             cards_load_gen: 0,
             auto_sync_task: None,
@@ -873,20 +875,38 @@ impl StudyWorkspace {
         // 2. Live Anki Auto-Sync updates
         let mut anki_rx = facade.subscribe_anki_sync_updates();
         let anki_task = cx.spawn(async move |this, cx| {
-            while matches!(
-                anki_rx.recv().await,
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
-            ) {
+            loop {
+                // A connection probe carries no deck ID and cannot change the queue.
+                let changed = match anki_rx.recv().await {
+                    Ok(deck) => deck.is_some(),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
                 if this
                     .update(cx, |ws, cx| {
                         if ws.visible {
                             ws.refresh_anki_sync_modal(cx);
+                            if changed
+                                && ws.active_tab == StudyTab::Overview
+                                && !ws.overview.read(cx).summary_loading
+                            {
+                                ws.refresh_study_counts(cx);
+                            }
+                            if changed
+                                && ws.active_tab == StudyTab::Flashcards
+                                && !ws.is_review_board_active(cx)
+                            {
+                                ws.load_decks_and_cards(cx);
+                                ws.refresh_study_counts(cx);
+                                return;
+                            }
                             let deck_id = ws.flashcards.read(cx).selected_deck_uuid();
                             if let Some(deck_id) = deck_id {
                                 ws.load_deck_auto_sync(deck_id, cx);
                             }
                         } else {
                             ws.anki_sync_dirty_while_hidden = true;
+                            ws.library_dirty_while_hidden |= changed;
                         }
                     })
                     .is_err()
@@ -1212,14 +1232,21 @@ impl Render for StudyWorkspace {
             .p(px(20.0))
             .gap(px(14.0))
             .bg(palette.bg)
-            .child(div().h_flex().items_center().justify_between().child(
-                div().text_page().text_color(palette.text).child(I18n::t(
-                    locale,
-                    "workspace",
-                    "learning",
-                )),
-            ))
-            .child(tab_bar)
+            .when(
+                !(self.active_tab == StudyTab::Flashcards
+                    && self.fsrs.read(cx).active
+                    && self.fsrs.read(cx).session.focus),
+                |root| {
+                    root.child(div().h_flex().items_center().justify_between().child(
+                        div().text_page().text_color(palette.text).child(I18n::t(
+                            locale,
+                            "workspace",
+                            "learning",
+                        )),
+                    ))
+                    .child(tab_bar)
+                },
+            )
             .when(
                 self.active_tab == StudyTab::Reports && self.report_find_open,
                 |root| root.child(self.render_report_find(palette, cx)),

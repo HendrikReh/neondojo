@@ -11,7 +11,9 @@
 ![Study overview with the next step, due flashcards and recurring mistakes](images/study-overview.webp)
 
 - **Next step:** Recommends what to do right now. **Review due cards** opens the deck holding the oldest due card. If no cards are due, **Practice mistake group** (or **Practice top leak** in the hero bar) opens your costliest recurring mistake group (with at least 30 evaluable decisions across at least 2 matches).
-- **Due flashcards & FSRS forecast:** Shows today's due reviews and new cards separately, plus a compact retention strip with **Reviewed today**, **7-day retention**, **Streak**, and **Upcoming reviews (7 days)**. **New cards per day** (0–1,000, default 10) caps daily new native cards inline; set to `0` to pause new cards while keeping due reviews active.
+- **Plan a session.** Choose **7 days**, **14 days** or **30 days** for upcoming reviews. The estimate uses 30 seconds per review. Hover over the activity cells for daily counts. **New cards per day** defaults to 10. Set it to zero to pause new native cards.
+- **Track progress.** Compare checked decisions with the percentage of ratings other than Again. Revealing an answer and rating it counts toward activity only. Click **Accuracy goal** or **Loss limit** to cycle through personal targets or turn them off.
+- **Test yourself.** Try **Blind mix** to practice up to ten checker and cube decisions without a game-plan hint. After a scored transfer baseline, look for a follow-up after seven days. It uses unseen positions from the same scope.
 - **My recurring mistakes & recent activity:** Preselects **My player profile** (from Settings), shows up to three recurring mistake groups with links to **Open mistake overview** and **Players → Insights**, and surfaces **Recent reports** and **Recent practice** right on Overview.
 
 Details: [Study overview](../reference/study.md#study)
@@ -25,9 +27,10 @@ Details: [Study overview](../reference/study.md#study)
 ### Organizing and searching cards
 
 - **Decks:** Choose a deck (showing `{today} today / {total}` counts), **All flashcards**, or **Without a deck**. Open **Deck actions → Manage decks** to create, rename, or delete decks.
-- **Scannable table, filters & preview:** Filter by text, player on roll, topic tags (`cube::take-point` matches subtopics), or **Filters** (card type, game plan, review status: **New**, **Due**, **Reviewed**), pressing **Enter** to apply. Columns show the decoded position summary (with game plan and FSRS stability), color-coded due status (**New**, **Due**, **In <interval>**), **Reviews**, and merged **Tags** (card tags plus source tags); click headers to sort, step rows with **j**/**k** or **↑**/**↓**, and refresh with **R** / **⌘R**. The resizable preview shows match/away/cube context, decks, merged tags, comment excerpt, **Review card**, and **Open in Analysis**. Select up to 200 cards for bulk **Add to deck**, **Move cards**, **Remove from this deck**, or **Delete permanently**.
-- **Study now:** Starts FSRS review for the selected deck (or the recommended deck when viewing All flashcards).
-- **Practice (20) / Practice results:** Runs a shuffled extra round of 10 or 20 cards matching your current filters without affecting FSRS schedules. **Retry errors and marked cards** repeats misses; **Resume practice** reopens the latest round.
+- **Scannable table, filters & preview:** Filter by text, player on roll, topic tags (`cube::take-point` matches subtopics), or **Filters** (card type, game plan, review status: **New**, **Due**, **Reviewed**, **Difficult**), pressing **Enter** to apply. Columns show the decoded position summary (with game plan and FSRS stability), color-coded due status (**New**, **Due**, **In <interval>**), **Reviews**, and merged **Tags** (card tags plus source tags); click headers to sort, step rows with **j**/**k** or **↑**/**↓**, and refresh with **R** / **⌘R**. The resizable preview shows match/away/cube context, decks, merged tags, comment excerpt, **Practice this card**, and **Open in Analysis**. Select up to 200 cards for bulk **Add to deck**, **Move cards**, **Remove from this deck**, or **Delete permanently**.
+- **Review a deck.** The review button names the deck. It opens the next scheduled question, including a checked answer awaiting its rating. **All flashcards** uses the recommended deck.
+- **Choose specific questions.** Use **Practice this card** in the preview or check up to 200 cards across pages and choose **Practice selection**. Neither changes due dates. **Related positions** finds the same checker arrangement across scores and rolls. **Difficult** finds repeated errors or repeated Again ratings.
+- **Practice search results.** Choose **Round size** and start a round of 10 or 20 cards. Use **Sure** or **Unsure** before checking to see how your confidence matches your results. **Retry errors and marked cards** repeats misses. **Resume practice** reopens the latest filtered round.
 - **Extra study tools:**
   - **Timed preview** steps through 10 or 20 cards with separate question and answer timers.
   - **Pip count practice** quizzes both sides' pip counts on the previewed card.
@@ -39,8 +42,8 @@ Details: [Study overview](../reference/study.md#study)
 
 NeonDojo reads and writes Anki packages natively in Rust — no Python setup required:
 
-- **Portable NeonDojo decks (`.ndeck`):** Choose **Deck actions → Export NeonDojo deck (.ndeck)** (content only or with learning progress) for full-fidelity backup or sharing. Open `.ndeck` files directly from Finder or via **Import deck package**.
-- **Third-party Anki packages (`.apkg` / `.colpkg` up to 1 GiB):** Choose **Import deck package** (new cards) or **Import deck package with learning progress** (keeps card states, presets, and review logs). Supports templates, CSS, cloze, image occlusion, typed answers, audio clips, and **XG2Anki** positions (which automatically open on the interactive native board, with **Show original Anki card** available at any time).
+- **Portable NeonDojo decks (`.ndeck`):** Choose **Import / Export → Export NeonDojo deck (.ndeck)** (content only or with learning progress) for full-fidelity backup or sharing. Open `.ndeck` files directly from Finder or via **Import deck package**.
+- **Third-party Anki packages (`.apkg` / `.colpkg` up to 1 GiB):** Choose **Import deck package** (new cards) or **Import deck package with learning progress** (keeps card states, presets, and review logs). Review the deck, card, media and possible duplicate counts and confirm the progress and merge settings. Choose **Skip file** to leave that package out. NeonDojo supports templates, CSS, cloze, image occlusion, typed answers, audio clips, and **XG2Anki** positions (which automatically open on the interactive native board, with **Show original Anki card** available at any time).
 - **Anki-compatible export:** Export a native NeonDojo deck as a self-contained `.apkg` (**Anki-compatible copy**) with SVG diagrams, answers, tags, and comments, or reimport one with **Import NeonDojo Anki deck**.
 - **Live sync via AnkiConnect:** With Anki Desktop open locally, use **Send to Anki**, **Sync Anki reviews**, or **Sync reviews automatically** to keep native NeonDojo decks and review logs in sync (including replaying Anki ratings through FSRS for cards not yet rated in NeonDojo). Check linked decks and retry errors under **Anki sync**.
 
@@ -56,6 +59,8 @@ NeonDojo reads and writes Anki packages natively in Rust — no Python setup req
    - A legal answer with an equity loss below your configured **Error** threshold in **Settings → Analysis** (`0.020` by default) counts as **playable**; losses at or above that threshold count as an error.
    - After checking a checker card, toggle **Best decision** and **Your answer** to compare both moves on the board, use **Edit tags** inline, or click **Open in Analysis**.
 4. Rate how well you recalled it: **Again** (**1**), **Hard** (**2**), **Good** (**3**), or **Easy** (**4**) — a subtle **Suggested rating based on your answer** hint guides you without overriding your choice. Native cards use FSRS at 90% target retention.
+
+Use **Focus** for a larger board. After checking a checker move, press **Space** with the workspace focused to switch between the two plays. **Undo last rating** can restore an unchanged native schedule before the next answer or Anki export. Imported schedules follow the displayed home preset. At the end, **Practice missed cards** lets you retry errors without changing intervals.
 
 ```mermaid
 stateDiagram-v2

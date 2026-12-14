@@ -313,12 +313,14 @@ pub struct BoardView {
     /// and opacity (used by Settings → Board to live-preview arrow styling).
     hover_preview_demo: Option<Vec<MovePreviewStep>>,
     view_mode: BoardViewMode,
+    highlight_changes: bool,
     cube_offer_pending: bool,
     show_pip_counts: bool,
     show_player_bars: bool,
     show_move_chooser: bool,
     show_both_dice_colors: bool,
     review_outline: Option<Hsla>,
+    review_points: Option<([bool; 26], Hsla)>,
     interaction: Option<BoardInteractionState>,
     animation: BoardAnimationState,
     /// When `true`, an external coordinator (such as `PlayAnimationEntity`) owns
@@ -364,12 +366,14 @@ impl BoardView {
             preview: None,
             hover_preview_demo: None,
             view_mode: BoardViewMode::Before,
+            highlight_changes: false,
             cube_offer_pending: false,
             show_pip_counts: true,
             show_player_bars: true,
             show_move_chooser: true,
             show_both_dice_colors: false,
             review_outline: None,
+            review_points: None,
             interaction: None,
             animation: BoardAnimationState::default(),
             external_animation_clock: false,
@@ -459,6 +463,14 @@ impl BoardView {
         self.play_number_player
             .or_else(|| self.play_orientation.map(|o| o.human))
             .unwrap_or(self.position.player)
+    }
+
+    /// Outline the destination stacks when studying a completed play.
+    pub fn set_highlight_changes(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.highlight_changes != enabled {
+            self.highlight_changes = enabled;
+            cx.notify();
+        }
     }
 
     pub fn set_preview(
@@ -551,6 +563,18 @@ impl BoardView {
         }
         self.show_both_dice_colors = show;
         cx.notify();
+    }
+
+    /// Mark absolute points (including both bars) without changing play input or hit testing.
+    pub fn set_review_points(
+        &mut self,
+        points: Option<([bool; 26], Hsla)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.review_points != points {
+            self.review_points = points;
+            cx.notify();
+        }
     }
 
     pub fn set_review_outline(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
@@ -793,6 +817,7 @@ struct FrameThemeTextures {
 }
 
 struct PaintSnapshot {
+    before_play: Option<[i32; 26]>,
     geom: BoardGeometry,
     board_theme_builtin: BuiltInThemeId,
     checker_theme_id: String,
@@ -816,6 +841,7 @@ struct PaintSnapshot {
     dice_pressed: bool,
     cube_hover: bool,
     cube_pressed: bool,
+    review_points: Option<([bool; 26], Hsla)>,
     source_points: Vec<i32>,
     highlight_sources: bool,
     label_steps: bool,
@@ -1318,6 +1344,10 @@ impl Render for BoardView {
             .map_or_else(Vec::new, |i| i.checker_moves.keys().copied().collect());
 
         let snapshot = PaintSnapshot {
+            before_play: (self.highlight_changes
+                && effective_mode == BoardViewMode::After
+                && active_visual.is_none())
+            .then_some(self.position.board),
             geom,
             board_theme_builtin,
             checker_theme_id,
@@ -1341,6 +1371,7 @@ impl Render for BoardView {
             dice_pressed: self.pressed_dice,
             cube_hover: self.hover_cube,
             cube_pressed: self.pressed_cube,
+            review_points: self.review_points,
             source_points,
             highlight_sources: self
                 .interaction
@@ -1844,6 +1875,20 @@ fn paint_board(
                 variant_base + i,
                 1.0,
             );
+            if let Some(before) = &s.before_play
+                && (0..=25).contains(&pt)
+            {
+                let previous = before[pt as usize] * count.signum();
+                if i >= previous.max(0) as usize {
+                    paint_circle_stroke(
+                        window,
+                        transform.map_point(slot.center()),
+                        transform.scale_len(slot.height.min(slot.width) * 0.43),
+                        rgb(s.hover_arrow_color.fill_rgb()).into(),
+                        transform.scale_len(2.5),
+                    );
+                }
+            }
         }
         if s.highlight_sources
             && s.source_points.contains(&pt)
@@ -1876,6 +1921,24 @@ fn paint_board(
                 stack.total,
                 white,
             );
+        }
+    }
+
+    // Ring the innermost checker slot at the rail, even when the point is empty.
+    // The same absolute stack geometry handles both orientations and artwork families.
+    if let Some((points, color)) = &s.review_points {
+        for (pt, &marked) in points.iter().enumerate() {
+            if !marked {
+                continue;
+            }
+            let stack = point_stack_geometry(pt as i32, s.static_board[pt], &s.geom);
+            let center = transform.map_point(LogicalPoint::new(
+                stack.x + stack.width / 2.,
+                stack.y + stack.height / 2.,
+            ));
+            let radius = transform.scale_len(stack.width.min(stack.height) * 0.43);
+            paint_circle_stroke(window, center, radius, rgb(0x151515).into(), px(3.));
+            paint_circle_stroke(window, center, radius, *color, px(1.7));
         }
     }
 

@@ -919,6 +919,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn undo_restores_checked_attempt_and_excludes_it_from_rated_accuracy() {
+        use crate::learning::{CardAttemptRequest, Rating, ReviewCard, reviews};
+        use crate::practice::evaluation::{
+            PracticeAnswer, PracticeEvaluation, PracticeProvenance, PracticeProvenanceKind,
+            PracticeVerdict,
+        };
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let store = library.store();
+        let deck = library
+            .facade
+            .create_deck("Checked".into())
+            .await
+            .unwrap()
+            .id;
+        let id = Uuid::new_v4();
+        store.write(move |tx|->ApiResult<()>{
+            tx.execute("INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at) VALUES(?1,'checked',?2,?3,?3,?3)",
+                params![Id(id),sample_checker_payload("checked"),Micros(tx.now())])?;
+            tx.execute("INSERT INTO deck_cards(deck_id,card_id) VALUES(?1,?2)",params![Id(deck),Id(id)])?;
+            Ok(())
+        }).await.unwrap();
+        let question = library.facade.practice_mixed().await.unwrap().card.unwrap();
+        assert_eq!(question.id, id);
+        let request = CardAttemptRequest {
+            expected_version: question.version,
+            request_id: Uuid::new_v4(),
+            answer: PracticeAnswer::Checker { steps: vec![] },
+        };
+        let evaluation = PracticeEvaluation {
+            verdict: PracticeVerdict::Error,
+            chosen: "13/10 6/5".into(),
+            best: "8/5 6/5".into(),
+            chosen_equity: None,
+            best_equity: None,
+            equity_loss: 0.06,
+            provenance: PracticeProvenance {
+                kind: PracticeProvenanceKind::Stored,
+                engine: None,
+                plies: None,
+            },
+            cube_evaluation: None,
+        };
+        let attempt = reviews::sqlite::finish_attempt(store, id, request, evaluation)
+            .await
+            .unwrap();
+        let session_id = attempt.revealed.session_id;
+        let (_, receipt) = library
+            .facade
+            .grade_with_undo(
+                id,
+                ReviewCard {
+                    session_id,
+                    request_id: Uuid::new_v4(),
+                    rating: Rating::Good,
+                },
+            )
+            .await
+            .unwrap();
+        let stats = library.facade.study_overview().await.unwrap().activity;
+        assert_eq!(
+            (stats.checked_7d, stats.correct_7d, stats.mean_loss_7d),
+            (1, 0, Some(0.06))
+        );
+        library.facade.undo_rating(receipt.unwrap()).await.unwrap();
+        let restored = library
+            .facade
+            .next_fsrs_card(deck)
+            .await
+            .unwrap()
+            .active_attempt
+            .unwrap();
+        assert_ne!(restored.revealed.session_id, session_id);
+        assert_eq!(restored.evaluation.verdict, PracticeVerdict::Error);
+        assert_eq!(
+            library
+                .facade
+                .study_overview()
+                .await
+                .unwrap()
+                .activity
+                .checked_7d,
+            0
+        );
+        library.close().await;
+    }
+
+    #[tokio::test]
     async fn learning_summary_computes_fsrs_retention_streak_and_upcoming_7d() {
         let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
         let store = library.store();
@@ -1000,6 +1087,14 @@ mod tests {
             (retention - 0.8).abs() < 1e-9,
             "expected 4/5 = 0.8, got {retention}"
         );
+        assert_eq!(sum.activity.upcoming.iter().sum::<u64>(), 4);
+        assert_eq!(sum.activity.ratings.iter().sum::<u64>(), 6);
+        assert_eq!(sum.activity.checked_7d, 0);
+        let difficult = CardQuery {
+            status: Some(crate::learning::CardReviewState::Difficult),
+            ..Default::default()
+        };
+        assert_eq!(library.facade.count_cards(difficult).await.unwrap(), 1);
         assert_eq!(sum.upcoming_7d[0], 1, "1 due today");
         assert_eq!(sum.upcoming_7d.iter().sum::<u64>(), 3, "today + d1 + d3");
         library.close().await;

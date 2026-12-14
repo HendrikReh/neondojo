@@ -150,6 +150,31 @@ impl StudyWorkspace {
             && !event.keystroke.modifiers.function
             && !event.keystroke.modifiers.shift
         {
+            if self.active_tab != StudyTab::Flashcards {
+                return;
+            }
+            if self.fsrs.read(cx).active
+                && self.fsrs.read(cx).active_attempt().is_some()
+                && self
+                    .fsrs
+                    .read(cx)
+                    .current_card()
+                    .is_some_and(|c| c.kind == "checker")
+                && !self.fsrs.read(cx).is_anki_card()
+                && (window.focused(cx).is_none() || self.focus_handle.is_focused(window))
+            {
+                use super::fsrs_review::ArrowComparisonTarget::{BestPlay, YourMove};
+                self.fsrs.update(cx, |state, cx| {
+                    state.arrow_target = match state.arrow_target {
+                        BestPlay => YourMove,
+                        YourMove => BestPlay,
+                    };
+                    state.sync_visuals(cx);
+                });
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if self.fsrs.read(cx).active
                 && self.fsrs.read(cx).effective_revealed().is_none()
                 && self

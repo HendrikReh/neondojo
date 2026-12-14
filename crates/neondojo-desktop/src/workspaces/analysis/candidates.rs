@@ -2,7 +2,7 @@
 //! 1. `CandidateTable` (10 dense columns + Best/Played/Preview badges + depth,
 //!    `MoveExplanationView`, collapsible **Opening Book** supporting both
 //!    BackgammonDB checker+cube and XG `.ob` pre-roll evaluations).
-//! 2. `PositionComparison` (**Compare moves**: 3-engine XG / GNUbg / NeonGammon
+//! 2. `PositionComparison` (**Compare moves**: multi-engine
 //!    alignment matrix with `|Δ|` sort toggle, rank delta badges, route preview).
 //! 3. `DiceEquityView` (**6×6 Matrix** driven by `DiceTabState`: auto-start on
 //!    missing, never auto-retry on failure, silent after explicit delete until
@@ -20,7 +20,7 @@ use super::state::{
 };
 use super::{AnalysisWorkspace, comparison_picker::comparison_picker};
 use crate::i18n::current_locale;
-use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
+use crate::review::move_explanation::MoveExplanationView;
 use crate::theme::{
     FONT_SIZE_MICRO, FONT_SIZE_TABLE, NeonPalette, NeonTheme, NeonTypographyExt,
     tabular_nums_features,
@@ -58,6 +58,11 @@ use neondojo_i18n::{
     I18n, Locale, Param, format_decimal, format_equity, format_equity_digits, format_percent,
     format_ply, localize_decision,
 };
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+};
 use uuid::Uuid;
 
 /// Callbacks wired from `AnalysisWorkspace` into the Overview / Checker pane.
@@ -82,8 +87,120 @@ pub struct CheckerCallbacks {
     pub on_retry_observed_rolls: ClickCb,
 }
 
+type Facts = (
+    neondojo::move_explanation::MoveExplanation,
+    neondojo::checker_themes::Classification,
+);
+
+struct Prepared {
+    id: Uuid,
+    source: String,
+    revision: i64,
+    locale: Locale,
+    candidates: Vec<CheckerCandidate>,
+    labels: Vec<String>,
+    boards: Vec<String>,
+    played: String,
+    width: Pixels,
+    facts: RefCell<HashMap<String, Option<Facts>>>,
+}
+
+#[derive(Default)]
+pub(super) struct CandidatePanel {
+    recent: RefCell<VecDeque<Rc<Prepared>>>,
+    order: RefCell<Vec<String>>,
+    scroll: gpui_kit::UniformListScrollHandle,
+    selected: RefCell<Option<(Uuid, usize)>>,
+    reference: Option<CompareEngineSlot>,
+    changes_only: bool,
+    dice_metric: DiceMetric,
+    detailed: bool,
+    expanded: bool,
+}
+
+impl CandidatePanel {
+    pub(super) fn routes(&self) -> Vec<String> {
+        self.order.borrow().clone()
+    }
+    pub(super) fn reset(&self) {
+        self.order.borrow_mut().clear();
+        self.selected.borrow_mut().take();
+    }
+    fn prepare(
+        &self,
+        pos: &Position,
+        result: Option<&SelectedPositionAnalysis>,
+        revision: i64,
+        locale: Locale,
+        window: &Window,
+    ) -> Rc<Prepared> {
+        let mut recent = self.recent.borrow_mut();
+        if let Some(result) = result
+            && let Some(i) = recent.iter().position(|row| {
+                row.id == pos.id
+                    && row.source == result.analysis_id
+                    && row.locale == locale
+                    && row.revision == revision
+            })
+        {
+            let item = recent.remove(i).unwrap();
+            recent.push_front(item.clone());
+            return item;
+        }
+        let candidates = result
+            .map(|res| extract_candidates(res, pos.player, None))
+            .unwrap_or_default();
+        let played = board_key(pos, &pos.notation);
+        let mut width = px(100.);
+        let mut labels = Vec::new();
+        let mut boards = Vec::new();
+        for cand in &candidates {
+            let label = candidate_notation(locale, pos, &cand.notation);
+            let key = board_key(pos, cand.preview());
+            let weight = if cand.rank() == 1 || key == played {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            };
+            width = width.max(
+                table_text_width(window, &label, FONT_SIZE_TABLE, weight).ceil()
+                    + px(4.)
+                    + table_text_width(
+                        window,
+                        cand.depth.as_deref().unwrap_or("—"),
+                        FONT_SIZE_MICRO,
+                        FontWeight::NORMAL,
+                    )
+                    .ceil(),
+            );
+            boards.push(key);
+            labels.push(label);
+        }
+        let item = Rc::new(Prepared {
+            id: pos.id,
+            source: result.map(|r| r.analysis_id.clone()).unwrap_or_default(),
+            locale,
+            revision,
+            candidates,
+            labels,
+            boards,
+            played,
+            width,
+            facts: Default::default(),
+        });
+        if result.is_some() {
+            recent.push_front(item.clone());
+            recent.truncate(8);
+        }
+        item
+    }
+}
+
 /// Snapshot of Overview / Checker sub-view state.
 pub struct CheckerViewProps<'a> {
+    pub(super) panel: &'a CandidatePanel,
+    pub(super) revision: i64,
+    pub(super) committed: Option<&'a CandidatePreview>,
     pub active_subtab: CheckerSubTab,
     pub card_action: Option<gpui_kit::AnyElement>,
     pub card_feedback: Option<&'a crate::i18n::UiText>,
@@ -104,6 +221,7 @@ pub struct CheckerViewProps<'a> {
     pub equity_display_mode: Option<EquityDisplayMode>,
     pub hover_preview_enabled: bool,
     pub checker_rollout_count: usize,
+    pub latest_gap: Option<&'a neondojo::position_rollouts::GapSummary>,
     pub comparison_loading: bool,
     pub comparison_error: Option<&'a str>,
     pub dice_state: &'a DiceTabState,
@@ -243,7 +361,7 @@ fn render_candidates_subtab(
     props: &CheckerViewProps<'_>,
     card_action: Option<gpui_kit::AnyElement>,
     window: &Window,
-    cx: &App,
+    cx: &mut gpui_kit::Context<AnalysisWorkspace>,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
@@ -259,15 +377,15 @@ fn render_candidates_subtab(
             .into_any_element();
     };
 
-    let candidates = props
-        .position_result
-        .map(|result| extract_candidates(result, pos.player, None))
-        .unwrap_or_default();
+    let prepared = props
+        .panel
+        .prepare(pos, props.position_result, props.revision, locale, window);
+    let candidates = &prepared.candidates;
     let best = candidates.iter().find(|c| c.rank() == 1);
     let mixed_units = candidates
         .first()
         .is_some_and(|first| candidates.iter().any(|c| c.unit != first.unit));
-    let played_key = board_key(pos, &pos.notation);
+    let played_key = &prepared.played;
     let conversion = (!mixed_units)
         .then(|| MatchEquityConversion::for_match_id(&pos.gnubg_match_id, pos.player))
         .flatten();
@@ -397,12 +515,7 @@ fn render_candidates_subtab(
                             .palette(p)
                             .on_click(move |_, w, cx| hover_cb(!hover_enabled, w, cx)),
                     )
-                    .child(checker_rollout_button(
-                        props,
-                        pos,
-                        &candidates,
-                        locale,
-                    ))
+                    .child(checker_rollout_button(props, pos, candidates, locale))
                 })
                 .when_some(
                     card_action.filter(|_| !candidates.is_empty()),
@@ -417,6 +530,137 @@ fn render_candidates_subtab(
                 ),
         );
 
+    let summary = best.map(|best| {
+        let played = prepared
+            .boards
+            .iter()
+            .position(|k| k == played_key)
+            .map(|i| &candidates[i]);
+        let switch = |id, label: &'static str, route: &str, rank: Option<i32>| {
+            let cb = props.callbacks.on_preview_candidate.clone();
+            let route = route.to_owned();
+            let rank = rank.map(|v| format!(" #{v}")).unwrap_or_default();
+            ActionButton::new(id)
+                .label(format!(
+                    "{}{rank} · {}",
+                    I18n::t(locale, "candidate", label),
+                    candidate_notation(locale, pos, &route)
+                ))
+                .tooltip(I18n::t(locale, "candidate", "switchPlay"))
+                .active(
+                    props
+                        .preview
+                        .map_or(label == "played", |c| c.route == route),
+                )
+                .palette(p)
+                .on_click(move |_, w, cx| cb(route.clone(), w, cx))
+        };
+        let mut changes = Vec::new();
+        if let Some(played) = played {
+            if let Some(loss) = played.loss(Some(best)) {
+                changes.push(format!(
+                    "{} {} {}",
+                    I18n::t(locale, "candidate", "loss"),
+                    played.difference_text(locale, Some(loss), 3, false),
+                    if played.unit == "mwc" {
+                        ""
+                    } else {
+                        played.unit_label(locale)
+                    }
+                ));
+            }
+            if let Some((a, b)) = played.explanation_chances().zip(best.explanation_chances()) {
+                for (i, key) in [(0, "winRate"), (4, "gammonRisk")] {
+                    changes.push(format!(
+                        "{} {} → {} ({})",
+                        I18n::t(locale, "candidate", key),
+                        format_percent(locale, a[i], 1),
+                        format_percent(locale, b[i], 1),
+                        I18n::format(
+                            locale,
+                            "candidate",
+                            "percentagePoints",
+                            &[(
+                                "value",
+                                neondojo_i18n::format_signed_decimal(
+                                    locale,
+                                    (b[i] - a[i]) * 100.,
+                                    1,
+                                    1
+                                )
+                                .into()
+                            )]
+                        )
+                    ));
+                }
+            }
+        }
+        if props.checker_rollout_count == 0
+            && candidates.iter().find(|c| c.rank() == 2).is_some_and(|c| {
+                matches!(c.unit.as_str(), "normalized_cubeful" | "cubeful")
+                    && c.loss(Some(best)).is_some_and(|gap| gap <= 0.010)
+            })
+        {
+            changes.push(I18n::t(locale, "candidate", "closeRollout").to_string());
+        }
+        div()
+            .v_flex()
+            .gap(px(4.))
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .child(switch(
+                        "pin-played",
+                        "played",
+                        &pos.notation,
+                        played.map(|c| c.rank()),
+                    ))
+                    .child(switch("pin-best", "best", best.preview(), Some(1)))
+                    .child(
+                        ActionButton::new("candidate-probabilities")
+                            .palette(p)
+                            .active(props.panel.detailed)
+                            .label(I18n::t(locale, "candidate", "probabilities"))
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.candidate_panel.detailed = !ws.candidate_panel.detailed;
+                                cx.notify();
+                            })),
+                    )
+                    .when(candidates.len() > 5, |el| {
+                        el.child(
+                            ActionButton::new("candidate-more")
+                                .palette(p)
+                                .label(format!(
+                                    "{} · {}",
+                                    I18n::t(
+                                        locale,
+                                        "candidate",
+                                        if props.panel.expanded {
+                                            "lessRows"
+                                        } else {
+                                            "moreRows"
+                                        }
+                                    ),
+                                    candidates.len()
+                                ))
+                                .on_click(cx.listener(|ws, _, _, cx| {
+                                    ws.candidate_panel.expanded = !ws.candidate_panel.expanded;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .when(!changes.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_meta()
+                        .text_color(p.text)
+                        .child(changes.join("   ·   ")),
+                )
+            })
+    });
     let table = if candidates.is_empty() {
         div()
             .id("candidates-unavailable-msg")
@@ -435,24 +679,15 @@ fn render_candidates_subtab(
             })
             .into_any_element()
     } else {
+        let thresholds = cx
+            .try_global::<crate::app_context::AnalysisThresholds>()
+            .copied()
+            .unwrap_or_default()
+            .0;
         let move_gap = px(4.);
-        let mut move_width = px(100.);
-        let mut candidate_rows = Vec::with_capacity(candidates.len());
-        for cand in &candidates {
-            let notation = candidate_notation(locale, pos, &cand.notation);
-            let depth = cand.depth.as_deref().unwrap_or("—");
-            let is_played = board_key(pos, cand.preview()) == played_key;
-            let weight = if cand.rank() == 1 || is_played {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            };
-            let notation_width = table_text_width(window, &notation, FONT_SIZE_TABLE, weight);
-            let depth_width = table_text_width(window, depth, FONT_SIZE_MICRO, FontWeight::NORMAL);
-            move_width = move_width.max(notation_width.ceil() + move_gap + depth_width.ceil());
-            candidate_rows.push((cand, notation, depth, is_played, weight));
-        }
-
+        let move_width = prepared.width;
+        let detailed = props.panel.detailed;
+        let columns = if detailed { 11 } else { 5 };
         let layout = table::Layout::new("analysis-candidate-table", cx);
         let widths = layout.widths([
             Fixed(22.),
@@ -480,289 +715,353 @@ fn render_candidates_subtab(
             "LG",
             "LBG",
         ];
-        let mut container = table::sized("analysis-candidate-table", p, widths, 4.).child(
+        let mut container = table::sized(
+            "analysis-candidate-table",
+            p,
+            widths.iter().copied().take(columns),
+            4.,
+        )
+        .child(
             table::header("headings", p).gap(px(4.)).children(
-                headings.into_iter().enumerate().map(|(i, label)| {
-                    widths[i].apply(if i >= 3 {
-                        layout.heading_end(i, label, p)
-                    } else {
-                        layout.heading(i, label, p)
-                    })
-                }),
+                headings
+                    .into_iter()
+                    .take(columns)
+                    .enumerate()
+                    .map(|(i, label)| {
+                        widths[i].apply(if i >= 3 {
+                            layout.heading_end(i, label, p)
+                        } else {
+                            layout.heading(i, label, p)
+                        })
+                    }),
             ),
         );
 
-        let candidate_rows =
-            layout.sorted(candidate_rows, |(cand, notation, _, played, _), col| {
-                use table::SortKey as Key;
-                match col {
-                    0 => Key::number(cand.rank()),
-                    1 => Key::text(notation),
-                    2 => Key::number(i32::from(cand.rank() == 1) * 2 + i32::from(*played)),
-                    3 => Key::equity(&cand.unit, cand.equity),
-                    4 => Key::optional(cand.loss(best)),
-                    5..=10 => Key::optional(cand.outcomes()[col - 5]),
-                    _ => Key::Missing,
-                }
-            });
+        let order = layout.sorted(0..candidates.len(), |&i, col| {
+            use table::SortKey as Key;
+            let cand = &candidates[i];
+            match col {
+                0 => Key::number(cand.rank()),
+                1 => Key::text(&prepared.labels[i]),
+                2 => Key::number(
+                    i32::from(cand.rank() == 1) * 2 + i32::from(&prepared.boards[i] == played_key),
+                ),
+                3 => Key::equity(&cand.unit, cand.equity),
+                4 => Key::optional(cand.loss(best)),
+                5..=10 => Key::optional(cand.outcomes()[col - 5]),
+                _ => Key::Missing,
+            }
+        });
+        let index = props
+            .committed
+            .and_then(|candidate| {
+                order
+                    .iter()
+                    .position(|&i| candidates[i].preview() == candidate.route)
+            })
+            .unwrap_or(0);
+        let mut previous = props.panel.selected.borrow_mut();
+        if *previous != Some((pos.id, index)) {
+            props
+                .panel
+                .scroll
+                .scroll_to_item(index, gpui_kit::ScrollStrategy::Nearest);
+            *previous = Some((pos.id, index));
+        }
+        *props.panel.order.borrow_mut() = order
+            .iter()
+            .map(|&i| candidates[i].preview().to_owned())
+            .collect();
         let step_tip_suffix = I18n::t(locale, "candidate", "stepShortcutHint");
-        for (ix, (cand, notation, depth, is_played, weight)) in
-            candidate_rows.into_iter().enumerate()
-        {
-            let loss = cand.loss(best);
-            let is_best = cand.rank() == 1;
-            let is_preview = props
-                .preview
-                .is_some_and(|p| p.route.eq_ignore_ascii_case(cand.preview()));
-            let notation_click = cand.preview().to_owned();
-            let notation_hover = notation_click.clone();
-            let raw_path = format!("{notation_click} · {step_tip_suffix}");
-            let on_preview = props.callbacks.on_preview_candidate.clone();
-            let on_hover = props.callbacks.on_hover_candidate.clone();
-            let rollout_button = cand.rollout.map(|(id, slot)| {
-                super::rollouts::imported_button(id, Some(slot), notation.clone(), locale)
-            });
+        let preview = props.preview.cloned();
+        let callbacks = props.callbacks.clone();
+        let data = prepared.clone();
+        let row_height = if candidates.iter().any(|c| c.rollout.is_some()) {
+            58.
+        } else {
+            38.
+        };
+        let height = row_height
+            * candidates
+                .len()
+                .min(if props.panel.expanded { 14 } else { 5 }) as f32;
+        let best_index = candidates.iter().position(|c| c.rank() == 1);
+        let list = gpui_kit::uniform_list("candidate-rows", order.len(), move |range, _, _| {
+            range
+                .map(|ix| {
+                    let i = order[ix];
+                    let cand = &data.candidates[i];
+                    let best = best_index.map(|j| &data.candidates[j]);
+                    let notation = data.labels[i].clone();
+                    let depth = cand.depth.as_deref().unwrap_or("—");
+                    let is_played = data.boards[i] == data.played;
+                    let weight = if cand.rank() == 1 || is_played {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    };
+                    let loss = cand.loss(best);
+                    let is_best = cand.rank() == 1;
+                    let is_preview = preview
+                        .as_ref()
+                        .is_some_and(|p| p.route.eq_ignore_ascii_case(cand.preview()));
+                    let notation_click = cand.preview().to_owned();
+                    let notation_hover = notation_click.clone();
+                    let raw_path = format!("{notation_click} · {step_tip_suffix}");
+                    let on_preview = callbacks.on_preview_candidate.clone();
+                    let on_hover = callbacks.on_hover_candidate.clone();
+                    let rollout_button = cand.rollout.map(|(id, slot)| {
+                        super::rollouts::imported_button(id, Some(slot), notation.clone(), locale)
+                    });
 
-            let outcomes = cand.outcomes();
-            let prob_cell = |idx: usize| -> String {
-                outcomes[idx]
-                    .map(|v| format_percent(locale, v, 1))
-                    .unwrap_or_else(|| "—".to_string())
-            };
-            let win_frac = outcomes[0].map(|w| w.clamp(0.0, 1.0) as f32);
+                    let outcomes = cand.outcomes();
+                    let prob_cell = |idx: usize| -> String {
+                        outcomes[idx]
+                            .map(|v| format_percent(locale, v, 1))
+                            .unwrap_or_else(|| "—".to_string())
+                    };
+                    let win_frac = outcomes[0].map(|w| w.clamp(0.0, 1.0) as f32);
 
-            let equity_display = if converted_display
-                && let (Some(eq), Some(conv)) = (cand.equity, conversion)
-            {
-                match display_mode {
-                    EquityDisplayMode::Mwc => format_percent(locale, conv.emg_to_mwc(eq), 2),
-                    EquityDisplayMode::Emg => format_equity_digits(locale, conv.mwc_to_emg(eq), 3),
-                }
-            } else {
-                cand.equity_text(locale, 3)
-            };
-
-            let loss_display =
-                if converted_display && let (Some(l), Some(conv)) = (loss, conversion) {
-                    match display_mode {
-                        EquityDisplayMode::Mwc => {
-                            let pp = conv.delta_emg_to_mwc(l) * 100.0;
-                            let num = if l > 0.0005 {
-                                format!("-{}", format_decimal(locale, pp, 2, 2))
-                            } else {
-                                format_decimal(locale, 0.0, 2, 2)
-                            };
-                            I18n::format(
-                                locale,
-                                "candidate",
-                                "percentagePoints",
-                                &[("value", num.into())],
-                            )
-                        }
-                        EquityDisplayMode::Emg => {
-                            let emg_l = conv.delta_mwc_to_emg(l);
-                            if emg_l > 0.0005 {
-                                format!("-{}", format_decimal(locale, emg_l, 3, 3))
-                            } else {
-                                format_decimal(locale, 0.0, 3, 3)
+                    let equity_display = if converted_display
+                        && let (Some(eq), Some(conv)) = (cand.equity, conversion)
+                    {
+                        match display_mode {
+                            EquityDisplayMode::Mwc => {
+                                format_percent(locale, conv.emg_to_mwc(eq), 2)
+                            }
+                            EquityDisplayMode::Emg => {
+                                format_equity_digits(locale, conv.mwc_to_emg(eq), 3)
                             }
                         }
-                    }
-                } else if let Some(l) = loss {
-                    if l > 0.0005 {
-                        format!("-{}", cand.difference_text(locale, Some(l), 3, false))
                     } else {
-                        cand.difference_text(locale, Some(0.0), 3, false)
-                    }
-                } else {
-                    "—".to_string()
-                };
+                        cand.equity_text(locale, 3)
+                    };
 
-            // Color-coded loss severity pill
-            let loss_emg = loss.map(|l| {
-                if cand.unit == "mwc"
-                    && let Some(conv) = conversion
-                {
-                    conv.delta_mwc_to_emg(l)
-                } else {
-                    l
-                }
-            });
-            let (loss_bg, loss_fg) = match loss_emg {
-                Some(l) if l >= 0.080 => (Some(p.danger_bg), p.danger_text),
-                Some(l) if l >= 0.040 => (Some(p.warning_bg), p.warning_text),
-                Some(l) if l >= 0.020 => (Some(p.surface_alt), p.warning_text),
-                _ => (None, p.muted),
-            };
+                    let loss_display =
+                        if converted_display && let (Some(l), Some(conv)) = (loss, conversion) {
+                            match display_mode {
+                                EquityDisplayMode::Mwc => {
+                                    let pp = conv.delta_emg_to_mwc(l) * 100.0;
+                                    let num = if l > 0.0005 {
+                                        format!("-{}", format_decimal(locale, pp, 2, 2))
+                                    } else {
+                                        format_decimal(locale, 0.0, 2, 2)
+                                    };
+                                    I18n::format(
+                                        locale,
+                                        "candidate",
+                                        "percentagePoints",
+                                        &[("value", num.into())],
+                                    )
+                                }
+                                EquityDisplayMode::Emg => {
+                                    let emg_l = conv.delta_mwc_to_emg(l);
+                                    if emg_l > 0.0005 {
+                                        format!("-{}", format_decimal(locale, emg_l, 3, 3))
+                                    } else {
+                                        format_decimal(locale, 0.0, 3, 3)
+                                    }
+                                }
+                            }
+                        } else if let Some(l) = loss {
+                            if l > 0.0005 {
+                                format!("-{}", cand.difference_text(locale, Some(l), 3, false))
+                            } else {
+                                cand.difference_text(locale, Some(0.0), 3, false)
+                            }
+                        } else {
+                            "—".to_string()
+                        };
 
-            container = container.child(
-                table::row(
-                    SharedString::from(format!("candidate-row-{}-{}", cand.rank(), cand.preview())),
-                    ix + 2,
-                    p,
-                )
-                .gap(px(4.))
-                .bg(if is_preview {
-                    p.selected_row_bg()
-                } else if is_played {
-                    p.surface_alt.into()
-                } else {
-                    p.surface.into()
-                })
-                .cursor_pointer()
-                .on_hover(move |&hovered, w, cx| {
-                    if hover_enabled {
-                        on_hover(hovered.then(|| notation_hover.clone()), w, cx);
-                    }
-                })
-                .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
-                .child(
-                    widths[0]
-                        .apply(table::cell(1))
-                        .text_color(p.muted)
-                        .child(cand.rank().to_string()),
-                )
-                .child(
-                    widths[1]
-                        .apply(table::cell(2))
-                        .v_flex()
-                        .gap(px(2.0))
-                        .min_w_0()
-                        .child(
-                            div()
-                                .h_flex()
-                                .items_center()
-                                .gap(move_gap)
-                                .flex_wrap()
-                                .child(
+                    let grade = loss
+                        .and_then(|loss| match cand.unit.as_str() {
+                            "mwc" => conversion.map(|conv| conv.delta_mwc_to_emg(loss)),
+                            "cubeful" | "normalized_cubeful" => Some(loss),
+                            _ => None,
+                        })
+                        .map(|loss| thresholds.classify(loss))
+                        .unwrap_or(neondojo::model::MoveSeverity::None);
+                    let style = crate::review::severity::SeverityStyle::resolve(grade, &p);
+                    let (loss_bg, loss_fg) = (style.is_error().then_some(style.bg), style.fg);
+
+                    table::row(
+                        SharedString::from(format!(
+                            "candidate-row-{}-{}",
+                            cand.rank(),
+                            cand.preview()
+                        )),
+                        ix + 2,
+                        p,
+                    )
+                    .h(px(row_height))
+                    .gap(px(4.))
+                    .bg(if is_preview {
+                        p.selected_row_bg()
+                    } else if is_played {
+                        p.surface_alt.into()
+                    } else {
+                        p.surface.into()
+                    })
+                    .cursor_pointer()
+                    .on_hover(move |&hovered, w, cx| {
+                        if hover_enabled {
+                            on_hover(hovered.then(|| notation_hover.clone()), w, cx);
+                        }
+                    })
+                    .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
+                    .child(
+                        widths[0]
+                            .apply(table::cell(1))
+                            .text_color(p.muted)
+                            .child(cand.rank().to_string()),
+                    )
+                    .child(
+                        widths[1]
+                            .apply(table::cell(2))
+                            .v_flex()
+                            .gap(px(2.0))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(move_gap)
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap(move_gap)
+                                            .whitespace_nowrap()
+                                            .child(
+                                                div()
+                                                    .font_weight(weight)
+                                                    .text_color(p.text)
+                                                    .id(SharedString::from(format!(
+                                                        "candidate-move-{ix}"
+                                                    )))
+                                                    .test_support()
+                                                    .tooltip(move |w, cx| {
+                                                        Tooltip::new(raw_path.clone()).build(w, cx)
+                                                    })
+                                                    .child(notation),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "candidate-depth-{ix}"
+                                                    )))
+                                                    .test_support()
+                                                    .text_micro()
+                                                    .text_color(p.muted)
+                                                    .child(depth.to_owned()),
+                                            ),
+                                    )
+                                    .when_some(rollout_button, |el, button| el.child(button)),
+                            )
+                            .when_some(win_frac, |el, wf| {
+                                el.child(
                                     div()
-                                        .h_flex()
-                                        .flex_shrink_0()
-                                        .items_center()
-                                        .gap(move_gap)
-                                        .whitespace_nowrap()
-                                        .child(
-                                            div()
-                                                .font_weight(weight)
-                                                .text_color(p.text)
-                                                .id(SharedString::from(format!(
-                                                    "candidate-move-{ix}"
-                                                )))
-                                                .test_support()
-                                                .tooltip(move |w, cx| {
-                                                    Tooltip::new(raw_path.clone()).build(w, cx)
-                                                })
-                                                .child(notation),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!(
-                                                    "candidate-depth-{ix}"
-                                                )))
-                                                .test_support()
-                                                .text_micro()
-                                                .text_color(p.muted)
-                                                .child(depth.to_owned()),
-                                        ),
+                                        .w_full()
+                                        .max_w(px(140.0))
+                                        .h(px(3.0))
+                                        .rounded(px(2.0))
+                                        .bg(p.danger_bg)
+                                        .overflow_hidden()
+                                        .child(div().h_full().w(relative(wf)).bg(p.success_text)),
                                 )
-                                .when_some(rollout_button, |el, button| el.child(button)),
-                        )
-                        .when_some(win_frac, |el, wf| {
-                            el.child(
+                            }),
+                    )
+                    .child(
+                        widths[2]
+                            .apply(table::cell(3))
+                            .h_flex()
+                            .flex_wrap()
+                            .gap(px(2.0))
+                            .when(is_best, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .border_1()
+                                        .border_color(p.success_border)
+                                        .bg(p.success_bg)
+                                        .text_micro()
+                                        .text_color(p.success_text)
+                                        .child(I18n::t(locale, "candidate", "best")),
+                                )
+                            })
+                            .when(is_played, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .bg(p.selected)
+                                        .text_micro()
+                                        .text_color(p.accent)
+                                        .child(I18n::t(locale, "candidate", "played")),
+                                )
+                            })
+                            .when(is_preview, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .bg(p.accent)
+                                        .text_micro()
+                                        .text_color(p.accent_text)
+                                        .child(I18n::t(locale, "candidate", "preview")),
+                                )
+                            }),
+                    )
+                    .child(
+                        widths[3]
+                            .apply(gpui_kit::base::TableCell::new(
+                                SharedString::from(format!("candidate-equity-{ix}")),
+                                4,
+                            ))
+                            .text_right()
+                            .text_color(p.text)
+                            .v_flex()
+                            .child(equity_display)
+                            .when(mixed_units, |el| {
+                                el.child(div().text_micro().child(cand.unit_label(locale)))
+                            }),
+                    )
+                    .child(
+                        widths[4]
+                            .apply(gpui_kit::base::TableCell::new(
+                                SharedString::from(format!("candidate-loss-{ix}")),
+                                5,
+                            ))
+                            .h_flex()
+                            .justify_end()
+                            .child(
                                 div()
-                                    .w_full()
-                                    .max_w(px(140.0))
-                                    .h(px(3.0))
-                                    .rounded(px(2.0))
-                                    .bg(p.danger_bg)
-                                    .overflow_hidden()
-                                    .child(div().h_full().w(relative(wf)).bg(p.success_text)),
-                            )
-                        }),
-                )
-                .child(
-                    widths[2]
-                        .apply(table::cell(3))
-                        .h_flex()
-                        .flex_wrap()
-                        .gap(px(2.0))
-                        .when(is_best, |el| {
-                            el.child(
-                                div()
-                                    .px(px(4.0))
+                                    .px(px(if loss_bg.is_some() { 4.0 } else { 0.0 }))
+                                    .py(px(if loss_bg.is_some() { 1.0 } else { 0.0 }))
                                     .rounded(px(3.0))
-                                    .border_1()
-                                    .border_color(p.success_border)
-                                    .bg(p.success_bg)
-                                    .text_micro()
-                                    .text_color(p.success_text)
-                                    .child(I18n::t(locale, "candidate", "best")),
-                            )
-                        })
-                        .when(is_played, |el| {
-                            el.child(
-                                div()
-                                    .px(px(4.0))
-                                    .rounded(px(3.0))
-                                    .bg(p.selected)
-                                    .text_micro()
-                                    .text_color(p.accent)
-                                    .child(I18n::t(locale, "candidate", "played")),
-                            )
-                        })
-                        .when(is_preview, |el| {
-                            el.child(
-                                div()
-                                    .px(px(4.0))
-                                    .rounded(px(3.0))
-                                    .bg(p.accent)
-                                    .text_micro()
-                                    .text_color(p.accent_text)
-                                    .child(I18n::t(locale, "candidate", "preview")),
-                            )
-                        }),
-                )
-                .child(
-                    widths[3]
-                        .apply(gpui_kit::base::TableCell::new(
-                            SharedString::from(format!("candidate-equity-{ix}")),
-                            4,
-                        ))
-                        .text_right()
-                        .text_color(p.text)
-                        .v_flex()
-                        .child(equity_display)
-                        .when(mixed_units, |el| {
-                            el.child(div().text_micro().child(cand.unit_label(locale)))
-                        }),
-                )
-                .child(
-                    widths[4]
-                        .apply(gpui_kit::base::TableCell::new(
-                            SharedString::from(format!("candidate-loss-{ix}")),
-                            5,
-                        ))
-                        .h_flex()
-                        .justify_end()
-                        .child(
-                            div()
-                                .px(px(if loss_bg.is_some() { 4.0 } else { 0.0 }))
-                                .py(px(if loss_bg.is_some() { 1.0 } else { 0.0 }))
-                                .rounded(px(3.0))
-                                .when_some(loss_bg, |el, bg| el.bg(bg))
-                                .text_color(loss_fg)
-                                .child(loss_display),
-                        ),
-                )
-                .children((0..outcomes.len()).map(|idx| {
-                    widths[5 + idx]
-                        .apply(table::cell(6 + idx))
-                        .text_right()
-                        .text_color(if idx % 3 == 0 { p.text } else { p.muted })
-                        .child(prob_cell(idx))
-                })),
-            );
-        }
+                                    .when_some(loss_bg, |el, bg| el.bg(bg))
+                                    .text_color(loss_fg)
+                                    .child(loss_display),
+                            ),
+                    )
+                    .children((0..columns - 5).map(|idx| {
+                        widths[5 + idx]
+                            .apply(table::cell(6 + idx))
+                            .text_right()
+                            .text_color(if idx % 3 == 0 { p.text } else { p.muted })
+                            .child(prob_cell(idx))
+                    }))
+                    .into_any_element()
+                })
+                .collect()
+        })
+        .h(px(height))
+        .w_full()
+        .track_scroll(&props.panel.scroll);
+        container = container.child(list);
         table::scroll("candidate-scroll", container).into_any_element()
     };
 
@@ -771,48 +1070,41 @@ fn render_candidates_subtab(
         let compare_notation = props
             .preview
             .map_or(pos.notation.as_str(), |p| p.route.as_str());
-        if compare_notation
-            .trim()
-            .eq_ignore_ascii_case(best.preview().trim())
-        {
-            return None;
-        }
-        let board_arr: [i32; 26] = pos.board.as_slice().try_into().ok()?;
-        let dice_arr: [i32; 2] = pos.dice.as_slice().try_into().ok()?;
-        let expl = explain_checker_plays(
-            board_arr,
-            pos.player,
-            dice_arr,
-            best.preview(),
-            compare_notation,
-        )
-        .ok()?;
-        let classification = neondojo::checker_themes::classify(
-            &board_arr,
-            pos.player,
-            dice_arr,
-            best.preview(),
-            compare_notation,
-        );
-        let best_chances = best.explanation_chances();
-        let played_chances: Option<[f64; 6]> = candidates
-            .iter()
-            .find(|c| {
-                c.preview()
-                    .trim()
-                    .eq_ignore_ascii_case(compare_notation.trim())
+        let key = if props.preview.is_none() {
+            prepared.played.clone()
+        } else {
+            candidates
+                .iter()
+                .position(|c| c.preview() == compare_notation)
+                .map(|i| prepared.boards[i].clone())
+                .unwrap_or_else(|| board_key(pos, compare_notation))
+        };
+        let i = prepared.boards.iter().position(|v| v == &key);
+        let mut facts = prepared.facts.borrow_mut();
+        let (expl, classification) = facts
+            .entry(key)
+            .or_insert_with(|| {
+                neondojo::checker_themes::compare(
+                    pos.board.as_slice().try_into().ok()?,
+                    pos.player,
+                    pos.dice.as_slice().try_into().ok()?,
+                    best.preview(),
+                    compare_notation,
+                )
             })
-            .and_then(CheckerCandidate::explanation_chances);
+            .as_ref()?;
+        let best_chances = best.explanation_chances();
+        let played_chances = i.and_then(|i| candidates[i].explanation_chances());
         Some(
             MoveExplanationView::from_explanation(
                 "analysis-move-explanation",
                 best.notation.clone(),
                 compare_notation.to_string(),
-                &expl,
+                expl,
                 best_chances,
                 played_chances,
             )
-            .classification(classification)
+            .classification(Some(classification.clone()))
             .palette(p),
         )
     });
@@ -843,6 +1135,7 @@ fn render_candidates_subtab(
                     .child(feedback.resolve(cx)),
             )
         })
+        .when_some(summary, |el, summary| el.child(summary))
         .child(table)
         .when_some(explanation_view, |el, ev| el.child(ev))
         .child(opening_book_section)
@@ -1142,7 +1435,55 @@ fn render_compare_subtab(
 
     let layout = table::Layout::new("analysis-compare-matrix", cx);
     let delta_sort = props.compare_sort_delta.filter(|_| layout.sort().is_none());
-    let rows = build_candidate_compare_rows(pos, props.compare_slots, delta_sort);
+    let populated = |slot: &CompareEngineSlot| !props.compare_slots[*slot as usize].is_empty();
+    let loaded: Vec<_> = CompareEngineSlot::ALL
+        .into_iter()
+        .filter(populated)
+        .collect();
+    let reference = props
+        .panel
+        .reference
+        .filter(populated)
+        .or_else(|| loaded.first().copied())
+        .unwrap_or(CompareEngineSlot::Xg);
+    let mut rows = build_candidate_compare_rows(pos, props.compare_slots, None);
+    for row in &mut rows {
+        row.reference = reference as usize;
+    }
+    let rank_of = |slot: CompareEngineSlot, c: &CheckerCandidate| match slot {
+        CompareEngineSlot::Xg => c.xg_equity_rank,
+        _ => Some(c.rank),
+    };
+    let top = |slot: CompareEngineSlot| {
+        props.compare_slots[slot as usize]
+            .iter()
+            .find(|c| rank_of(slot, c) == Some(1))
+    };
+    let compatible = loaded.len() > 1
+        && loaded.iter().all(|&slot| {
+            let Some((a, b)) = top(slot).zip(top(reference)) else {
+                return false;
+            };
+            a.delta(b).is_some()
+        });
+    let unanimous = compatible
+        && rows.iter().any(|row| {
+            loaded
+                .iter()
+                .all(|&slot| row.slots[slot as usize].is_some_and(|c| rank_of(slot, c) == Some(1)))
+        });
+    let filtered = props.panel.changes_only && loaded.len() > 1;
+    if filtered {
+        rows.retain(|row| {
+            let mut ranks = loaded
+                .iter()
+                .filter_map(|&slot| rank_of(slot, row.slots[slot as usize]?));
+            ranks
+                .next()
+                .is_some_and(|first| ranks.any(|rank| first != rank))
+        });
+    }
+    super::candidate_data::sort_by_delta(&mut rows, delta_sort.filter(|&slot| slot != reference));
 
     let slot_options: [Vec<&AnalysisCatalogEntry>; CompareEngineSlot::COUNT] =
         CompareEngineSlot::ALL
@@ -1219,7 +1560,79 @@ fn render_compare_subtab(
         .position_result
         .map(|r| extract_candidates(r, pos.player, None))
         .unwrap_or_default();
-    let toolbar = toolbar.child(checker_rollout_button(props, pos, &defaults, locale));
+    let toolbar = toolbar
+        .child(checker_rollout_button(props, pos, &defaults, locale))
+        .when_some(props.latest_gap, |el, summary| {
+            let interval = match summary.interval {
+                Some([lo, hi]) => format!(
+                    "{} [{}, {}] {}",
+                    I18n::t(locale, "rollouts", "gapInterval"),
+                    format_equity(locale, lo),
+                    format_equity(locale, hi),
+                    if lo <= 0. && hi >= 0. {
+                        I18n::t(locale, "rollouts", "tooClose")
+                    } else {
+                        ""
+                    }
+                ),
+                None => I18n::t(locale, "rollouts", "noInterval").to_owned(),
+            };
+            el.child(div().text_meta().text_color(p.text).child(format!(
+                "{} · {} · {} − {} · {} {} · {}",
+                I18n::t(locale, "candidate", "recentGap"),
+                summary.engine,
+                summary.lines[0],
+                summary.lines[1],
+                format_equity(locale, summary.gap),
+                I18n::t(locale, "rollouts", &summary.unit),
+                interval
+            )))
+        })
+        .when(loaded.len() > 1, |el| {
+            el.child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .items_center()
+                    .child(
+                        div()
+                            .text_meta()
+                            .child(I18n::t(locale, "candidate", "baseline")),
+                    )
+                    .children(loaded.iter().map(|&slot| {
+                        ActionButton::new(SharedString::from(format!(
+                            "compare-reference-{}",
+                            slot as usize
+                        )))
+                        .label(slot.label())
+                        .palette(p)
+                        .active(slot == reference)
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.candidate_panel.reference = Some(slot);
+                            ws.compare_sort_delta = None;
+                            cx.notify();
+                        }))
+                    }))
+                    .child(
+                        ActionButton::new("compare-disputed")
+                            .label(I18n::t(locale, "candidate", "disputed"))
+                            .active(filtered)
+                            .palette(p)
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.candidate_panel.changes_only = !ws.candidate_panel.changes_only;
+                                cx.notify();
+                            })),
+                    )
+                    .when(compatible, |el| {
+                        el.child(div().text_meta().child(I18n::t(
+                            locale,
+                            "candidate",
+                            if unanimous { "aligned" } else { "disagree" },
+                        )))
+                    }),
+            )
+        });
     let toolbar = toolbar.when(props.comparison_loading, |el| {
         el.child(
             div()
@@ -1266,7 +1679,15 @@ fn render_compare_subtab(
                             .border_color(p.border)
                             .text_meta()
                             .text_color(p.muted)
-                            .child(I18n::t(locale, "candidate", "noComparisonResults")),
+                            .child(I18n::t(
+                                locale,
+                                "candidate",
+                                if filtered {
+                                    "noDifferences"
+                                } else {
+                                    "noComparisonResults"
+                                },
+                            )),
                     )
                 },
             )
@@ -1302,8 +1723,7 @@ fn render_compare_subtab(
     let equity_label = I18n::t(locale, "app", "common.equity");
     let loss_label = I18n::t(locale, "candidate", "loss");
     let depth_label = I18n::t(locale, "app", "analysis.depth");
-    let has_xg_comparison = !props.compare_slots[0].is_empty()
-        && props.compare_slots[1..].iter().any(|list| !list.is_empty());
+    let has_comparison = loaded.len() > 1;
     let best = props
         .compare_slots
         .map(|list| list.iter().find(|candidate| candidate.rank() == 1));
@@ -1364,7 +1784,7 @@ fn render_compare_subtab(
                             .apply(layout.heading(col_idx + 1, slot.label(), p))
                             .v_flex()
                             .child(div().h_flex().items_center().gap(px(4.)).when(
-                                slot != CompareEngineSlot::Xg,
+                                slot != reference,
                                 |el| {
                                     el.child(
                                         ActionButton::new(SharedString::from(format!(
@@ -1378,8 +1798,11 @@ fn render_compare_subtab(
                                         .tooltip(I18n::format(
                                             locale,
                                             "candidate",
-                                            "sortByXgDifference",
-                                            &[("engine", slot.label().into())],
+                                            "sortByDifference",
+                                            &[
+                                                ("engine", slot.label().into()),
+                                                ("reference", reference.label().into()),
+                                            ],
                                         ))
                                         .active(delta_sort == Some(slot))
                                         .disabled(!rows.iter().any(|row| row.delta(si).is_some()))
@@ -1405,7 +1828,8 @@ fn render_compare_subtab(
             .find_map(|(candidate, slot)| candidate.map(|c| c.comparison_preview(slot)))
             .expect("each row has a candidate");
         let raw_path = default_preview.route.clone();
-        let ref_rank = row.slots[0].and_then(|candidate| candidate.xg_equity_rank);
+        let ref_rank =
+            row.slots[reference as usize].and_then(|candidate| rank_of(reference, candidate));
         table = table.child(
             table::row(SharedString::from(format!("compare-row-{ix}")), ix + 2, p)
                 .bg(if row.played { p.surface_alt } else { p.surface })
@@ -1481,16 +1905,33 @@ fn render_compare_subtab(
                             let preview = candidate.comparison_preview(slot);
                             let selected = props.preview == Some(&preview);
                             let rank = preview.comparison.and_then(|(_, rank)| rank);
-                            let arrow = match (slot != CompareEngineSlot::Xg, ref_rank) {
-                                (true, Some(xg)) if candidate.rank < xg => " ↑",
-                                (true, Some(xg)) if candidate.rank > xg => " ↓",
+                            let arrow = match (slot != reference, ref_rank) {
+                                (true, Some(xg)) if rank.is_some_and(|value| value < xg) => " ↑",
+                                (true, Some(xg)) if rank.is_some_and(|value| value > xg) => " ↓",
                                 _ => "",
                             };
                             let rank_text =
                                 rank.map_or_else(|| "—".into(), |r| format!("#{r}{arrow}"));
                             let on_preview = props.callbacks.on_compare_preview.clone();
                             let delta_val = row.delta(si);
-                            let delta_significant = delta_val.is_some_and(|d| d.abs() >= 0.020);
+                            let delta_significant = delta_val
+                                .and_then(|delta| match candidate.unit.as_str() {
+                                    "cubeful" | "normalized_cubeful" => Some(delta.abs()),
+                                    "mwc" => MatchEquityConversion::for_match_id(
+                                        &pos.gnubg_match_id,
+                                        pos.player,
+                                    )
+                                    .map(|conv| conv.delta_mwc_to_emg(delta.abs())),
+                                    _ => None,
+                                })
+                                .is_some_and(|d| {
+                                    d >= cx
+                                        .try_global::<crate::app_context::AnalysisThresholds>()
+                                        .copied()
+                                        .unwrap_or_default()
+                                        .0
+                                        .error
+                                });
                             let full_precision_tip = format!(
                                 "{} · {} {} · {loss_label} {}{}",
                                 preview.route,
@@ -1502,7 +1943,7 @@ fn render_compare_subtab(
                                     6,
                                     false
                                 ),
-                                if slot != CompareEngineSlot::Xg && has_xg_comparison {
+                                if slot != reference && has_comparison {
                                     format!(
                                         " · Δ {}",
                                         candidate.difference_text(locale, delta_val, 6, true)
@@ -1553,7 +1994,7 @@ fn render_compare_subtab(
                                     .text_micro()
                                     .tooltip(move |w, cx| Tooltip::new(depth_label).build(w, cx)),
                                 )
-                                .when(slot != CompareEngineSlot::Xg && has_xg_comparison, |el| {
+                                .when(slot != reference && has_comparison, |el| {
                                     el.child(
                                         field(
                                             "delta",
@@ -1639,7 +2080,10 @@ fn render_compare_subtab(
 
 // ── Dice Equity 6×6 Matrix ───────────────────────────────────────────────────
 
-fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElement {
+fn render_dice_subtab(
+    props: &CheckerViewProps<'_>,
+    cx: &mut gpui_kit::Context<AnalysisWorkspace>,
+) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
     let on_retry = props.callbacks.on_dice_manual_retry.clone();
@@ -1773,6 +2217,7 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
             *position_id,
             *job_id,
             distribution,
+            props.panel.dice_metric,
             props.selected_dice_cell,
             &props.callbacks,
             p,
@@ -1792,6 +2237,58 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
         )
         .child(body)
         .into_any_element()
+}
+
+#[derive(Copy, Clone, Default, PartialEq, Eq)]
+pub(super) enum DiceMetric {
+    #[default]
+    Equity,
+    Delta,
+    Percentile,
+    Win,
+    GammonLoss,
+}
+
+impl DiceMetric {
+    fn value(self, r: &DiceRollEntry, dist: &DiceDistributionSnapshot) -> Option<f64> {
+        let equity = r.best.equity;
+        match self {
+            Self::Equity => Some(equity),
+            Self::Delta => Some(equity - dist.mean_equity),
+            Self::Percentile => weighted_percentile(dist, equity),
+            Self::Win | Self::GammonLoss => r
+                .best
+                .probabilities
+                .get(if self == Self::Win { 0 } else { 4 })
+                .copied()
+                .filter(|v| (0.0..=1.0).contains(v)),
+        }
+        .filter(|v| v.is_finite())
+    }
+}
+
+pub(super) fn weighted_percentile(dist: &DiceDistributionSnapshot, equity: f64) -> Option<f64> {
+    if !equity.is_finite() || dist.rolls.len() != 21 {
+        return None;
+    }
+    let mut seen = [[false; 6]; 6];
+    let mut n = 0;
+    for r in &dist.rolls {
+        let [a, b] = r.dice;
+        if !(1..=6).contains(&a) || !(1..=6).contains(&b) || !r.best.equity.is_finite() {
+            return None;
+        }
+        if std::mem::replace(
+            &mut seen[(a.max(b) - 1) as usize][(a.min(b) - 1) as usize],
+            true,
+        ) {
+            return None;
+        }
+        if r.best.equity <= equity {
+            n += if a == b { 1 } else { 2 };
+        }
+    }
+    Some(f64::from(n) / 36.)
 }
 
 /// Floor for the symmetric half-span around `mean_equity` so near-flat
@@ -1947,10 +2444,11 @@ fn render_dice_matrix(
     position_id: Uuid,
     job_id: Option<Uuid>,
     dist: &DiceDistributionSnapshot,
+    metric: DiceMetric,
     selected_cell: Option<[u8; 2]>,
     callbacks: &CheckerCallbacks,
     p: NeonPalette,
-    cx: &App,
+    cx: &mut gpui_kit::Context<AnalysisWorkspace>,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
     let actual_dice = <[i32; 2]>::try_from(position.dice.as_slice())
@@ -1960,6 +2458,45 @@ fn render_dice_matrix(
         .map(|dice| dice.map(i32::from))
         .or(actual_dice)
         .unwrap_or([1, 1]);
+    let metrics = [
+        (DiceMetric::Equity, I18n::t(locale, "app", "common.equity")),
+        (DiceMetric::Delta, I18n::t(locale, "candidate", "meanDelta")),
+        (
+            DiceMetric::Percentile,
+            I18n::t(locale, "candidate", "percentile"),
+        ),
+        (DiceMetric::Win, I18n::t(locale, "candidate", "winRate")),
+        (
+            DiceMetric::GammonLoss,
+            I18n::t(locale, "candidate", "gammonRisk"),
+        ),
+    ];
+    let available = |mode: DiceMetric| dist.rolls.iter().any(|r| mode.value(r, dist).is_some());
+    let metric = if available(metric) {
+        metric
+    } else {
+        DiceMetric::Equity
+    };
+    let selectors = div().h_flex().flex_wrap().gap(px(4.)).children(
+        metrics
+            .into_iter()
+            .filter(|(mode, _)| available(*mode))
+            .map(|(mode, label)| {
+                ActionButton::new(SharedString::from(format!("dice-metric-{}", mode as u8)))
+                    .label(label)
+                    .tooltip(if mode == DiceMetric::Percentile {
+                        I18n::t(locale, "candidate", "rollPercentile")
+                    } else {
+                        label
+                    })
+                    .active(metric == mode)
+                    .palette(p)
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.candidate_panel.dice_metric = mode;
+                        cx.notify();
+                    }))
+            }),
+    );
     let half_span = dice_heatmap_half_span(dist);
     let volatility = dice_equity_std_dev(dist);
     let extremes = dice_equity_extremes(dist);
@@ -2042,95 +2579,15 @@ fn render_dice_matrix(
         );
 
     let rolled_label = I18n::t(locale, "app", "analysis.rolled");
-    let mut grid = div()
-        .id("dice-equity-6x6-grid")
-        .test_support()
-        .v_flex()
-        .w_full()
-        .gap(px(3.0));
-
-    for a in 1..=6 {
-        let mut row = div().h_flex().gap(px(3.0));
-        for b in 1..=6 {
-            let roll = dist.find_roll(a, b);
-            let actual = actual_dice.is_some_and(|dice| same_roll(dice, [a, b]));
-            let selected = same_roll(selected, [a, b]);
-            let (bg, fg) = match roll {
-                Some(r) => {
-                    let intensity =
-                        dice_heatmap_intensity(r.best.equity, dist.mean_equity, half_span);
-                    p.equity_heatmap_colors(intensity)
-                }
-                None => (p.surface_alt, p.muted),
-            };
-            let equity = roll
-                .map(|r| format_equity(locale, r.best.equity))
-                .unwrap_or_else(|| "—".into());
-            let notation = roll
-                .map(|r| localize_decision(locale, &r.best.notation))
-                .unwrap_or_else(|| "—".into());
-            let preview = roll.map(|r| r.best.path.as_ref().unwrap_or(&r.best.notation).clone());
-            let mut title = I18n::format(
-                locale,
-                "app",
-                "analysis.rollTitle",
-                &[
-                    ("first", a.into()),
-                    ("second", b.into()),
-                    ("move", notation.into()),
-                ],
-            );
-            if let Some(r) = roll {
-                let delta = r.best.equity - dist.mean_equity;
-                title.push_str(&format!(" · Δ {}", format_equity(locale, delta)));
-            }
-            if actual {
-                title.push_str(&format!(" · {rolled_label}"));
-            }
-            let on_select = callbacks.on_dice_cell_click.clone();
-            row = row.child(
-                gpui_kit::base::Button::new(SharedString::from(format!("dice-cell-{a}-{b}")))
-                    .flex_1()
-                    .min_w_0()
-                    .p(px(1.0))
-                    .rounded(px(5.0))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(if actual {
-                        p.text
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .cursor_pointer()
-                    .role(gpui_kit::accesskit::Role::Button)
-                    .aria_toggled(selected.into())
-                    .aria_label(format!("{title} · {equity}"))
-                    .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-                    .on_click(move |_, w, cx| on_select([a as u8, b as u8], preview.clone(), w, cx))
-                    .child(
-                        div()
-                            .w_full()
-                            .v_flex()
-                            .items_center()
-                            .py(px(3.0))
-                            .gap(px(1.0))
-                            .bg(bg)
-                            .text_color(fg)
-                            .rounded(px(3.0))
-                            .border_2()
-                            .border_color(if selected { p.accent } else { bg })
-                            .child(div().text_micro().child(format!("{a} · {b}")))
-                            .child(
-                                div()
-                                    .text_table()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(equity),
-                            ),
-                    ),
-            );
-        }
-        grid = grid.child(row);
-    }
+    let grid = roll_grid(
+        dist,
+        metric,
+        actual_dice,
+        Some(selected),
+        callbacks.on_dice_cell_click.clone(),
+        locale,
+        p,
+    );
 
     let extremes_row = extremes.map(|(worst, best)| {
         let extreme_chip = |id: &'static str, label_key: &'static str, entry: &DiceRollEntry| {
@@ -2256,11 +2713,127 @@ fn render_dice_matrix(
         .self_center()
         .gap(px(9.0))
         .child(summary_bar)
+        .child(selectors)
         .child(grid)
-        .child(render_dice_heatmap_scale(half_span, locale, p))
+        .when(
+            matches!(metric, DiceMetric::Equity | DiceMetric::Delta),
+            |el| el.child(render_dice_heatmap_scale(half_span, locale, p)),
+        )
         .children(extremes_row)
         .children(detail)
         .child(div().text_meta().text_color(p.muted).child(legend))
+}
+
+/// A temporary line has no recorded roll or job, but the same equity scale.
+pub(super) fn roll_grid(
+    dist: &DiceDistributionSnapshot,
+    metric: DiceMetric,
+    actual_dice: Option<[i32; 2]>,
+    selected: Option<[i32; 2]>,
+    on_select: Action2Cb<[u8; 2], Option<String>>,
+    locale: Locale,
+    p: NeonPalette,
+) -> impl IntoElement + use<> {
+    let half_span = dice_heatmap_half_span(dist);
+    let rolled_label = I18n::t(locale, "app", "analysis.rolled");
+    let mut grid = div()
+        .id("dice-equity-6x6-grid")
+        .test_support()
+        .v_flex()
+        .w_full()
+        .gap(px(3.0));
+
+    for a in 1..=6 {
+        let mut row = div().h_flex().gap(px(3.0));
+        for b in 1..=6 {
+            let roll = dist.find_roll(a, b);
+            let actual = actual_dice.is_some_and(|dice| same_roll(dice, [a, b]));
+            let selected = selected.is_some_and(|dice| same_roll(dice, [a, b]));
+            let value = roll.and_then(|r| metric.value(r, dist));
+            let (bg, fg) = value.map_or((p.surface_alt, p.muted), |v| {
+                p.equity_heatmap_colors(match metric {
+                    DiceMetric::Equity => dice_heatmap_intensity(v, dist.mean_equity, half_span),
+                    DiceMetric::Delta => dice_heatmap_intensity(v, 0., half_span),
+                    DiceMetric::GammonLoss => -(v as f32),
+                    _ => (v * 2. - 1.) as f32,
+                })
+            });
+            let equity = value
+                .map(|v| {
+                    if matches!(metric, DiceMetric::Equity | DiceMetric::Delta) {
+                        format_equity(locale, v)
+                    } else {
+                        format_percent(locale, v, 1)
+                    }
+                })
+                .unwrap_or_else(|| "—".into());
+            let notation = roll
+                .map(|r| localize_decision(locale, &r.best.notation))
+                .unwrap_or_else(|| "—".into());
+            let preview = roll.map(|r| r.best.path.as_ref().unwrap_or(&r.best.notation).clone());
+            let mut title = I18n::format(
+                locale,
+                "app",
+                "analysis.rollTitle",
+                &[
+                    ("first", a.into()),
+                    ("second", b.into()),
+                    ("move", notation.into()),
+                ],
+            );
+            if let Some(r) = roll {
+                let delta = r.best.equity - dist.mean_equity;
+                title.push_str(&format!(" · Δ {}", format_equity(locale, delta)));
+            }
+            if actual {
+                title.push_str(&format!(" · {rolled_label}"));
+            }
+            let on_select = on_select.clone();
+            row = row.child(
+                gpui_kit::base::Button::new(SharedString::from(format!("dice-cell-{a}-{b}")))
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(1.0))
+                    .rounded(px(5.0))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(if actual {
+                        p.text
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .cursor_pointer()
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_toggled(selected.into())
+                    .aria_label(format!("{title} · {equity}"))
+                    .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                    .on_click(move |_, w, cx| on_select([a as u8, b as u8], preview.clone(), w, cx))
+                    .child(
+                        div()
+                            .w_full()
+                            .v_flex()
+                            .items_center()
+                            .py(px(3.0))
+                            .gap(px(1.0))
+                            .bg(bg)
+                            .text_color(fg)
+                            .rounded(px(3.0))
+                            .border_2()
+                            .border_color(if selected { p.accent } else { bg })
+                            .child(div().text_micro().child(format!("{a} · {b}")))
+                            .child(
+                                div()
+                                    .text_table()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(equity),
+                            ),
+                    ),
+            );
+        }
+        grid = grid.child(row);
+    }
+
+    grid
 }
 
 fn open_delete_dice_confirm(

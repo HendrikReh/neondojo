@@ -1330,6 +1330,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::app_context::AnalysisThresholds::publish(
+            cfg.current_configuration.analysis.error_thresholds,
+            cx,
+        );
         self.set_play_defaults(
             SavedPlayDefaults::from_profile(&cfg.current_configuration.play, cfg.revision),
             cx,
@@ -4090,6 +4094,34 @@ impl Render for AppShell {
                         ws.open_new_position_editor(window, cx);
                     });
                 }))
+                .on_action(cx.listener(
+                    |this, _: &crate::keybindings::PositionsPractice, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("p", window, cx)
+                        });
+                    },
+                ))
+                .on_action(cx.listener(
+                    |this, _: &crate::keybindings::PositionsSimilar, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("s", window, cx)
+                        });
+                    },
+                ))
+                .on_action(
+                    cx.listener(|this, _: &crate::keybindings::PositionsPin, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("c", window, cx)
+                        });
+                    }),
+                )
+                .on_action(cx.listener(
+                    |this, _: &crate::keybindings::PositionsReturn, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, window, cx| {
+                            ws.review_shortcut("cmd-[", window, cx)
+                        });
+                    },
+                ))
                 .on_action(cx.listener(
                     |this, _: &PositionsToggleBookmark, window, cx| {
                         this.forward_positions_action(window, cx, |ws, _, cx| {

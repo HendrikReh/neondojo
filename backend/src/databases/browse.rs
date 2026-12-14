@@ -2,9 +2,9 @@ use super::*;
 
 mod sqlite;
 pub(crate) use sqlite::{
-    analysis_statuses as library_analysis_statuses_on_connection, browse_library,
-    library_analysis_statuses_on_library, library_match, library_matches,
-    unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
+    ELIGIBLE, analysis_statuses as library_analysis_statuses_on_connection, browse_library,
+    filtered_analysis_ids, library_analysis_statuses_on_library, library_insights, library_match,
+    library_matches, scoped_unrated, unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
 };
 
 // Select the PR source independently of any active whole-match job.
@@ -16,6 +16,8 @@ pub(crate) const RESULT_STATES: &[&str] = &[
     "completed",
     "ongoing",
     "unknown",
+    "player_won",
+    "player_lost",
     "white_won",
     "black_won",
     "draw",
@@ -135,6 +137,7 @@ struct BrowsePlan {
     occurrences: bool,
     compact: bool,
     uses_analysis: bool,
+    filters_use_analysis: bool,
     sort_uses_luck: bool,
 }
 
@@ -163,11 +166,8 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     ] {
         bounded_text(v)?;
     }
-    if p.player_id.is_some() && p.virtual_player_id.is_some() {
-        return Err(ApiError::invalid(
-            "Choose either player_id or virtual_player_id",
-        ));
-    }
+    p.validate_refinements()?;
+
     let sort = p.sort.clone().unwrap_or("created_at".into());
     if p.position_id.is_none()
         && ["occurrence_database", "occurrence_game", "occurrence_move"].contains(&sort.as_str())
@@ -233,8 +233,11 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     let compact = ["tags", "comment"].contains(&sort.as_str());
     let sort_uses_analysis =
         ["white_pr", "black_pr", "analysis_status", "player_pr"].contains(&sort.as_str());
-    let filters_use_analysis =
-        p.analysis_status.is_some() || p.pr_min.is_some() || p.pr_max.is_some();
+    let filters_use_analysis = p.refinements.engine.is_some()
+        || p.refinements.min_plies.is_some()
+        || p.analysis_status.is_some()
+        || p.pr_min.is_some()
+        || p.pr_max.is_some();
     let sort_uses_luck = ["white_net_luck", "black_net_luck"].contains(&sort.as_str());
     Ok((
         BrowsePlan {
@@ -247,6 +250,7 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
             scope,
             occurrences,
             compact,
+            filters_use_analysis,
             uses_analysis: sort_uses_analysis || filters_use_analysis,
             sort_uses_luck,
         },

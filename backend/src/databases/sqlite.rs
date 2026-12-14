@@ -17,7 +17,9 @@ use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
-const DB_SELECT: &str = "SELECT d.id, d.name, d.description, d.version, d.is_default,
+fn db_select() -> String {
+    format!(
+        "SELECT d.id, d.name, d.description, d.version, d.is_default,
     d.is_system, d.created_at, d.updated_at,
     (SELECT count(*) FROM matches m WHERE m.database_id = d.id),
     (SELECT count(*) FROM matches m WHERE m.database_id = d.id AND NOT m.collection_only
@@ -26,7 +28,11 @@ const DB_SELECT: &str = "SELECT d.id, d.name, d.description, d.version, d.is_def
                 AND j.kind = 'match' AND j.game_no IS NULL AND j.status = 'completed')
             OR EXISTS (SELECT 1 FROM imported_analyses a WHERE a.match_uuid = m.id
                 AND a.kind IN ('checker', 'cube') AND nd_analysis_has_values(a.data))))
-    FROM databases d";
+    ,(SELECT count(*) FROM matches m WHERE m.database_id=d.id AND {})
+    FROM databases d",
+        super::browse::ELIGIBLE
+    )
+}
 
 fn database(row: &Row<'_>) -> rusqlite::Result<Database> {
     Ok(Database {
@@ -40,19 +46,25 @@ fn database(row: &Row<'_>) -> rusqlite::Result<Database> {
         updated_at: row.get::<_, Micros>(7)?.0,
         match_count: row.get(8)?,
         analyzed_count: row.get(9)?,
+        eligible_count: row.get(10)?,
     })
 }
 
 fn database_by_id(db: &Connection, id: Uuid) -> rusqlite::Result<Database> {
-    db.query_row(&format!("{DB_SELECT} WHERE d.id = ?1"), [Id(id)], database)
+    db.query_row(
+        &format!("{} WHERE d.id = ?1", db_select()),
+        [Id(id)],
+        database,
+    )
 }
 
 pub(super) async fn list(library: &Store) -> ApiResult<Vec<Database>> {
     library
         .read(|db| -> ApiResult<_> {
             let mut statement = db.prepare(&format!(
-                "{DB_SELECT} WHERE NOT d.collection_only
-                 ORDER BY d.is_default DESC, nd_lower(d.name), d.id"
+                "{} WHERE NOT d.collection_only
+                 ORDER BY d.is_default DESC, nd_lower(d.name), d.id",
+                db_select()
             ))?;
             let rows = statement.query_map([], database)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

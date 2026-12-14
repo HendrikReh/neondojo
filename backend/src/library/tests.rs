@@ -54,7 +54,8 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    assert_eq!(tables.len(), 88);
+    assert_eq!(tables.len(), 89);
+    assert!(tables.iter().any(|name| name == "match_review_states"));
     assert!(tables.iter().any(|name| name == "match_pr_overrides"));
     assert!(tables.iter().any(|name| name == "match_luck"));
     assert!(tables.iter().any(|name| name == "annotation_tags"));
@@ -1228,4 +1229,29 @@ async fn upgrading_v13_keeps_existing_players_and_leaves_profile_details_empty()
         })
         .await?;
     library.close().await
+}
+
+#[tokio::test]
+async fn upgrading_v17_keeps_matches_and_starts_with_an_empty_review_queue() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+    static V17: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(17).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let old = Store::open(fixture.path.clone(), &V17).await?;
+    old.write(|tx| -> Result<()> {
+        tx.execute_batch("INSERT INTO matches
+            (id,filename,format,sha256,white,black,match_length,position_count,created_at,match_no,original,sgf)
+            VALUES(zeroblob(16),'old.sgf','sgf','old','A','B',7,0,1,1,x'','')")?;
+        Ok(())
+    }).await?;
+    old.close().await?;
+    let upgraded = open(fixture.path.clone()).await?;
+    upgraded.read(|db| -> Result<()> {
+        let counts: (i64,i64) = db.query_row("SELECT count(*), count(r.state) FROM matches m LEFT JOIN match_review_states r ON r.match_id=m.id", [], |r| Ok((r.get(0)?,r.get(1)?)))?;
+        assert_eq!(counts, (1,0));
+        Ok(())
+    }).await?;
+    upgraded.close().await
 }
