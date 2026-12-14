@@ -6,6 +6,24 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-14
+
+### Added
+
+- **Window size presets and custom limits.** Choose per-Mac window size presets or enter a **Maximum width** and **Maximum height** under **Settings → Appearance → Window size**, preserving zoomed frames and window placement across limit changes, fullscreen, and relaunch. [Window size](docs/reference/settings.md#window-size)
+- **Expanded Player Stats and Insights.** Redesigned **Player database** with a bento **Stats** layout, interactive charts and PR trend, sticky headers, split **Insights** inspector, separate **Bearoff** tactical theme, cube bias and threshold analytics, and cross-workspace routing. [Stats and Insights](docs/reference/library.md#stats-and-insights)
+
+### Changed
+
+- **Library schema v17.** On first open, NeonDojo 2.10.0 upgrades the library to schema v17 after writing a `NeonDojo-before-v16-to-v17-….neondojo-sqlite` snapshot beside it, and rebuilds `decision_index` automatically on next use to populate the separated **Bearoff** tactical theme and refined coach's notes. NeonDojo 2.9.0 cannot open the upgraded library; to reopen it with 2.9.0, open a separate copy of that snapshot. [Database backup](docs/reference/extras.md#database-backup)
+- **PureTD 5L-Wide match-play network (`3084f468`).** Match play, cubeless analysis, and money outcome probabilities now use PureTD's 5L-Wide `cubeless_prob5_768_768_512_256_256.bin` network alongside the 5L-Wide cubeful money network (`20510cbd`). Saved results keep their recorded engine. Work started on the earlier 4L match network stops with a message that the PureTD weights changed; start it again. [PureTD](docs/reference/settings.md#puretd)
+- **Four-workspace UX upgrades.** Upgraded **Analysis** (cube and candidate comparison, tactical themes, luck, gammon values and MWC), **Study & Recurring Mistakes** (match context, Flashcards, Inspector, FSRS), **Positions / Decision Search / Similar Positions / Editor**, and **Match Database / Library** (Engine Duels, filters, queue, Inspector), with synced reference and user-guide documentation. [Analysis workspace](docs/reference/analysis.md#analysis-workspace) · [Study](docs/reference/study.md#study) · [Match databases](docs/reference/library.md#match-databases)
+- **SQLite, Study, and Play responsiveness.** Prioritized interactive SQLite writes ahead of background imports and checkpoints, moved match replay and Anki card preparation off the SQLite writer, replaced history scans with indexed queries for decision lookup, review streaks, deck counts, and Study queues (streaming only due Anki cards into preset ranking), and shared immutable review handles between Study and Play.
+
+### Fixed
+
+- **Analysis navigation, Study scoring, and saved filters.** Fixed post-Crawford successor equity and net luck handling, ordered checker and cube decision stepping, Study target preservation and saved filter isolation, and the `player-insights.luck` i18n key in Analysis Statistics.
+
 ## [2.9.0] - 2026-12-12
 
 ### Added
