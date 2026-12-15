@@ -120,6 +120,89 @@ The last five rows are subsets of contact. The three most costly types together 
 
 Six of the ten losses of at least 80 mEq remained above that threshold at native 3-ply. In game 456, turn 37 (Position ID `2QIAAMb7BgUAAA`, roll 21), the deeper search preferred Stage 12's 7/6 7/5. In game 442, two early containment losses remained above 120 mEq. Keeping the two decisions together in the bootstrap accounts for their shared game.
 
+### Stage 12.2 contact experiment
+
+This is an offline raw 1-ply experiment. The app already uses version `5.0.0+stage12.2` for the [Snake v2 profile](#snake-specialists-and-selective-double-review). That profile, the pinned exports and the Stage 11R default are unchanged.
+
+#### Independent specialist sample
+
+Freeze 200 decisions in each of 16 groups before obtaining any scores. Four groups reuse the Snake generators with a fresh seed (`1220107`). For each of six other routes, generate both the anchor holder and the opposing player on roll. Verify the root category and all legal plays in Rust. Exclude roots and every possible successor in either orientation against the earlier NeonGammon banks, all Stage 12.1 games, previous Snake experiments and each other. Check the frozen sample against the available PureTD banks before scoring. The December 15 run checked 3,853,715 historical board identities plus 129,275 from 129 PureTD files. These sets can overlap. Complete parent self-play histories are unavailable.
+
+Each evaluator plays raw, without search, cube or bearoff lookup. GNUbg 1.08.003 scores every alternative with the [Stage 12.1 settings](#stage-121-independent-checker-benchmark). The 3,200 synthetic roots have 139,510 legal alternatives. Their mix deliberately overrepresents difficult positions. Keep their PR separate from ordinary game PR.
+
+| Position type | Decisions | Stage 11R PR | Stage 12 PR |
+| --- | ---: | ---: | ---: |
+| Deep backgame | 400 | 8.150 | 4.084 |
+| Middle backgame | 400 | 7.341 | 3.473 |
+| Double anchor | 400 | 9.589 | 4.164 |
+| Massive backgame | 400 | 9.513 | 7.871 |
+| Early containment | 400 | 9.767 | 6.344 |
+| Containment | 400 | 11.192 | 7.229 |
+| Combined | 2,400 | 9.259 | 5.527 |
+
+Stage 12 uses Prob5 on these six routes. Its paired difference from Stage 11R was **−3.731 PR** (95% interval −4.518 to −2.968). On Snake both use the same specialist. The table compares its choices with Prob5 alone and the four local specialist checkpoints. The last column changes the referee to native 3-ply. Negative differences favor the challenger.
+
+| Snake evaluator | Raw PR | Δ PR vs original | Deeper Δ PR vs original (95% interval) |
+| --- | ---: | ---: | ---: |
+| Original | 31.984 | 0 | 0 |
+| Prob5 alone | 23.882 | −8.102 | −4.566 (−7.797 to −1.202) |
+| v2 | 32.980 | +0.996 | +3.027 (+0.849 to +5.323) |
+| v3 | 29.198 | −2.787 | −2.305 (−3.763 to −0.831) |
+| v4 | 31.919 | −0.065 | −0.333 (−0.940 to +0.245) |
+| v5 | 31.618 | −0.366 | −0.534 (−1.194 to +0.089) |
+
+For the deeper check, reproduce the first referee scores for the 1,342 distinct choices on the 559 disagreements, then rescore those choices. All 241 agreements contribute zero. Only paired differences can be recovered this way. The 10,000 bootstrap draws preserve the four equally sized groups. Intervals are pointwise. Prob5's deeper difference from v3 was −2.261 (−5.515 to +1.019). Against the original, Prob5 gained 24.70 PR in the bar group and lost 15.68 in the tight group. These exploratory differences need confirmation on new positions before changing routing. Cube decisions and search have separate benchmarks.
+
+#### Contact training and independent games
+
+Use only Stage 12.1 aggregate counts to choose the five ordinary contact categories with the most losses of at least 20 mEq. The mover comes first. The categories are attacking vs anchoring (56), priming vs attacking (54), anchoring vs attacking (54), anchoring vs racing (51) and racing vs racing (44). The last pair still has contact.
+
+Generate 2,600 new GNUbg games with seed `12220261215`. Reserve games 0–849 for testing, 850–1099 for validation and 1100–2599 for training. Exclude the history and the full specialist benchmark throughout. Protect all turns and every alternative in earlier partitions, including excluded turns. Only development files for the five categories go to the [PureTD trainer](https://github.com/HendrikReh/puretd/blob/main/tools/stage122_contact.py). It chooses one checkpoint using validation PR. The native scorer checks the baseline decisions, replays validation and uses the selected export only on those five root categories. All other choices remain those of Stage 12 by construction.
+
+Report PR as half the mean loss in mEq. Resample whole games with 10,000 shared draws. Require improved validation in both implementations and a paired 95% interval strictly below zero on the targeted test positions for evidence of a gain. The second depth is a sensitivity check with the same referee. Preserve the test data for exclusion from future training.
+
+#### Contact results on December 15, 2026
+
+Of the 1,500 training games, 1,497 contributed 20,492 decisions with 487,758 alternatives. The two training schedules started from the identical 5L-Wide Prob5 weights. Updating the last two hidden layers and output for one epoch gave the best validation result among the 20 checkpoints. Two of 3,302 parent selections differed between PyTorch and Rust. Rust reproduced the selected checkpoint's validation PR of **0.649**, worse than the native parent's **0.627**.
+
+In the 850 independent test games, Stage 11R scored **1.563** (95% interval 1.495–1.634), the Stage 12 parent **0.661** (0.621–0.703) and the contact candidate **0.657** (0.617–0.698). Both Stage 12 results fall within the 0.6–0.8 target against this referee. The paired change was **−0.0047 PR** (−0.0113 to +0.0017). At native 3-ply the difference shrank to −0.0009 (−0.0079 to +0.0062). The deeper comparison covers all 210 changed choices, with zero difference on agreements.
+
+| Contact type | Decisions | Parent PR | Candidate PR | Errors ≥20 mEq, parent → candidate | Deeper Δ PR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Attacking vs anchoring | 2,788 | 0.847 | 0.835 | 67 → 65 | −0.004 |
+| Priming vs attacking | 2,249 | 0.690 | 0.620 | 48 → 39 | −0.065 |
+| Anchoring vs attacking | 2,569 | 0.692 | 0.677 | 56 → 55 | −0.006 |
+| Anchoring vs racing | 2,150 | 0.811 | 0.817 | 24 → 25 | +0.007 |
+| Racing vs racing | 2,028 | 0.879 | 0.908 | 32 → 35 | +0.064 |
+| Targeted | 11,784 | 0.782 | 0.769 | 227 → 219 | −0.003 |
+
+**Keep the parent.** On the targeted categories the paired change was −0.0133 (−0.0316 to +0.0046). Twenty errors fell below 20 mEq and twelve new ones crossed the threshold. Both models made 19 errors of at least 80 mEq overall. The other 21,434 decisions were unchanged. The gains in priming vs attacking and the regression in racing vs racing are exploratory findings. Any change to the category selection needs fresh test games.
+
+#### Reproduce the experiment
+
+Use the [asset variables](#reproduce-the-stage-12-comparison), the pinned sibling PureTD Rust checkout and GNUbg with embedded Python. Set `OLD` to the Stage 12.1 folder with `standard` and `results`, `NGS` to the external NeonGammon checkout and `HISTORY` to the folder containing `snake`, `snake-v3`, `snake-v4` and `snake-v5` from the experiments below. Set `PRIOR` to the existing PureTD `runs` directory, `PURETD` to the training checkout and `PTPY` to its Python interpreter with NumPy and PyTorch. Use absolute paths and fresh output directories. Run from NeonDojo.
+
+```sh
+export DATA="$PWD/local-data/stage122"
+cargo build --locked --release -p neongammon-engine --example stage12 --example stage12_lab
+export LAB="$PWD/target/release/examples/stage12_lab"
+python3 tools/neongammon/stage122_positions.py history "$DATA/history" \
+    --binary "$LAB" --old "$OLD" --source "$NGS" --snake "$HISTORY"
+python3 tools/neongammon/stage122_positions.py freeze "$DATA/special" \
+    --binary "$LAB" --history "$DATA/history" --count 200
+"$PTPY" tools/neongammon/stage122_prior.py "$DATA" --runs "$PRIOR" --binary "$LAB"
+python3 tools/neongammon/stage122_referee.py "$DATA/special" --workers 3
+"$PTPY" tools/neongammon/stage122_benchmark.py "$DATA" --binary "$LAB" --snake "$HISTORY"
+"$PTPY" tools/neongammon/stage122_review.py "$DATA/special" --workers 3
+python3 tools/neongammon/generate_stage12.py "$DATA/games" --games 2600 --seed 12220261215 --workers 8
+"$PTPY" tools/neongammon/stage122_contact.py prepare "$DATA" --binary "$LAB"
+(cd "$PURETD" && "$PTPY" tools/stage122_contact.py "$DATA/splits/development" runs/stage122)
+"$PTPY" tools/neongammon/stage122_contact.py compare "$DATA" --binary "$LAB" --fit "$PURETD/runs/stage122"
+"$PTPY" tools/neongammon/stage122_review.py "$DATA" --contact --workers 3
+```
+
+Keep the local archives, manifests and both release examples together. The scorer verifies their hashes across phases. `special/scores/benchmark.json` contains the results by type, `splits/split.json` the exclusions and `evaluation/comparison.json` the native comparison. Both `special` and `evaluation` have per-decision results and `review/differences.json` for the deeper checks. Never install a trial export over the pinned assets.
+
 ### Snake specialists and selective double review
 
 The specialists and the double review are opt-in. Set `NEONDOJO_NEONGAMMON_MODEL` before launching the executable directly. The Finder launcher always selects `stage12`. Each experimental profile needs only the matching weight file in addition to the Stage 12 assets. Set the corresponding variable to its local path. These files stay outside the app bundle and Git. A missing or mismatched checkpoint fails the probe.
