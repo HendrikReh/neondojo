@@ -213,7 +213,7 @@ async fn seed_checkpoint(
 ) {
     let checkpoint = json!({
         "progress": {"completed_games": game, "scores": [game, 0], "unit_finished": false},
-        "native_id": "native", "outcomes": null, "costs": [null, null], "evaluations": [],
+        "native_id": "native", "actions": 0, "outcomes": null, "costs": [null, null], "evaluations": [],
     });
     let payload: crate::play::engine_match::GameCheckpoint =
         serde_json::from_value(checkpoint).unwrap();

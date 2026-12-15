@@ -34,6 +34,7 @@ pub(crate) async fn save_checkpoint(
     let state_of_game = serde_json::from_value(json!({
         "progress": {"completed_games": game, "scores": scores, "unit_finished": false},
         "native_id": "native",
+        "actions": 0,
         "outcomes": null,
         "costs": [null, null],
         "evaluations": [],
