@@ -66,7 +66,7 @@ After launching:
 
 Build the app above with both [NeonGammon](docs/neongammon-native.md#developer-setup) and [PureTD](docs/reference/settings.md#puretd) assets. Double-click [Stage12.command](tools/neongammon/Stage12.command) in Finder, select **NeonGammon** and check for `5.0.0+stage12.1` in **About NeonDojo**. The launcher keeps settings and a disposable library under `target/stage12/preview`. Cleaning `target/` deletes them. Launch the app normally to return to Stage 11R.
 
-On 5,109 raw 1-ply checker decisions scored against an XG 4-ply export, Stage 12 measured **0.880 PR** (95% interval 0.772–1.002). The sample contained no Snake positions. The [comparison and its limitations](docs/neongammon-native.md#reproduce-the-stage-12-comparison) explain why the **0.6–0.8 PR** target still needs independent validation.
+On 5,109 raw 1-ply checker decisions scored against an XG 4-ply export, Stage 12 measured **0.880 PR** (95% interval 0.772–1.002). The sample contained no Snake positions. The [Stage 12.1 checker benchmark](docs/neongammon-native.md#stage-121-independent-checker-benchmark) measured **0.670 PR** (0.629–0.712) on 31,365 decisions from 800 new GNUbg games and breaks down losses by position type. The [two protocols](docs/neongammon-native.md#reproduce-the-stage-12-comparison) use different referees and positions. The **0.6–0.8 PR** target is met on the GNUbg sample. Both samples lack Snake coverage.
 
 ---
 
