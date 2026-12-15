@@ -67,6 +67,7 @@ New installations default to **NeonGammon** for both analysis and playing. Analy
 | **TachiAI** *(optional)* | `tachiai` | 1–4 ply | 1–4 ply | 1–4 ply | 2-ply | Bit-exact BGBlitz | 4 / 2 (fixed) |
 
 - **NeonGammon** (`neongammon`) is NeonDojo's in-process Rust port of NeonGammon 5.0.0. Its networks and bearoff database ship inside `NeonDojo.app`, are SHA-256 verified before first use, and require no Python environment. Its 2–4 ply searches and game analyses run deterministically across the configured thread count. The former Python engine (`bgsage`) was retired on December 5, 2026 ([Retirement of the Python engine](../neongammon-native.md#retirement-of-the-python-engine)).
+- **NeonGammon Stage 12** is an [experimental evaluator](../neongammon-native.md#experimental-stage-12) enabled at launch for new NeonGammon profiles. Stage 11R remains the default.
 - **GNUbg** (`gnubg`) is required for GNUbg analysis, MAT conversion, and play rules (playing also requires GNUbg's embedded Python module).
 - **2-ply + Top-2 (10 mEq)** is available for NeonGammon at 2-ply (incompatible with difficulty presets): in contact positions where the two leading checker plays are within `0.010` equity at 2-ply, both are re-evaluated at 3-ply.
 

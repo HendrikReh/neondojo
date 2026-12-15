@@ -409,10 +409,21 @@ impl<'a> Tree<'a> {
         let (pp, op) = pip_counts(board);
         let default_x = cube_efficiency(race, pp, op);
         let expanded = expand(states, top, false);
+        let money = expanded
+            .first()
+            .copied()
+            .flatten()
+            .filter(|_| self.pinned().is_none())
+            .and_then(|ci| self.model.money_leaf(board, self.bearoff, &ci));
         let values: Vec<f32> = expanded
             .iter()
             .map(|state| {
                 let Some(ci) = state else { return 0.0 };
+                if let Some(values) = money
+                    && self.model.uses_money(board, ci)
+                {
+                    return values[ci.owner as usize];
+                }
                 if cube_is_dead(ci) {
                     return cubeless_value(&pre, ci);
                 }
@@ -493,9 +504,21 @@ impl<'a> Tree<'a> {
                     result => probs[i] = terminal_probs(result),
                 }
             }
-            self.candidate_probs(&candidates, &live, &mut probs);
-
             let primary = states[0].expect("the primary cube state is live");
+            let direct = if self.pinned().is_some() && !is_race(board) {
+                Default::default()
+            } else {
+                self.model
+                    .money_scores(board, &candidates, self.bearoff, &primary)
+            };
+            // Scalar money values already rank these plays. Only the winner
+            // at a leaf and any tied plays need the second network.
+            if direct.is_active() {
+                live.retain(|&i| direct.get(i).is_none());
+            }
+            if !live.is_empty() {
+                self.candidate_probs(&candidates, &live, &mut probs);
+            }
             let needs_x = cube_uses_efficiency(&primary) && primary.cube_x_override < 0.0;
             let fixed_x = if primary.cube_x_override >= 0.0 {
                 primary.cube_x_override
@@ -505,8 +528,12 @@ impl<'a> Tree<'a> {
             let values: Vec<f32> = candidates
                 .iter()
                 .zip(probs.iter_mut())
-                .map(|(c, p)| {
+                .enumerate()
+                .map(|(i, (c, p))| {
                     clamp_probs_to_board(p, c);
+                    if let Some(value) = direct.get(i) {
+                        return value;
+                    }
                     let x = if needs_x {
                         let (pp, op) = pip_counts(c);
                         resolve_cube_x(&primary, is_race(c), pp, op)
@@ -516,6 +543,24 @@ impl<'a> Tree<'a> {
                     cl2cf(p, &primary, x)
                 })
                 .collect();
+            if direct.is_active() {
+                let best_value = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let tied = |v: f32| v >= best_value - MOVE_TIE_EPSILON;
+                let need_probs =
+                    plies <= 2 || values.iter().filter(|&&v| tied(v)).take(2).count() > 1;
+                if need_probs {
+                    live.clear();
+                    live.extend(
+                        (0..values.len()).filter(|&i| tied(values[i]) && direct.get(i).is_some()),
+                    );
+                    if !live.is_empty() {
+                        self.candidate_probs(&candidates, &live, &mut probs);
+                        for &i in &live {
+                            clamp_probs_to_board(&mut probs[i], &candidates[i]);
+                        }
+                    }
+                }
+            }
             let best = pick_best_with_tiebreak(&values, &probs);
             (candidates[best], Some(probs[best]))
         };

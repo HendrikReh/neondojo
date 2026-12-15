@@ -681,7 +681,9 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
     // The native engine needs no installation: its bundled assets are
     // checked by playing the opening, except during a benchmark.
     let native = if running {
-        crate::engines::native_assets_available().then(|| NeonGammonSnapshot::native(2, threads))
+        crate::engines::native_assets_available()
+            .then(|| NeonGammonSnapshot::selected(2, threads).ok())
+            .flatten()
     } else {
         NeonGammonEngine::probe(2, threads).await.ok()
     };

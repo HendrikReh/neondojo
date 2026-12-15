@@ -4,7 +4,7 @@
 // in `cpp/src/neural_net_routing.cpp`.
 // Original work Copyright (C) 2026 Mark Higgins.
 
-//! The Stage 11 production evaluator: 24 routed networks.
+//! Shared candidate scoring and routing for Stage 11R and Stage 12.
 
 use std::path::Path;
 
@@ -179,11 +179,13 @@ pub fn terminal_probs(result: GameResult) -> Probs {
     }
 }
 
-/// The routed Stage 11 evaluator.
-pub struct Stage11 {
+/// Existing callers use this name to load the pinned Stage 11R evaluator.
+pub type Stage11 = Evaluator;
+
+pub struct Evaluator {
     networks: Vec<NeuralNetwork>,
     routing: RoutingManifest,
-    /// SHA-256 over the 24 slot digests in order: identifies the loaded model.
+    pub(crate) deep: Option<Box<crate::stage12::Deep>>,
     fingerprint: String,
 }
 
@@ -194,7 +196,7 @@ pub struct CandidateScores {
     pub probs: Vec<Probs>,
 }
 
-impl Stage11 {
+impl Evaluator {
     /// Load `stage11r` from a NeonGammon `models` directory (for example the
     /// wheel's `_assets/models`), verifying every file against its pinned digest.
     pub fn load(models_dir: &Path) -> Result<Self, EngineError> {
@@ -219,9 +221,17 @@ impl Stage11 {
         }
         Ok(Self {
             networks,
+            deep: None,
             routing: RoutingManifest::stage11_phased(),
             fingerprint: hex(&fingerprint.finalize()),
         })
+    }
+
+    pub(crate) fn stage12(mut self, home: &Path) -> Result<Self, EngineError> {
+        self.deep = Some(Box::new(crate::stage12::Deep::load(home)?));
+        self.routing = crate::stage12::routing();
+        self.fingerprint = crate::stage12::fingerprint(&self.fingerprint);
+        Ok(self)
     }
 
     pub fn fingerprint(&self) -> &str {
@@ -239,6 +249,13 @@ impl Stage11 {
 
     /// Raw network output for `board` with the network in `slot`.
     pub fn probs_with_slot(&self, board: &Board, slot: usize) -> Probs {
+        if slot == 0
+            && let Some(deep) = &self.deep
+        {
+            let mut out = [[0.0; 5]];
+            deep.afterstates(&[board], &mut out);
+            return out[0];
+        }
         if slot == 0 {
             self.networks[0].forward(&tesauro_inputs(board))
         } else {
@@ -256,6 +273,11 @@ impl Stage11 {
 
     /// Evaluate a group of boards with one network, as `evaluate_board_group`.
     pub fn evaluate_group(&self, slot: usize, boards: &[&Board], out: &mut [Probs]) {
+        if slot == 0
+            && let Some(deep) = &self.deep
+        {
+            return deep.afterstates(boards, out);
+        }
         let nn = &self.networks[slot];
         let ni = nn.n_inputs();
         let mut inputs = Vec::with_capacity(boards.len() * ni);
@@ -273,6 +295,11 @@ impl Stage11 {
     /// moves are recorded first, then the rest as one network group; the first
     /// strictly greater equity wins.
     pub fn score_candidates(&self, candidates: &[Board], pre_move: &Board) -> CandidateScores {
+        self.score_slot(candidates, self.select(pre_move))
+    }
+
+    /// Explicit slot for diagnostic comparisons on the same legal candidates.
+    pub fn score_slot(&self, candidates: &[Board], slot: usize) -> CandidateScores {
         let n = candidates.len();
         let mut equities = vec![0.0; n];
         let mut probs = vec![[0.0; 5]; n];
@@ -294,7 +321,6 @@ impl Stage11 {
             }
         }
         if !pending.is_empty() {
-            let slot = self.select(pre_move);
             let boards: Vec<&Board> = pending.iter().map(|&i| &candidates[i]).collect();
             let mut out = vec![[0.0; 5]; boards.len()];
             if n == 1 {

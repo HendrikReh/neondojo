@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 
 /// The NeonGammon release the port reproduces.
 pub(crate) const PACKAGE_VERSION: &str = "5.0.0";
+pub(crate) const STAGE12_VERSION: &str = "5.0.0+stage12.1";
 /// Overrides where the assets are found.
 pub(crate) const ASSETS_ENV: &str = "NEONDOJO_NEONGAMMON_ASSETS";
 /// The assets inside `NeonDojo.app/Contents/Resources`.
@@ -70,21 +71,39 @@ pub(crate) fn assets_dir() -> Option<PathBuf> {
 }
 
 static ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
+static STAGE12_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
 
 /// The verified assets, loaded on first use. A failed load is not kept, so
 /// installing the assets later needs no restart.
 pub(crate) fn assets() -> Result<Arc<Assets>> {
-    let mut cached = ASSETS.lock().unwrap_or_else(|e| e.into_inner());
+    assets_for(PACKAGE_VERSION)
+}
+
+fn assets_for(version: &str) -> Result<Arc<Assets>> {
+    let cache = match version {
+        PACKAGE_VERSION => &ASSETS,
+        STAGE12_VERSION => &STAGE12_ASSETS,
+        _ => bail!("Unsupported NeonGammon version {version}"),
+    };
+    let mut cached = cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(assets) = cached.as_ref() {
         return Ok(assets.clone());
     }
     let dir = assets_dir().context(
         "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS",
     )?;
-    let assets = Arc::new(
+    let loaded = if version == STAGE12_VERSION {
+        let home = super::puretd_home().context("Stage 12 requires the bundled PureTD assets")?;
+        Assets::load_stage12(&dir, &home)
+    } else {
         Assets::load(&dir)
-            .with_context(|| format!("Cannot load NeonGammon assets from {}", dir.display()))?,
-    );
+    };
+    let assets = Arc::new(loaded.with_context(|| {
+        format!(
+            "Cannot load NeonGammon {version} assets from {}",
+            dir.display()
+        )
+    })?);
     *cached = Some(assets.clone());
     Ok(assets)
 }
@@ -93,6 +112,12 @@ pub(crate) fn assets() -> Result<Arc<Assets>> {
 pub(crate) fn pinned_fingerprint() -> &'static str {
     static PINNED: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(Assets::pinned_fingerprint);
+    &PINNED
+}
+
+pub(crate) fn stage12_fingerprint() -> &'static str {
+    static PINNED: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(Assets::stage12_fingerprint);
     &PINNED
 }
 
@@ -201,11 +226,7 @@ impl Runtime {
             (1..=4).contains(&profile.plies) && profile.threads >= 2,
             "Unsupported NeonGammon depth or thread count"
         );
-        ensure!(
-            profile.package_version == PACKAGE_VERSION,
-            "Unsupported NeonGammon version; NeonDojo runs NeonGammon {PACKAGE_VERSION}"
-        );
-        let assets = assets()?;
+        let assets = assets_for(&profile.package_version)?;
         let fingerprint = assets.fingerprint().to_owned();
         ensure!(
             profile.artifact_fingerprint.is_empty() || profile.artifact_fingerprint == fingerprint,
@@ -245,7 +266,7 @@ impl Runtime {
 
     fn identity(&self) -> Identity {
         Identity {
-            package_version: PACKAGE_VERSION.into(),
+            package_version: self.profile.package_version.clone(),
             artifact_fingerprint: self.fingerprint.clone(),
         }
     }

@@ -456,17 +456,18 @@ fn by_value_then_cubeless(a: (f32, f32), b: (f32, f32)) -> std::cmp::Ordering {
 fn filter_1ply(
     probs: &[Probs],
     cubes: &[CubeInfo],
-    cube_x: f32,
+    values_for: impl Fn(&CubeInfo) -> Vec<f32>,
     max_moves: usize,
     threshold: f32,
 ) -> Vec<usize> {
     let mut in_set = vec![false; probs.len()];
     let mut survivors = Vec::new();
     for cube in cubes {
+        let values = values_for(cube);
         let mut ranked: Vec<(f32, f32, usize)> = probs
             .iter()
             .enumerate()
-            .map(|(i, p)| (cl2cf(p, cube, cube_x), cubeless_equity_raw(p), i))
+            .map(|(i, p)| (values[i], cubeless_equity_raw(p), i))
             .collect();
         ranked.sort_by(|a, b| by_value_then_cubeless((a.0, a.1), (b.0, b.1)));
         let best = ranked[0].0;
@@ -555,6 +556,22 @@ impl<'a> Runner<'a> {
         probs
     }
 
+    fn checker_values(
+        &self,
+        pre: &Board,
+        moves: &[Board],
+        probs: &[Probs],
+        ci: &CubeInfo,
+        x: f32,
+    ) -> Vec<f32> {
+        let direct = self.engine.model.money_scores(pre, moves, self.db, ci);
+        probs
+            .iter()
+            .enumerate()
+            .map(|(i, p)| direct.get(i).unwrap_or_else(|| cl2cf(p, ci, x)))
+            .collect()
+    }
+
     /// The play for the first cube (`best_move_index_cubeful_multi`).
     fn select_cubeful(
         &self,
@@ -570,7 +587,7 @@ impl<'a> Runner<'a> {
         match strategy {
             Checker::Base => {
                 let probs = self.clamped_candidate_probs(candidates, pre);
-                let values: Vec<f32> = probs.iter().map(|p| cl2cf(p, &cubes[0], cube_x)).collect();
+                let values = self.checker_values(pre, candidates, &probs, &cubes[0], cube_x);
                 pick_best_with_tiebreak(&values, &probs)
             }
             Checker::Ply(plies) => self.multiply_select(plies, candidates, pre, cubes, cube_x),
@@ -621,7 +638,13 @@ impl<'a> Runner<'a> {
         cube_x: f32,
     ) -> usize {
         let probs = self.clamped_candidate_probs(candidates, pre);
-        let mut survivors = filter_1ply(&probs, cubes, cube_x, FILTER_MAX_MOVES, FILTER_THRESHOLD);
+        let mut survivors = filter_1ply(
+            &probs,
+            cubes,
+            |ci| self.checker_values(pre, candidates, &probs, ci, cube_x),
+            FILTER_MAX_MOVES,
+            FILTER_THRESHOLD,
+        );
         if survivors.len() == 1 {
             return survivors[0];
         }
@@ -789,7 +812,7 @@ impl<'a> Runner<'a> {
                         }
                     })
                     .collect();
-                let values: Vec<f32> = outputs.iter().map(|p| cl2cf(p, cube, cube_x)).collect();
+                let values = self.checker_values(board, moves, &outputs, cube, cube_x);
                 let best = if moves.len() == 1 {
                     0
                 } else {
@@ -832,7 +855,7 @@ impl<'a> Runner<'a> {
     ) -> (i32, Probs) {
         if !cubes.is_empty() && candidates.len() > 1 {
             let probs = self.clamped_candidate_probs(candidates, board);
-            let values: Vec<f32> = probs.iter().map(|p| cl2cf(p, &cubes[0], cube_x)).collect();
+            let values = self.checker_values(board, candidates, &probs, &cubes[0], cube_x);
             let best = pick_best_with_tiebreak(&values, &probs);
             return (best as i32, probs[best]);
         }
@@ -1015,7 +1038,11 @@ impl<'a> Runner<'a> {
                 if b.finished || !can_double(&b.cube) {
                     continue;
                 }
-                let cd = cube_decision_1ply(&probs, &b.cube, *cube_x);
+                let cd = self
+                    .engine
+                    .model
+                    .money_decision(board, self.db, &b.cube)
+                    .unwrap_or_else(|| cube_decision_1ply(&probs, &b.cube, *cube_x));
                 apply_cube_decision(b, &cd, is_match, is_sp);
             }
         } else {
@@ -1032,7 +1059,13 @@ impl<'a> Runner<'a> {
                     continue;
                 }
                 let probs = *screen.get_or_insert_with(&mover_probs);
-                if !cube_decision_1ply(&probs, &b.cube, *cube_x).should_double {
+                if !self
+                    .engine
+                    .model
+                    .money_decision(board, self.db, &b.cube)
+                    .unwrap_or_else(|| cube_decision_1ply(&probs, &b.cube, *cube_x))
+                    .should_double
+                {
                     if !*endgame.get_or_insert_with(|| is_endgame_cube_position(board)) {
                         continue;
                     }
@@ -1201,7 +1234,12 @@ impl<'a> Runner<'a> {
             let x = resolve_cube_x(&reference, trunc_race, pp, op);
             for b in branches.iter_mut().filter(|b| !b.finished) {
                 let last_cube = b.cube.flip();
-                let cf = cl2cf_raw(&last_probs, &last_cube, x);
+                let cf = self
+                    .engine
+                    .model
+                    .money_scores(&last, std::slice::from_ref(&last), self.db, &last_cube)
+                    .get(0)
+                    .unwrap_or_else(|| cl2cf_raw(&last_probs, &last_cube, x));
                 let v = if is_match {
                     let mwc = f64::from(cf);
                     if last_is_sp { mwc } else { 1.0 - mwc }

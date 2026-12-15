@@ -32,9 +32,28 @@ impl Assets {
         })
     }
 
-    /// The fingerprint of the assets NeonGammon 5.0.0 pins, without loading
-    /// them: every loaded set has it, or loading failed.
+    /// Opt-in Stage 12. Both asset sets must match their pinned digests.
+    pub fn load_stage12(dir: &Path, home: &Path) -> Result<Self, EngineError> {
+        let model = Stage11::load(&dir.join("models"))?.stage12(home)?;
+        let mut bearoff = BearoffDb::load(&dir.join("data/bearoff_1sided.db"))?;
+        bearoff.two_sided = Some(crate::stage12::load_bearoff(home)?);
+        Ok(Self {
+            fingerprint: combined_fingerprint(model.fingerprint()),
+            model: Arc::new(model),
+            bearoff: Arc::new(bearoff),
+        })
+    }
+
+    pub fn stage12_fingerprint() -> String {
+        combined_fingerprint(&crate::stage12::fingerprint(&Self::model_fingerprint()))
+    }
+
+    /// The fingerprint of the assets NeonGammon 5.0.0 pins.
     pub fn pinned_fingerprint() -> String {
+        combined_fingerprint(&Self::model_fingerprint())
+    }
+
+    fn model_fingerprint() -> String {
         let mut model = Sha256::new();
         for file in stage11r_files() {
             model.update(
@@ -43,7 +62,7 @@ impl Assets {
                     .as_bytes(),
             );
         }
-        combined_fingerprint(&hex(&model.finalize()))
+        hex(&model.finalize())
     }
 
     /// SHA-256 over the model fingerprint and the bearoff database digest:

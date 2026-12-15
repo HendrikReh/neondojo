@@ -24,6 +24,58 @@ GNUbg remains required. It runs the rules, dice and scoring of every game, inclu
 
 The footer shows one status dot for **NeonGammon**, and the **About NeonDojo** dialog lists it with its version. NeonDojo never falls back to another engine on its own: missing or changed assets and failed evaluations produce errors, not substitute results.
 
+## Experimental Stage 12
+
+The default evaluator is **Stage 11R**. To try Stage 12, build this checkout with both sets of assets and double-click `tools/neongammon/Stage12.command` in Finder. The launcher uses the local app bundle and keeps test settings and the library under `target/stage12/preview`. Cleaning the build directory removes that library. Use only disposable test data there.
+
+To run with a fresh library from the repository root, use the following commands.
+
+```sh
+tools/build_local_desktop.sh --locked
+trial=$(mktemp -d)
+NEONDOJO_NEONGAMMON_MODEL=stage12 \
+  target/local-desktop/NeonDojo.app/Contents/MacOS/neondojo-desktop \
+  --main-library "$trial/stage12.sqlite"
+```
+
+Select **NeonGammon** as usual. The switch applies to new profiles for this process. Check **About NeonDojo** for `5.0.0+stage12.1`. Launch normally or set `NEONDOJO_NEONGAMMON_MODEL=stage11r` for the default. Unknown names fail the probe. Each saved job, duel and playing session keeps its model version and SHA-256 fingerprint. The historical dice-luck calculation stays on Stage 11R. PureTD remains separately selectable.
+
+Stage 12 loads the same pinned 5L-Wide Prob5 and money exports as the bundled PureTD engine. NeonGammon generates legal moves, searches to 4-ply, runs rollouts and applies the difficulty policies. The Stage 11R Snake network still handles its specialist positions, including the root pin during search. The other routes use Prob5. For a post-move position the next player rolls, so the evaluator flips the board and maps the five output probabilities back to the mover.
+
+The scalar money network applies to unlimited Jacoby games without beavers outside the Snake route. Matches, capped cubes, beavers and games without Jacoby use NeonGammon's existing cube rules with the selected evaluator's probabilities. With bearoff lookup enabled, the two-sided PureTD table handles covered endings and NeonGammon's one-sided table covers the remaining eligible positions. Missing or modified assets fail initialization. The historical [preset measurements](#opponent-preset-measurements) and [wheel parity](#parity-with-the-500-wheel) refer to Stage 11R.
+
+### Reproduce the Stage 12 comparison
+
+Use an external NeonGammon checkout containing the local benchmark files. The two asset paths below assume a main checkout with extracted assets. In a separate worktree, point them at the main checkout's `local-data`.
+
+```sh
+export NEONDOJO_NEONGAMMON_ASSETS="$PWD/local-data/neongammon-5.0.0/assets"
+export NEONDOJO_PURETD_HOME="$PWD/local-data/puretd"
+cargo test --locked --release -p neongammon-engine --test stage12 -- --include-ignored --nocapture
+NEONDOJO_NEONGAMMON_MODEL=stage12 cargo test --locked --release -p neondojo \
+  --test library_facade -- neongammon::native_checker_cube_and_match_analysis --exact --ignored
+python3 tools/neongammon/benchmark_stage12.py ../bgsage
+python3 tools/neongammon/benchmark_stage12.py ../bgsage --backgames
+python3 tools/neongammon/benchmark_stage12.py ../bgsage --cubeful
+python3 tools/neongammon/benchmark_stage12.py ../bgsage --presets
+```
+
+The December 15, 2026 run used the pinned exports without additional training. Lower PR is better. The first three rows score raw 1-ply checker choices without search, cube or bearoff lookup. The last two include checker and cube decisions with bearoff lookup enabled. Compare columns within a row because the reference methods and samples differ.
+
+| Reference | Decisions | Stage 11R | Prob5 alone | Stage 12 |
+| --- | ---: | ---: | ---: | ---: |
+| XG 4-ply export | 5,109 | 2.084 | 0.880 | 0.880 |
+| Archived rollout equities on the same positions | 5,109 | 4.080 | 2.849 | 2.849 |
+| Backgame and containment rollouts | 15,291 | 3.951 | 4.759 | 2.826 |
+| Money with Jacoby and beavers | 17,535 | 2.363 | — | 1.093 |
+| Five-point matches | 18,292 | 2.214 | — | 1.014 |
+
+The XG export retained some lower-depth alternatives. Eight terminal rows were excluded. The scorer charges an unlisted raw pick the worst stored equity (26 Stage 12 picks). Resampling 2,961 source games 10,000 times gave a 95% interval of **0.772–1.002** for Stage 12. The sample contains no Snake positions. The specialist set uses the broader Snake file once and served to choose the route, so its result needs independent confirmation. The cubeful references mix search and rollouts. They cover the rule-based conversion, while direct scalar money play without beavers still needs its own strength benchmark.
+
+In the five-point archive, Stage 12 scored 0.886 on checker decisions and 1.962 on cube decisions. The seeded opponents scored 19.16 (Beginner), 13.85 (Casual) and 6.90 (Intermediate). The corresponding Stage 11R results were 20.01, 14.72 and 7.64. This check uses the same seed per decision for both evaluators. The historical calibration below uses different samples and expected losses. Full Strength uses deeper searches and is outside this 1-ply check.
+
+Keep Stage 12 experimental pending independent checks of the 0.6–0.8 raw checker PR target, cube decisions, preset calibration and deep-search latency. Reuse the PureTD training pipeline for future weights. The app verifies the pinned files in `tools/puretd/assets.sha256` and never discovers new checkpoints automatically.
+
 ## Bundled assets
 
 NeonGammon uses the networks and the bearoff database of the NeonGammon 5.0.0 wheel (identical SHA-256-verified `stage11r` assets to 4.1.0/4.1.1, without the 3 retired Stage-9-only weights): the 21 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
@@ -36,7 +88,7 @@ The files are loaded once per process and verified against the SHA-256 digests N
 
 ## Developer setup
 
-Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit `4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f`, cp312 wheel SHA-256 `ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7`). Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling `../puretd` checkout at v0.1.5 for the embedded PureTD crates declared in `backend/Cargo.toml`. Run the commands from the repository root.
+Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit `4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f`, cp312 wheel SHA-256 `ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7`). Extract them once under `local-data/` of the main checkout. NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Building the workspace requires a sibling `../puretd` checkout at v0.1.6 for the embedded PureTD crates. Run the commands from the repository root.
 
 ### Download and extract the verified wheel
 

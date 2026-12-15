@@ -108,7 +108,7 @@ pub fn clean_engine_label(raw: &str) -> String {
         }
         kept.push((*part).to_string());
     }
-    if is_neongammon && had_model_hash && head.contains("5.0.0") {
+    if had_model_hash && head == "NeonGammon 5.0.0" {
         kept[0] = format!("{} (stage11r)", kept[0]);
     }
     kept.join("; ")
@@ -198,6 +198,10 @@ mod tests {
             "a".repeat(64)
         );
         assert_eq!(clean_engine_label(&raw), "NeonGammon 5.0.0 (stage11r)");
+        assert_eq!(
+            clean_engine_label(&raw.replace("5.0.0", "5.0.0+stage12.1")),
+            "NeonGammon 5.0.0+stage12.1"
+        );
         assert_eq!(
             clean_engine_label("GNU Backgammon 1.08.003"),
             "GNU Backgammon 1.08.003"
