@@ -13,7 +13,7 @@ Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage
 | Rollouts | Local checker and cube [position rollouts](reference/analysis.md#position-rollouts) |
 | Extras | Engine duels at 1–4 ply and the reference benchmarks |
 
-GNUbg remains required. It runs the rules, dice and scoring of every game, including games against NeonGammon, so playing needs GNUbg with its embedded Python module. GNUbg also converts MAT imports. [Playing against an engine](reference/playing.md#playing-against-an-engine)
+NeonDojo handles rules, dice, scoring and MAT imports locally. GNUbg is optional. Only playing against GNUbg requires its embedded Python module. [Playing against an engine](reference/playing.md#playing-against-an-engine)
 
 ## Use in NeonDojo
 
@@ -81,7 +81,7 @@ NeonGammon uses 26 board entries: points 1–24 with positive values for the pla
 - **Rollouts.** Checker rollouts default to 1,296 trials per line (at most 20,736) at 2-ply with the bearoff database; cube rollouts default to 360 trials (at most 1,296), truncated after five half-moves at 1-ply. The limits come from `position_rollouts` in [configuration-options.json](https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json).
 - **Match scores.** Match evaluations support scores up to 25-away; games of a longer match outside that range are not analyzed.
 
-When playing, NeonGammon chooses among resulting boards, and the executed move notation comes from GNUbg's list of legal moves. On the last bear-off move NeonGammon can prefer a board that leaves playable dice unused; NeonDojo then uses the best-ranked board GNUbg accepts. NeonGammon does not provide GNUbg PR statistics.
+When playing, NeonGammon ranks resulting boards. NeonDojo selects the highest-ranked legal board and supplies the move notation. Complete eligible match analyses use NeonDojo PR v1.
 
 NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers) and one for all other work, each behind its own lock. A game analysis holds the general worker for the whole game but reserves CPU threads per request, so a bot move, hint or Study answer can run between its evaluations. NeonGammon analysis jobs start like GNUbg jobs, up to the number of simultaneous analysis jobs, but their games and single evaluations take turns on the general worker. Each engine duel keeps its own worker for each distinct NeonGammon profile. Benchmarks exclude all other engine work. A live NeonGammon play action has a 180-second deadline that includes waiting for engine access. Timeouts, cancellation and invalid results discard the worker. Cancelling native work other than a rollout stops waiting for it, but the computation finishes in the background. When an active NeonGammon game is created, opened or resumed, NeonDojo warms its bot worker in the background.
 

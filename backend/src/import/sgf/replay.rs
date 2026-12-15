@@ -369,7 +369,7 @@ struct MoveSnapshot {
     owner: i32,
 }
 
-struct GameReplay {
+pub(in crate::import) struct GameReplay {
     max_cube_value: i32,
     context: GameContext,
     board: [i32; 26],
@@ -386,7 +386,23 @@ struct GameReplay {
 }
 
 impl GameReplay {
-    fn new(context: GameContext, max_cube_value: i32) -> Self {
+    pub(in crate::import) fn context(&self) -> &GameContext {
+        &self.context
+    }
+
+    pub(in crate::import) fn board(&self) -> &[i32; 26] {
+        &self.board
+    }
+
+    pub(in crate::import) fn cube(&self) -> i32 {
+        self.cube
+    }
+
+    pub(in crate::import) fn finished(&self) -> bool {
+        self.ended || self.terminal_checker
+    }
+
+    pub(in crate::import) fn new(context: GameContext, max_cube_value: i32) -> Self {
         Self {
             max_cube_value,
             context,
@@ -462,7 +478,7 @@ impl GameReplay {
         Ok(())
     }
 
-    fn apply_action(
+    pub(in crate::import) fn apply_action(
         &mut self,
         game_index: usize,
         player: i32,

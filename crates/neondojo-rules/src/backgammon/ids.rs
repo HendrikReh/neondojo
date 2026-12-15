@@ -198,20 +198,36 @@ pub fn match_id(
     player: i32,
     dice: [i32; 2],
 ) -> String {
-    let mut id = MatchId([0; 9]);
-    id.set(Field::CUBE_LOG2, cube.trailing_zeros() as i32);
-    id.set(Field::CUBE_OWNER, owner & 3);
-    id.set(Field::ON_ROLL, player);
-    id.set(Field::CRAWFORD, i32::from(crawford));
-    id.set(Field::GAME_STATE, 1);
-    id.set(Field::TURN, player);
-    id.set(Field::DIE_0, dice[0].max(dice[1]));
-    id.set(Field::DIE_1, dice[0].min(dice[1]));
-    id.set(Field::LENGTH, length);
-    id.set(Field::SCORE_0, scores[0]);
-    id.set(Field::SCORE_1, scores[1]);
-    id.set(Field::NO_JACOBY, i32::from(!jacoby));
-    id.encode()
+    MatchId::new(length, scores, cube, owner, crawford, jacoby, player, dice).encode()
+}
+
+impl MatchId {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        length: i32,
+        scores: [i32; 2],
+        cube: i32,
+        owner: i32,
+        crawford: bool,
+        jacoby: bool,
+        player: i32,
+        dice: [i32; 2],
+    ) -> Self {
+        let mut id = MatchId([0; 9]);
+        id.set(Field::CUBE_LOG2, cube.trailing_zeros() as i32);
+        id.set(Field::CUBE_OWNER, owner & 3);
+        id.set(Field::ON_ROLL, player);
+        id.set(Field::CRAWFORD, i32::from(crawford));
+        id.set(Field::GAME_STATE, 1);
+        id.set(Field::TURN, player);
+        id.set(Field::DIE_0, dice[0].max(dice[1]));
+        id.set(Field::DIE_1, dice[0].min(dice[1]));
+        id.set(Field::LENGTH, length);
+        id.set(Field::SCORE_0, scores[0]);
+        id.set(Field::SCORE_1, scores[1]);
+        id.set(Field::NO_JACOBY, i32::from(!jacoby));
+        id
+    }
 }
 
 #[cfg(test)]

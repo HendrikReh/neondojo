@@ -64,6 +64,15 @@ async fn initialized(
 /// Seeded configuration, saves, the settings that follow them, and the engine
 /// and book checks, with a GNUbg that cannot be started.
 async fn configuration_scenario(facade: &BackendFacade, t: &mut Transcript) {
+    // Select the missing engine explicitly, even when both bundled engines are installed.
+    facade.state().library().write(|tx| -> anyhow::Result<()> {
+        tx.execute_batch(
+            "UPDATE app_settings SET analysis_engine = 'gnubg';
+             UPDATE configuration_state SET current_configuration = json_set(current_configuration, '$.analysis.engine', 'gnubg');
+             UPDATE configuration_profiles SET configuration = json_set(configuration, '$.analysis.engine', 'gnubg');"
+        )?;
+        Ok(())
+    }).await.unwrap();
     let seeded = t
         .step("seeded configuration", facade.get_configuration().await)
         .unwrap();
@@ -624,7 +633,7 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
     let state = facade.state();
     let current = t.step("settings", facade.get_settings().await).unwrap();
     let store = async |settings: AppSettings| {
-        settings::store_settings(state, settings, "GNU Backgammon 1.08.003".into()).await
+        settings::store_settings(state, settings, Some("GNU Backgammon 1.08.003".into())).await
     };
     let host = AppSettings {
         gnubg_path: "/opt/gnubg".into(),

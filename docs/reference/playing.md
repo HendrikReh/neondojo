@@ -1,8 +1,8 @@
 # Playing
 
 For a first game, follow [the Tutor walkthrough](../user-guide/playing.md#starting-a-match).
-You need GNU Backgammon with embedded Python for live rules, even if a different
-engine plays against you. [Check your installation](../user-guide/settings-and-extras.md#engines-on-this-computer).
+NeonDojo supplies live rules, dice and scoring for Two Humans, NeonGammon, PureTD and TachiAI.
+Only a GNUbg opponent needs GNU Backgammon with embedded Python. [Check your installation](../user-guide/settings-and-extras.md#engines-on-this-computer) if you choose it.
 
 - Set **playing strength** to change how well the [opponent plays](#neongammon-difficulty-presets).
 - Pick a [feedback mode](#playing-feedback-modes) to decide when you want advice.
@@ -19,8 +19,8 @@ Choose **NeonGammon**, **GNUbg**, **PureTD**, or **TachiAI** as the bot engine:
 | Engine | Playing depths / options | Notes |
 | --- | --- | --- |
 | **NeonGammon** *(default)* | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)**, or 4 difficulty presets | Built into the app (5.0.0 assets). Switching to NeonGammon for a single match defaults to **2-ply**. |
-| **GNUbg** | 1–3 ply (default 1-ply) | Also runs the rules, dice, scoring, and Crawford state for every match; requires its embedded Python module. |
-| **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.6). Evaluates checker plays, cube actions, and resignations while GNUbg runs the game rules. |
+| **GNUbg** | 1–3 ply (default 1-ply) | Runs its own game loop and requires embedded Python. |
+| **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.6). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules. |
 | **TachiAI** | 1–4 ply (starts at 2-ply when selected for a single match) | Native port of BGBlitz's evaluator; requires a local BGBlitz install. Accepts or declines resignations itself. |
 
 - **2-ply + Top-2 (10 mEq):** Available for NeonGammon in **New match** (single match) or **Settings → Playing** (default for future matches, stored in the active configuration profile). In contact positions where the two leading checker plays are at most `0.010` equity apart at 2-ply, NeonGammon re-evaluates both at 3-ply and plays the better one. Races, wider gaps, and all cube decisions remain at 2-ply. Cannot be combined with a difficulty preset.
@@ -53,7 +53,7 @@ Open **Playing** to start a 1–25-point match or a **Money game**. Setup opens 
 - **Money games:** Use the Jacoby rule and ordinary doubling, with beavers disabled and no target score. Each completed money game automatically saves a learning review under [Study → Reports](study.md#reports). **Next game** carries the score forward and clears the live move history panel; **End session** permanently closes the session while keeping its games and reports.
 - **Pause & resume:** **Pause match** in the match bar saves the last confirmed checkpoint (score, dice, pending decision, engine settings) and moves the match to **Match database → Paused Matches**. If unconfirmed checker steps exist, NeonDojo asks whether to continue or discard them. Resuming restores the match to its previous database (falling back to **Bot Matches**, then **Unsorted**).
 - **Archiving & SGF:** Bot matches archive automatically in **Match database → Bot Matches**. Playing restores the last active session on reopen (paused matches require explicit **Resume match**). **Download SGF** exports the match at any time. NeonDojo automatically declines bot resignation offers so games play out to a cube drop or bear-off.
-- **Engine snapshots & concurrency:** Each session pins its **Bot engine**, **Analysis engine**, and **Rules engine** (GNUbg with embedded Python) versions, depths, and executable paths at creation. Starting a session while a benchmark holds or awaits exclusive engine access fails with a conflict. Playing and analysis use separate NeonGammon workers sharing the [host CPU budget](settings.md#settings-and-engines). Live NeonGammon and GNUbg turn actions enforce a 3-minute deadline; timeouts or engine errors preserve the last saved checkpoint for resumption.
+- **Engine snapshots & concurrency:** Each session pins its **Bot engine**, **Analysis engine**, and **Rules engine** (NeonDojo or GNUbg) versions, depths, and executable paths at creation. Starting a session while a benchmark holds or awaits exclusive engine access fails with a conflict. Playing and analysis use separate NeonGammon workers sharing the [host CPU budget](settings.md#settings-and-engines). Live NeonGammon and GNUbg turn actions enforce a 3-minute deadline; timeouts or engine errors preserve the last saved checkpoint for resumption.
 
 ### Rolls, checker moves, and the cube
 
@@ -90,7 +90,7 @@ After a match or money game, **Learning review** lists up to three evaluated hum
 
 ### Resigning
 
-- **Resign game:** Available under **More actions** before rolling and while moving (disabled while the bot acts or a decision dialog is pending). Choose **Single game**, **Gammon**, or **Backgammon** to preview awarded points and projected score. The bot engine decides whether to accept; GNUbg applies accepted results. Refusal or cancellation preserves the checkpoint and unconfirmed steps.
+- **Resign game:** Available under **More actions** before rolling and while moving (disabled while the bot acts or a decision dialog is pending). Choose **Single game**, **Gammon**, or **Backgammon** to preview awarded points and projected score. The bot engine decides whether to accept. The game awards points for an accepted resignation. Refusal or cancellation preserves the checkpoint and unconfirmed steps.
 - **Forfeit match:** Available in the **⋯** menu, the resignation dialog, and the between-games dialog for unfinished point matches. Awards the bot the points needed to win the match, retains all completed games and moves, and records the conceding side in the `BTFORFEIT` SGF property.
 
 ### Animation and game sounds
@@ -100,7 +100,7 @@ After a match or money game, **Learning review** lists up to three evaluated hum
 
 ### Session persistence and rules engine
 
-Live play sessions run in process through [`BackendFacade`](../development/api.md) (`backend/src/play/`). For each bot action, NeonDojo restores the saved SGF in an isolated GNUbg rules process (with a 3-minute deadline), verifies the exact saved GNUbg ID, obtains GNUbg's complete 0-ply legal move list, asks the chosen bot engine (`neongammon`, `gnubg`, `puretd`, or `tachiai`) to decide, and commits the updated SGF and snapshot atomically under an optimistic revision check without holding any SQLite transaction open during engine execution. Complete legal checker paths with individual die steps are supplied directly to the interactive board.
+Live play sessions run in process through [`BackendFacade`](../development/api.md) (`backend/src/play/`). NeonDojo restores the board, dice, score, cube and Crawford state from the saved checkpoint. The Rust rules library generates legal turns and validates the chosen move. A GNUbg opponent uses its own rules process. The session saves the updated SGF and snapshot atomically under an optimistic revision check. Engine calls run outside SQLite transactions. Complete legal checker paths with individual die steps are supplied directly to the interactive board.
 
 ---
 
@@ -128,4 +128,4 @@ New matches default to **Coach** (configurable in **Settings → Playing** along
 - **Live mode switching:** The match bar preserves your position, dice order and unconfirmed steps when you change modes. Leaving unassisted Competition in a bot match requires confirmation. Once learning aids are used, switching back keeps that match out of ratings. In Tutor mode, editing **Tutor warning threshold** rechecks any pending warning immediately.
 - **Coach interaction flow:** When Coach intercepts a checker error or missed double, choose **Continue**, press **Enter**, or click your dice again to proceed — or use **Try again** (**R**) to change the decision. **Explain** (**E**) opens the alternatives. With the default **All** setting, each double, take and drop also shows Coach feedback (confirm with **Continue**, **Enter**, or clicking the cube). When a retry replaces an earlier choice, the move history records the first attempt and its loss underneath the played row.
 - **Competition protections:** Ongoing Competition matches reopen in Playing rather than Analysis, hide pip counts, and clear cached analysis if switched into Competition mid-match. They become available for review once the match or money game finishes. Until then **Copy** is unavailable for the match in **Match database**, so no copy can be analyzed or rated ahead of it.
-- **Learning review & first-attempt PR:** Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is `500 × original normalized equity loss / native-relevant decisions` over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. Because this requires GNUbg's game statistics, reviews analyzed with NeonGammon, PureTD, or TachiAI omit first-attempt PR. The match database omits PR for any match that used learning aids.
+- **Learning review & first-attempt PR:** Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is `500 × original normalized equity loss / native-relevant decisions` over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. NeonGammon, PureTD and TachiAI use NeonDojo PR v1. GNUbg supplies its own statistics. Incomplete coverage or no eligible choices leaves the rating blank. The match database omits PR for any match that used learning aids.

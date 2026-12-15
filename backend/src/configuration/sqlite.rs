@@ -102,7 +102,7 @@ pub(crate) fn settings(db: &Connection) -> rusqlite::Result<(AppSettings, Option
 pub(crate) fn save_host_settings(
     db: &Connection,
     settings: &AppSettings,
-    gnubg_version: &str,
+    gnubg_version: Option<&str>,
 ) -> rusqlite::Result<()> {
     db.execute(
         "UPDATE app_settings SET version = ?1 + 1, gnubg_path = ?2, gnubg_version = ?3,

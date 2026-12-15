@@ -1,8 +1,11 @@
-//! The immutable replay shared by every game checkpoint of a NeonGammon or
-//! TachiAI job.
+//! The immutable replay shared by every game checkpoint of an in-process engine.
 use crate::import::{
     ImportedPosition,
     sgf::{SourceMove, parse_sgf_events},
+};
+use crate::match_analysis::{
+    AnalyzedGame, Decision, NativePlayerStatistics, close_cube, evaluated_equities,
+    requires_cube_analysis,
 };
 use anyhow::{Context, Result, ensure};
 
@@ -74,6 +77,8 @@ pub(super) struct PreparedGame {
     cubeless_money: bool,
     pub(super) positions: Vec<ImportedPosition>,
     pub(super) events: Vec<SourceMove>,
+    /// Counts from the source, before each engine's search filters candidates.
+    counts: [NativePlayerStatistics; 2],
 }
 
 impl PreparedMatch {
@@ -89,15 +94,39 @@ impl PreparedMatch {
                 cubeless_money: context.length == 0 && !context.jacoby,
                 positions: Vec::new(),
                 events: Vec::new(),
+                counts: Default::default(),
             })
             .collect();
         for position in imported.positions {
-            games[(position.game_no - 1) as usize]
-                .positions
-                .push(position);
+            let game = &mut games[(position.game_no - 1) as usize];
+            let count = &mut game.counts[position.player as usize];
+            count.total_checker_moves += 1;
+            count.total_cube_decisions += i32::from(requires_cube_analysis(&position)?);
+            game.positions.push(position);
         }
         for event in moves {
-            games[(event.game_no - 1) as usize].events.push(event);
+            let game = &mut games[(event.game_no - 1) as usize];
+            let count = &mut game.counts[event.player as usize];
+            match event.kind {
+                "checker" if event.board != event.after_board => {
+                    // Two dice orders can produce the same end board. Only a
+                    // different legal result makes the recorded play a choice.
+                    let board = event
+                        .board
+                        .as_slice()
+                        .try_into()
+                        .context("Invalid source board")?;
+                    let paths = crate::backgammon::checker_paths(board, event.player, event.dice)?;
+                    count.unforced_checker_moves += i32::from(
+                        paths
+                            .iter()
+                            .any(|path| path.board.as_slice() != event.after_board),
+                    );
+                }
+                "cube" => count.total_cube_decisions += 1,
+                _ => {}
+            }
+            game.events.push(event);
         }
         Ok(Self(games))
     }
@@ -111,6 +140,56 @@ impl PreparedMatch {
 }
 
 impl PreparedGame {
+    pub(super) fn analyzed(
+        &self,
+        engine: String,
+        mut decisions: Vec<Decision>,
+    ) -> Result<AnalyzedGame> {
+        for (index, decision) in decisions.iter_mut().enumerate() {
+            decision.decision_no = i32::try_from(index + 1)?;
+        }
+        Ok(AnalyzedGame {
+            cube_enabled: self.cube_rule.native_cube_enabled()?,
+            engine,
+            game_no: self.game_no,
+            statistics: self.statistics(&decisions),
+            decisions,
+        })
+    }
+
+    fn statistics(&self, decisions: &[Decision]) -> Option<[NativePlayerStatistics; 2]> {
+        let mut stats = self.counts.clone();
+        let mut seen = [[0_i32; 2]; 2];
+        for decision in decisions {
+            let player = decision.player as usize;
+            let totals = stats.get_mut(player)?;
+            match decision.kind.as_str() {
+                "checker" => {
+                    seen[player][0] += 1;
+                    if decision.evaluation_status == "forced" && decision.equity_loss == 0.0 {
+                        continue;
+                    }
+                    evaluated_equities(decision)?;
+                }
+                "cube" => {
+                    seen[player][1] += 1;
+                    let (_, optimal) = evaluated_equities(decision)?;
+                    let cube = decision.cube_evaluation.as_ref()?;
+                    if decision.played != "no double" || close_cube(optimal, cube.double_take) {
+                        totals.close_cube_decisions += 1;
+                    }
+                }
+                _ => return None,
+            }
+            totals.normalized_equity_loss += decision.equity_loss;
+        }
+        stats
+            .iter()
+            .zip(seen)
+            .all(|(p, counts)| counts == [p.total_checker_moves, p.total_cube_decisions])
+            .then_some(stats)
+    }
+
     pub(super) fn supports_cubeless_money(&self) -> bool {
         self.cubeless_money
     }
@@ -133,6 +212,83 @@ impl PreparedGame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn standalone_rating_ignores_forced_and_equivalent_checker_paths() {
+        for (setup, notation, pass) in [
+            ("AW[c]AB[x]PL[W];W[52cz]", "3/off", false),
+            ("AW[y]AB[s][s]PL[W];W[66]", "Cannot move", true),
+        ] {
+            let replay =
+                PreparedMatch::parse(&format!("(;GM[6]RU[NoCube]AE[a:y]{setup})")).unwrap();
+            let game = replay.game(1).unwrap();
+            let d = crate::match_analysis::decision(
+                0,
+                "checker",
+                notation,
+                notation,
+                (!pass).then_some((0.3, 0.3)),
+            );
+            let stats = game.statistics(&[d]).unwrap();
+            assert_eq!(stats[0].total_checker_moves, 1);
+            assert_eq!(stats[0].unforced_checker_moves, 0);
+            assert_eq!(stats[0].total_cube_decisions, 0);
+        }
+    }
+
+    #[test]
+    fn standalone_rating_distinguishes_close_no_doubles_and_rejects_partial_games() {
+        use crate::match_analysis::{decision, evaluated_cube_decision, unavailable_decision};
+        let replay = PreparedMatch::parse("(;GM[6]MI[length:7];W[31hefe];B[42qusu])").unwrap();
+        let game = replay.game(1).unwrap();
+        let mut decisions = [
+            decision(0, "checker", "8/5 6/5", "8/5 6/5", Some((0.3, 0.3))),
+            evaluated_cube_decision(1, "no double", 0.5, 0.0, 1.0).unwrap(),
+            decision(1, "checker", "8/4 6/4", "8/4 6/4", Some((0.1, 0.1))),
+        ];
+        let stats = game.statistics(&decisions).unwrap();
+        assert_eq!(stats[0].unforced_checker_moves, 1);
+        assert_eq!(stats[1].unforced_checker_moves, 1);
+        assert_eq!(stats[1].close_cube_decisions, 0);
+        decisions[1] = evaluated_cube_decision(1, "no double", 0.5, 0.4, 1.0).unwrap();
+        assert_eq!(
+            game.statistics(&decisions).unwrap()[1].close_cube_decisions,
+            1
+        );
+        assert!(game.statistics(&decisions[..2]).is_none());
+        decisions[1] = unavailable_decision(1, "cube", "no double");
+        assert!(game.statistics(&decisions).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires NeonGammon, PureTD and BGBlitz assets"]
+    async fn standalone_rating_counts_checker_offer_and_response_across_engines() {
+        use crate::engines::{
+            AnalysisEngine, NeonGammonEngine, PureTdEngine, PureTdSnapshot, TachiEngine,
+            TachiSnapshot,
+        };
+        let engines = [
+            AnalysisEngine::NeonGammon(
+                NeonGammonEngine::new(NeonGammonEngine::probe(1, 2).await.unwrap()).unwrap(),
+            ),
+            AnalysisEngine::PureTd(PureTdEngine::new(PureTdSnapshot::probe(2).await.unwrap())),
+            AnalysisEngine::TachiAi(TachiEngine::new(TachiSnapshot::probe(2).await.unwrap())),
+        ];
+        let sgf = include_str!("../../../docs/user-guide/first-game.sgf");
+        for engine in engines {
+            let game = engine.analyze_game(sgf, 1, 1).await.unwrap();
+            let [white, black] = game.statistics.expect("complete game needs PR statistics");
+            assert_eq!(white.unforced_checker_moves, 1);
+            assert_eq!(white.close_cube_decisions, 1);
+            assert_eq!(black.unforced_checker_moves, 0);
+            assert_eq!(black.close_cube_decisions, 1);
+            assert_eq!(
+                white.normalized_equity_loss,
+                game.decisions[0].equity_loss + game.decisions[2].equity_loss
+            );
+            assert_eq!(black.normalized_equity_loss, game.decisions[1].equity_loss);
+        }
+    }
+
     #[test]
     fn wc2014_replay_indexes_every_checker_and_retains_event_order() {
         let replay = PreparedMatch::parse(crate::benchmarks::REFERENCE_SGF).unwrap();

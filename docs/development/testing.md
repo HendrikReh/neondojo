@@ -503,7 +503,7 @@ The pinned path launches the executable it verified and resolves the configured 
 
 ### Optional local import corpus
 
-The MAT corpus test normalizes each file under `games/mat` with GNUbg and parses the resulting SGF. Set `NEONDOJO_GAMES_DIR` to the parent of another `mat` directory and `GNUBG_BIN` to select the executable. The test skips if the directory is absent.
+The MAT corpus test reads each file under `games/mat` with the native importer and parses the resulting SGF. Set `NEONDOJO_GAMES_DIR` to the parent of another `mat` directory. The test skips if the directory is absent.
 
 ```sh
 cargo test --locked -p neondojo --test library_facade mat_corpus:: -- --ignored --nocapture
@@ -593,19 +593,20 @@ The ten pairs alternated execution order within one release binary and used the 
 
 ### Native play tests
 
-Run the play-session scenario on a temporary SQLite library. The second test exercises opening rolls, moves, pause, resume, forfeit and review with GNUbg.
+Run the play-session scenario on a temporary SQLite library. The standalone scenario exercises opening rolls, moves, pause, resume, forfeit and review with the bundled engines and an invalid GNUbg path. The GNUbg scenario requires embedded Python.
 
 ```sh
 cargo test --locked -p neondojo --lib play_sessions_sqlite_facade_scenario
+cargo test --locked --release -p neondojo --lib standalone_play_and_settings -- --ignored --test-threads=1
 GNUBG_BIN=/absolute/path/to/gnubg cargo test --locked -p neondojo --lib play_with_gnubg_on_a_library -- --ignored
 ```
 
 ### Engine Duel process reuse
 
-The native regression plays a three-point match using dice seed 13, NeonGammon at 2-ply versus 3-ply, and four threads per side. It counts GNUbg rules processes per game, checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds. It needs GNUbg with embedded Python and the NeonGammon assets.
+The native regression plays a three-point match using dice seed 13, NeonGammon at 2-ply versus 3-ply, and four threads per side. It checks that no GNUbg rules process starts, checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds. It needs the NeonGammon assets.
 
 ```sh
-cargo test -p neondojo --lib two_neongammon_depths_use_one_rules_process_per_game -- --ignored --nocapture
+cargo test -p neondojo --lib standalone_duel_uses_no_rules_process -- --ignored --nocapture
 ```
 
 The measurement below predates NeonGammon: it counted the Python engine's worker processes, which the native engine no longer starts. On November 25, 2026, four local runs per version on an Apple M4 Pro used NeonGammon 3.1.2 and GNUbg 1.08.003 (20261117). Wall time covers one completed duel, including worker startup and SGF retention. The initial installation probes run before timing begins.

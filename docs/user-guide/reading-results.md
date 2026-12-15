@@ -257,7 +257,7 @@ the moves you made there.
    Here the pass accounts for 1.696. Where retries are available, expand
    **Attempts** to see how the player got to the final play. A corrected
    choice can look good in the recording while the initial try still cost value.
-4. **First-attempt PR** needs GNUbg statistics and eligible decisions.
+4. **First-attempt PR** needs complete analysis and eligible decisions.
    A dash here leaves the individual feedback useful. Pick the costly row,
    cover the answer and explain what accepting would have changed.
 
@@ -280,10 +280,12 @@ can **Win rate 100%**, **Recent PR 8.1** and **Loss rate 4.8** all be true?
 | **Loss rate** | The same scale, using **analyzed** decisions in the group | More decisions may count here, including easy choices and usable imports. The 4.8 and PR 8.1 describe different sets of decisions. |
 | **Checker play** and **Cube** | Rates within each kind of decision | Compare each with its counterpart. Adding the rates will not give the overall rate. |
 
-For a native match PR, use a complete GNUbg analysis of an eligible match.
-The rating excludes forced checker plays and uses GNUbg’s rule for which
-cube choices count. Assisted and unfinished bot matches do not contribute.
-Keep engine, depth, match format and settings comparable over time.
+For a match PR, analyze an entire eligible match. **NeonDojo PR v1** uses
+evaluations from NeonGammon, PureTD or TachiAI. GNUbg supplies its own
+statistics. Both methods exclude forced checker plays and count actual cube
+actions and close decisions to hold the cube. Assisted and unfinished bot
+matches do not contribute. Compare results with the same rating method,
+engine, depth and match format.
 
 - **Recent PR** uses up to ten rated matches. Matches with more rated
   decisions count more. The change needs a preceding group of ten. A

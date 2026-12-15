@@ -201,7 +201,7 @@ when it ends. For an imported file, use [Analysis](analysis.md) instead.
    with the final play. Click a decision to see its archived board and switch
    between **Initial**, **Arrows** and **Final**.
 3. Write down one thing you would check before making the decision again.
-   **Escape** returns to the archive. A first-attempt PR needs GNUbg statistics,
+   **Escape** returns to the archive. A first-attempt PR needs complete analysis and rated choices,
    so a dash can appear beside a useful report.
 
 [Read a sample report](reading-results.md#reading-a-learning-report) to see

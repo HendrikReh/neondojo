@@ -206,16 +206,7 @@ impl NeonGammonEngine {
                 decisions.push(result);
             }
         }
-        for (index, decision) in decisions.iter_mut().enumerate() {
-            decision.decision_no = i32::try_from(index + 1)?;
-        }
-        Ok(AnalyzedGame {
-            cube_enabled,
-            engine: self.version.clone(),
-            game_no: game.game_no,
-            decisions,
-            statistics: None,
-        })
+        game.analyzed(self.version.clone(), decisions)
     }
 }
 

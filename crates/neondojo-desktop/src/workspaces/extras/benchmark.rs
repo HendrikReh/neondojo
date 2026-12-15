@@ -474,7 +474,7 @@ impl BenchmarkWorkspace {
             mode: BenchmarkMode::Analysis,
             reference,
             engines: Vec::new(),
-            engine_id: "gnubg".to_string(),
+            engine_id: "neongammon".to_string(),
             default_analysis_plies: 3,
             default_play_plies: None,
             analysis_depths_by_engine: HashMap::new(),
@@ -2099,11 +2099,12 @@ mod tests {
             let three = "bench-analysis-ply-3";
             window.render_frame(cx);
             assert_eq!(
-                window.within(engines).find_by_label("GNUbg").checked(),
+                window.within(engines).find_by_label("NeonGammon").checked(),
                 Some(true)
             );
             assert_eq!(window.find(three).disabled(), Some(true));
             workspace.update(cx, |ws, cx| {
+                ws.engine_id = "gnubg".into();
                 ws.engines = ["gnubg", "neongammon"]
                     .into_iter()
                     .map(|id| EngineInfo {

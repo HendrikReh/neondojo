@@ -1,7 +1,7 @@
 use super::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
 use crate::{
-    engine::{Engine, valid_id},
+    engine::valid_id,
     import::{self, MatchFormat},
     model::*,
     store,
@@ -50,12 +50,8 @@ async fn import_match_bytes(
     if bytes.is_empty() {
         return Err(DomainError::invalid("Empty file"));
     }
-    let gnubg = async {
-        let settings = crate::settings::load(state).await?;
-        Ok(Engine::new(settings.gnubg_path))
-    };
     let converted = format
-        .convert(bytes.clone(), gnubg)
+        .convert(bytes.clone())
         .await?
         .map_err(|e| DomainError::invalid(format.conversion_error(&extension, &e)))?;
     let prepared = store::PreparedImport::prepare(filename, format, Some(bytes), converted).await?;

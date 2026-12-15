@@ -293,7 +293,7 @@ pub struct MatchAnalysisSummary {
     pub total_moves: i32,
     pub analyzed_moves: i32,
     pub players: [PlayerAnalysisSummary; 2],
-    /// Native GNUbg normalized loss and non-trivial decision denominator.
+    /// Normalized loss and non-trivial decision denominator for the selected engine.
     /// Missing for legacy results or if any analyzed game lacks native statistics.
     #[serde(default)]
     pub performance_rating: Option<PerformanceRatingSummary>,
@@ -301,8 +301,8 @@ pub struct MatchAnalysisSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerformanceRatingSummary {
-    /// gnubg_emg_500_v1: 500 × native normalized loss / (unforced checker + close/actual cube).
-    /// GNUbg counting is not interchangeable with XG or BMAB counting.
+    /// 500 × normalized loss / (unforced checker + close/actual cube).
+    /// Distinguish GNUbg's exported totals from NeonDojo's replay-based calculation.
     pub method: String,
     pub profile: String,
     /// Number of games contributing complete native statistics.

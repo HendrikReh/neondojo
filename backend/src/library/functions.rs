@@ -218,6 +218,19 @@ impl rusqlite::functions::Aggregate<f64, Option<f64>> for CheckerLoss {
 /// Register every function the main library schema uses on `db`.
 pub fn register(db: &Connection) -> rusqlite::Result<()> {
     store_functions::register(db)?;
+    db.create_scalar_function("nd_valid_rating_profile", 4, SCHEMA_FUNCTION, |ctx| {
+        let (Ok(method), Ok(profile), Ok(engine), Ok(plies)) = (
+            ctx.get_raw(0).as_str(),
+            ctx.get_raw(1).as_str(),
+            ctx.get_raw(2).as_str(),
+            ctx.get::<i32>(3),
+        ) else {
+            return Ok(false);
+        };
+        Ok(crate::match_analysis::valid_rating_profile(
+            method, profile, engine, plies,
+        ))
+    })?;
     db.create_scalar_function("nd_rating_profile", 1, SCHEMA_FUNCTION, |ctx| {
         Ok(ctx.get::<Option<String>>(0)?.map(|s| {
             crate::player_insights::rating_profile_id(&s)

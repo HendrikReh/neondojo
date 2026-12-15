@@ -44,6 +44,7 @@ async fn read_frame(reader: &mut BufReader<ChildStdout>) -> Result<Vec<u8>> {
 }
 
 impl RulesProcess {
+    #[cfg(test)]
     pub(super) async fn start(engine: &Engine, sgf: Option<&str>) -> Result<Self> {
         Self::start_with_dice(engine, sgf, None).await
     }

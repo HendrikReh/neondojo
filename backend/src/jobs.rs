@@ -381,7 +381,9 @@ async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Clai
 
 async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     let Claimed { job, token } = claimed;
-    run_claimed_with(state, &job, token, execute(state, &job, token)).await
+    // Keep the large engine future out of the claim and heartbeat stack frames.
+    let execution = Box::pin(execute(state, &job, token));
+    run_claimed_with(state, &job, token, execution).await
 }
 
 async fn run_claimed_with(
