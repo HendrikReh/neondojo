@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Offline Stage 12.2 checker experiments. Trial weights never enter an app profile.
+//! Offline Stage 12 checker experiments. Trial weights never enter an app profile.
 use neongammon_engine::board::{check_game_over, flip, validate_board};
 use neongammon_engine::encoding::tesauro_inputs;
 use neongammon_engine::moves::possible_boards;
@@ -55,6 +55,24 @@ fn pick(model: &Model, scratch: &mut EvalScratch, plays: &[Board]) -> Result<usi
         .ok_or("No plays")
 }
 
+// Decide once, on the root. Neither dice nor successor boards nor generator
+// labels should influence which network scores the entire legal set.
+fn stage123_route(slot: usize, board: &Board) -> &'static str {
+    if slot == 10 {
+        return "priming";
+    }
+    if slot == 22
+        && board[0] == 0
+        && board[25] == 0
+        && board[1..=6].iter().any(|&v| v < 0)
+        && board[19..=24].iter().map(|&v| (-v).max(0)).sum::<i32>() == 14
+        && board[7..=24].windows(5).any(|w| w.iter().all(|&v| v >= 2))
+    {
+        return "snake_v3";
+    }
+    "prob5"
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let mode = args.first().and_then(|v| v.to_str()).unwrap_or("");
@@ -72,15 +90,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 specialists.push(assets.engine(false));
             }
         }
-        ("prob5", 2) => {
-            let model = Model::from_bytes(&std::fs::read(&args[1])?)?;
+        ("prob5", 2) | ("stage123", 3) => {
+            if mode == "stage123" {
+                let dir = PathBuf::from(std::env::var("NEONDOJO_NEONGAMMON_ASSETS")?);
+                let home = PathBuf::from(std::env::var("NEONDOJO_PURETD_HOME")?);
+                let assets =
+                    Assets::load_stage12_snake(&dir, &home, SnakeCheckpoint::V3, &args[1])?;
+                specialists.push(assets.engine(false));
+            }
+            let model = Model::from_bytes(&std::fs::read(&args[args.len() - 1])?)?;
             if !model.is_wide_match_model() {
                 return Err("Expected 5L-Wide Prob5".into());
             }
             let scratch = EvalScratch::new(&model);
             trial = Some((model, scratch));
         }
-        _ => return Err("Expected legal, specialists V2 V3 V4 V5, or prob5 FILE".into()),
+        _ => {
+            return Err(
+                "Expected legal, specialists V2 V3 V4 V5, prob5 FILE, or stage123 V3 PRIMING"
+                    .into(),
+            );
+        }
     }
     for line in io::stdin().lock().lines() {
         let Turn {
@@ -99,7 +129,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         // Return indices in the caller's order. Evaluation order stays canonical.
-        let plays = candidates.ok_or("Missing alternatives")?;
+        let plays = match candidates {
+            Some(plays) => plays,
+            None if mode == "stage123" => legal.clone(),
+            None => return Err("Missing alternatives".into()),
+        };
         let mut sorted = plays.clone();
         sorted.sort_unstable();
         if legal.len() < 2 || sorted != legal {
@@ -111,6 +145,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .position(|b| *b == legal[i])
                 .expect("Verified alternative")
         };
+        if mode == "stage123" {
+            let route = stage123_route(slot, &board);
+            let model = specialists[0].model();
+            // Report the fixed v3 comparator on every Snake root.
+            let v3 = (slot == 22).then(|| index(model.score_slot(&legal, 22).best));
+            let selected = match route {
+                "priming" => {
+                    let (net, scratch) = trial.as_mut().ok_or("Missing priming model")?;
+                    index(pick(net, scratch, &legal)?)
+                }
+                "snake_v3" => v3.ok_or("Expected Snake slot")?,
+                _ => index(model.score_slot(&legal, 0).best),
+            };
+            println!(
+                "{}",
+                json!({"slot":slot,"route":route,"v3":v3,
+                "selected":selected,"board":plays[selected]})
+            );
+            continue;
+        }
         let choices = if let Some((model, scratch)) = &mut trial {
             vec![index(pick(model, scratch, &legal)?)]
         } else {
@@ -125,4 +179,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", json!({"slot":slot,"picks":choices}));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_tight_holder_uses_the_specialist() {
+        let routes = RoutingManifest::stage11_phased();
+        let mut b = [0; 26];
+        b[4] = -1;
+        b[22] = -14;
+        b[13..=17].fill(2);
+        b[8] = 5;
+        let route = |board: &Board| stage123_route(routes.select(board), board);
+        assert_eq!(route(&b), "snake_v3");
+        assert_eq!(route(&flip(&b)), "prob5");
+        b[13] = 1;
+        b[8] += 1;
+        assert_eq!(route(&b), "prob5");
+        b[13] = 2;
+        b[8] -= 1;
+        b[4] = 0;
+        b[0] = 1;
+        assert_eq!(route(&b), "prob5");
+        b[0] = 0;
+        b[4] = -2;
+        b[22] = -13;
+        assert_eq!(route(&b), "prob5");
+    }
+
+    #[test]
+    fn priming_is_directional_and_does_not_replace_other_slots() {
+        use neongammon_engine::routing::{GamePlan::*, game_plan_pair_index};
+        let slot = 1 + game_plan_pair_index(Priming, Attacking);
+        for i in 0..24 {
+            assert_eq!(
+                stage123_route(i, &[0; 26]),
+                if i == slot { "priming" } else { "prob5" }
+            );
+        }
+    }
 }

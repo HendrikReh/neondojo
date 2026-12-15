@@ -176,9 +176,9 @@ def proposals(rng, group, n):
         yield {"board": b, "dice": sorted([rng.randint(1, 6), rng.randint(1, 6)], reverse=True)}
 
 
-def freeze(binary, protected, count):
-    rng = random.Random(SEED)
-    groups = [*SNAKE, *((s, h) for s in SPECIAL for h in (True, False))]
+def freeze(binary, protected, count, *, seed=SEED, special=SPECIAL):
+    rng = random.Random(seed)
+    groups = [*SNAKE, *((s, h) for s in special for h in (True, False))]
     for group in groups:
         slot = 22 if group in SNAKE else group[0]
         label = group if slot == 22 else SLOTS[slot] + (" holder" if group[1] else " opponent")

@@ -203,6 +203,82 @@ python3 tools/neongammon/generate_stage12.py "$DATA/games" --games 2600 --seed 1
 
 Keep the local archives, manifests and both release examples together. The scorer verifies their hashes across phases. `special/scores/benchmark.json` contains the results by type, `splits/split.json` the exclusions and `evaluation/comparison.json` the native comparison. Both `special` and `evaluation` have per-decision results and `review/differences.json` for the deeper checks. Never install a trial export over the pinned assets.
 
+### Stage 12.3 selective checker experiment
+
+This is a raw 1-ply experiment in the Rust `stage12_lab` example. The existing `5.0.0+stage12.3` app profile still means Snake v3. Stage 11R remains the default. The experiment leaves production asset pins, search, rollouts and cube handling alone.
+
+#### Predeclared selection
+
+Classify the root once using the Stage 11R routing manifest. The same network evaluates every legal successor. No generator group, reference score or successor classification enters the selection.
+
+| Root | Network |
+| --- | --- |
+| Snake (22) with the mover holding a tight prime | Pinned Snake v3 |
+| Every other Snake, including either player on the bar | Original 5L-Wide Prob5 |
+| Priming vs attacking (10) | Separately trained Prob5 copy |
+| Other positions, including attacking vs priming (7) | Original 5L-Wide Prob5 |
+
+For the tight Snake route, both bars must be empty, 14 opposing checkers must be in their own home board and the last one in the mover's home board. The mover must own at least five consecutive points between 7 and 24. Slot 22 must already apply. These conditions reflect the [previous specialist experiment](#stage-122-contact-experiment). A fresh sample tests whether they generalize.
+
+#### Data separation and comparisons
+
+1. Reuse only the two Stage 12.2 development files for learning. Keep only slot 10. Draw three additional distinct, non-original rolls per turn from ordinary two-dice throws using seed `1236709`. Omit forced turns and reject the whole extra roll if any successor is already reserved. Validation has priority over training. The original turn and all its extra rolls stay together.
+2. Exclude all available historical boards, all 2,600 previous games including discarded turns and legal successors, the earlier special cases and all new development alternatives in either orientation. Freeze 400 new Snake decisions per group with seed `1230107` before scoring. Protect their roots and all legal successors from the game sample too.
+3. Fit two schedules sequentially in PureTD from the verified parent. Lock one export by validation PR, replay validation natively and record the selected model, comparator hashes and plan before opening test results. The test game seed is `12320261215`. Each of the 1,600 new games has a separate dice stream and GNUbg plays both sides.
+4. Use the same deterministic cubeless GNUbg reference as in Stage 12.1. Compare the Snake rule against original Stage 12, always using Prob5 and always using v3. Compare the priming expert against original Stage 12 and the five-category Stage 12.2 candidate. Check the remaining routes for exact agreement with the parent. Use 10,000 paired bootstrap draws within Snake groups or by whole game. Report the two samples separately.
+5. On every disagreement, reproduce the initial score for each selected play and evaluate those plays one ply deeper. Keep agreements at zero difference. Negative paired changes favor the new candidate. Treat group comparisons as exploratory and keep the previous model if validation or the independent result fails to confirm an improvement. The deeper comparison uses the same referee. Full historical self-play logs remain unavailable.
+
+#### Stage 12.3 results on December 15, 2026
+
+**Snake.** The selector assigned 503 decisions to v3 and 1,097 to Prob5. The 1,600 fresh synthetic decisions had 94,217 legal alternatives. The four generators have equal weight. The table gives raw checker PR against native 2-ply GNUbg. The final column repeats the comparison against the original Snake network with a native 3-ply referee, retaining agreements at zero difference.
+
+| Sample | Original | Prob5 only | v3 only | Selective | Deeper Δ vs original |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Holder | 40.782 | 36.670 | 40.265 | 38.561 | −5.842 |
+| Runner | 21.405 | 15.313 | 21.928 | 15.313 | −3.424 |
+| Tight | 28.642 | 40.324 | 25.336 | 25.336 | −1.279 |
+| Bar | 28.482 | 6.859 | 24.374 | 6.859 | −24.426 |
+| All | 29.828 | 24.792 | 27.976 | 21.518 | −8.743 |
+
+The paired difference from the original was **−8.310 PR** (95% interval −10.233 to −6.390), with 275 losses of at least 80 mEq compared with 411. At the deeper setting the difference was −8.743 (−10.634 to −6.812). Against always using Prob5 the corresponding differences were −3.274 (−4.966 to −1.613) and −1.807 (−3.658 to +0.096). Against always using v3 they were −6.458 (−8.217 to −4.756) and −7.201 (−8.907 to −5.488). The deeper comparison against Prob5 remains inconclusive. The advantage depends on the mixture of positions.
+
+**Priming.** Out of 14 training epochs, the first head-only epoch gave the lowest validation PR (0.609 compared with 0.704 for the parent). The same export won selection in a second identical fit. The validation sample was used for selection. The following measurements come from the separate 1,600-game test.
+
+| Independent decisions | Stage 11R | Stage 12 parent | Broad 12.2 | Selective 12.3 |
+| --- | ---: | ---: | ---: | ---: |
+| Priming vs attacking (3,914) | 1.468 | 0.705 | 0.681 | 0.698 |
+| All (60,599) | 1.516 | 0.6315 | 0.6278 | 0.6310 |
+
+The specialist changed 57 priming choices. Errors of at least 20 mEq fell from 83 to 80. The paired change against the parent was −0.0071 PR (−0.0514 to +0.0353), and against the broad 12.2 candidate it was +0.0166 (−0.0145 to +0.0496). The deeper change against the parent was −0.0233 (−0.0593 to +0.0104). The priming gain remains uncertain.
+
+The full sample's 95% interval was 0.6053–0.6579 for Stage 12.3. The paired difference from the parent was −0.00046 (−0.00330 to +0.00224). The other 56,685 choices were unchanged. No retained decision in the game sample triggered Snake. The synthetic and game results therefore answer different questions. Keep the existing app profiles. Further work on the Snake selector should include independent rollout judgments, actual Snake games, cube play and multi-ply root pinning before integration.
+
+#### Reproduce Stage 12.3
+
+Use the [asset variables](#reproduce-the-stage-12-comparison) and the pinned sibling PureTD Rust revision. Set `PREV` to the complete local Stage 12.2 archive, `BROAD` to its PureTD run directory and `V3` to the verified Snake v3 weight file. Set `PT` to the current PureTD training checkout and `PTPY` to its Python with NumPy and PyTorch. Use absolute paths throughout and fresh directories for each experiment. Run from NeonDojo with GNUbg on the path.
+
+```sh
+export DATA="$PWD/local-data/stage123"
+cargo build --locked --release -p neongammon-engine --example stage12 --example stage12_lab
+cargo test --locked --release -p neongammon-engine --example stage12_lab
+export ENGINE="$PWD/target/release/examples/stage12_lab"
+python3 tools/neongammon/stage123_prepare.py reserve "$DATA" --previous "$PREV" --binary "$ENGINE"
+python3 tools/neongammon/stage123_prepare.py prepare "$DATA" --previous "$PREV" --binary "$ENGINE"
+(cd "$PT" && "$PTPY" tools/stage122_contact.py "$DATA/development" runs/stage123)
+"$PTPY" tools/neongammon/stage123_evaluate.py lock "$DATA" --binary "$ENGINE" \
+    --fit "$PT/runs/stage123" --broad "$BROAD" --v3 "$V3"
+"$PTPY" tools/neongammon/stage123_evaluate.py reference "$DATA" --binary "$ENGINE"
+python3 tools/neongammon/generate_stage12.py "$DATA/games" --games 1600 --seed 12320261215 --workers 9
+for sample in snake test
+do
+    "$PTPY" tools/neongammon/stage123_evaluate.py "$sample" "$DATA" --binary "$ENGINE" \
+        --fit "$PT/runs/stage123" --broad "$BROAD" --v3 "$V3"
+    "$PTPY" tools/neongammon/stage123_review.py "$sample" "$DATA"
+done
+```
+
+The two reference generation steps can run alongside development. Keep `selection.json`, both `report.json` files, the deeper `review/differences.json` files and the raw archives. The standalone command `"$ENGINE" stage123 "$V3" "$PT/runs/stage123/selected.bin"` reads one JSON object with `board` and `dice` per line and returns the route and chosen resulting board for non-forced decisions. It uses the engine's 26-entry board orientation with the positive side on roll. If you also supply `candidates`, they must cover the entire legal set.
+
 ### Snake specialists and selective double review
 
 The specialists and the double review are opt-in. Set `NEONDOJO_NEONGAMMON_MODEL` before launching the executable directly. The Finder launcher always selects `stage12`. Each experimental profile needs only the matching weight file in addition to the Stage 12 assets. Set the corresponding variable to its local path. These files stay outside the app bundle and Git. A missing or mismatched checkpoint fails the probe.
