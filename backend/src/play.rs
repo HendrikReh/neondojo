@@ -1,5 +1,5 @@
-//! Durable native GNUbg matches. Each action runs in a bounded isolated process;
-//! optimistic revisions fence concurrent requests without holding DB locks.
+//! Durable matches. Only GNUbg opponents require an external rules process.
+//! Optimistic revisions fence concurrent requests without holding DB locks.
 pub(crate) mod engine_match;
 mod external;
 mod feedback;
@@ -14,6 +14,8 @@ mod review_gate;
 mod rules_process;
 mod service;
 mod sqlite;
+mod table;
+pub(crate) const RULES_VERSION: &str = "NeonDojo rules v1";
 #[cfg(test)]
 pub(crate) mod testing;
 pub use feedback::{
@@ -156,7 +158,7 @@ impl CheckerTurn {
 pub struct LiveCheckerTurn {
     #[serde(flatten)]
     pub turn: CheckerTurn,
-    /// Index into this session revision's GNUbg legal move catalog.
+    /// Index into this session revision's legal move catalog.
     pub move_index: usize,
 }
 
@@ -476,7 +478,7 @@ pub struct CreatePlaySession {
     pub human_name: Option<String>,
     /// Name of the second human side in Human vs Human matches; invalid for bot matches.
     pub opponent_name: Option<String>,
-    /// Bot engine for this match only (`gnubg` or `neongammon`); defaults to the saved play engine.
+    /// Bot engine for this match only (any supported play engine). Defaults to the saved play engine.
     pub play_engine: Option<String>,
     /// Bot checker depth for this match only. A named preset pins its own depth.
     pub play_plies: Option<i32>,

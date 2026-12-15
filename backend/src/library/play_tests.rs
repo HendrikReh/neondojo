@@ -1010,8 +1010,32 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
 }
 
 #[tokio::test]
+#[ignore = "requires bundled NeonGammon and PureTD assets"]
+async fn standalone_play_and_settings() {
+    for engine in ["neongammon", "puretd"] {
+        play_with_engine(MISSING_GNUBG, engine).await;
+    }
+}
+
+async fn play_with_engine(gnubg: &str, engine: &str) {
+    let workers = crate::engines::hold_workers().await;
+    let app = test_support::OnLibrary::open(gnubg, |s| s).await;
+    let mut settings = app.facade.get_settings().await.unwrap();
+    settings.parallel_analysis_jobs = Some(2);
+    settings.play_engine = engine.into();
+    settings.analysis_engine = engine.into();
+    app.facade.save_settings(settings).await.unwrap();
+    Box::pin(engine_scenario(&app.facade, &mut Transcript::default())).await;
+    let tasks = &app.facade.state().background_tasks;
+    tasks.close();
+    tasks.wait().await;
+    app.close().await;
+    workers.release().await;
+}
+
+#[tokio::test]
 #[ignore = "requires native GNUbg in GNUBG_BIN"]
 async fn play_with_gnubg_on_a_library() {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or("gnubg".into());
-    test_support::on_library(&gnubg, |state| state, engine_scenario).await;
+    play_with_engine(&gnubg, "gnubg").await;
 }

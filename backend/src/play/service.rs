@@ -334,20 +334,38 @@ pub(super) async fn start_session(
     if crate::benchmarks::has_live_run(&state).await? {
         return Err(benchmark_conflict());
     }
-    let pinned_path = resolve_binary_async(&settings.gnubg_path)
-        .await
-        .map_err(native_error)?;
-    let engine = Engine::new(pinned_path.clone()).interactive();
-    let rules_version = engine.version().await.map_err(native_error)?;
+    let gnubg_bot =
+        request.opponent == PlayOpponent::Bot && settings.play_engine == EngineId::Gnubg.id();
+    let (pinned_path, gnu_version) =
+        if gnubg_bot || settings.analysis_engine == EngineId::Gnubg.id() {
+            let path = resolve_binary_async(&settings.gnubg_path)
+                .await
+                .map_err(native_error)?;
+            let version = Engine::new(path.clone())
+                .interactive()
+                .version()
+                .await
+                .map_err(native_error)?;
+            (path, Some(version))
+        } else {
+            (settings.gnubg_path.clone(), None)
+        };
+    let rules_version = if gnubg_bot {
+        gnu_version.clone().context("Missing GNUbg version")?
+    } else {
+        RULES_VERSION.into()
+    };
     let rules = crate::settings::EngineSnapshot {
-        engine_id: EngineId::Gnubg.id().into(),
+        engine_id: if gnubg_bot {
+            EngineId::Gnubg.id()
+        } else {
+            "neondojo"
+        }
+        .into(),
         gnubg_path: pinned_path.clone(),
         engine_version: Some(rules_version.clone()),
         // The rules process plays the bot's turns itself when the bot is GNUbg.
-        gnubg_threads: settings.gnubg_play_threads.filter(|_| {
-            request.opponent == PlayOpponent::Bot
-                && EngineId::parse(&settings.play_engine).is_some_and(EngineId::is_rules_engine)
-        }),
+        gnubg_threads: settings.gnubg_play_threads.filter(|_| gnubg_bot),
         gnubg_move_filter: None,
         neongammon: None,
         tachiai: None,
@@ -360,6 +378,8 @@ pub(super) async fn start_session(
            -> Result<crate::settings::EngineSnapshot, DomainError> {
         if id == EngineId::Gnubg.id() {
             return Ok(crate::settings::EngineSnapshot {
+                engine_id: id.into(),
+                engine_version: gnu_version.clone(),
                 gnubg_threads: gnubg_threads.filter(|&n| n != 1),
                 ..rules.clone()
             });
@@ -528,10 +548,12 @@ pub(super) async fn start_session(
         winner: None,
         opening: None,
     };
-    probe_native(&session.rules_engine()?)
-        .await
-        .map_err(native_error)?;
-    stage_opening(&mut session, false)?;
+    if gnubg_bot {
+        probe_native(&session.rules_engine()?)
+            .await
+            .map_err(native_error)?;
+    }
+    stage_opening(&mut session, None)?;
     insert_saved_session(&state, &mut session, &pinned_path).await?;
     neongammon::schedule_warmup(&session, &state);
     Ok(session)
@@ -669,7 +691,7 @@ pub(super) async fn perform_action(
             working.game_learning_used = working.play_mode != PlayMode::Competition;
         }
         working.version += 1;
-        stage_opening(&mut working, true)?;
+        stage_opening(&mut working, Some(&previous.sgf))?;
         (working, previous.sgf, previous.native_id)
     } else {
         let checkpoint = if previous.sgf.is_empty() {
@@ -680,7 +702,6 @@ pub(super) async fn perform_action(
         let start = std::time::Instant::now();
         let (snapshot, sgf) = native(
             &working,
-            &previous.gnubg_path,
             checkpoint,
             action,
             notation,
@@ -1039,12 +1060,16 @@ pub(crate) fn build_history_snapshots(
 
 // Staging does not consume RNG or begin a native game. For later games the
 // previous native checkpoint already contains NextTurn's Crawford transition.
-pub(super) fn stage_opening(session: &mut PlaySession, next: bool) -> anyhow::Result<()> {
-    use crate::backgammon::ids::{Field, MatchId};
-    let crawford = next
-        && MatchId::decode(&session.position.gnubg_match_id)
-            .is_some_and(|id| id.get(Field::CRAWFORD) == 1);
-    if next {
+pub(super) fn stage_opening(
+    session: &mut PlaySession,
+    previous: Option<&str>,
+) -> anyhow::Result<()> {
+    let crawford = crate::backgammon::game::is_crawford(
+        session.match_length,
+        session.scores,
+        previous.is_some_and(|sgf| sgf.contains("CrawfordGame")),
+    );
+    if previous.is_some() {
         session.game_no += 1;
     }
     let board = crate::backgammon::initial_board();

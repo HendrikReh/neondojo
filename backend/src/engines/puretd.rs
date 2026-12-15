@@ -1551,16 +1551,7 @@ impl PureTdEngine {
             checkers == game.positions.len(),
             "Incomplete PureTD game coverage"
         );
-        for (index, decision) in decisions.iter_mut().enumerate() {
-            decision.decision_no = i32::try_from(index + 1)?;
-        }
-        Ok(AnalyzedGame {
-            cube_enabled,
-            engine: self.version(),
-            game_no: game.game_no,
-            decisions,
-            statistics: None,
-        })
+        game.analyzed(self.version(), decisions)
     }
 
     async fn checker_decision(

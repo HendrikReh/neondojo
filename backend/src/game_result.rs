@@ -1,34 +1,7 @@
 //! Results are a read-only explanation of source evidence, never a score authority.
 use crate::model::{GameResult, GameResultReason};
 
-/// Single (1), gammon (2), or backgammon (3) multiplier for a terminal board
-/// where `winner` (0 = White, 1 = Black) has borne off all checkers while the
-/// opponent still has checkers remaining.
-pub(crate) fn terminal_multiplier(
-    board: &[i32; 26],
-    winner: i32,
-    jacoby_suppressed: bool,
-) -> Option<i32> {
-    if !matches!(winner, 0 | 1) {
-        return None;
-    }
-    let white: i32 = board.iter().map(|n| (*n).max(0)).sum();
-    let black: i32 = board.iter().map(|n| (-*n).max(0)).sum();
-    let loser_count = match (winner, white, black) {
-        (0, 0, n) if n > 0 => n,
-        (1, n, 0) if n > 0 => n,
-        _ => return None,
-    };
-    if jacoby_suppressed || loser_count < 15 {
-        return Some(1);
-    }
-    let in_home_or_bar = if winner == 0 {
-        board[0] < 0 || board[1..=6].iter().any(|n| *n < 0)
-    } else {
-        board[25] > 0 || board[19..=24].iter().any(|n| *n > 0)
-    };
-    Some(if in_home_or_bar { 3 } else { 2 })
-}
+pub(crate) use crate::backgammon::game::terminal_multiplier;
 
 pub(crate) fn derive(
     board: &[i32; 26],

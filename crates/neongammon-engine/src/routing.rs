@@ -173,7 +173,7 @@ fn p2_is_escaper(b: &Board) -> bool {
 }
 
 /// The player holds a far-side prime with an opponent straggler behind it.
-fn p1_holds_snake(b: &Board) -> bool {
+pub(crate) fn p1_holds_snake(b: &Board) -> bool {
     let (mut run, mut best, mut best_lo) = (0, 0, 25);
     for i in 13..=24 {
         run = if b[i] >= 2 { run + 1 } else { 0 };

@@ -68,7 +68,7 @@ New installations default to **NeonGammon** for both analysis and playing. Analy
 
 - **NeonGammon** (`neongammon`) is NeonDojo's in-process Rust port of NeonGammon 5.0.0. Its networks and bearoff database ship inside `NeonDojo.app`, are SHA-256 verified before first use, and require no Python environment. Its 2–4 ply searches and game analyses run deterministically across the configured thread count. The former Python engine (`bgsage`) was retired on December 5, 2026 ([Retirement of the Python engine](../neongammon-native.md#retirement-of-the-python-engine)).
 - **NeonGammon Stage 12** is an [experimental evaluator](../neongammon-native.md#experimental-stage-12) enabled at launch for new NeonGammon profiles. Stage 11R remains the default.
-- **GNUbg** (`gnubg`) is required for GNUbg analysis, MAT conversion, and play rules (playing also requires GNUbg's embedded Python module).
+- **GNUbg** (`gnubg`) is optional. Use **Check installation** to verify its executable and weights when selecting GNUbg. Playing against GNUbg also requires its embedded Python module.
 - **2-ply + Top-2 (10 mEq)** is available for NeonGammon at 2-ply (incompatible with difficulty presets): in contact positions where the two leading checker plays are within `0.010` equity at 2-ply, both are re-evaluated at 3-ply.
 
 ### Error thresholds
@@ -105,7 +105,7 @@ NeonDojo computes BGBlitz's default match equity table internally (no `.met` fil
 
 - **Capabilities:** 1–4 ply analysis (positions, dice equity, matches, practice answers, play feedback), 1–4 ply bot play and engine duels, benchmarks, and bit-exact [BGBlitz rollouts](analysis.md#tachiai-rollouts). No difficulty presets or Top-2 search. Fixed 4 analysis / 2 play threads within the host CPU budget.
 - **Bit-exact parity:** Network evaluations, multi-ply search, candidate filters, match equity table, cube model, analysis values, and rollouts match BGBlitz bit for bit (with BGBlitz's cache off and noise 0), verified by [TachiAI checks against BGBlitz](../development/testing.md#tachiai-checks-against-bgblitz).
-- **Analysis & play details:** Match search ranks by MWC; checker analyses list kept plays valued cubefully as BGBlitz's analyser does (adding any dropped played move evaluated alone at that depth; play feedback grades dropped moves at up to 2-ply, capped at the weakest kept move). As a bot, TachiAI makes BGBlitz's checker, cube, and resignation decisions (respecting Jacoby on centered-cube gammon resignations) while GNUbg drives game rules.
+- **Analysis & play details:** Match search ranks by MWC; checker analyses list kept plays valued cubefully as BGBlitz's analyser does (adding any dropped played move evaluated alone at that depth; play feedback grades dropped moves at up to 2-ply, capped at the weakest kept move). As a bot, TachiAI makes BGBlitz's checker, cube, and resignation decisions (respecting Jacoby on centered-cube gammon resignations) while NeonDojo handles game rules.
 - **Integrity:** Selecting TachiAI or starting a job hashes the weight and bearoff files and checks the opening position; each job records install path, BGBlitz version, weight set, SHA-256 fingerprint, and port version, failing closed if files change on disk. **About NeonDojo** reports the detected BGBlitz version and weight set.
 
 ### PureTD

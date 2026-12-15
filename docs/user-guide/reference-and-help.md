@@ -118,7 +118,7 @@ first. A focused button can take Enter and a focused table can take the arrows.
 | **Explore** is missing | Select a recorded checker turn in **Analysis → Checker**. Leave any alternative dice preview with **Reset preview**, select a play and click **Pin A**. [Compare two lines](analysis.md#trying-two-lines) |
 | Both pinned boards show the same player and position | Use **Back to analysis**, choose **Arrows** or **Final** and pin different moves. With **Initial**, both pins can hold the same starting board. |
 | A better move seems to give the opponent a higher number | Check whose turn the evaluation describes, which dice are selected and whether both scores match. In Explore a higher equity for Black favors Black. Compare the averages as well as that roll. |
-| The PR field is empty | For a calculated native rating, finish an eligible match, run **GNUbg → Entire match** and select the completed result. Assisted and ongoing bot matches do not count. A saved imported rating has its own source. |
+| The PR field is empty | For a calculated native rating, finish an eligible match, choose an available engine, run **Entire match** and select the completed result. Assisted and ongoing bot matches do not count. A saved imported rating has its own source. |
 | **My recurring mistakes** is empty | Check the player, database and minimum loss. **Only matches played without learning aids** can exclude Tutor matches. [Choose a practice group](study.md#my-recurring-mistakes) |
 | A card returns immediately | In a scheduled review, check the answer and then choose a rating. A new card rated **Again** comes back soon. A practice round leaves review dates alone. [Study a card](study.md#studying-a-card) |
 | A card appears in two decks | One native card can belong to both. Rate it once. It has one shared schedule. [Organize cards](study.md#organizing-and-searching-cards) |
@@ -130,7 +130,7 @@ indicator at the bottom of the main window to open **Settings → Engines**.
 
 | Engine or symptom | What to check |
 | --- | --- |
-| GNU Backgammon (GNUbg) | Click **Check installation** and verify the executable and evaluation weights. Live play also needs GNUbg’s embedded Python support, even when playing NeonGammon. |
+| GNU Backgammon (GNUbg) | Optional. If you choose GNUbg, click [**Check installation**](settings-and-extras.md#engines-on-this-computer). If the check passes but a game against GNUbg fails to start, verify that GNUbg includes embedded Python. |
 | NeonGammon | Open a complete copy of **NeonDojo.app** with its bundled engine files. For a source build see [bundled assets](../neongammon-native.md#bundled-assets). |
 | PureTD | Check the [three required files and their location](../reference/settings.md#puretd). |
 | TachiAI | Check the [BGBlitz installation](../reference/settings.md#tachiai). |

@@ -1,40 +1,26 @@
-//! Jellyfish MAT transcripts as GNUbg's reader splits them, and recovery of a
-//! transcript whose moves GNUbg or the strict replay rejects.
-//!
-//! GNUbg reads a MAT file game by game and stops at the first move it cannot
-//! read or play. In its last attempt it continues instead and applies the
-//! faulty move, so its later diagnostics do not locate the fault. Recovery
-//! therefore asks the complete MAT validation (GNUbg diagnostics and strict
-//! SGF replay) about ever shorter prefixes of the transcript. The first move
-//! cell whose prefix fails ends its game: the game keeps the moves before the
-//! cell, has no result, and the next game starts from its own header. The
-//! original file stays unchanged; only the text given to GNUbg is shortened.
+//! Jellyfish MAT and two-column TXT transcripts. Validate each cell as it
+//! arrives so that one damaged game cannot discard later games.
 
+#[cfg(test)]
 mod gnubg;
 mod native;
-pub(crate) use gnubg::import_mat;
-pub use gnubg::normalize_mat;
-pub(crate) use native::{event_date, normalize_native_sgf};
+use native::Game;
+pub(crate) use native::event_date;
+#[cfg(test)]
+pub(crate) use native::normalize_native_sgf;
 
+use super::{ConvertedMatch, match_context::MatchContext, parse_sgf};
 use crate::model::{ImportWarning, ImportWarningKind, MatchGame};
-use anyhow::{Context, Result, anyhow, bail};
-use std::{future::Future, time::Duration};
-use tokio::time::Instant;
+use anyhow::{Context, Result, ensure};
+use regex::Regex;
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
-/// Maximum MAT transcript size accepted for import (32 MiB), matching XG.
 const MAX_FILE: usize = 32 * 1024 * 1024;
-/// Games a single transcript may lose to rejected moves before the import fails.
 const MAX_TRUNCATED_GAMES: usize = 20;
-/// GNUbg runs one recovery may start, including the first full attempt.
-const MAX_VALIDATIONS: usize = 400;
-/// Wall-clock budget of one recovery, from the first full attempt on. A GNUbg
-/// validation takes about 0.1 s, so this covers the binary searches of
-/// ordinary transcripts, while a malformed upload cannot hold one of the two
-/// import permits for the minutes that `MAX_VALIDATIONS` runs could take.
 const MAX_RECOVERY_TIME: Duration = Duration::from_secs(60);
-const TOO_MANY_ERRORS: &str = "The MAT file has too many errors to locate";
-const TOO_SLOW: &str = "Locating the errors in the MAT file took too long";
-/// Characters of a rejected move kept in its warning.
 const SOURCE_TEXT_LIMIT: usize = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,45 +29,12 @@ enum Column {
     Right,
 }
 
-/// One move cell: the text GNUbg passes to its MAT move parser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Cell {
     line: usize,
     column: Column,
-    /// Byte offset of the cell in its line.
-    start: usize,
-    /// Move number printed before `)` on the row.
     row: Option<i32>,
     text: String,
-}
-
-#[derive(Debug, Clone)]
-struct Game {
-    header: usize,
-    score_line: Option<usize>,
-    /// First line after this game.
-    end: usize,
-    cells: Vec<Cell>,
-}
-
-#[derive(Debug)]
-struct Transcript<'a> {
-    lines: Vec<&'a [u8]>,
-    games: Vec<Game>,
-}
-
-/// GNUbg ends a MAT line at its first CR or LF.
-fn content(line: &[u8]) -> &[u8] {
-    let end = line
-        .iter()
-        .position(|b| matches!(b, b'\r' | b'\n'))
-        .unwrap_or(line.len());
-    &line[..end]
-}
-
-fn blank(line: &[u8]) -> bool {
-    line.iter()
-        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -153,7 +106,6 @@ fn cells(line: usize, text: &[u8]) -> Vec<Cell> {
         (!value.is_empty()).then(|| Cell {
             line,
             column,
-            start,
             row,
             text: String::from_utf8_lossy(value).into_owned(),
         })
@@ -167,208 +119,6 @@ fn cells(line: usize, text: &[u8]) -> Vec<Cell> {
     .collect()
 }
 
-impl<'a> Transcript<'a> {
-    /// The games GNUbg would read, or `None` without a match length line.
-    fn parse(source: &'a [u8]) -> Option<Self> {
-        let lines: Vec<&[u8]> = source.split_inclusive(|b| *b == b'\n').collect();
-        let start = lines.iter().position(|line| match_length_line(line))? + 1;
-        let headers: Vec<usize> = (start..lines.len())
-            .filter(|&index| find(content(lines[index]), b"Game ").is_some())
-            .collect();
-        let games = headers
-            .iter()
-            .enumerate()
-            .map(|(order, &header)| {
-                let end = headers.get(order + 1).copied().unwrap_or(lines.len());
-                let score_line = (header + 1..end).find(|&index| !blank(lines[index]));
-                let cells = score_line
-                    .map(|score| {
-                        (score + 1..end)
-                            .filter(|&index| !content(lines[index]).starts_with(b"; Set Pos="))
-                            .flat_map(|index| cells(index, content(lines[index])))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Game {
-                    header,
-                    score_line,
-                    end,
-                    cells,
-                }
-            })
-            .collect();
-        Some(Self { lines, games })
-    }
-
-    /// The transcript with each game keeping only its first `keep[game]`
-    /// cells (all when `None`), and without any game after `last`.
-    fn render(&self, keep: &[Option<usize>], last: Option<usize>) -> Vec<u8> {
-        let first = self.games.first().map_or(self.lines.len(), |g| g.header);
-        let mut out: Vec<u8> = self.lines[..first].concat();
-        let last = last.unwrap_or(self.games.len().saturating_sub(1));
-        for (index, game) in self.games.iter().enumerate().take(last + 1) {
-            let cut = keep[index].and_then(|kept| game.cells.get(kept));
-            let body_start = game.score_line.map_or(game.end, |score| score + 1);
-            out.extend(self.lines[game.header..body_start].concat());
-            let Some(cut) = cut else {
-                out.extend(self.lines[body_start..game.end].concat());
-                continue;
-            };
-            out.extend(self.lines[body_start..cut.line].concat());
-            if cut.column == Column::Right {
-                // Blanking keeps the left cell at its column and leaves GNUbg
-                // an empty right cell, which it skips.
-                let line = self.lines[cut.line];
-                let end = content(line).len();
-                out.extend(&line[..cut.start]);
-                out.extend(std::iter::repeat_n(b' ', end - cut.start));
-                out.extend(&line[end..]);
-                if !line.ends_with(b"\n") {
-                    out.push(b'\n');
-                }
-            }
-        }
-        out
-    }
-}
-
-/// A game ended before a move the validation rejected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Truncation {
-    game: usize,
-    cell: Cell,
-    unreadable: bool,
-}
-
-struct Located<'a> {
-    sgf: String,
-    transcript: Option<Transcript<'a>>,
-    truncations: Vec<Truncation>,
-}
-
-/// Run one recovery validation unless the recovery has used up its runs or
-/// its time, and cut it off at `deadline`. `Err` names the exhausted budget.
-async fn attempt<F, Fut>(
-    validate: &mut F,
-    text: Vec<u8>,
-    validations: &mut usize,
-    deadline: Instant,
-) -> std::result::Result<Result<String>, &'static str>
-where
-    F: FnMut(Vec<u8>) -> Fut,
-    Fut: Future<Output = Result<String>>,
-{
-    if *validations >= MAX_VALIDATIONS {
-        return Err(TOO_MANY_ERRORS);
-    }
-    // `timeout_at` would still start a validation after the deadline.
-    if Instant::now() >= deadline {
-        return Err(TOO_SLOW);
-    }
-    *validations += 1;
-    tokio::time::timeout_at(deadline, validate(text))
-        .await
-        .map_err(|_| TOO_SLOW)
-}
-
-/// Validate the transcript and, if it fails, end every game at its first
-/// rejected move cell. Recovery stops with an error at `deadline`.
-async fn locate<'a, F, Fut>(
-    source: &'a [u8],
-    mut validate: F,
-    deadline: Instant,
-) -> Result<Located<'a>>
-where
-    F: FnMut(Vec<u8>) -> Fut,
-    Fut: Future<Output = Result<String>>,
-{
-    let transcript = Transcript::parse(source);
-    let mut failure = match validate(source.to_vec()).await {
-        Ok(sgf) => {
-            return Ok(Located {
-                sgf,
-                transcript,
-                truncations: Vec::new(),
-            });
-        }
-        Err(error) => error,
-    };
-    let Some(transcript) = transcript.filter(|t| !t.games.is_empty()) else {
-        return Err(failure);
-    };
-    let mut keep: Vec<Option<usize>> = vec![None; transcript.games.len()];
-    let mut truncations = Vec::new();
-    let mut validations = 1;
-    let mut first_game = 0;
-    loop {
-        // Prefixes in reading order: (game, kept cells) for every game from
-        // `first_game` on. Everything before them has already validated.
-        let units: Vec<(usize, usize)> = (first_game..transcript.games.len())
-            .flat_map(|game| (0..=transcript.games[game].cells.len()).map(move |kept| (game, kept)))
-            .collect();
-        // units[..low] validate; units[high..] and the full text do not.
-        let (mut low, mut high) = (0, units.len());
-        while low < high {
-            let middle = low + (high - low) / 2;
-            let (game, kept) = units[middle];
-            let mut trial = keep.clone();
-            trial[game] = (kept < transcript.games[game].cells.len()).then_some(kept);
-            let text = transcript.render(&trial, Some(game));
-            let outcome = match attempt(&mut validate, text, &mut validations, deadline).await {
-                Ok(outcome) => outcome,
-                Err(budget) => return Err(failure.context(budget)),
-            };
-            match outcome {
-                Ok(_) => low = middle + 1,
-                Err(error) => {
-                    high = middle;
-                    failure = error;
-                }
-            }
-        }
-        // The validation accepted the same text it rejected before.
-        let &(game, kept) = units.get(high).ok_or_else(|| anyhow!("{failure:#}"))?;
-        let faulty = &transcript.games[game];
-        if kept == 0 {
-            return Err(failure).with_context(|| {
-                format!(
-                    "MAT game {} cannot be read (line {})",
-                    game + 1,
-                    faulty.header + 1
-                )
-            });
-        }
-        let cell = faulty.cells[kept - 1].clone();
-        let unreadable = format!("{failure:#}").contains("Unrecognised move");
-        keep[game] = Some(kept - 1);
-        truncations.push(Truncation {
-            game,
-            cell,
-            unreadable,
-        });
-        if truncations.len() > MAX_TRUNCATED_GAMES {
-            bail!("The MAT file has errors in more than {MAX_TRUNCATED_GAMES} games");
-        }
-        first_game = game + 1;
-        let text = transcript.render(&keep, None);
-        let outcome = match attempt(&mut validate, text, &mut validations, deadline).await {
-            Ok(outcome) => outcome,
-            Err(budget) => return Err(failure.context(budget)),
-        };
-        match outcome {
-            Ok(sgf) => {
-                return Ok(Located {
-                    sgf,
-                    transcript: Some(transcript),
-                    truncations,
-                });
-            }
-            Err(error) if first_game < transcript.games.len() => failure = error,
-            Err(error) => return Err(error),
-        }
-    }
-}
-
 fn shorten(text: &str) -> String {
     match text.char_indices().nth(SOURCE_TEXT_LIMIT) {
         Some((end, _)) => format!("{}…", &text[..end]),
@@ -379,12 +129,12 @@ fn shorten(text: &str) -> String {
 /// Unfinished games and header scores that contradict the previous result.
 fn continuity_warnings(
     games: &[MatchGame],
-    score_lines: Option<&[Option<usize>]>,
+    score_lines: &[usize],
     truncated: &[usize],
 ) -> Vec<ImportWarning> {
     let line = |index: usize| {
         score_lines
-            .and_then(|lines| lines.get(index).copied().flatten())
+            .get(index)
             .and_then(|line| i32::try_from(line + 1).ok())
     };
     let mut warnings = Vec::new();
@@ -411,56 +161,161 @@ fn continuity_warnings(
     warnings
 }
 
-pub(crate) struct Recovered {
-    pub sgf: String,
-    pub warnings: Vec<ImportWarning>,
+fn tag<'a>(header: &'a str, key: &str) -> Option<&'a str> {
+    header.lines().find_map(|line| {
+        let comment = line
+            .trim_start_matches('\u{feff}')
+            .strip_prefix([';', '#'])?;
+        let (field, value) = comment.trim_start().strip_prefix('[')?.split_once(" \"")?;
+        (field == key).then(|| value.split_once('"').map(|(value, _)| value))?
+    })
 }
 
-/// Import a MAT transcript through `validate`, ending games at rejected moves
-/// and reporting every resolution as an import warning.
-pub(crate) async fn recover<F, Fut>(source: &[u8], validate: F) -> Result<Recovered>
-where
-    F: FnMut(Vec<u8>) -> Fut,
-    Fut: Future<Output = Result<String>>,
-{
-    let located = locate(source, validate, Instant::now() + MAX_RECOVERY_TIME).await?;
-    let imported = super::parse_sgf(&located.sgf)?;
-    // Lines only identify games when GNUbg kept every game of the transcript.
-    let score_lines: Option<Vec<Option<usize>>> = located
-        .transcript
-        .as_ref()
-        .filter(|t| t.games.len() == imported.games.len())
-        .map(|t| t.games.iter().map(|game| game.score_line).collect());
-    let truncated: Vec<usize> = located.truncations.iter().map(|t| t.game).collect();
-    let mut warnings: Vec<ImportWarning> = located
-        .truncations
-        .iter()
-        .map(|truncation| {
-            let kind = if truncation.unreadable {
+fn scores(line: &str) -> Result<([&str; 2], [i32; 2])> {
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(.+?)\s*:\s*([0-9]+)\s+(.+?)\s*:\s*([0-9]+)\s*$").unwrap()
+    });
+    let groups = HEADER
+        .captures(line)
+        .context("Expected two players and scores")?;
+    let (_, [white, ws, black, bs]) = groups.extract();
+    ensure!(
+        !white.trim().is_empty() && !black.trim().is_empty(),
+        "Missing player name"
+    );
+    Ok(([white, black], [ws.parse()?, bs.parse()?]))
+}
+
+/// Convert a complete transcript, rejecting any unplayable cell. The public
+/// library importer additionally recovers valid prefixes and returns warnings.
+pub fn normalize_mat(bytes: &[u8]) -> Result<String> {
+    Ok(convert(bytes, false)?.sgf)
+}
+
+pub(crate) fn import_mat(bytes: &[u8]) -> Result<ConvertedMatch> {
+    convert(bytes, true)
+}
+
+fn convert(bytes: &[u8], recover: bool) -> Result<ConvertedMatch> {
+    ensure!(bytes.len() <= MAX_FILE, "MAT file exceeds 32 MiB limit");
+    let deadline = Instant::now() + MAX_RECOVERY_TIME;
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim_start_matches('\u{feff}');
+    let mut lines = text.split_inclusive('\n').enumerate();
+    let (_, marker) = lines
+        .find(|(_, line)| match_length_line(line.as_bytes()))
+        .context("MAT: missing match length")?;
+    let length: i32 = marker
+        .trim_start()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .context("Missing match length")?
+        .parse()
+        .context("MAT: invalid match length")?;
+    ensure!((0..=32767).contains(&length), "MAT: invalid match length");
+    let header = text.split_once(marker).map_or("", |(h, _)| h);
+    let metadata = MatchContext::new(
+        event_date(header.as_bytes()),
+        tag(header, "Event"),
+        tag(header, "Round"),
+        tag(header, "Site"),
+    );
+    let use_crawford =
+        length > 1 && !tag(header, "Crawford").is_some_and(|s| s.eq_ignore_ascii_case("Off"));
+    let jacoby =
+        length == 0 && !tag(header, "Jacoby").is_some_and(|s| s.eq_ignore_ascii_case("Off"));
+    let mut sgf = String::new();
+    let mut warnings = Vec::new();
+    let mut truncated = Vec::new();
+    let mut score_lines = Vec::new();
+    let mut crawford_played = false;
+    let mut lines = lines
+        .filter(|(_, line)| !line.trim().is_empty() && !line.trim_start().starts_with([';', '#']))
+        .peekable();
+    while let Some((header_no, line)) = lines.next() {
+        ensure!(
+            line.trim_start().starts_with("Game "),
+            "MAT: expected game header on line {}",
+            header_no + 1
+        );
+        let index = score_lines.len();
+        let (score_line, score) = lines.next().context("MAT: missing score line")?;
+        let (players, scores) = scores(score).with_context(|| {
+            format!(
+                "MAT game {} cannot be read (line {})",
+                index + 1,
+                header_no + 1
+            )
+        })?;
+        score_lines.push(score_line);
+        let crawford = use_crawford
+            && !crawford_played
+            && scores.iter().filter(|&&s| s == length - 1).count() == 1;
+        crawford_played |= crawford;
+
+        let mut game = Game::new(index, length, scores, crawford, jacoby);
+        let mut fault = None;
+        while let Some((line_no, line)) =
+            lines.next_if(|(_, line)| !line.trim_start().starts_with("Game "))
+        {
+            ensure!(
+                Instant::now() < deadline,
+                "Locating the errors in the MAT file took too long"
+            );
+            if fault.is_some() {
+                continue;
+            }
+            let line = line.trim_end();
+            for cell in cells(line_no, line.as_bytes()) {
+                if let Err(error) = game.accept(&cell) {
+                    fault = Some((cell, error));
+                    break;
+                }
+            }
+        }
+        // A resignation can straddle rows. If the award is missing or on
+        // the same side, stop at the marker rather than the following cell.
+        if let Some(marker) = game.unresolved_resignation() {
+            fault = Some((
+                marker,
+                anyhow::anyhow!("MAT: resignation marker requires an opposite-player result"),
+            ));
+        }
+        let truncated_game = fault.is_some();
+        if let Some((cell, error)) = fault {
+            if !recover {
+                return Err(error)
+                    .with_context(|| format!("MAT game {}, line {}", index + 1, cell.line + 1));
+            }
+            let kind = if error.is::<native::Unreadable>() {
                 ImportWarningKind::UnreadablePlayTruncated
             } else {
                 ImportWarningKind::IllegalPlayTruncated
             };
-            let game_no = imported
-                .games
-                .get(truncation.game)
-                .map_or(truncation.game as i32 + 1, |game| game.game_no);
-            let mut warning = ImportWarning::at(kind, game_no, truncation.cell.row);
-            warning.source_line = i32::try_from(truncation.cell.line + 1).ok();
-            warning.source_text = Some(shorten(&truncation.cell.text));
-            warning
-        })
-        .collect();
+            let mut warning = ImportWarning::at(kind, index as i32 + 1, cell.row);
+            warning.source_line = i32::try_from(cell.line + 1).ok();
+            warning.source_text = Some(shorten(&cell.text));
+            warnings.push(warning);
+            truncated.push(index);
+            ensure!(
+                truncated.len() <= MAX_TRUNCATED_GAMES,
+                "The MAT file has errors in more than {MAX_TRUNCATED_GAMES} games"
+            );
+        }
+        game.write(&mut sgf, players, &metadata, use_crawford, truncated_game)?;
+        ensure!(
+            sgf.len() <= super::sgf::MAX_SGF_BYTES,
+            "MAT: SGF output exceeds size limit"
+        );
+    }
+    let imported = parse_sgf(&sgf)?;
     warnings.extend(continuity_warnings(
         &imported.games,
-        score_lines.as_deref(),
+        &score_lines,
         &truncated,
     ));
     warnings.sort_by_key(|warning| (warning.game_no, warning.source_line));
-    Ok(Recovered {
-        sgf: located.sgf,
-        warnings,
-    })
+    Ok(ConvertedMatch { sgf, warnings })
 }
 
 #[cfg(test)]
@@ -487,197 +342,113 @@ mod tests {
         "  2) 64: 24/14                   55: 8/3(2) 6/1(2)\r\n",
     );
 
-    fn transcript() -> Transcript<'static> {
-        Transcript::parse(SOURCE.as_bytes()).unwrap()
+    #[test]
+    fn native_import_stops_at_the_first_invalid_cell_and_resumes_with_the_next_game() {
+        let converted = import_mat(SOURCE.as_bytes()).unwrap();
+        let parsed = parse_sgf(&converted.sgf).unwrap();
+        assert_eq!(parsed.games.len(), 2);
+        assert_eq!(parsed.games[0].position_count, 3);
+        assert_eq!(parsed.games[0].result, None);
+        assert_eq!(parsed.games[1].position_count, 3);
+        assert_eq!(parsed.games[1].black_score, 1);
+        assert_eq!(converted.warnings.len(), 1);
+        let warning = &converted.warnings[0];
+        assert_eq!(warning.kind, ImportWarningKind::UnreadablePlayTruncated);
+        assert_eq!(warning.source_line, Some(9));
+        assert_eq!(warning.source_text.as_deref(), Some("BAD: 13/7"));
     }
 
     #[test]
-    fn rows_split_into_gnubg_cells_with_line_and_move_number() {
-        let t = transcript();
-        assert_eq!(t.games.len(), 2);
-        let texts = |game: usize| -> Vec<(usize, Option<i32>, &str)> {
-            t.games[game]
-                .cells
-                .iter()
-                .map(|cell| (cell.line + 1, cell.row, cell.text.as_str()))
-                .collect()
-        };
-        assert_eq!(
-            texts(0),
-            [
-                (7, Some(1), "31: 8/5 6/5"),
-                (7, Some(1), "42: 8/4 6/4"),
-                (8, Some(2), "65: 24/13"),
-                (8, Some(2), "Doubles => 2"),
-                (9, Some(3), "Takes"),
-                (9, Some(3), "BAD: 13/7"),
-                (10, Some(4), "21: 13/11 6/5"),
-                (10, Some(4), "33: 8/2(2)"),
-                (11, None, "Wins 1 point"),
-            ]
-        );
-        assert_eq!(
-            texts(1),
-            [
-                (15, Some(1), "61: 13/7 8/7"),
-                (16, Some(2), "64: 24/14"),
-                (16, Some(2), "55: 8/3(2) 6/1(2)"),
-            ]
-        );
-        assert_eq!(t.games[1].score_line, Some(13));
+    fn resignations_and_alternate_notation_survive_replay() {
+        let input = b"7 point match\n Game 1\n Alice : 0                   Bob : 0\n 1) 31: 8/5 6/5               42: 8/4 6/4\n 2) wants to resign            Wins 2 points\n";
+        let imported = parse_sgf(&normalize_mat(input).unwrap()).unwrap();
+        let result = imported.games[0].result.as_ref().unwrap();
+        assert_eq!(result.winner, 1);
+        assert_eq!(result.points, 2);
+        assert_eq!(result.reason, GameResultReason::Resignation);
+        let input = b"0 point match\n Game 1\n A : 0                   B : 0\n 1) 31: 8/5 6/5                 wants to resign\n      Wins 1 point\n";
+        let sgf = normalize_mat(input).unwrap();
+        assert!(sgf.contains("RU[Jacoby]"));
+        let imported = parse_sgf(&sgf).unwrap();
+        let result = imported.games[0].result.as_ref().unwrap();
+        assert_eq!(result.scores_after, [1, 0]);
+        assert_eq!(result.reason, GameResultReason::Resignation);
     }
 
     #[test]
-    fn rendering_ends_a_game_at_a_cell_and_keeps_its_columns() {
-        let t = transcript();
-        let text = |keep: &[Option<usize>], last| String::from_utf8(t.render(keep, last)).unwrap();
-        assert_eq!(text(&[None, None], None), SOURCE);
-        // Ending before the right cell blanks it in place.
-        let cut = text(&[Some(5), None], None);
-        let row = |text: &str, prefix: &str| {
-            text.split("\r\n")
-                .find(|line| line.starts_with(prefix))
-                .unwrap()
-                .to_owned()
-        };
-        let original = row(SOURCE, "  3)");
-        let blanked = row(&cut, "  3)");
-        assert_eq!(blanked.trim_end(), "  3)  Takes");
-        assert_eq!(blanked.len(), original.len());
-        assert!(!cut.contains("BAD") && !cut.contains("Wins 1 point"));
-        assert!(cut.ends_with("55: 8/3(2) 6/1(2)\r\n"));
-        // Ending before a left cell drops its row; `last` drops later games.
-        let prefix = text(&[Some(4), None], Some(0));
-        assert!(
-            prefix.ends_with("  2) 65: 24/13                    Doubles => 2\r\n"),
-            "{prefix}"
-        );
-        assert!(!prefix.contains("Game 2"));
-        assert!(
-            text(&[Some(0), None], Some(0))
-                .ends_with(" Alice : 0                      Bob : 0\r\n")
-        );
+    fn a_bad_resignation_does_not_discard_later_games() {
+        let input = b"5 point match\n Game 1\n A : 0                   B : 0\n 1) 31: 8/5 6/5                 wants to resign\n Game 2\n A : 0                  B : 0\n 1) 61: 13/7 8/7\n";
+        assert!(normalize_mat(input).is_err());
+        let recovered = import_mat(input).unwrap();
+        assert_eq!(parse_sgf(&recovered.sgf).unwrap().positions.len(), 2);
+        assert_eq!(recovered.warnings.len(), 1);
+        assert_eq!(recovered.warnings[0].source_line, Some(4));
     }
 
-    /// Rejects any text whose kept cells contain one of `faults`, like the
-    /// MAT validation rejects a prefix that ends with a faulty move.
-    fn validator<'a>(
-        faults: &'static [&'static str],
-        calls: &'a std::cell::Cell<usize>,
-    ) -> impl FnMut(Vec<u8>) -> std::future::Ready<Result<String>> + 'a {
-        move |bytes| {
-            calls.set(calls.get() + 1);
-            let text = String::from_utf8(bytes).unwrap();
-            std::future::ready(match faults.iter().find(|fault| text.contains(**fault)) {
-                Some(fault) if fault.starts_with("BAD") => Err(anyhow!(
-                    "GNUbg rejected the MAT file: Unrecognised move \"{fault}\""
-                )),
-                Some(fault) => Err(anyhow!("MAT game 1, checker ply 3: illegal {fault}")),
-                None => Ok(text),
-            })
+    #[test]
+    fn only_the_first_one_away_game_is_crawford() {
+        let input = b"3 point match\n Game 1\n A : 2                  B : 0\n 1) 31: 8/5 6/5                 Doubles => 2\n Game 2\n A : 2                  B : 1\n 1) 61: 13/7 8/7              Doubles => 2\n 2) Takes                     42: 8/4 6/4\n";
+        let recovered = import_mat(input).unwrap();
+        assert_eq!(recovered.warnings.len(), 1);
+        assert_eq!(recovered.warnings[0].source_line, Some(4));
+        assert_eq!(
+            recovered.warnings[0].kind,
+            ImportWarningKind::IllegalPlayTruncated
+        );
+        let games = parse_sgf(&recovered.sgf).unwrap().games;
+        assert!(games[0].crawford);
+        assert!(!games[1].crawford);
+        assert_eq!(games[1].position_count, 2);
+    }
+
+    #[test]
+    fn native_mat_matches_all_recorded_gnubg_positions() {
+        let converted = normalize_mat(include_bytes!("../../tests/fixtures/WC2014.mat")).unwrap();
+        let actual = parse_sgf(&converted).unwrap();
+        let expected = parse_sgf(include_str!("../../tests/fixtures/WC2014.gnubg.sgf")).unwrap();
+        assert_eq!(actual.players, expected.players);
+        assert_eq!(actual.games, expected.games);
+        assert_eq!(actual.positions.len(), 460);
+        for (a, e) in actual.positions.iter().zip(&expected.positions) {
+            assert_eq!(
+                a.position_id, e.position_id,
+                "game {}, ply {}",
+                e.game_no, e.ply
+            );
+            assert_eq!(a.match_id, e.match_id, "game {}, ply {}", e.game_no, e.ply);
         }
-    }
-
-    fn later() -> Instant {
-        Instant::now() + MAX_RECOVERY_TIME
-    }
-
-    #[tokio::test]
-    async fn recovery_stops_at_its_deadline() {
-        // A deadline that has passed starts no recovery validation.
-        let calls = std::cell::Cell::new(0);
-        let error = locate(
-            SOURCE.as_bytes(),
-            validator(&["BAD: 13/7"], &calls),
-            Instant::now(),
-        )
-        .await
-        .err()
-        .unwrap();
-        assert_eq!(calls.get(), 1, "only the first full attempt");
-        assert_eq!(error.to_string(), TOO_SLOW);
-        assert!(
-            format!("{error:#}").contains("Unrecognised move"),
-            "{error:#}"
-        );
-
-        // A validation still running at the deadline is abandoned, which
-        // kills its GNUbg process (`kill_on_drop`).
-        let calls = std::cell::Cell::new(0);
-        let mut stalled = validator(&["BAD: 13/7"], &calls);
-        let error = locate(
-            SOURCE.as_bytes(),
-            |text| {
-                let first = calls.get() == 0;
-                let outcome = stalled(text);
-                async move {
-                    if !first {
-                        std::future::pending::<()>().await;
-                    }
-                    outcome.await
-                }
-            },
-            Instant::now() + Duration::from_millis(50),
-        )
-        .await
-        .err()
-        .unwrap();
-        assert_eq!(calls.get(), 2);
-        assert_eq!(error.to_string(), TOO_SLOW);
-    }
-
-    #[tokio::test]
-    async fn a_valid_transcript_is_validated_once() {
-        let calls = std::cell::Cell::new(0);
-        let located = locate(SOURCE.as_bytes(), validator(&[], &calls), later())
-            .await
-            .unwrap();
-        assert!(located.truncations.is_empty());
-        assert_eq!(located.sgf, SOURCE);
-        assert_eq!(calls.get(), 1);
-    }
-
-    #[tokio::test]
-    async fn each_faulty_game_ends_before_its_first_rejected_cell() {
-        let calls = std::cell::Cell::new(0);
-        let located = locate(
-            SOURCE.as_bytes(),
-            validator(&["BAD: 13/7", "55: 8/3(2)"], &calls),
-            later(),
-        )
-        .await
-        .unwrap();
-        let found: Vec<(usize, usize, &str, bool)> = located
-            .truncations
-            .iter()
-            .map(|t| (t.game, t.cell.line + 1, t.cell.text.as_str(), t.unreadable))
-            .collect();
+        let metadata = crate::databases::source_metadata(&converted);
+        assert_eq!(metadata.played_on.unwrap().to_string(), "2014-08-10");
         assert_eq!(
-            found,
-            [
-                (0, 9, "BAD: 13/7", true),
-                (1, 16, "55: 8/3(2) 6/1(2)", false)
-            ]
+            metadata.tournament.as_deref(),
+            Some("World Championship 2014")
         );
-        assert!(located.sgf.contains("  2) 64: 24/14"));
-        assert!(!located.sgf.contains("55:") && !located.sgf.contains("BAD"));
-        assert!(located.sgf.contains(" Game 2"));
-        assert!(calls.get() <= 12, "{} validations", calls.get());
     }
 
-    #[tokio::test]
-    async fn a_rejected_header_or_text_without_games_keeps_the_error() {
-        let calls = std::cell::Cell::new(0);
-        let error = locate(SOURCE.as_bytes(), validator(&["Bob : 1"], &calls), later())
-            .await
-            .err()
-            .unwrap();
-        assert!(format!("{error:#}").contains("MAT game 2 cannot be read (line 13)"));
-        let error = locate(b"not a match", validator(&["not"], &calls), later())
-            .await
-            .err()
-            .unwrap();
-        assert!(format!("{error:#}").contains("illegal not"));
+    #[test]
+    fn strict_and_recovering_readers_apply_the_same_limits() {
+        let oversized = vec![b' '; MAX_FILE + 1];
+        assert!(
+            import_mat(&oversized)
+                .unwrap_err()
+                .to_string()
+                .contains("32 MiB")
+        );
+        assert!(
+            normalize_mat(&oversized)
+                .unwrap_err()
+                .to_string()
+                .contains("32 MiB")
+        );
+        let damaged = " Game 1\n Alice : 0                    Bob : 0\n 1) 31: 8/5 6/5               42: 8/4\n";
+        let input = format!("5 point match\n{}", damaged.repeat(MAX_TRUNCATED_GAMES + 1));
+        assert!(
+            import_mat(input.as_bytes())
+                .unwrap_err()
+                .to_string()
+                .contains("more than 20 games")
+        );
+        assert!(normalize_mat(input.as_bytes()).is_err());
     }
 
     fn game(game_no: i32, scores: [i32; 2], after: Option<[i32; 2]>) -> MatchGame {
@@ -708,8 +479,8 @@ mod tests {
             game(4, [2, 1], Some([3, 1])),
             game(5, [3, 1], None),
         ];
-        let lines = [Some(5), Some(13), Some(20), Some(30), Some(40)];
-        let warnings = continuity_warnings(&games, Some(&lines), &[2]);
+        let lines = [5, 13, 20, 30, 40];
+        let warnings = continuity_warnings(&games, &lines, &[2]);
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert_eq!(warnings[0].kind, ImportWarningKind::ScoreMismatch);
         assert_eq!(warnings[0].game_no, 2);

@@ -26,14 +26,11 @@ exec {program} "$@"
 }
 
 #[tokio::test]
-#[ignore = "requires GNUbg Python and the NeonGammon assets"]
-async fn two_neongammon_depths_use_one_rules_process_per_game() {
+#[ignore = "requires the NeonGammon assets"]
+async fn standalone_duel_uses_no_rules_process() {
+    let workers = crate::engines::hold_workers().await;
     let dir = tempfile::tempdir().unwrap();
-    let rules = Engine::new(counted_engine(
-        dir.path(),
-        "rules",
-        r#""${GNUBG_BIN:-gnubg}""#,
-    ));
+    let rules = Engine::new(counted_engine(dir.path(), "rules", "/missing/gnubg"));
     let bot = async |plies: i32| {
         let snapshot = NeonGammonEngine::probe(plies, 4).await.unwrap();
         AnalysisEngine::NeonGammon(NeonGammonEngine::new(snapshot).unwrap())
@@ -67,8 +64,7 @@ async fn two_neongammon_depths_use_one_rules_process_per_game() {
     let elapsed = started.elapsed();
     let (_, moves) = crate::import::sgf::parse_sgf_source_moves(&finished.sgf).unwrap();
     let records = crate::imported_analysis::extract(&finished.sgf).unwrap();
-    // GNUbg enumerates legal moves for both bots. Its internal hints must
-    // never appear in the exported SGF as additional checker evaluations.
+    // Only the two playing engines may supply evaluations.
     assert!(
         records
             .iter()
@@ -136,5 +132,6 @@ async fn two_neongammon_depths_use_one_rules_process_per_game() {
         digest(&serde_json::to_vec(&records).unwrap())
     );
     assert!(finished.games > 1, "exercise several games");
-    assert_eq!(per_game, vec![1; finished.games as usize]);
+    assert_eq!(per_game, vec![0; finished.games as usize]);
+    workers.release().await;
 }

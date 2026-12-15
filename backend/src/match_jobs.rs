@@ -1,5 +1,9 @@
 //! Durable per-game checkpoints. All writes are fenced by the worker lease.
-use crate::{api::AppState, match_analysis::AnalyzedGame, model::*};
+use crate::{
+    api::AppState,
+    match_analysis::{AnalyzedGame, RatingMethod},
+    model::*,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -129,8 +133,9 @@ pub(crate) async fn checkpoint(
     summary: &mut MatchAnalysisSummary,
     started: Option<Instant>,
 ) -> Result<()> {
-    let provider =
-        crate::engines::EngineId::require(&job.engine_snapshot.engine_id)?.display_name();
+    let engine = crate::engines::EngineId::require(&job.engine_snapshot.engine_id)?;
+    let provider = engine.display_name();
+    let method = RatingMethod::for_engine(engine);
     ensure!(
         game.game_no == job.game_no.unwrap_or(summary.completed_games + 1)
             && summary.completed_games < job.total_games,
@@ -169,7 +174,6 @@ pub(crate) async fn checkpoint(
         );
     }
     let mut next = summary.clone();
-    accumulate_performance_rating(&mut next, game);
     next.engine = if summary.completed_games > 0 && summary.engine != game.engine {
         job.engine_snapshot.neongammon.as_ref().map_or_else(
             || game.engine.clone(),
@@ -178,6 +182,14 @@ pub(crate) async fn checkpoint(
     } else {
         game.engine.clone()
     };
+    // Only NeonGammon describes cubeless and cubeful games differently
+    // within the same engine snapshot. Otherwise require an exact match.
+    let previous_engine = if job.engine_snapshot.neongammon.is_some() {
+        &summary.engine
+    } else {
+        &game.engine
+    };
+    accumulate_performance_rating(&mut next, game, method, previous_engine);
     next.completed_games += 1;
     next.analyzed_moves += positions.len() as i32;
     let mut game_summary = MatchAnalysisSummary {
@@ -196,7 +208,7 @@ pub(crate) async fn checkpoint(
         ],
         performance_rating: None,
     };
-    accumulate_performance_rating(&mut game_summary, game);
+    accumulate_performance_rating(&mut game_summary, game, method, &game.engine);
     game_summary.completed_games = 1;
     // Validate and encode the game before locking the lease row. Heartbeats
     // only have to wait for the transaction that publishes the checkpoint.
@@ -262,19 +274,21 @@ pub(crate) async fn checkpoint(
     Ok(())
 }
 
-fn accumulate_performance_rating(summary: &mut MatchAnalysisSummary, game: &AnalyzedGame) {
+fn accumulate_performance_rating(
+    summary: &mut MatchAnalysisSummary,
+    game: &AnalyzedGame,
+    method: RatingMethod,
+    previous_engine: &str,
+) {
     // Without per-game native denominators, match PR cannot be accumulated.
     let Some(statistics) = &game.statistics else {
         summary.performance_rating = None;
         return;
     };
-    let cubeful = crate::match_analysis::performance_rating_profile(&game.engine, summary.plies);
-    let source_rules =
-        crate::match_analysis::rule_aware_rating_profile(&game.engine, summary.plies);
     if summary.completed_games == 0 {
         summary.performance_rating = Some(PerformanceRatingSummary {
-            method: crate::match_analysis::PERFORMANCE_RATING_METHOD.into(),
-            profile: cubeful.clone(),
+            method: method.id().into(),
+            profile: method.profile(previous_engine, summary.plies, true),
             games: 0,
             players: [
                 PlayerPerformanceRating::default(),
@@ -288,16 +302,15 @@ fn accumulate_performance_rating(summary: &mut MatchAnalysisSummary, game: &Anal
     let Some(rating) = &mut summary.performance_rating else {
         return;
     };
+    let cubeful = rating.profile == method.profile(previous_engine, summary.plies, true);
     if rating.games != summary.completed_games
-        || rating.method != crate::match_analysis::PERFORMANCE_RATING_METHOD
-        || (rating.profile != cubeful && rating.profile != source_rules)
+        || rating.method != method.id()
+        || (!cubeful && rating.profile != method.profile(previous_engine, summary.plies, false))
     {
         summary.performance_rating = None;
         return;
     }
-    if !game.cube_enabled {
-        rating.profile = source_rules;
-    }
+    rating.profile = method.profile(&summary.engine, summary.plies, cubeful && game.cube_enabled);
     for (player, native) in rating.players.iter_mut().zip(statistics) {
         player.normalized_equity_loss += native.normalized_equity_loss;
         player.unforced_checker_moves += native.unforced_checker_moves;

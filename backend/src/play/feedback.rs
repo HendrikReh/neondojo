@@ -1,6 +1,7 @@
 //! Persisted human decision checkpoints and presentation policies.
 use super::*;
 use crate::async_temp_dir::AsyncTempDir;
+use crate::match_analysis::{RatingMethod, close_cube};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,7 +79,7 @@ pub struct PlayDecision {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayReview {
     pub analysis_plies: i32,
-    /// Actual played match only; native statistics preserve GNUbg's denominator.
+    /// Actual played match only. Preserve the analysis engine's denominator.
     pub games: Vec<crate::match_analysis::AnalyzedGame>,
     pub assisted: bool,
     /// Sum of first attempted losses; not a performance rating.
@@ -251,15 +252,25 @@ pub(super) fn build_review(
     games: Vec<crate::match_analysis::AnalyzedGame>,
 ) -> PlayReview {
     let human = session.human_player as usize;
+    let method = crate::engines::EngineId::parse(&session.engine_snapshots.analysis.engine_id)
+        .map(RatingMethod::for_engine);
+    // Both sides can retry a choice in Two Humans. Only replace losses
+    // for the side whose actual game statistics are used as the baseline.
+    let attempts = session.decisions.iter().filter(|d| {
+        !session.is_human_vs_human()
+            || session
+                .history
+                .get(d.history_index)
+                .is_some_and(|entry| entry.player == session.human_player)
+    });
     let final_choice_loss: f64 = games
         .iter()
         .flat_map(|g| &g.decisions)
         .filter(|d| d.player == session.human_player)
         .map(|d| d.equity_loss)
         .sum();
-    let delta: f64 = session
-        .decisions
-        .iter()
+    let delta: f64 = attempts
+        .clone()
         .filter_map(|d| Some(d.first_loss? - d.loss?))
         .sum();
     let first_attempt_loss = (final_choice_loss + delta).max(0.0);
@@ -280,13 +291,14 @@ pub(super) fn build_review(
             i64::from(p[human].unforced_checker_moves) + i64::from(p[human].close_cube_decisions)
         })
         .sum();
-    let relevance_delta: i64 = session
-        .decisions
-        .iter()
+    let relevance_delta: i64 = attempts
+        .clone()
         .filter_map(|d| Some(i64::from(d.first_rating_decisions?) - i64::from(d.rating_decisions?)))
         .sum();
     let relevant = native_decisions + relevance_delta;
-    let has_coverage = games.iter().all(|g| g.statistics.is_some())
+    let has_coverage = method.is_some()
+        && !games.is_empty()
+        && games.iter().all(|g| g.statistics.is_some())
         && relevant >= 0
         && relevant <= i64::from(i32::MAX)
         && session.decisions.iter().all(|d| {
@@ -297,9 +309,7 @@ pub(super) fn build_review(
                 && d.first_rating_decisions.is_some()
                 && d.rating_decisions.is_some()
         });
-    let assisted_first_attempt_count = session
-        .decisions
-        .iter()
+    let assisted_first_attempt_count = attempts
         .filter(|d| d.attempts.first().is_some_and(|a| a.assisted))
         .count();
     PlayReview {
@@ -327,22 +337,16 @@ pub(super) fn build_review(
             .ok()
             .filter(|n| *n >= 0)
             .unwrap_or(0),
-        first_attempt_rating_method: "gnubg-original-choices-emg500-reached-positions-v1".into(),
-        first_attempt_rating_profile: crate::match_analysis::performance_rating_profile(
-            session.analysis_version(),
-            session.analysis_plies,
-        ),
+        first_attempt_rating_method: method.map_or("", RatingMethod::first_attempt_id).into(),
+        first_attempt_rating_profile: method
+            .map(|m| m.profile(session.analysis_version(), session.analysis_plies, true))
+            .unwrap_or_default(),
         independent_first_attempt_count: first_attempt_count
             .saturating_sub(assisted_first_attempt_count),
         assisted_first_attempt_count,
     }
 }
 
-/// GNUbg eval.c isCloseCubedecision uses native float arithmetic and a
-/// literal 1.0, even in match play. Do not classify rounded text equities.
-fn native_close_cube(optimal: f64, take: f64) -> bool {
-    (optimal as f32 - (take as f32).min(1.0)) < 0.16_f32
-}
 pub(super) fn forced_pass_alternative() -> PlayAlternative {
     PlayAlternative {
         rating_decisions: 0,
@@ -361,7 +365,7 @@ pub(super) fn cube_alternatives(
     take: f64,
     pass: f64,
     probabilities: [f64; 6],
-    rating_decisions: impl Fn(&str) -> i32,
+    gnubg_close: Option<bool>,
 ) -> Vec<PlayAlternative> {
     let response = matches!(phase, PlayPhase::DoubleResponse);
     let probabilities = if response {
@@ -379,10 +383,13 @@ pub(super) fn cube_alternatives(
         .iter()
         .map(|(_, equity)| *equity)
         .fold(f64::NEG_INFINITY, f64::max);
+    // GNUbg's hint text is rounded. When available use its full-precision
+    // classification. In-process engines return the original equities.
+    let close = gnubg_close.unwrap_or_else(|| close_cube(best, take));
     values
         .into_iter()
         .map(|(action, equity)| PlayAlternative {
-            rating_decisions: rating_decisions(action),
+            rating_decisions: i32::from(action != "roll" || close),
             action: action.into(),
             move_index: None,
             notation: if action == "roll" {
@@ -400,8 +407,7 @@ pub(super) fn cube_alternatives(
 /// TachiAI feedback: every legal move, or the cube decision, at the
 /// session's analysis depth. Moves the search drops at that depth are
 /// valued at 2-ply at most (`TachiEngine::legal_plays`), so the best move
-/// is always one the search kept. `rating_decisions` stays 0, as for
-/// NeonGammon.
+/// is always one the search kept.
 async fn tachiai_alternatives(
     session: &PlaySession,
     engine: &crate::engines::TachiEngine,
@@ -423,7 +429,7 @@ async fn tachiai_alternatives(
             cube.pass,
             cube.probabilities
                 .context("TachiAI omitted cube probabilities")?,
-            |_| 0,
+            None,
         ));
     }
     if session.legal_moves.is_empty() {
@@ -449,7 +455,7 @@ async fn tachiai_alternatives(
             .find(|play| play.after == after)
             .context("TachiAI omitted a legal checker result")?;
         alternatives.push(PlayAlternative {
-            rating_decisions: 0,
+            rating_decisions: i32::from(session.legal_moves.len() > 1),
             action: "move".into(),
             move_index: Some(index),
             notation: choice.notation.clone(),
@@ -463,8 +469,7 @@ async fn tachiai_alternatives(
 }
 
 /// PureTD feedback: every legal move, or the cube decision, at the
-/// session's analysis depth. `rating_decisions` stays 0, as for NeonGammon
-/// and TachiAI.
+/// session's analysis depth.
 async fn puretd_alternatives(
     session: &PlaySession,
     engine: &crate::engines::PureTdEngine,
@@ -486,7 +491,7 @@ async fn puretd_alternatives(
             cube.pass,
             cube.probabilities
                 .context("PureTD omitted cube probabilities")?,
-            |_| 0,
+            None,
         ));
     }
     if session.legal_moves.is_empty() {
@@ -512,7 +517,7 @@ async fn puretd_alternatives(
             .find(|play| play.after == after)
             .context("PureTD omitted a legal checker result")?;
         alternatives.push(PlayAlternative {
-            rating_decisions: 0,
+            rating_decisions: i32::from(session.legal_moves.len() > 1),
             action: "move".into(),
             move_index: Some(index),
             notation: choice.notation.clone(),
@@ -606,7 +611,7 @@ pub(super) async fn analyze_decision(
         native_values.len() == 4 && native_values.iter().all(|v| v.is_finite()),
         "Invalid native cube values"
     );
-    let close = native_close_cube(native_values[0], native_values[2]);
+    let close = close_cube(native_values[0], native_values[2]);
     let probabilities = probabilities.context("GNUbg cube probabilities missing")?;
     Ok(cube_alternatives(
         &session.phase,
@@ -614,7 +619,7 @@ pub(super) async fn analyze_decision(
         take,
         pass,
         probabilities,
-        |action| i32::from(action != "roll" || close),
+        Some(close),
     ))
 }
 
@@ -849,8 +854,8 @@ mod tests {
     }
     #[test]
     fn original_rating_uses_native_relevance_and_retains_first_action_denominator() {
-        assert!(!native_close_cube(0.3_f32 as f64, 0.14_f32 as f64));
-        assert!(native_close_cube(0.299_f32 as f64, 0.14_f32 as f64));
+        assert!(!close_cube(0.3_f32 as f64, 0.14_f32 as f64));
+        assert!(close_cube(0.299_f32 as f64, 0.14_f32 as f64));
         let mut state = session(PlayMode::Tutor);
         let mut choices = alternatives();
         choices[1].rating_decisions = 0;
@@ -998,6 +1003,63 @@ mod tests {
         assert_eq!(pure.independent_first_attempt_count, 8);
         assert!(!pure.assisted);
     }
+
+    #[test]
+    fn standalone_rating_review_uses_the_analysis_engine_and_replaces_the_final_cube_choice() {
+        use crate::match_analysis::{AnalyzedGame, NativePlayerStatistics};
+        let mut state = session(PlayMode::Tutor);
+        state.engine_snapshots.analysis.engine_id = "puretd".into();
+        state.engine_snapshots.analysis.engine_version = Some("PureTD (test)".into());
+        state.analysis_plies = 4;
+        // A bad double, retried as an easy no-double. Only the original
+        // double adds a decision and 0.200 loss to the one checker choice.
+        let choices = cube_alternatives(&PlayPhase::Roll, 0.5, 0.3, 1.0, [0.0; 6], None);
+        stage_choice(&mut state, "double", None, choices.clone()).unwrap();
+        state.pending_decision.as_mut().unwrap().action = None;
+        stage_choice(&mut state, "roll", None, choices).unwrap();
+        let mut decision = state.pending_decision.take().unwrap();
+        decision.committed = true;
+        state.decisions.push(decision);
+        let games = vec![AnalyzedGame {
+            cube_enabled: true,
+            engine: "PureTD (test)".into(),
+            game_no: 1,
+            decisions: vec![
+                crate::match_analysis::evaluated_cube_decision(0, "no double", 0.5, 0.3, 1.0)
+                    .unwrap(),
+                crate::match_analysis::decision(
+                    0,
+                    "checker",
+                    "8/5 6/5",
+                    "8/5 6/5",
+                    Some((0.3, 0.3)),
+                ),
+            ],
+            statistics: Some([
+                NativePlayerStatistics {
+                    total_checker_moves: 1,
+                    unforced_checker_moves: 1,
+                    total_cube_decisions: 1,
+                    ..Default::default()
+                },
+                Default::default(),
+            ]),
+        }];
+        let review = build_review(&state, games);
+        assert_eq!(review.first_attempt_rating_decisions, 2);
+        assert_eq!(review.first_attempt_rating, Some(50.0));
+        assert!(review.first_attempt_rating_method.starts_with("neondojo-"));
+        assert!(
+            review
+                .first_attempt_rating_profile
+                .contains("PureTD (test)")
+        );
+        assert!(
+            review
+                .first_attempt_rating_profile
+                .contains("3-ply checker")
+        );
+    }
     #[test]
     fn coach_roll_warning_uses_the_default_error_boundary() {
         let mut state = session(PlayMode::Coach);
@@ -1046,9 +1108,7 @@ mod tests {
     #[test]
     fn cube_alternatives_flips_response_probabilities_and_sets_actions() {
         let probs = [0.65, 0.2, 0.05, 0.35, 0.08, 0.01];
-        let offer = cube_alternatives(&PlayPhase::Roll, 0.4, 0.8, 1.0, probs, |action| {
-            i32::from(action != "roll")
-        });
+        let offer = cube_alternatives(&PlayPhase::Roll, 0.4, 0.8, 1.0, probs, Some(false));
         assert_eq!(offer.len(), 2);
         assert_eq!(offer[0].action, "roll");
         assert_eq!(offer[0].notation, "No double");
@@ -1059,7 +1119,8 @@ mod tests {
         assert_eq!(offer[1].loss, 0.0);
         assert_eq!(offer[1].rating_decisions, 1);
 
-        let response = cube_alternatives(&PlayPhase::DoubleResponse, 0.4, 0.8, 1.0, probs, |_| 0);
+        let response = cube_alternatives(&PlayPhase::DoubleResponse, 0.4, 0.8, 1.0, probs, None);
+        assert!(response.iter().all(|r| r.rating_decisions == 1));
         assert_eq!(response[0].action, "take");
         assert_eq!(response[0].equity, Some(-0.8));
         assert_eq!(response[0].loss, 0.0);

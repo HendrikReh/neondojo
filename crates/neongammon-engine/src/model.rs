@@ -234,6 +234,22 @@ impl Evaluator {
         Ok(self)
     }
 
+    pub(crate) fn with_snake(
+        mut self,
+        checkpoint: crate::SnakeCheckpoint,
+        path: &Path,
+    ) -> Result<Self, EngineError> {
+        let bytes =
+            std::fs::read(path).map_err(|e| EngineError::Io(path.display().to_string(), e))?;
+        if hex(&Sha256::digest(&bytes)) != checkpoint.sha256() {
+            return Err(EngineError::IntegrityMismatch(path.display().to_string()));
+        }
+        self.networks[self.routing.snake] =
+            NeuralNetwork::from_bytes(&bytes, 400, EXTENDED_CONTACT_INPUTS)?;
+        self.fingerprint = checkpoint.fingerprint(&self.fingerprint);
+        Ok(self)
+    }
+
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
     }

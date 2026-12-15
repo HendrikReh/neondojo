@@ -1,4 +1,4 @@
-//! Local analysis adapters. GNUbg remains the independent import/rules engine.
+//! Local analysis adapters. The selected engine supplies evaluations and bot decisions.
 pub(crate) mod context;
 mod dispatch;
 mod game;

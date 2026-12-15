@@ -26,7 +26,7 @@ You can do this with the practice game below, even with an empty library.
    logo or press **⌘0** to come back here. **⌘** means the Command key.
 3. For this lesson, use the built-in **NeonGammon** engine. An engine is the
    program that evaluates possible plays. You can leave the other engines alone.
-   [Live play and MAT imports](settings-and-extras.md#engines-on-this-computer) also need GNU Backgammon.
+   You can also play matches and import MAT files straight away.
 
 [![The profile chooser on first launch with Standard selected and Continue available](images/startup.webp)](images/startup.webp)
 

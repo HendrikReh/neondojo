@@ -158,7 +158,17 @@ async fn execute(
         series.dice_version == dice::VERSION,
         "Unsupported saved dice version"
     );
-    verify_host_paths(store, series, default_gnubg).await?;
+    if [&series.engines.a, &series.engines.b]
+        .iter()
+        .any(|side| side.engine_id == crate::engines::EngineId::Gnubg.id())
+    {
+        verify_host_paths(store, series, default_gnubg).await?;
+    } else {
+        ensure!(
+            series.engines.rules_version == crate::play::RULES_VERSION,
+            "Unsupported duel rules version"
+        );
+    }
     let rules = Engine::new(series.engines.a.gnubg_path.clone())
         .with_threads(
             series

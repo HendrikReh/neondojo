@@ -260,16 +260,23 @@ practice grading and alter feedback. The original losses remain the same.
 
 | Your task | What you need |
 | --- | --- |
-| Analyze the example or compare replies | **NeonGammon** comes with the app. No separate setup is needed. |
-| Play a live game, including Two Humans | **GNU Backgammon** (GNUbg) handles the rules and needs its embedded Python support. You can choose a different computer opponent. |
-| Import MAT, run GNUbg analysis or calculate a native match PR | A working **GNUbg** installation with weights. For PR, analyze the entire eligible match. |
-| Get a second opinion | **PureTD** uses bundled files. **TachiAI** needs a separate BGBlitz installation. |
+| Analyze the example or compare replies | **NeonGammon** and **PureTD** come with the app. Both can analyze positions without GNUbg. |
+| Play a live game | Choose **NeonGammon**, **PureTD** or **Two Humans**. NeonDojo supplies the rules, dice and scoring. |
+| Import MAT or TXT | Open the transcript directly in NeonDojo. |
+| Calculate a match PR | Run a complete analysis of an eligible match with any supported engine. |
+| Use **GNU Backgammon** (GNUbg) | Install GNUbg with weights for analysis. Playing against it also requires embedded Python. |
+| Get a second opinion | Try **PureTD** or, if you have BGBlitz installed, **TachiAI**. |
 
-To check GNUbg, open **Settings → Engines**. Enter the path to the GNUbg
-executable if needed, click **Check installation** and apply a successful
-change. The check evaluates a real position. If the selected engine fails,
-NeonDojo shows the problem. You can select a different available engine for
-a new analysis yourself.
+If you want to use GNUbg and NeonDojo cannot find it, or if you move it, open
+**Settings → Engines**. Enter the path to the GNUbg executable if needed,
+then click **Check installation**. Once the check succeeds, click **Apply**
+to save any change to the path.
+
+The check verifies the GNUbg version and evaluates a real position.
+NeonDojo checks for embedded Python separately when you play against GNUbg.
+
+If the selected analysis engine fails, NeonDojo shows the problem. You can
+select a different available engine for a new analysis yourself.
 
 Leave **Simultaneous analysis jobs** at its default of one while learning.
 If you process folders regularly, try two and compare total time. The engines

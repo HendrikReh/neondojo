@@ -13,7 +13,7 @@ Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage
 | Rollouts | Local checker and cube [position rollouts](reference/analysis.md#position-rollouts) |
 | Extras | Engine duels at 1–4 ply and the reference benchmarks |
 
-GNUbg remains required. It runs the rules, dice and scoring of every game, including games against NeonGammon, so playing needs GNUbg with its embedded Python module. GNUbg also converts MAT imports. [Playing against an engine](reference/playing.md#playing-against-an-engine)
+NeonDojo handles rules, dice, scoring and MAT imports locally. GNUbg is optional. Only playing against GNUbg requires its embedded Python module. [Playing against an engine](reference/playing.md#playing-against-an-engine)
 
 ## Use in NeonDojo
 
@@ -76,6 +76,310 @@ In the five-point archive, Stage 12 scored 0.886 on checker decisions and 1.962 
 
 Keep Stage 12 experimental pending independent checks of the 0.6–0.8 raw checker PR target, cube decisions, preset calibration and deep-search latency. Reuse the PureTD training pipeline for future weights. The app verifies the pinned files in `tools/puretd/assets.sha256` and never discovers new checkpoints automatically.
 
+### Snake specialists and selective double review
+
+The specialists and the double review are opt-in. Set `NEONDOJO_NEONGAMMON_MODEL` before launching the executable directly. The Finder launcher always selects `stage12`. Each experimental profile needs only the matching weight file in addition to the Stage 12 assets. Set the corresponding variable to its local path. These files stay outside the app bundle and Git. A missing or mismatched checkpoint fails the probe.
+
+| Weight file | Variable | SHA-256 |
+| --- | --- | --- |
+| `snake-v2.weights` | `NEONDOJO_SNAKE_V2_WEIGHTS` | `f3ba0aa9dbcce99023953cdd8f7beacd5dc56024a33f7d8569ec486eeda7d8e8` |
+| `snake-v3.weights` | `NEONDOJO_SNAKE_V3_WEIGHTS` | `de125928f341517c1224d1f326cc54d259dfd1425d0ef7a7295bea11e8808b19` |
+| `snake-v4.weights` | `NEONDOJO_SNAKE_V4_WEIGHTS` | `d69beb819d6c82f4cd8772b701d2a6d859ff7f75243f3c3d04cbc1752b207dad` |
+| `snake-v5.weights` | `NEONDOJO_SNAKE_V5_WEIGHTS` | `e572908bc2f3efd1f8451695c51c12c817b9de3b80c97957a617cd83bf663f9d` |
+
+| Model | Version | Pinned Snake network | Review offers |
+| --- | --- | --- | --- |
+| `stage12` | `5.0.0+stage12.1` | Stage 11R | No |
+| `stage12-check` | `5.0.0+stage12.1.check` | Stage 11R | Yes |
+| `stage12-snake-v2` | `5.0.0+stage12.2` | v2 | No |
+| `stage12-snake-v2-check` | `5.0.0+stage12.2.check` | v2 | Yes |
+| `stage12-snake-v3` | `5.0.0+stage12.3` | v3 | No |
+| `stage12-snake-v3-check` | `5.0.0+stage12.3.check` | v3 | Yes |
+| `stage12-snake-v4` | `5.0.0+stage12.4` | v4 | No |
+| `stage12-snake-v4-check` | `5.0.0+stage12.4.check` | v4 | Yes |
+| `stage12-snake-v5` | `5.0.0+stage12.5` | v5 | No |
+| `stage12-snake-v5-check` | `5.0.0+stage12.5.check` | v5 | Yes |
+
+During play, the review runs only when a **2-ply cube decision** would double for the side holding the Snake prime in unlimited Jacoby money play. This includes Full Strength's 2-ply cube decisions. The policy runs 72 stratified trials with 1-ply play, truncation after five half-moves and seed 42. A No Double result vetoes the offer. Responses, fixed-depth analysis, match play and explicit rollouts keep their usual paths. The review does not run recursively. The asset fingerprint identifies the weights and tables. The version also identifies the offer policy.
+
+### Snake v2 experiment
+
+The 244–400–5 network starts from the verified Stage 11R Snake weights. The previous `snake broad` reference is now development data. Only rollout-graded alternatives supply training targets. Each validation root and its alternatives are excluded from training in both orientations. From 1,162 decisions, 232 were reserved for validation, 209 conflicting training roots were removed and 721 supplied 4,600 training examples. An additional 8,192 Snake and exit positions retain the parent's predictions. The objective emphasizes win probability and the differences in cubeless equity between moves from the same root. Epoch 320 of 400 minimized the validation error. Within-decision equity RMSE fell from 0.04582 to 0.03274. Two runs produced byte-identical weights.
+
+The independent test uses synthetic positions. The generator excludes the development archive and the local Stage 11 Snake and exit data and rollouts. It checks each root and all legal successors in both orientations against those exclusions and all earlier test cases. The audit found no overlap among the 560 roots and their 39,793 legal successors, or with the 133,030 excluded board identities. The original upstream Stage 11R training bank is unavailable for an exhaustive overlap check.
+
+- **Broad** contains 320 decisions, including 240 with the holder on roll. The far-side prime spans four, five or six points. The cube is centered or owned by the player. Jacoby and beavers are enabled.
+- **Tight** contains 160 further holder positions with a centered cube, Jacoby and no beavers. The second sample was added because only two broad positions triggered review for the parent. Its geometry was chosen to exercise offers.
+- **Bar** contains 80 further holder positions, 20 each with one to four opposing checkers on the bar. The holder has a far-side prime and two or three home points. This stress test was added to check the risk of missing good doubles. It uses the same cube rules as Tight.
+
+Both the networks and the review policy stayed fixed throughout the tests. The samples are reported separately. An additional control rejects every eligible offer unconditionally. Only the benchmark uses that control.
+
+Each model chooses from all legal plays at 1-ply and 2-ply. Each distinct chosen play receives a rollout on common dice, and each root receives a separate cube rollout. The primary referee uses the external NeonGammon Stage 11R engine with 648 trials, 1-ply play and a 24-half-move horizon. It shares the parent Snake weights. A second referee for Tight and Bar uses the standalone PureTD 5L-Wide money model with 324 stratified full-game trials, without either Snake network. The full-game estimates have higher sampling noise. The two referees use different play policies, so compare variants within each row.
+
+PR is 500 times the mean equity lost. Lower is better. Checker PR compares against the best rollout among the four selected plays, so these absolute values cannot be compared directly with the old archive. Offer PR counts every root. Response PR counts only positions where the reference prefers doubling. The reports resample whole decisions in pairs 10,000 times for 95% intervals. They do not measure variation across training runs or the prevalence of Snake positions in ordinary games.
+
+#### Results on December 15, 2026
+
+Each checker column shows the original Snake network followed by v2. Each offer column shows the same network before and after the review. The last column rejects every eligible offer from the original network.
+
+| Sample | Referee | Roots | Checker 1-ply | Checker 2-ply | Original offers | v2 offers | Reject all eligible |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Broad | Stage 11R | 320 | 11.62 → 11.41 | 10.11 → 10.37 | 0.57 → 0.51 | 0.52 → 0.52 | 0.51 |
+| Tight | Stage 11R | 160 | 13.87 → 9.93 | 14.10 → 14.68 | 11.53 → 0.66 | 14.43 → 0.52 | 0.44 |
+| Tight | PureTD | 160 | 30.16 → 49.54 | 30.62 → 34.61 | 62.61 → 5.91 | 75.82 → 3.02 | 2.32 |
+| Bar | Stage 11R | 80 | 17.03 → 22.02 | 12.15 → 11.36 | 5.61 → 3.45 | 5.61 → 3.45 | 9.93 |
+| Bar | PureTD | 80 | 32.47 → 32.46 | 23.42 → 18.30 | 9.89 → 8.68 | 9.89 → 8.68 | 23.91 |
+
+**Keep the original network.** Broad's paired PR differences for v2 were −0.21 at 1-ply (95% interval −3.19 to +2.76) and +0.26 at 2-ply (−1.92 to +2.41). On Bar, Stage 11R found a 1-ply regression of +4.99 (+0.64 to +10.18). PureTD found essentially no change. On Tight, Stage 11R favored v2 at 1-ply by 3.94 PR (difference −8.15 to +0.33), while PureTD found a regression of 19.38 (+4.35 to +36.79). Without review, v2 increased offer PR on Tight by 2.90 (+0.63 to +5.48) against Stage 11R and 13.21 (+5.33 to +22.23) against PureTD.
+
+**Try the review independently with `stage12-check`.** It vetoed both eligible offers on Broad, 75 of 79 on Tight and only 4 of 35 on Bar. The difference on Tight was −10.87 PR (−13.73 to −8.09) against Stage 11R and −56.69 PR (−71.63 to −42.65) against PureTD. Both referees preferred a blanket veto on Tight. On Bar, the review preserved useful doubles that a blanket veto would have lost. Its advantage over the original policy there was uncertain with both referees. In the first four-thread run the median extra time per reviewed offer was 250 ms on Tight and 258 ms on Bar under concurrent load. All 560 positions reproduced the same decisions on a second run.
+
+### Reproduce Snake v2
+
+Start from the checkout root with both asset variables set as in the Stage 12 comparison. Set `NG` to an external NeonGammon checkout at `519eadb` with its compiled extension, NumPy and local Snake data. The December 15 run used its Python 3.14 environment and NumPy 2.5.5. Use a fresh output directory for each experiment. The pinned checkpoint requires the exact file produced on the training Mac. A different numeric environment may produce different bytes.
+
+```sh
+export NG="$(cd ../bgsage && pwd)"
+export PYTHONPATH="$NG/python:$NG/build:$NG/scripts"
+py="$NG/build/venv/bin/python"
+run="$PWD/local-data/snake"
+mkdir -p "$run/tight" "$run/bar"
+export NEONDOJO_SNAKE_V2_WEIGHTS="$run/snake-v2.weights"
+tool=tools/neongammon/snake_v2.py
+"$py" "$tool" freeze "$NG" "$run"
+"$py" "$tool" freeze "$NG" "$run/tight" --count 160 --tight-excluding "$run/roots.jsonl"
+"$py" "$tool" freeze "$NG" "$run/bar" --count 80 --bar-excluding "$run/roots.jsonl" "$run/tight/roots.jsonl"
+VECLIB_MAXIMUM_THREADS=2 "$py" tools/neongammon/train_snake_v2.py "$NG" "$NEONDOJO_SNAKE_V2_WEIGHTS"
+for dir in "$run" "$run/tight" "$run/bar"; do
+  cargo run --locked --release -p neongammon-engine --example snake_v2 \
+    < "$dir/roots.jsonl" > "$dir/choices.jsonl"
+  "$py" "$tool" cube "$NG" "$dir"
+  "$py" "$tool" checker "$NG" "$dir"
+  "$py" "$tool" report "$NG" "$dir" > "$dir/report.json"
+done
+for dir in "$run/tight" "$run/bar"; do
+  cargo run --locked --release -p neongammon-engine --example snake_referee \
+    < "$dir/choices.jsonl" > "$dir/puretd.jsonl"
+  "$py" "$tool" report "$NG" "$dir" --puretd > "$dir/puretd-report.json"
+done
+cargo test --locked --release -p neongammon-engine --test stage12 snake
+cargo test --locked --release -p neondojo --lib snake_ -- --include-ignored --test-threads=1
+```
+
+### Snake v3 experiment
+
+The v3 specialist starts at the same Stage 11R checkpoint as v2. Each label comes from two independent implementations playing a money game with a centered cube, Jacoby and no beavers. Both play through to the end or a bearoff lookup with no fixed horizon.
+
+- NeonGammon Stage 11R uses cubeful 1-ply play and the original Snake network.
+- PureTD uses its 5L-Wide money model. It has no Snake network. Stage 12 also uses this model outside the specialist route.
+
+The generator reserved 320 training roots, 80 validation roots and 200 test roots before generating labels. Every split has 40% tight primes, 30% other holder positions, 20% bar positions and 10% runner positions. The audit checked all 600 roots and their 42,033 legal successors in both orientations. No root or child crossed a split or matched the 173,383 excluded board identities from the local training data, development archive and previous three benchmarks. The original Stage 11R training bank remains unavailable.
+
+For training and validation, each referee scores the original and v2 1-ply choices. On agreement it scores the original network's runner-up as the alternative. The two plays share dice within each referee. Training uses 144 trials per play and referee, validation and testing use 216. The training code reproduces Stage 12's centered Jacoby conversion within 0.000002 equity on all 800 development plays. It fits the signed difference between the two cubeful equities. A Huber loss with threshold 0.15 limits the influence of extreme outcomes and gives each referee equal weight. The fit also penalizes changes to the five parent probabilities on those training plays and 4,096 old Snake and exit positions.
+
+The validation criterion is the mean paired Huber loss over both referees every ten epochs up to epoch 300. On December 15, 2026 the best checkpoint was epoch 50. Validation loss fell from 0.017183 to 0.016795, then rose to 0.017146 at epoch 300. Two runs produced byte-identical weights. The two referees preferred different moves on 143 of 320 training pairs. The finite trial counts contribute sampling noise to these comparisons.
+
+On the frozen test positions, all three networks choose freely at 1-ply and 2-ply. Each referee grades every distinct choice and both cube branches. Offer review stays off. The checker baseline is the best graded choice at either depth across all three networks. The reported mean averages each position's PR losses across referees before paired resampling. The two references can disagree on whether a double is correct, so response scores remain separate. The 95% intervals use 10,000 paired samples of positions. They describe this mix of synthetic positions.
+
+#### Snake v3 results
+
+All 200 test roots have a checker decision and an offer decision. The table shows PR from the first dice stream, with the original Stage 12 network as v1. The last column gives the paired v3 change from v1 with its 95% interval. Negative values favor v3.
+
+| Decision | Referee | v1 | v2 | v3 | Change from v1 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1-ply checker | Stage 11R | 18.61 | 19.07 | 17.32 | −1.29 [−6.32, +3.76] |
+| 1-ply checker | PureTD | 54.92 | 65.09 | 40.81 | −14.11 [−30.48, +0.18] |
+| 1-ply checker | Mean | 36.77 | 42.08 | 29.07 | −7.70 [−15.98, −0.30] |
+| 2-ply checker | Stage 11R | 14.76 | 12.28 | 13.41 | −1.35 [−3.42, +0.33] |
+| 2-ply checker | PureTD | 36.14 | 41.26 | 43.67 | +7.53 [−1.17, +19.24] |
+| 2-ply checker | Mean | 25.45 | 26.77 | 28.54 | +3.09 [−1.18, +8.52] |
+| 2-ply offer | Mean | 20.46 | 21.13 | 20.17 | −0.29 [−0.86, 0.00] |
+
+The networks chose 381 distinct plays. Compared with v1, v3 changed 42 checker decisions at 1-ply, 16 at 2-ply and only one offer. The two references both preferred the changed offer. Take PR was identical for v1 and v3 on each referee's recommended doubles. The mean 1-ply improvement depends heavily on PureTD's assessments.
+
+A second dice stream checked the v3–v1 difference on the same positions. We replayed both choices on the 56 roots where they differed at either depth. Equal choices contribute zero at that depth, including all 144 remaining roots. The second run gave **−7.28 PR** at 1-ply (95% interval −14.64 to −0.67) and **+3.59 PR** at 2-ply (−0.51 to +8.61). This checks sensitivity to dice sampling. It does not add new test positions.
+
+Use `stage12-snake-v3` experimentally for 1-ply Jacoby checker play. Keep the original Snake network for deeper play. The average 2-ply result remains uncertain and the referees favor different networks there. There is too little evidence to switch the offer policy. These tests cover centered money games without beavers. They do not establish strength for match play or other cube rules.
+
+#### Reproduce Snake v3
+
+Start with the same `NG`, `py`, `PYTHONPATH`, engine assets and v2 weights as for Snake v2. Set `run` to the previous run containing the three frozen root files. Use a fresh directory for `v3`. The app checks the pinned weights even for an experimental model.
+
+```sh
+v3="$PWD/local-data/snake-v3"
+export NEONDOJO_SNAKE_V3_WEIGHTS="$v3/snake-v3.weights"
+"$py" -m tools.neongammon.snake_v3 freeze "$NG" "$run" "$v3"
+for dir in "$v3/train" "$v3/valid"; do
+  cargo run --locked --release -p neongammon-engine --example snake_v2 -- --pairs \
+    < "$dir/roots.jsonl" > "$dir/choices.jsonl"
+  cargo run --locked --release -p neongammon-engine --example snake_referee \
+    < "$dir/choices.jsonl" > "$dir/puretd.jsonl"
+  "$py" -m tools.neongammon.snake_v3 neon "$dir"
+done
+VECLIB_MAXIMUM_THREADS=2 "$py" -m tools.neongammon.train_snake_v3 \
+  "$NG" "$v3" "$NEONDOJO_SNAKE_V3_WEIGHTS"
+dir="$v3/test"
+cargo run --locked --release -p neongammon-engine --example snake_v2 -- --v3 \
+  < "$dir/roots.jsonl" > "$dir/choices.jsonl"
+cargo run --locked --release -p neongammon-engine --example snake_referee \
+  < "$dir/choices.jsonl" > "$dir/puretd.jsonl"
+"$py" -m tools.neongammon.snake_v3 neon "$dir"
+"$py" -m tools.neongammon.snake_v3 report "$dir" > "$dir/report.json"
+"$py" -m tools.neongammon.snake_v3 repeat "$v3"
+dir="$v3/repeat"
+cargo run --locked --release -p neongammon-engine --example snake_referee \
+  < "$dir/choices.jsonl" > "$dir/puretd.jsonl"
+"$py" -m tools.neongammon.snake_v3 neon "$dir"
+"$py" -m tools.neongammon.snake_v3 repeat "$v3" --summarize > "$dir/report.json"
+```
+
+### Snake v4 experiment
+
+Snake v4 learns from the opponent's replies in Stage 12's native 2-ply checker search. It starts from the original Stage 11R Snake weights. The generator froze 320 new training roots, 80 validation roots and 1,200 benchmark roots before training. Each split uses the same four proportions and centered Jacoby rules as v3. It excludes 216,016 known board identities, including the previous experiments' roots and legal first plays, in both orientations. The complete upstream Stage 11R training bank remains unavailable.
+
+The new pairs contain the original network's 2-ply choice and v3's choice. If they agree, the original's runner-up supplies the second play. Another 320 pairs come exclusively from the v3 training split, where 1-ply search selected the alternatives. All pairs get freshly computed reply trees. The audit compares development roots, all legal first plays and every reply to the paired plays with all benchmark roots, legal first plays and their replies, including flipped boards. It dropped five pairs with a race after a first play, 200 more with benchmark overlap and one training pair overlapping validation. This left 228 new and 230 earlier training pairs, plus 56 validation pairs. All 1,200 test roots stayed fixed.
+
+A separate check of all 6,952,083 possible replies to the 92,287 legal first plays in the benchmark found 160 roots with at least one reply among the 216,016 earlier board identities. This broader exclusion also covers previous benchmarks. The additional comparison keeps the 1,040 roots with no such overlap. It uses only board identities to select the subset. The original 1,200-root comparison remains unchanged.
+
+For each of 916 candidate plays, the trainer enumerates 21 rolls and includes forced passes. It reselects the opponent's best reply each epoch from 212,973 candidates overall. The 97 race leaves use fixed Stage 12 probabilities. The search backs up the cube decisions and weights non-doubles twice and doubles once. The trainer checks the new pairs against the native 2-ply equities of both the original and v3 before fitting. The maximum absolute error was below 0.000001 equity.
+
+The target is the signed full-game equity difference between two plays. Each referee contributes a separate Huber loss with threshold 0.15. Gradients flow through the selected replies, and penalties on changes to the parent's five probabilities regularize both first plays and replies. Each referee uses 144 trials per training play and 216 per validation play. The checkpoint minimizes mean validation loss among epochs 5, 10, …, 120. Two runs produced byte-identical weights from epoch 5. The loss decreased from 0.014763 to 0.014715, then rose to 0.015957 by epoch 120.
+
+#### Snake v4 results
+
+Only the Snake weights vary. Each network uses the same 2-ply checker search with offer review off. Each referee plays two separate streams of 216 trials per distinct selected play on positions with a disagreement. Alternatives share dice within each stream. We average the two equity estimates for each play within each referee before computing PR against that referee's best selected play. Identical choices contribute zero relative loss. We then average losses across referees within each position. The paired 95% intervals resample all 1,200 positions 10,000 times. They describe this synthetic mix. The restricted choice set means that absolute PR values are specific to this comparison.
+
+The three networks agreed on 1,050 of the 1,200 positions. The other 150 positions yielded 309 distinct plays. Snake v4 changed 105 decisions from the original and 126 from v3. Both comparisons below use relative checker PR. Negative differences favor v4.
+
+| Sample | Referee | Original | v3 | v4 | v4 minus original (95% interval) | v4 minus v3 (95% interval) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1,200 | Stage 11R | 2.59 | 3.16 | 2.60 | +0.005 [−1.03, +1.04] | −0.56 [−1.61, +0.49] |
+| 1,200 | PureTD | 7.36 | 6.93 | 5.01 | −2.35 [−5.74, +0.59] | −1.91 [−5.40, +1.16] |
+| 1,200 | Mean | 4.98 | 5.04 | 3.81 | −1.17 [−2.90, +0.38] | −1.24 [−3.03, +0.38] |
+| 1,040 | Mean | 5.35 | 5.23 | 3.71 | −1.63 [−3.59, +0.05] | −1.52 [−3.56, +0.32] |
+
+Both dice streams favored v4 on average. Its differences from the original were −1.83 and −0.51 PR. Its differences from v3 were −1.68 and −0.79. The combined intervals include zero. The apparent advantage over the original comes almost entirely from PureTD's assessments.
+
+**Sensitivity to the first cube decision.** Six positions account for the entire advantage over the original. In each, PureTD doubled and the original's move led to a pass in all 432 trials, while v4's move kept the game alive. Omitting these six after seeing the results gives +0.55 PR against the original. The corresponding six positions for v3 differ and omitting them gives +0.14 PR. These diagnostics leave both samples above intact.
+
+A second, post hoc control changed only PureTD's first cube decision after the selected checker play. PureTD used 2-ply for that decision and its usual 1-ply policy thereafter. The original Stage 11R referee, all three networks' checker choices, both dice streams and all root positions stayed fixed. The first cube action changed for 32 of 309 plays. Both streams reproduced the original equity exactly for each of the 277 unchanged actions. Five of the six decisive double/pass calls against the original became four double/takes and one no double.
+
+| Sample | Mean PR original | v3 | v4 | v4 minus original (95% interval) | v4 minus v3 (95% interval) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,200 | 3.81 | 4.03 | 3.88 | +0.07 [−1.14, +1.16] | −0.15 [−1.54, +1.16] |
+| 1,040 | 3.95 | 4.29 | 3.99 | +0.04 [−1.35, +1.26] | −0.30 [−1.91, +1.19] |
+
+**Keep the original Stage 12 Snake network for 2-ply play.** The estimated gain depends on the referee's initial cube policy. The experiment leaves v4 available for further trials. It covers checker choices in synthetic money games with a centered cube, Jacoby and no beavers. It does not evaluate the app's separate offer review, match play or overall playing strength.
+
+#### Reproduce Snake v4
+
+Keep the v2 and v3 directories, including the v3 training pairs and both sets of reference grades. Use the same `NG`, `py`, `PYTHONPATH`, `run`, `v3` and engine asset variables as above. Use a fresh directory for `v4`. The two reference runs for the original and v3 can start before fitting. The trainer only reads development data. The comparison checks the frozen benchmark digest and verifies both baseline models and all of their choices again before reusing a grade.
+
+```sh
+v4="$PWD/local-data/snake-v4"
+export NEONDOJO_SNAKE_V4_WEIGHTS="$v4/snake-v4.weights"
+export VECLIB_MAXIMUM_THREADS=2
+experiment=tools.neongammon.snake_v4
+"$py" -m "$experiment" freeze "$NG" "$run" "$v3" "$v4"
+"$py" -m "$experiment" audit "$NG" "$run" "$v3" "$v4"
+for dir in "$v4/train" "$v4/valid"; do
+  cargo run --locked --release -p neongammon-engine --example snake_v4 -- --pairs \
+    < "$dir/roots.jsonl" > "$dir/choices.jsonl"
+  cargo run --locked --release -p neongammon-engine --example snake_referee \
+    < "$dir/choices.jsonl" > "$dir/puretd.jsonl"
+  "$py" -m tools.neongammon.snake_v3 neon "$dir"
+done
+cargo run --locked --release -p neongammon-engine --example snake_replies -- "$v4" "$v3"
+mkdir -p "$v4/initial"
+dir="$v4/benchmark"
+cargo run --locked --release -p neongammon-engine --example snake_v4 -- --baseline \
+  < "$dir/roots.jsonl" > "$v4/initial/all.jsonl"
+"$py" -m "$experiment" initial "$v4"
+for sample in initial initial-repeat; do
+  "$py" -m tools.neongammon.snake_v3 neon "$v4/$sample" --threads 5
+done
+"$py" -m tools.neongammon.train_snake_v4 "$NG" "$v3" "$v4" "$NEONDOJO_SNAKE_V4_WEIGHTS"
+cargo run --locked --release -p neongammon-engine --example snake_v4 -- --compare \
+  < "$dir/roots.jsonl" > "$dir/all.jsonl"
+"$py" -m "$experiment" prepare "$v4"
+for suffix in "" "-repeat"; do
+  cargo run --locked --release -p neongammon-engine --example snake_referee \
+    < "$dir$suffix/choices.jsonl" > "$dir$suffix/puretd.jsonl"
+  cargo run --locked --release -p neongammon-engine --example snake_referee -- --first-cube \
+    < "$dir$suffix/choices.jsonl" > "$dir$suffix/first-cube.jsonl"
+  if test -s "$v4/extra$suffix/choices.jsonl"; then
+    "$py" -m tools.neongammon.snake_v3 neon "$v4/extra$suffix" --threads 5
+  fi
+done
+"$py" -m "$experiment" report "$v4" > "$dir/report.json"
+```
+
+### Snake v5 experiment
+
+The v5 experiment changes how PureTD grades the opponent's first cube decision after a checker play. It keeps the original Stage 11R starting weights, the 458 v4 training pairs, 56 validation pairs, reply trees, Stage 11R labels, loss function, optimizer and checkpoint rule. PureTD first compares 1-ply and 2-ply cube actions. It uses 3-ply if the actions differ, either search recommends double/pass, the 2-ply double/take equity is within 0.05 of the pass equity, or it is within 0.05 of no double. Otherwise it uses the 2-ply action. These thresholds are in units of the original cube.
+
+For a changed action the referee uses the same paired dice, with 144 trials per training play and 216 per validation play. A pass immediately costs the original player one cube. A take gives that player the doubled cube. PureTD rolls from the opponent's perspective and converts back to the original player's perspective and cube units. Subsequent play follows the previous rollout policy. A matching action reuses the previous full-game grade. This procedure only changes the offline labels. The app's optional offer review stays separate.
+
+Of 916 training plays, 275 reached 3-ply and 101 had a different first action from 1-ply, including 36 reversed passes. PureTD's grades changed on 81 pairs and its preferred move switched on 28 pairs. Among 112 validation plays, 24 reached 3-ply and nine changed action. Six validation pairs received different grades.
+
+Two runs produced byte-identical weights. Epoch 5 minimized validation loss among the 24 checkpoints sampled every five epochs through epoch 120. With the new labels, validation loss was 0.015534 for the original, 0.015511 for v4 and 0.015621 for v5. The v5 training loss decreased, but the original had lower validation loss than any trained checkpoint.
+
+#### Snake v5 results
+
+The generator froze a new set of 1,200 synthetic Jacoby decisions with a centered cube and no beavers. There are 480 tight primes, 360 other holder positions, 240 bar positions and 120 runner positions. The exclusion set contains the local development archive and Snake data, the roots and legal first plays from v2 through v4 and all reply candidates in the v4 and v5 training and validation trees. The generator checked the benchmark roots, all 86,769 legal first plays and 6,979,788 possible replies against those 540,169 board identities in both orientations. It rejected 404 candidates at the reply check before training. The complete original Stage 11R training bank remains unavailable.
+
+The three networks choose freely at 2-ply with offer review off. The primary comparison uses Stage 11R and PureTD with the first PureTD cube decision fixed at 2-ply. The additional control applies the selective 3-ply rule to that decision. Both use the same test positions and the two independent dice streams of 216 trials per distinct selected play and referee. The scoring follows the v4 method. Every identical choice contributes zero relative loss. The 95% intervals use 10,000 paired resamples of the 1,200 positions.
+
+The networks agreed on 1,084 positions. The other 116 yielded 233 distinct plays. Snake v5 differed from the original on 103 decisions and from v4 on 29. Each entry is relative checker PR, with lower values better. The last two columns give paired differences with their 95% intervals. Negative values favor v5.
+
+| Referee | Original | v4 | v5 | v5 minus original | v5 minus v4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stage 11R | 1.54 | 2.20 | 2.39 | +0.84 [−0.03, +1.76] | +0.18 [−0.21, +0.59] |
+| PureTD, first cube at 2-ply | 5.85 | 4.46 | 3.75 | −2.10 [−4.72, +0.36] | −0.71 [−2.30, +0.63] |
+| Primary mean | 3.70 | 3.33 | 3.07 | −0.63 [−2.13, +0.82] | −0.26 [−1.11, +0.47] |
+| PureTD, selective 3-ply control | 6.04 | 3.45 | 3.21 | −2.83 [−5.31, −0.60] | −0.24 [−1.78, +1.04] |
+| Control mean with Stage 11R | 3.79 | 2.83 | 2.80 | −1.00 [−2.38, +0.31] | −0.03 [−0.86, +0.68] |
+
+The two primary dice streams gave v5 advantages of 0.90 and 0.36 PR over the original, and 0.22 and 0.30 PR over v4. The selective control reviewed 57 plays and changed 21 first cube actions. The control mean gave almost identical results for v4 and v5.
+
+**Keep the original Stage 12 network as the default.** The two referees rank the networks in opposite orders, and both primary intervals include zero. The result against v4 is sensitive to one position. Omitting seed `7500854` changes the primary v5 difference from −0.262 to +0.005 PR. PureTD doubles and gets a pass after v4's move and a take after v5's move at both depths. All positions remain in the reported comparisons. This benchmark measures checker choices under the stated money rules. It does not measure overall match strength or the app's separate double review.
+
+#### Reproduce Snake v5
+
+Keep the earlier run directories and use `NG`, `py`, `PYTHONPATH`, `run`, `v3`, `v4` and the asset variables from the preceding experiments. Use a fresh directory for `v5`. The app needs only its pinned Stage 12 assets and the v5 weight file to use the v5 profile.
+
+```sh
+v5="$PWD/local-data/snake-v5"
+export NEONDOJO_SNAKE_V5_WEIGHTS="$v5/snake-v5.weights"
+export VECLIB_MAXIMUM_THREADS=2
+experiment=tools.neongammon.snake_v5
+"$py" -m "$experiment" freeze "$NG" "$run" "$v3" "$v4" "$v5"
+for split in train valid; do
+  dir="$v5/$split"
+  cargo run --locked --release -p neongammon-engine --example snake_referee -- --critical-cube \
+    < "$dir/choices.jsonl" > "$dir/critical.jsonl"
+done
+"$py" -m "$experiment" train "$NG" "$v3" "$v4" "$v5" "$NEONDOJO_SNAKE_V5_WEIGHTS"
+mkdir -p "$v5/initial"
+cargo run --locked --release -p neongammon-engine --example snake_v4 -- --v5-baseline \
+  < "$v5/benchmark/roots.jsonl" > "$v5/initial/all.jsonl"
+"$py" -m "$experiment" initial "$v5"
+cargo run --locked --release -p neongammon-engine --example snake_v4 -- --v5 \
+  < "$v5/benchmark/roots.jsonl" > "$v5/benchmark/all.jsonl"
+"$py" -m "$experiment" prepare "$v5"
+for split in initial initial-repeat extra extra-repeat; do
+  dir="$v5/$split"
+  if test -s "$dir/choices.jsonl"; then
+    "$py" -m tools.neongammon.snake_v3 neon "$dir" --threads 5
+    cargo run --locked --release -p neongammon-engine --example snake_referee -- --first-cube \
+      < "$dir/choices.jsonl" > "$dir/first-cube.jsonl"
+    cargo run --locked --release -p neongammon-engine --example snake_referee -- --cube-control \
+      < "$dir/choices.jsonl" > "$dir/control.jsonl"
+  fi
+done
+"$py" -m "$experiment" report "$v5" > "$v5/benchmark/report.json"
+```
+
 ## Bundled assets
 
 NeonGammon uses the networks and the bearoff database of the NeonGammon 5.0.0 wheel (identical SHA-256-verified `stage11r` assets to 4.1.0/4.1.1, without the 3 retired Stage-9-only weights): the 21 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
@@ -133,7 +437,7 @@ NeonGammon uses 26 board entries: points 1–24 with positive values for the pla
 - **Rollouts.** Checker rollouts default to 1,296 trials per line (at most 20,736) at 2-ply with the bearoff database; cube rollouts default to 360 trials (at most 1,296), truncated after five half-moves at 1-ply. The limits come from `position_rollouts` in [configuration-options.json](https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json).
 - **Match scores.** Match evaluations support scores up to 25-away; games of a longer match outside that range are not analyzed.
 
-When playing, NeonGammon chooses among resulting boards, and the executed move notation comes from GNUbg's list of legal moves. On the last bear-off move NeonGammon can prefer a board that leaves playable dice unused; NeonDojo then uses the best-ranked board GNUbg accepts. NeonGammon does not provide GNUbg PR statistics.
+When playing, NeonGammon ranks resulting boards. NeonDojo selects the highest-ranked legal board and supplies the move notation. Complete eligible match analyses use NeonDojo PR v1.
 
 NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers) and one for all other work, each behind its own lock. A game analysis holds the general worker for the whole game but reserves CPU threads per request, so a bot move, hint or Study answer can run between its evaluations. NeonGammon analysis jobs start like GNUbg jobs, up to the number of simultaneous analysis jobs, but their games and single evaluations take turns on the general worker. Each engine duel keeps its own worker for each distinct NeonGammon profile. Benchmarks exclude all other engine work. A live NeonGammon play action has a 180-second deadline that includes waiting for engine access. Timeouts, cancellation and invalid results discard the worker. Cancelling native work other than a rollout stops waiting for it, but the computation finishes in the background. When an active NeonGammon game is created, opened or resumed, NeonDojo warms its bot worker in the background.
 

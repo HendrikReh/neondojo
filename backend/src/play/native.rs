@@ -95,7 +95,6 @@ pub(crate) async fn probe_native(engine: &Engine) -> anyhow::Result<()> {
 
 pub(super) async fn native(
     session: &PlaySession,
-    _path: &str,
     previous: Option<(&str, &str)>,
     action: &str,
     notation: Option<&str>,
@@ -128,7 +127,6 @@ pub(super) async fn native(
         return external::advance(
             session,
             &bot,
-            &session.rules_engine()?,
             previous,
             action,
             notation,
@@ -158,6 +156,11 @@ pub(super) async fn native(
         match_bots: None,
         cubeless: false,
     };
+    if session.is_human_vs_human() {
+        let mut table = super::table::Table::live(session, previous, &request)?;
+        let snapshot = table.step(&request).await?;
+        return Ok((snapshot, table.recording()));
+    }
     let engine = session.rules_engine()?;
     run_native(&engine, &request, previous.map(|(sgf, _)| sgf)).await
 }
@@ -338,7 +341,6 @@ pub(super) fn apply_snapshot(
 pub(crate) async fn benchmark_external_checker_turn(
     bot: &crate::engines::AnalysisEngine,
     plies: i32,
-    rules: &Engine,
     previous: (&str, &str),
     bot_player: i32,
     dice: [i32; 2],
@@ -355,5 +357,88 @@ pub(crate) async fn benchmark_external_checker_turn(
             external::ExternalBot::PureTd(puretd, plies)
         }
     };
-    external::benchmark_checker_turn(&bot, rules, previous, bot_player, dice).await
+    external::benchmark_checker_turn(&bot, previous, bot_player, dice).await
+}
+
+#[cfg(test)]
+mod standalone_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn manual_game_without_a_process() {
+        let mut session: PlaySession = serde_json::from_value(test_session_json(
+            Uuid::new_v4(),
+            json!({
+                "opponent":"human","human_player":0,"match_length":3,"manual_dice":true
+            }),
+        ))
+        .unwrap();
+        session.engine_snapshots.rules.gnubg_path = "/missing/gnubg".into();
+        stage_opening(&mut session, None).unwrap();
+        let mut saved = None::<(String, String)>;
+        for action in [
+            "opening_roll",
+            "start_opening_move",
+            "move",
+            "double",
+            "take",
+            "resign",
+        ] {
+            let previous = saved.as_ref().map(|(sgf, id)| (sgf.as_str(), id.as_str()));
+            let notation = (action == "move").then(|| session.legal_moves[0].notation.as_str());
+            let (snapshot, sgf) = native(
+                &session,
+                previous,
+                action,
+                notation,
+                (action == "resign").then_some(1),
+                (action == "opening_roll").then_some([2, 6]),
+            )
+            .await
+            .unwrap();
+            let id = apply_snapshot(&mut session, snapshot).unwrap();
+            saved = Some((sgf, id));
+        }
+        assert_eq!(session.scores, [0, 2]);
+        assert_eq!(session.winner, Some(1));
+        assert!(matches!(session.phase, PlayPhase::GameOver));
+        let sgf = saved.unwrap().0;
+        let (_, events) = crate::import::sgf::parse_native_sgf_source_moves(&sgf).unwrap();
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[0].player, 1);
+        assert_eq!(events[0].dice, [6, 2]);
+
+        // The pre-roll board and the saved game agree on Crawford status.
+        stage_opening(&mut session, Some(&sgf)).unwrap();
+        let crawford = |s: &PlaySession| {
+            use crate::backgammon::ids::{Field, MatchId};
+            MatchId::decode(&s.position.gnubg_match_id)
+                .unwrap()
+                .get(Field::CRAWFORD)
+        };
+        assert_eq!(crawford(&session), 1);
+        let mut saved = (sgf, String::new());
+        for action in ["opening_roll", "start_opening_move", "move", "resign"] {
+            let notation = (action == "move").then(|| session.legal_moves[0].notation.as_str());
+            let (snapshot, sgf) = native(
+                &session,
+                Some((&saved.0, &saved.1)),
+                action,
+                notation,
+                (action == "resign").then_some(1),
+                (action == "opening_roll").then_some([5, 1]),
+            )
+            .await
+            .unwrap();
+            saved = (sgf, apply_snapshot(&mut session, snapshot).unwrap());
+            assert_eq!(crawford(&session), 1);
+            assert!(!session.can_double);
+        }
+        assert_eq!(session.scores, [1, 2]);
+        stage_opening(&mut session, Some(&saved.0)).unwrap();
+        assert_eq!(crawford(&session), 0);
+        let (_, events) = crate::import::sgf::parse_native_sgf_source_moves(&saved.0).unwrap();
+        assert_eq!(events.len(), 6);
+    }
 }

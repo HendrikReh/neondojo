@@ -5,6 +5,7 @@
 
 pub mod board;
 pub mod cube;
+pub mod game;
 pub mod ids;
 pub mod notation;
 mod rules;

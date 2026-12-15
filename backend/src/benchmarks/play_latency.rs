@@ -1,5 +1,5 @@
 use super::BenchmarkRun;
-use crate::{api::AppState, engine::Engine, play::benchmark_checker_turn};
+use crate::{api::AppState, play::benchmark_checker_turn};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -42,14 +42,16 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
     match crate::engines::EngineId::require(engine)? {
         crate::engines::EngineId::Gnubg => {}
         crate::engines::EngineId::TachiAi => {
-            value.protocol_id = format!("tachiai-checker-turn-v1-{plies}ply-2threads-gnubg-rules");
+            value.protocol_id =
+                format!("tachiai-checker-turn-v2-{plies}ply-2threads-neondojo-rules");
         }
         crate::engines::EngineId::NeonGammonNative => {
             value.protocol_id =
-                format!("neongammon-checker-turn-v1-{plies}ply-2threads-gnubg-rules");
+                format!("neongammon-checker-turn-v2-{plies}ply-2threads-neondojo-rules");
         }
         crate::engines::EngineId::PureTd => {
-            value.protocol_id = format!("puretd-checker-turn-v1-{plies}ply-2threads-gnubg-rules");
+            value.protocol_id =
+                format!("puretd-checker-turn-v2-{plies}ply-2threads-neondojo-rules");
         }
     }
     Ok(value)
@@ -65,15 +67,6 @@ pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -
     let turns: Vec<Turn> = serde_json::from_str(TURNS)?;
     let engine = super::runner::saved_engine(store, run).await?;
     let startup = super::runner::prepare(store, run, token, &engine).await?;
-    let saved = super::runner::saved_snapshot(store, run.id).await?;
-    let rules = if let Some(saved) = saved {
-        let snapshot: crate::settings::EngineSnapshot =
-            serde_json::from_value(saved["engine"].clone())?;
-        Engine::new(snapshot.gnubg_path)
-            .with_expected_version(saved["rules_version"].as_str().map(str::to_owned))
-    } else {
-        Engine::new(run.engine_path.clone()).with_expected_version(Some(run.engine_version.clone()))
-    };
     engine
         .version()
         .await
@@ -97,7 +90,6 @@ pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -
                 crate::play::benchmark_external_checker_turn(
                     external,
                     run.plies,
-                    &rules,
                     (&turn.sgf, &turn.native_id),
                     turn.bot_player,
                     turn.dice,

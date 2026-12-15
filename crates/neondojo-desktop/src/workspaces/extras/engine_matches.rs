@@ -82,11 +82,11 @@ impl Default for SeriesDraft {
     fn default() -> Self {
         Self {
             a: Competitor {
-                engine_id: "gnubg".into(),
+                engine_id: "neongammon".into(),
                 plies: 2,
             },
             b: Competitor {
-                engine_id: "gnubg".into(),
+                engine_id: "puretd".into(),
                 plies: 1,
             },
             format: DuelFormat::Match,
@@ -466,7 +466,6 @@ impl EngineSeriesSetupDialog {
 
     fn can_submit(&self, cx: &App) -> bool {
         !self.busy.is_busy_cx(cx)
-            && self.engine_available("gnubg")
             && self.side_selectable(&self.draft.a)
             && self.side_selectable(&self.draft.b)
             && self.draft.to_create_request().is_ok()
@@ -899,11 +898,11 @@ impl Render for EngineSeriesSetupDialog {
                 )
             })
             .when(
-                !self.engines.is_empty() && !self.engine_available("gnubg"),
+                !self.engines.is_empty() && !self.engines.iter().any(|e| e.available),
                 |this| {
                     this.child(
                         StatusBanner::new(
-                            "duel-no-gnubg",
+                            "duel-no-engines",
                             BannerKind::Warning,
                             I18n::t(locale, "engine-match", "noEngines"),
                         )
@@ -2511,7 +2510,10 @@ mod tests {
                 plies: vec![1, 2, 3, 4],
             },
         ];
-        let (window, dialog) = open_series_setup(cx, SeriesDraft::default(), engines);
+        let mut draft = SeriesDraft::default();
+        draft.a.engine_id = "gnubg".into();
+        draft.b.engine_id = "gnubg".into();
+        let (window, dialog) = open_series_setup(cx, draft, engines);
         cx.update_window(window, |_, window, cx| {
             let a_engine = "duel-a-engine-group";
             let a_strength = "duel-a-strength-group";
