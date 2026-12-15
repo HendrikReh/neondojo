@@ -2713,7 +2713,7 @@
     "originalAvgLoss": "Ursprüngl. Verlust (Ø)",
     "positionUnavailable": "Die gespeicherte Stellung dieser Entscheidung ist nicht verfügbar.",
     "pr": "Erstversuch-PR",
-    "prUnavailableHint": "Das Erstversuchs-PR erfordert eine vollständige Analyse. Es zählen freie Steinzüge, knappe Dopplerentscheidungen und jedes Angebot samt Antwort.",
+    "prUnavailableHint": "Das Erstversuch-PR erfordert eine vollständige Analyse mit mindestens einer gewerteten Entscheidung. Es zählen nicht erzwungene Checkerzüge, knappe Dopplerentscheidungen und jedes Angebot samt Antwort.",
     "practiceAgain": "Erneut üben",
     "practiceAvgLoss": "Übungs-Verlust (Ø)",
     "previousMatch": "Vorheriger Treffer",
