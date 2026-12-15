@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use puretd_search::{BearoffLookup, BearoffStore};
 use sha2::{Digest, Sha256};
 
 use crate::EngineError;
@@ -63,6 +64,7 @@ fn binom(n: i32, k: i32) -> u32 {
 type Distribution = [u16; MAX_ROLLS];
 
 pub struct BearoffDb {
+    pub(crate) two_sided: Option<BearoffStore>,
     distributions: Vec<Distribution>,
     gammon_index: Vec<i32>,
     gammon: Vec<Distribution>,
@@ -142,6 +144,7 @@ impl BearoffDb {
         }
         let gammon = read_dists(index_at + index_bytes, n_gammon);
         Ok(Self {
+            two_sided: None,
             distributions,
             gammon_index,
             gammon,
@@ -192,6 +195,12 @@ impl BearoffDb {
     pub fn lookup_probs(&self, board: &Board, post_move: bool) -> Result<Probs, EngineError> {
         if !self.is_bearoff(board) {
             return Err(EngineError::InvalidBoard("not a bearoff position".into()));
+        }
+        if let Some(db) = &self.two_sided
+            && let Some(p) = db.ts_win_prob(&crate::stage12::bearoff_state(board, post_move))
+        {
+            let win = if post_move { 1.0 - p } else { p };
+            return Ok([win as f32, 0.0, 0.0, 0.0, 0.0]);
         }
         let p_idx = Self::player_index(board);
         let o_idx = Self::opponent_index(board);

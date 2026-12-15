@@ -288,12 +288,23 @@ impl Engine {
         validate_plies(plies)?;
         validate_board(board)?;
         let candidates = possible_boards(board, die1, die2)?;
+        let batch = self
+            .model
+            .deep
+            .as_ref()
+            .map(|_| self.candidate_probs(&candidates, board));
+        let candidate_probs = |i: usize, c: &Board| {
+            batch
+                .as_ref()
+                .map_or_else(|| self.evaluate_probs(c, board), |rows| rows[i])
+        };
         if plies == 1 {
             // Every play at 1-ply (`evaluate_board`): clamped probabilities.
             let mut moves: Vec<ScoredMove> = candidates
                 .iter()
-                .map(|c| {
-                    let mut probs = self.evaluate_probs(c, board);
+                .enumerate()
+                .map(|(i, c)| {
+                    let mut probs = candidate_probs(i, c);
                     clamp_probs_to_board(&mut probs, c);
                     let equity = compute_equity(&probs);
                     ScoredMove {
@@ -312,8 +323,9 @@ impl Engine {
         }
         let mut scored: Vec<(f64, Board, Probs)> = candidates
             .iter()
-            .map(|c| {
-                let mut probs = self.evaluate_probs(c, board);
+            .enumerate()
+            .map(|(i, c)| {
+                let mut probs = candidate_probs(i, c);
                 clamp_probs_to_board(&mut probs, c);
                 (compute_equity(&probs), *c, probs)
             })
@@ -408,10 +420,18 @@ impl Engine {
         validate_board(board)?;
         cube.validate()?;
         let probs = self.cubeless_probs(board, board, plies);
+        let ci = cube.cube_info(plies);
+        let equity = if self.model.uses_money(board, &ci) {
+            let (value, _) =
+                cubeful_equity(&self.checker_tree(board), &flip(board), &ci.flip(), plies);
+            -f64::from(value)
+        } else {
+            janowski_1ply_equity(&probs, board, cube)
+        };
         Ok(PostMove {
             probs,
             cubeless_equity: compute_equity(&probs),
-            cubeful_equity: janowski_1ply_equity(&probs, board, cube),
+            cubeful_equity: equity,
         })
     }
 }

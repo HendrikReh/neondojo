@@ -66,14 +66,40 @@ impl NeonGammonSnapshot {
         }
     }
 
+    /// Only new profiles consult the opt-in. Saved jobs always resolve by version.
+    pub(crate) fn selected(plies: i32, threads: u32) -> Result<Self> {
+        let model =
+            std::env::var_os("NEONDOJO_NEONGAMMON_MODEL").unwrap_or_else(|| "stage11r".into());
+        Self::for_model(plies, threads, model.to_str())
+    }
+
+    fn for_model(plies: i32, threads: u32, model: Option<&str>) -> Result<Self> {
+        match model {
+            Some("stage11r") => Ok(Self::native(plies, threads)),
+            Some("stage12") => Ok(Self {
+                package_version: super::native::STAGE12_VERSION.into(),
+                artifact_fingerprint: super::native::stage12_fingerprint().into(),
+                ..Self::native(plies, threads)
+            }),
+            _ => anyhow::bail!("NEONDOJO_NEONGAMMON_MODEL must be stage11r or stage12"),
+        }
+    }
+
     pub(crate) fn engine_id(&self) -> EngineId {
         EngineId::NeonGammonNative
     }
 
-    /// Whether the profile names the pinned release and its assets.
+    /// Whether the profile matches a pinned version and its exact asset set.
     pub fn has_verified_release_fingerprint(&self) -> bool {
-        self.package_version == super::native::PACKAGE_VERSION
-            && self.artifact_fingerprint == super::native::pinned_fingerprint()
+        match self.package_version.as_str() {
+            super::native::PACKAGE_VERSION => {
+                self.artifact_fingerprint == super::native::pinned_fingerprint()
+            }
+            super::native::STAGE12_VERSION => {
+                self.artifact_fingerprint == super::native::stage12_fingerprint()
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn describe(&self, cube_mode: &str) -> String {
@@ -100,11 +126,12 @@ impl NeonGammonSnapshot {
 
     /// The release a verified profile reproduces.
     pub fn known_fork(&self) -> Option<EngineFork> {
-        self.has_verified_release_fingerprint()
-            .then_some(EngineFork {
-                repository: REPOSITORY,
-                revision: REVISION,
-            })
+        (self.package_version == super::native::PACKAGE_VERSION
+            && self.has_verified_release_fingerprint())
+        .then_some(EngineFork {
+            repository: REPOSITORY,
+            revision: REVISION,
+        })
     }
 }
 
@@ -233,7 +260,10 @@ impl NeonGammonEngine {
             "Unsupported NeonGammon depth or thread count"
         );
         ensure!(
-            snapshot.package_version == super::native::PACKAGE_VERSION,
+            matches!(
+                snapshot.package_version.as_str(),
+                super::native::PACKAGE_VERSION | super::native::STAGE12_VERSION
+            ),
             "Unsupported NeonGammon package version"
         );
         ensure!(
@@ -326,7 +356,7 @@ impl NeonGammonEngine {
         );
         let mut snapshot = NeonGammonSnapshot {
             artifact_fingerprint: String::new(),
-            ..NeonGammonSnapshot::native(plies, threads)
+            ..NeonGammonSnapshot::selected(plies, threads)?
         };
         let identity = process::probe(&snapshot).await?;
         snapshot.artifact_fingerprint = identity.artifact_fingerprint;
@@ -848,6 +878,29 @@ mod tests {
             artifact_fingerprint: artifact_fingerprint.into(),
             ..NeonGammonSnapshot::native(2, 4)
         }
+    }
+
+    #[test]
+    fn stage12_has_an_independent_pinned_profile() {
+        let old = NeonGammonSnapshot::native(1, 2);
+        let new = NeonGammonSnapshot::for_model(1, 2, Some("stage12")).unwrap();
+        assert_ne!(old.artifact_fingerprint, new.artifact_fingerprint);
+        assert_ne!(old.package_version, new.package_version);
+        assert!(new.supports_rollouts());
+        assert!(new.known_fork().is_none());
+        assert!(
+            NeonGammonEngine::new(new.clone())
+                .unwrap()
+                .saved_version()
+                .unwrap()
+                .contains("stage12")
+        );
+        let mixed = NeonGammonSnapshot {
+            artifact_fingerprint: old.artifact_fingerprint,
+            ..new
+        };
+        assert!(!mixed.supports_rollouts());
+        assert!(NeonGammonSnapshot::for_model(1, 2, Some("stage13")).is_err());
     }
 
     #[test]

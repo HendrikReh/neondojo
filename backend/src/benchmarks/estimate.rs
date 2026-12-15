@@ -250,13 +250,14 @@ pub(crate) async fn estimate_match_analysis(
             crate::engines::native_assets_available()
                 .then(|| {
                     crate::engines::NeonGammonEngine::new(
-                        crate::engines::NeonGammonSnapshot::native(
+                        crate::engines::NeonGammonSnapshot::selected(
                             plies,
                             crate::settings::neongammon_threads(
                                 neongammon_threads,
                                 crate::settings::neongammon_default_analysis_threads(),
                             ),
-                        ),
+                        )
+                        .ok()?,
                     )
                     .ok()
                 })

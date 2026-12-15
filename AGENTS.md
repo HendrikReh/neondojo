@@ -6,7 +6,7 @@ NeonDojo is a local backgammon study and play app for Apple Silicon macOS. Desig
 
 1. Run `git status -sb`. Inspect `git diff` and `git diff --cached` for the affected paths. Preserve existing work. Give concurrent agents separate branches and worktrees. Reserve the main checkout for reviews, merges and running services.
 2. Read [backend/AGENTS.md](backend/AGENTS.md) for backend, database, migration, engine or persistence test changes. Use `rg` to trace the implementation, callers and tests. Check the [feature references](docs/reference/) and current code before following dated plans.
-3. For Rust work, check that `../puretd/rust` resolves **from the checkout root**. [Cargo](backend/Cargo.toml) needs the sibling source tree even for tests. If missing, link the matching PureTD checkout at `../puretd` without replacing an existing path. Keep Cargo output in the worktree’s own `target/`.
+3. For Rust work, check that `../puretd/rust` resolves **from the checkout root**. Both [the backend](backend/Cargo.toml) and [the NeonGammon engine](crates/neongammon-engine/Cargo.toml) require the [pinned PureTD revision](tools/puretd/revision) for reproducible builds. If missing, link the matching PureTD checkout at `../puretd` without replacing an existing path. Keep Cargo output in the worktree’s own `target/`.
 4. Make reversible decisions independently. Clarify ambiguities affecting rules, stored data, calculations or user behavior. Preserve behavior, file formats and errors outside the requested change.
 
 Get explicit authorization for destructive Git operations, database resets and user data deletion. Commit, push and publish only within the requested scope. Use disposable libraries for tests. Keep private matches, backups, credentials and engine assets out of Git. Use the app’s folder importer for [private demo data](docs/development/architecture.md#private-demo-data).
@@ -29,6 +29,12 @@ Get explicit authorization for destructive Git operations, database resets and u
 - **Engines.** Store, compare and display [XG/NeonGammon depths](docs/reference/settings.md#ply-convention). A raw neural-net evaluation is 1-ply. Convert native depths at the corresponding engine boundary. Surface failures from the selected engine without switching engines.
 - **Players.** Use [player scope](backend/src/player_scope/sqlite.rs) for real and virtual profiles and `player_match_sides` for rating eligibility. Catalogue the human side of bot matches under `neondojo`. Exclude assisted and running bot matches from ratings.
 - **Study.** Count cards by identity across decks. Recommendations count due cards belonging to a deck. Checking an answer evaluates the decision. Submitting a rating updates the card’s single shared [FSRS schedule](docs/reference/study.md#native-card-review-and-fsrs-scheduling).
+
+## NeonGammon Stage 12
+
+- Keep Stage 11R as the default. [Stage 12](docs/neongammon-native.md#experimental-stage-12) is an opt-in evaluator under `neongammon`. Scope `NEONDOJO_NEONGAMMON_MODEL=stage12` to the test process. Preserve the [version and fingerprint](backend/src/engines/neongammon.rs) of saved profiles and keep historical dice luck on Stage 11R. The `puretd` engine remains independent.
+- Train shared networks in [PureTD](https://github.com/HendrikReh/puretd). Verify both asset sets, including the [PureTD digests](tools/puretd/assets.sha256). In the [evaluator](crates/neongammon-engine/src/stage12.rs), convert Prob5 outputs from the next roller’s perspective to the mover’s. When the root selects Snake, keep it for [contact positions in the search](crates/neongammon-engine/src/tree.rs). Races and exact bearoffs follow their own paths. Use scalar money evaluation only outside Snake in eligible uncapped Jacoby games without beavers.
+- Follow the [Stage 12 checks](docs/neongammon-native.md#reproduce-the-stage-12-comparison) with `NEONDOJO_NEONGAMMON_ASSETS` and `NEONDOJO_PURETD_HOME` set. Some tests return early without them. Keep Stage 11R wheel parity separate. Before changing the default, validate the 0.6–0.8 raw 1-ply checker PR target on independent games without search, cube or bearoff lookup. Report uncertainty and check held-out backgames, cube decisions including direct money play, preset calibration, rollouts and 4-ply latency.
 
 ## Verification and handoff
 

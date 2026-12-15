@@ -36,7 +36,7 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 - **PureTD (0.1.6) — embedded:** Self-play reinforcement-learning Rust engine (`puretd-search` / `puretd-nn`) supporting 1–4 ply analysis (4-ply cube, 3-ply checker), 1–3 ply play and duels, practice grading, benchmarks, and all-core stratified variance-reduced rollouts. App bundles include its two 5L-Wide networks and `bg_bearoff_c.bin` (the published 2.3.0, 2.4.0, 2.4.1 and 2.5.0 archives lack them; set `NEONDOJO_PURETD_HOME` there); source builds bundle them from `local-data/puretd`, `NEONDOJO_PURETD_HOME`, or a sibling `../puretd/local-exports` directory ([PureTD](docs/reference/settings.md#puretd)).
 - **GNUbg (optional)** supports 1–5 ply analysis and 1–3 ply play. Playing against GNUbg requires embedded Python. Tested with GNUbg 1.08.003.
 - **TachiAI — optional:** Native Rust port of BGBlitz's evaluator (`crates/neondojo-tachiai`) for 1–4 ply analysis, play, duels, benchmarks, and bit-exact rollouts. NeonDojo never ships BGBlitz's weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) to read its `v6_192_nf` networks and Bebop bearoff database ([TachiAI](docs/reference/settings.md#tachiai)).
-- **Building from source:** Rust (tested with 1.100.1), Xcode with the Metal toolchain (`xcrun -f metal`), the sibling `../puretd` checkout at [v0.1.6](https://github.com/HendrikReh/puretd/releases/tag/v0.1.6) (referenced as path crates in `backend/Cargo.toml`), and extracted NeonGammon 5.0.0 assets under `local-data/`.
+- **Building from source:** Rust (tested with 1.100.1), Xcode with the Metal toolchain (`xcrun -f metal`), the sibling `../puretd` checkout at [v0.1.6](https://github.com/HendrikReh/puretd/releases/tag/v0.1.6) (required by [the backend](backend/Cargo.toml) and [the NeonGammon engine](crates/neongammon-engine/Cargo.toml)), and extracted NeonGammon 5.0.0 assets under `local-data/`.
 
 ### Library storage
 
@@ -59,6 +59,14 @@ After launching:
 
 1. **NeonGammon** is ready immediately as the default engine; check status dots in the workspace footer and full engine details in **NeonDojo → About NeonDojo**.
 2. Play and analyze with the bundled engines. If you choose GNUbg and need to verify its path or weights, use [**Settings → Engines → Check installation**](docs/user-guide/settings-and-extras.md#engines-on-this-computer).
+
+### Try NeonGammon Stage 12 from source
+
+**Stage 11R remains the default.** [Experimental Stage 12](docs/neongammon-native.md#experimental-stage-12) uses PureTD’s 5L-Wide Prob5 network alongside the Stage 11R Snake specialist. It also uses PureTD’s money network for eligible uncapped Jacoby games without beavers and its two-sided table for covered bearoffs. NeonGammon handles 1–4 ply checker search, cube rules, rollouts and difficulty presets. You can also select PureTD separately.
+
+Build the app above with both [NeonGammon](docs/neongammon-native.md#developer-setup) and [PureTD](docs/reference/settings.md#puretd) assets. Double-click [Stage12.command](tools/neongammon/Stage12.command) in Finder, select **NeonGammon** and check for `5.0.0+stage12.1` in **About NeonDojo**. The launcher keeps settings and a disposable library under `target/stage12/preview`. Cleaning `target/` deletes them. Launch the app normally to return to Stage 11R.
+
+On 5,109 raw 1-ply checker decisions scored against an XG 4-ply export, Stage 12 measured **0.880 PR** (95% interval 0.772–1.002). The sample contained no Snake positions. The [comparison and its limitations](docs/neongammon-native.md#reproduce-the-stage-12-comparison) explain why the **0.6–0.8 PR** target still needs independent validation.
 
 ---
 
@@ -109,6 +117,7 @@ The native app reads `~/Library/Application Support/NeonDojo/bootstrap.json` and
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `GNUBG_BIN` | `gnubg` | GNUbg executable fallback until saved in Settings (app also probes `/opt/homebrew/bin` and `/usr/local/bin`) |
+| `NEONDOJO_NEONGAMMON_MODEL` | `stage11r` | Set to `stage12` at launch for new NeonGammon profiles. Saved jobs, duels and playing sessions retain their original model. |
 | `NEONDOJO_NEONGAMMON_ASSETS` | bundled / `local-data/neongammon-5.0.0/assets` | Override directory for NeonGammon 5.0.0 models and `bearoff_1sided.db` |
 | `NEONDOJO_PURETD_HOME` | bundled (debug builds: `local-data/puretd` / sibling `puretd/local-exports`) | Directory holding PureTD's BGNV weights and `bg_bearoff_c.bin` |
 | `NEONDOJO_BGBLITZ_HOME` | `/Applications/BGBlitz` | Local BGBlitz installation directory for optional TachiAI weights and Bebop bearoff DB |

@@ -142,9 +142,7 @@ pub struct PostMove {
     pub cubeful_equity: f64,
 }
 
-/// The `stage11r` networks with the optional one-sided bearoff database:
-/// NeonGammon's 1-ply strategy (`BearoffStrategy` around the routed
-/// networks).
+/// The selected NeonGammon evaluator with optional bearoff tables.
 #[derive(Clone)]
 pub struct Engine {
     pub(crate) model: Arc<Stage11>,
@@ -265,16 +263,22 @@ impl Engine {
         let candidates = possible_boards(board, die1, die2)?;
         let probs_per = self.candidate_probs(&candidates, board);
         let ci = cube.cube_info(1);
+        let direct = self
+            .model
+            .money_scores(board, &candidates, self.bearoff.as_deref(), &ci);
         let m = cube.match_info;
         let money = m.is_money();
         let dead_cube = cube.max_cube_value > 0 && cube.cube_value >= cube.max_cube_value;
         Ok(candidates
             .iter()
             .zip(probs_per)
-            .map(|(candidate, mut probs)| {
+            .enumerate()
+            .map(|(i, (candidate, mut probs))| {
                 clamp_probs_to_board(&mut probs, candidate);
                 let cl = compute_equity(&probs);
-                let cf = if dead_cube {
+                let cf = if let Some(value) = direct.get(i) {
+                    f64::from(value)
+                } else if dead_cube {
                     if money {
                         cl
                     } else {
@@ -327,7 +331,10 @@ impl Engine {
             cubeless_equity: cubeless_equity_binding(&probs),
             cube_x,
             is_race: race,
-            decision: cube_decision_1ply(&probs, &ci, cube_x),
+            decision: self
+                .model
+                .money_decision(board, self.bearoff.as_deref(), &ci)
+                .unwrap_or_else(|| cube_decision_1ply(&probs, &ci, cube_x)),
         })
     }
 
@@ -346,7 +353,17 @@ impl Engine {
         Ok(PostMove {
             probs,
             cubeless_equity,
-            cubeful_equity: janowski_1ply_equity(&probs, board, cube),
+            cubeful_equity: self
+                .model
+                .money_scores(
+                    board,
+                    std::slice::from_ref(board),
+                    self.bearoff.as_deref(),
+                    &cube.cube_info(1),
+                )
+                .get(0)
+                .map(f64::from)
+                .unwrap_or_else(|| janowski_1ply_equity(&probs, board, cube)),
         })
     }
 }

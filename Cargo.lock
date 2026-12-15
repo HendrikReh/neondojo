@@ -4863,6 +4863,9 @@ name = "neongammon-engine"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "puretd-nn",
+ "puretd-search",
+ "puretd-sys",
  "rayon",
  "serde",
  "serde_json",

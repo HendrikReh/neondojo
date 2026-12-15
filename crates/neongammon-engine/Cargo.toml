@@ -7,6 +7,9 @@ description = "Rust port of the NeonGammon 5.0.0 runtime engine (evaluation, sea
 publish = false
 
 [dependencies]
+puretd-nn = { version = "=0.1.6", path = "../../../puretd/rust/puretd-nn" }
+puretd-search = { version = "=0.1.6", path = "../../../puretd/rust/puretd-search" }
+puretd-sys = { version = "=0.1.6", path = "../../../puretd/rust/puretd-sys" }
 rayon = "1"
 sha2 = "0.10"
 thiserror = "2"

@@ -31,6 +31,7 @@ pub mod nply;
 pub mod pubeval;
 pub mod rollout;
 pub mod routing;
+mod stage12;
 mod tree;
 
 pub use analysis::{CubeAction, CubeContext, Engine, PostMove, ScoredMove};
@@ -39,7 +40,7 @@ pub use board::{Board, GameResult, STARTING_BOARD};
 pub use cube::{CubeDecision, CubeInfo, CubeOwner};
 pub use difficulty::{Difficulty, DifficultyPolicy};
 pub use match_equity::MatchInfo;
-pub use model::Stage11;
+pub use model::{Evaluator, Stage11};
 pub use nn::Probs;
 pub use notation::move_notation;
 pub use rollout::{CubeActionRollout, PostMoveRollout, RolloutConfig, RolloutControl};
