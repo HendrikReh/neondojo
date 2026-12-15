@@ -3,7 +3,7 @@
 //! Covers Play engine, strength/ply (plus NeonGammon 2-ply top-2 re-evaluation),
 //! default play mode (Competition / Training / Coach / Tutor), Tutor threshold
 //! `DecimalInput`, automatic training analysis, checker color, match length,
-//! game sounds, and bear-off direction.
+//! and bear-off direction.
 
 use crate::i18n::current_locale;
 use crate::settings::draft_guard::SettingsDraft;
@@ -44,7 +44,6 @@ pub struct PlaySectionCallbacks {
     pub on_auto_analysis: PlayBoolHandler,
     pub on_human_player: PlayIntHandler,
     pub on_match_length: PlayIntHandler,
-    pub on_sounds: PlayBoolHandler,
     pub on_direction: PlayDirectionHandler,
 }
 
@@ -208,30 +207,13 @@ pub fn render_playing_section(
                     "playPreferencesGroup",
                 )))
                 .child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(14.0))
-                        .child(
-                            checker_color_radios(
-                                "settings-play-color-group",
-                                Some(play.human_player),
-                                locale,
-                                move |side, window, cx| (cb.on_human_player)(side, window, cx),
-                            )
-                            .disabled(disabled),
-                        )
-                        .child(
-                            Switch::new("settings-play-sounds")
-                                .flex_none()
-                                .label(I18n::t(locale, "profile", "play_sounds"))
-                                .checked(draft.draft_config.general.play_sounds)
-                                .disabled(disabled)
-                                .on_change(move |&checked, window, cx| {
-                                    (cb.on_sounds)(checked, window, cx)
-                                }),
-                        ),
+                    checker_color_radios(
+                        "settings-play-color-group",
+                        Some(play.human_player),
+                        locale,
+                        move |side, window, cx| (cb.on_human_player)(side, window, cx),
+                    )
+                    .disabled(disabled),
                 )
                 .child(length_row)
                 .child(

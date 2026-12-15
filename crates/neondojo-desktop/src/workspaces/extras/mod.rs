@@ -1,4 +1,4 @@
-//! Extras workspace: Engine Benchmark, Engine Duels, Database Backup and Game Sounds.
+//! Extras workspace: Engine Benchmark, Engine Duels, and Database Backup.
 //!
 //! Keeps the engine and backup tools mounted so live push subscriptions, active forms, and
 //! table state survive tab switches, persists the active tool in
@@ -9,7 +9,6 @@
 pub mod backup;
 pub mod benchmark;
 pub mod engine_matches;
-mod sounds;
 pub mod versions;
 
 use crate::events::WorkspaceEvent;
@@ -37,11 +36,10 @@ pub enum ExtrasTool {
     Benchmark,
     Duels,
     Backup,
-    Sounds,
 }
 
 impl ExtrasTool {
-    pub const ALL: &'static [Self] = &[Self::Benchmark, Self::Duels, Self::Backup, Self::Sounds];
+    pub const ALL: &'static [Self] = &[Self::Benchmark, Self::Duels, Self::Backup];
 
     /// Normalizes the saved tool ID.
     /// Unknown or retired values (such as `"versions"`) fall back to [`Self::Benchmark`].
@@ -49,7 +47,6 @@ impl ExtrasTool {
         match raw.trim().to_ascii_lowercase().as_str() {
             "duels" => Self::Duels,
             "backup" => Self::Backup,
-            "sounds" => Self::Sounds,
             _ => Self::Benchmark,
         }
     }
@@ -60,7 +57,6 @@ impl ExtrasTool {
             Self::Benchmark => "benchmark",
             Self::Duels => "duels",
             Self::Backup => "backup",
-            Self::Sounds => "sounds",
         }
     }
 
@@ -70,7 +66,6 @@ impl ExtrasTool {
             Self::Benchmark => "extras-tab-benchmark",
             Self::Duels => "extras-tab-duels",
             Self::Backup => "extras-tab-backup",
-            Self::Sounds => "extras-tab-sounds",
         }
     }
 }
@@ -87,7 +82,6 @@ pub struct ExtrasWorkspace {
     benchmark: Entity<BenchmarkWorkspace>,
     duels: Entity<EngineMatchWorkspace>,
     backup: Entity<DatabaseBackupWorkspace>,
-    preview: Option<neondojo_board::PlayAudioEngine>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -148,20 +142,12 @@ impl ExtrasWorkspace {
             ),
         );
 
-        subscriptions.push(
-            cx.observe_window_activation(window, |this: &mut Self, window, _| {
-                if !window.is_window_active() {
-                    this.stop_preview();
-                }
-            }),
-        );
         let mut workspace = Self {
             visible: true,
             tool: initial_tool,
             benchmark,
             duels,
             backup,
-            preview: None,
             _subscriptions: subscriptions,
         };
         workspace.sync_child_visibility(cx);
@@ -196,9 +182,6 @@ impl ExtrasWorkspace {
     fn sync_child_visibility(&mut self, cx: &mut Context<Self>) {
         let visible = self.visible;
         let tool = self.tool;
-        if !visible || tool != ExtrasTool::Sounds {
-            self.stop_preview();
-        }
         self.benchmark.update(cx, |child, cx| {
             child.set_visible(visible && tool == ExtrasTool::Benchmark, cx);
         });
@@ -226,8 +209,6 @@ impl Render for ExtrasWorkspace {
                 .element_id(ExtrasTool::Duels.tab_element_id()),
             TextNavItem::new("backup", I18n::t(locale, "database-backup", "title"))
                 .element_id(ExtrasTool::Backup.tab_element_id()),
-            TextNavItem::new("sounds", I18n::t(locale, "play", "sounds"))
-                .element_id(ExtrasTool::Sounds.tab_element_id()),
         ];
 
         let nav = TextNavBar::new("extras-sub-nav", nav_items)
@@ -246,7 +227,6 @@ impl Render for ExtrasWorkspace {
             ExtrasTool::Benchmark => self.benchmark.clone().into_any_element(),
             ExtrasTool::Duels => self.duels.clone().into_any_element(),
             ExtrasTool::Backup => self.backup.clone().into_any_element(),
-            ExtrasTool::Sounds => self.render_sounds(cx).into_any_element(),
         };
 
         div()
@@ -299,25 +279,11 @@ mod tests {
     };
 
     #[test]
-    fn every_sound_pair_has_a_localized_name_and_description() {
-        for pair in neondojo_board::audio::SoundPair::ALL {
-            for locale in neondojo_i18n::Locale::LANGUAGES {
-                for group in ["sound-pair", "sound-character"] {
-                    assert!(
-                        I18n::try_t(locale, group, pair.id).is_some(),
-                        "{locale} {group} {}",
-                        pair.id
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn select_tool_normalizes_known_and_unknown_values() {
         assert_eq!(ExtrasTool::parse_lossy("benchmark"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::parse_lossy("duels"), ExtrasTool::Duels);
         assert_eq!(ExtrasTool::parse_lossy("backup"), ExtrasTool::Backup);
+        assert_eq!(ExtrasTool::parse_lossy("sounds"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::parse_lossy("versions"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::parse_lossy("unknown"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::Duels.as_str(), "duels");
@@ -369,10 +335,10 @@ mod tests {
 
             // Switch across all tabs.
             assert!(window.try_find("extras-tab-versions").is_none());
+            assert!(window.try_find("extras-tab-sounds").is_none());
             for (input, expected, expected_panel_id) in [
                 ("duels", ExtrasTool::Duels, "engine-match-workspace"),
                 ("backup", ExtrasTool::Backup, "database-backup-workspace"),
-                ("sounds", ExtrasTool::Sounds, "sound-pairs"),
                 ("benchmark", ExtrasTool::Benchmark, "benchmark-workspace"),
             ] {
                 workspace.update(cx, |ws, cx| ws.select_tool(input, cx));
@@ -386,22 +352,8 @@ mod tests {
             }
 
             // Clicking sub-tab in TextNavBar switches tools too.
-            window.click("extras-tab-sounds", cx);
-            window.render_frame(cx);
-            assert_eq!(LocalUiState::sound_pair(cx).id, "original");
-            window.click("sound-preview-esche", cx);
-            assert!(workspace.read(cx).preview.is_some());
-            assert_eq!(LocalUiState::sound_pair(cx).id, "original");
-            window.click("sound-select-walnuss", cx);
-            window.render_frame(cx);
-            assert_eq!(LocalUiState::sound_pair(cx).id, "walnuss");
-            assert_eq!(window.find("sound-select-walnuss").checked(), Some(true));
-            assert_eq!(window.find("sound-select-original").checked(), Some(false));
-            window.click("sound-preview-filz", cx);
-            assert_eq!(LocalUiState::sound_pair(cx).id, "walnuss");
             window.click("extras-tab-backup", cx);
             window.render_frame(cx);
-            assert!(workspace.read(cx).preview.is_none());
             assert_eq!(workspace.read(cx).active_tool(), ExtrasTool::Backup);
 
             // Verify child events bubble cleanly to WorkspaceEvent.

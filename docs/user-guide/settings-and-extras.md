@@ -11,18 +11,11 @@ the board looks or choose how much help to get.
 | Keep two different sets of preferences | [Configuration profiles](#configuration-profiles) |
 | Tell NeonDojo which games are mine | [General](#general) |
 | Get fewer warnings | [Playing](#playing) and [Error grades](#error-grades) |
-| Change the dice and checker sounds | [Game sounds](#game-sounds) |
+| Change the dice and checker sounds | [Sounds](#sounds) |
 | Start playing or check a missing engine | [Engines on this computer](#engines-on-this-computer) |
 | Find out how long deeper analysis takes | [Benchmark](#benchmark) |
 
 ## Extras
-
-### Game sounds
-
-In **Extras → Game sounds**, use **Preview** to compare a roll and two moves.
-Select the name of a pair to use it on this Mac, including in the current game.
-Choose **Original** to restore the default. To mute play, use **Game sounds**
-in the match bar.
 
 ### Database backup
 
@@ -209,7 +202,19 @@ defaults. An existing match keeps the choices it started with.
 
 For fewer interruptions adjust the warning level or [change feedback mode](playing.md#play-modes).
 In Training, turn off **Open training analysis automatically** to ask for
-help only when you want it. **Game sounds** controls audio.
+help only when you want it.
+
+#### Sounds
+
+Open **Settings → Sounds** to turn **Game sounds** on or off. Use **Preview**
+to compare a roll and two moves without changing the selection. You can listen
+even with game sounds off.
+
+Select a pair and click **Apply** to use it for all games on this Mac.
+Choose **Original** to restore the default. The switch in the match bar
+still lets you mute a game immediately.
+
+[![Sounds with Game room selected and a Preview button for each dice and checker pair](images/settings-sounds.webp)](images/settings-sounds.webp)
 
 #### Engines
 

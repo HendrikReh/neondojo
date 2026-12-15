@@ -1,7 +1,7 @@
 //! Complete NeonDojo Settings & Profiles dialog.
 //!
 //! Hosts the categories (`General`, `Appearance`, `Analysis`, `Playing`,
-//! `Board`, `Engines`, `AI provider`, `Profiles`) in a 164px vertical `TextNavBar` sidebar
+//! `Sounds`, `Board`, `Engines`, `AI provider`, `Profiles`) in a vertical `TextNavBar` sidebar
 //! with a sticky footer, per-destination dirty tracking, `SettingsDraftGuardDialog`,
 //! live `BackendFacade` async persistence via `TokioBridge`, and offline/test fallback.
 
@@ -15,6 +15,7 @@ pub mod playing;
 pub mod profiles;
 mod prompts;
 pub(crate) mod provider;
+mod sounds;
 #[cfg(test)]
 mod tests;
 mod window_size;
@@ -55,9 +56,9 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
-    Window,
+    App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{InputEvent, InputState},
@@ -297,6 +298,7 @@ pub struct SettingsDialogView {
     tutor_threshold_input: Entity<DecimalInput>,
     arrow_opacity_slider: Entity<SliderState>,
     preview_board: Entity<BoardView>,
+    sound_preview: Option<neondojo_board::PlayAudioEngine>,
 
     // Async status & conflict flags
     busy: ModalBusyLock,
@@ -561,6 +563,11 @@ impl SettingsDialogView {
         }
 
         let mut subscriptions = Vec::new();
+        subscriptions.push(cx.observe_window_activation(window, |view, window, _| {
+            if !window.is_window_active() {
+                view.stop_sound_preview();
+            }
+        }));
         draft.prompts = prompts::PromptDraft::new(facade.as_ref());
         let prompt_inputs =
             prompts::PromptInputs::new(&draft.prompts, &mut subscriptions, window, cx);
@@ -660,6 +667,7 @@ impl SettingsDialogView {
             tutor_threshold_input,
             arrow_opacity_slider,
             preview_board,
+            sound_preview: None,
             busy,
             loading: false,
             saving: false,
@@ -832,6 +840,7 @@ impl SettingsDialogView {
                             my_id,
                         );
                         draft.window_size = view.draft.window_size.clone();
+                        draft.pending_sound_pair = view.draft.pending_sound_pair;
                         draft.prompts = view.draft.prompts.clone();
                         view.draft = draft;
                         view.sync_inputs_from_draft(window, cx);
@@ -882,6 +891,7 @@ impl SettingsDialogView {
         if self.saving {
             return;
         }
+        self.stop_sound_preview();
         if !self.draft.is_dirty() {
             self.continue_to(destination, window, cx);
             return;
@@ -977,7 +987,7 @@ impl SettingsDialogView {
     ) {
         let destinations = self.draft.dirty_destinations();
         if !destinations.backend() {
-            self.commit_window_size(window, cx);
+            self.commit_local_preferences(window, cx);
             if let Some(dest) = continue_after {
                 self.continue_to(dest, window, cx);
             }
@@ -1026,7 +1036,7 @@ impl SettingsDialogView {
             self.draft.saved_host = self.draft.draft_host.clone();
             self.draft.saved_my_player_profile = self.draft.draft_my_player_profile;
             self.draft.gnubg_edited = false;
-            self.commit_window_size(window, cx);
+            self.commit_local_preferences(window, cx);
             self.commit_live_ui_effects(window, cx);
             if let Some(dest) = continue_after {
                 self.continue_to(dest, window, cx);
@@ -1095,7 +1105,7 @@ impl SettingsDialogView {
         }
 
         if outcome.error.is_none() {
-            self.commit_window_size(window, cx);
+            self.commit_local_preferences(window, cx);
         }
         if committed_cfg || outcome.error.is_none() {
             self.commit_live_ui_effects(window, cx);
@@ -1117,6 +1127,28 @@ impl SettingsDialogView {
             }
         }
         cx.notify();
+    }
+
+    fn commit_local_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let size = self.draft.window_size.commit();
+        let pair = self.draft.pending_sound_pair.take();
+        if size.is_none() && pair.is_none() {
+            return;
+        }
+        cx.update_global::<LocalUiState, _>(|state, _| {
+            if let Some(size) = size {
+                state.window_size = size;
+            }
+            if let Some(id) = pair {
+                state.play_sound_pair = id.to_owned();
+            }
+            if let Some(path) = &self.persist_path {
+                state.save_debounced(path);
+            }
+        });
+        if size.is_some() {
+            crate::window_size::apply(window, cx);
+        }
     }
 
     fn commit_live_ui_effects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1621,6 +1653,9 @@ impl Render for SettingsDialogView {
                         move |id, window, cx| {
                             if let Some(next) = SettingsCategory::from_id(id) {
                                 ent.update(cx, |view, cx| {
+                                    if next != SettingsCategory::Sounds {
+                                        view.stop_sound_preview();
+                                    }
                                     if next == SettingsCategory::Profiles {
                                         view.request_destination(
                                             GuardedDestination::Profiles,
@@ -1837,15 +1872,6 @@ impl Render for SettingsDialogView {
                             });
                         }
                     }),
-                    on_sounds: Rc::new({
-                        let ent = entity.clone();
-                        move |sounds, _, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.draft.draft_config.general.play_sounds = sounds;
-                                cx.notify();
-                            });
-                        }
-                    }),
                     on_direction: Rc::new({
                         let ent = entity.clone();
                         move |dir: ConfigurationDirection, _, cx| {
@@ -1859,6 +1885,8 @@ impl Render for SettingsDialogView {
                 cx,
             )
             .into_any_element(),
+
+            SettingsCategory::Sounds => self.render_sounds(disabled, cx).into_any_element(),
 
             SettingsCategory::Board => render_board_section(
                 &self.draft.draft_config.appearance,

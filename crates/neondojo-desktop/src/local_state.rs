@@ -952,7 +952,7 @@ mod tests {
             }
             fs::write(&path, state.to_string()).unwrap();
             let loaded = LocalUiState::load_or_default(&path);
-            assert_eq!(loaded.extras_tool, "sounds");
+            assert_eq!(loaded.extras_tool, DEFAULT_EXTRAS_TOOL);
             assert_eq!(loaded.play_sound_pair, expected);
             assert!(!loaded.play_sounds);
         }
