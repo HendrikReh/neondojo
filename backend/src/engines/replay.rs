@@ -266,6 +266,7 @@ mod tests {
             AnalysisEngine, NeonGammonEngine, PureTdEngine, PureTdSnapshot, TachiEngine,
             TachiSnapshot,
         };
+        let workers = crate::engines::hold_workers().await;
         let engines = [
             AnalysisEngine::NeonGammon(
                 NeonGammonEngine::new(NeonGammonEngine::probe(1, 2).await.unwrap()).unwrap(),
@@ -287,6 +288,7 @@ mod tests {
             );
             assert_eq!(black.normalized_equity_loss, game.decisions[1].equity_loss);
         }
+        workers.release().await;
     }
 
     #[test]

@@ -4,6 +4,7 @@ use super::*;
 #[ignore = "requires NeonGammon assets"]
 async fn standalone_rating_reaches_match_library_and_player_history_without_gnubg() -> Result<()> {
     use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
+    let workers = crate::engines::hold_workers().await;
     let app = OnLibrary::open(MISSING_GNUBG, |s| s).await;
     let facade = &app.facade;
     let path =
@@ -50,6 +51,7 @@ async fn standalone_rating_reaches_match_library_and_player_history_without_gnub
         }
     }
     app.close().await;
+    workers.release().await;
     Ok(())
 }
 
