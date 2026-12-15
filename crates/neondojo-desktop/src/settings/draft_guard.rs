@@ -37,6 +37,7 @@ pub enum SettingsCategory {
     Appearance,
     Analysis,
     Play,
+    Sounds,
     Board,
     Engines,
     AiProvider,
@@ -49,6 +50,7 @@ impl SettingsCategory {
         Self::Appearance,
         Self::Analysis,
         Self::Play,
+        Self::Sounds,
         Self::Board,
         Self::Engines,
         Self::AiProvider,
@@ -61,6 +63,7 @@ impl SettingsCategory {
             Self::Appearance => "appearance",
             Self::Analysis => "analysis",
             Self::Play => "play",
+            Self::Sounds => "sounds",
             Self::Board => "board",
             Self::Engines => "engines",
             Self::AiProvider => "aiProvider",
@@ -94,7 +97,7 @@ pub enum GuardedDestination {
 /// 1. Active profile configuration (`save_configuration`)
 /// 2. Host-local engine paths & thread limits (`save_settings`)
 /// 3. Library "My player profile" (`set_my_player_profile`)
-/// 4. Local window sizing (`ui-state.json`)
+/// 4. Local window sizing and sound pair (`ui-state.json`)
 /// 5. Local assessment prompts (`assessment-prompts.json`)
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SaveDestinations {
@@ -102,12 +105,13 @@ pub struct SaveDestinations {
     pub host_engines: bool,
     pub my_player_profile: bool,
     pub window_size: bool,
+    pub sound_pair: bool,
     pub assessment_prompts: bool,
 }
 
 impl SaveDestinations {
     pub fn any(self) -> bool {
-        self.backend() || self.window_size || self.assessment_prompts
+        self.backend() || self.window_size || self.sound_pair || self.assessment_prompts
     }
 
     pub fn backend(self) -> bool {
@@ -128,6 +132,9 @@ impl SaveDestinations {
         }
         if self.window_size {
             parts.push(I18n::t(locale, "window-size", "applyHint"));
+        }
+        if self.sound_pair {
+            parts.push(I18n::t(locale, "sound-pair", "applyHint"));
         }
         if self.assessment_prompts {
             parts.push(I18n::t(locale, "settings", "promptApply"));
@@ -355,6 +362,7 @@ pub fn default_host_settings(gnubg_path: &str) -> AppSettings {
 #[derive(Debug, Clone)]
 pub struct SettingsDraft {
     pub(super) window_size: super::window_size::WindowDraft,
+    pub(super) pending_sound_pair: Option<&'static str>,
     pub(super) prompts: super::prompts::PromptDraft,
     pub saved_config: ProfileConfiguration,
     pub draft_config: ProfileConfiguration,
@@ -383,6 +391,7 @@ impl SettingsDraft {
         let tutor_threshold_str = format_threshold(config.play.tutor_threshold);
         Self {
             window_size: Default::default(),
+            pending_sound_pair: None,
             prompts: Default::default(),
             saved_config: config.clone(),
             draft_config: config,
@@ -441,6 +450,7 @@ impl SettingsDraft {
             host_engines: host_dirty,
             my_player_profile: my_profile_dirty,
             window_size: self.window_size.dirty(),
+            sound_pair: self.pending_sound_pair.is_some(),
             assessment_prompts: self.prompts.dirty(),
         }
     }
@@ -461,6 +471,7 @@ impl SettingsDraft {
     /// Discards all unapplied edits.
     pub fn discard(&mut self) {
         self.window_size.discard();
+        self.pending_sound_pair = None;
         self.prompts.discard();
         self.draft_config = self.saved_config.clone();
         self.draft_host = self.saved_host.clone();

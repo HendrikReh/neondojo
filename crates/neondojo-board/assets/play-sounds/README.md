@@ -11,7 +11,7 @@ The 100 ms checker sound layers pitch-shifted impacts from `Roll 2d12.wav` with 
 
 Regenerate these four files with `python3 tools/prepare_play_sounds.py`. The script copies WAV recordings unchanged and uses FFmpeg to decode AU recordings to 16-bit PCM. It preserves sample rates, channels and duration.
 
-## Extras → Game sounds
+## Settings → Sounds
 
 The ten numbered alternatives in `pairs/<id>/` are finished 24-bit stereo recordings at 44.1 kHz. Each `roll.wav` and `move.wav` uses impacts from `Roll 2d12.wav` with related pitch, timing and board resonance. The preparation script leaves them untouched.
 

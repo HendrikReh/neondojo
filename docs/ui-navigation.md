@@ -541,8 +541,12 @@ to **Manage opening books**.
 NeonGammon selected, **Strength for future games** includes
 **2-ply + Top-2 (10 mEq)** in addition to fixed depths, saved in the active
 configuration profile. The next group contains the default play mode and
-automatic training analysis. Game sounds and bear-off direction are grouped
-below them.
+automatic training analysis. Checker color, match length and bear-off
+direction are grouped below them.
+
+**Sounds** follows **Playing** in the sidebar. The **Game sounds** switch
+controls game audio. Each dice and checker pair has a **Preview** button
+that works even when muted. **Apply** saves the selected pair for this Mac.
 
 Closing Settings or opening Profiles, Opening books, or Benchmark with an
 unapplied draft asks whether to apply it, discard it, or keep editing. Escape

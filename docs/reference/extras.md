@@ -11,21 +11,6 @@ runs, check the [engine versions](#version-information) as well as the depth.
 
 ---
 
-## Game sounds
-
-Open **Extras → Game sounds** to choose a pair of dice and checker sounds.
-**Preview** plays one roll followed by two checker moves, even when game sounds
-are muted. Previewing a different pair leaves your selection in place.
-Starting another preview or leaving the panel stops the previous one.
-
-Select **Original** or one of the ten numbered pairs. NeonDojo saves the choice
-on this Mac and uses it from the next roll or move, including in an open match.
-Bear-offs use the checker sound. Hits and cube offers keep their own sounds.
-The [Game sounds switch](playing.md#animation-and-game-sounds) still controls
-playback during games.
-
----
-
 ## Version information
 
 Open **NeonDojo → About NeonDojo** in the macOS menu bar to inspect:

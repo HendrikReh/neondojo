@@ -2,7 +2,6 @@
 use super::SettingsDialogView;
 use crate::{
     i18n::current_locale,
-    local_state::LocalUiState,
     theme::{NeonTheme, NeonTypographyExt},
     ui::{
         action_button::ActionButton, icons::ActionIconName, searchable_select::searchable_select,
@@ -10,8 +9,8 @@ use crate::{
     window_size::{Preset, WindowSizePref, available, current, dimensions, minimum_frame},
 };
 use gpui_kit::{
-    AppContext, BorrowAppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, Styled, Subscription, TestSupportExt, Window,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::{
         Disableable,
@@ -134,6 +133,15 @@ impl WindowDraft {
         Some(next)
     }
 
+    pub(super) fn commit(&mut self) -> Option<WindowSizePref> {
+        let next = self.parsed()?;
+        if self.saved == next {
+            return None;
+        }
+        self.saved = next;
+        Some(next)
+    }
+
     pub(super) fn dirty(&self) -> bool {
         self.parsed() != Some(self.saved)
     }
@@ -221,22 +229,6 @@ impl SettingsDialogView {
             }
         }
         cx.notify();
-    }
-
-    pub(super) fn commit_window_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = &mut self.draft.window_size;
-        if !draft.dirty() {
-            return;
-        }
-        let Some(next) = draft.parsed() else { return };
-        cx.update_global::<LocalUiState, _>(|state, _| {
-            state.window_size = next;
-            if let Some(path) = &self.persist_path {
-                state.save_debounced(path);
-            }
-        });
-        draft.saved = next;
-        crate::window_size::apply(window, cx);
     }
 
     pub(super) fn window_section(

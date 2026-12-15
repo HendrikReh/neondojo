@@ -2,6 +2,21 @@ use super::*;
 use gpui_kit::{BorrowAppContext, Role, TestAppContext, WindowOptions, test::TestWindowExt};
 use neondojo::configuration::{ConfigurationBookProvider, ConfigurationEngine, ConfigurationScope};
 
+#[test]
+fn every_sound_pair_has_a_localized_name_and_description() {
+    for pair in neondojo_board::audio::SoundPair::ALL {
+        for locale in neondojo_i18n::Locale::LANGUAGES {
+            for group in ["sound-pair", "sound-character"] {
+                assert!(
+                    I18n::try_t(locale, group, pair.id).is_some(),
+                    "{locale} {group} {}",
+                    pair.id
+                );
+            }
+        }
+    }
+}
+
 fn open_settings(
     cx: &mut TestAppContext,
     category: SettingsCategory,
@@ -373,7 +388,73 @@ fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn playing_switches_show_profile_values_and_save_on_apply(cx: &mut TestAppContext) {
+fn sound_pairs_preview_discard_and_apply_locally_even_when_muted(cx: &mut TestAppContext) {
+    let (handle, settings) = open_settings_with_state(
+        cx,
+        SettingsCategory::Sounds,
+        LocalUiState {
+            play_sounds: false,
+            play_sound_pair: "spielsaal".into(),
+            ..Default::default()
+        },
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ui-state.json");
+    cx.update_window(handle, |_, window, cx| {
+        settings.update(cx, |view, _| view.persist_path = Some(path.clone()));
+        window.render_frame(cx);
+        assert_eq!(window.find("settings-play-sounds").checked(), Some(false));
+        assert_eq!(window.find("sound-select-spielsaal").checked(), Some(true));
+        assert_eq!(
+            window
+                .within("sound-pairs")
+                .find_all_by_role(Role::RadioButton)
+                .len(),
+            11
+        );
+        window.click("sound-preview-esche", cx);
+        assert!(settings.read(cx).sound_preview.is_some());
+        assert!(!settings.read(cx).is_dirty());
+
+        window.click("sound-select-filz", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("sound-select-filz").checked(), Some(true));
+        assert_eq!(LocalUiState::sound_pair(cx).id, "spielsaal");
+        window.click("settings-cat-play", cx);
+        window.render_frame(cx);
+        assert!(settings.read(cx).sound_preview.is_none());
+        window.click("settings-cat-sounds", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("sound-select-filz").checked(), Some(true));
+        settings.update(cx, |view, cx| {
+            view.draft.discard();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("sound-select-spielsaal").checked(), Some(true));
+        assert!(!settings.read(cx).is_dirty());
+
+        window.click("sound-select-original", cx);
+        window.render_frame(cx);
+        let destinations = settings.read(cx).draft.dirty_destinations();
+        assert!(destinations.sound_pair);
+        assert!(!destinations.backend());
+        window.click("sound-preview-esche", cx);
+        window.click("settings-modal-apply", cx);
+        assert_eq!(LocalUiState::sound_pair(cx).id, "original");
+        assert!(!settings.read(cx).is_dirty());
+        window.click("settings-modal-done", cx);
+        assert!(settings.read(cx).sound_preview.is_none());
+    })
+    .unwrap();
+    LocalUiState::flush_pending_saves();
+    let saved = LocalUiState::load_or_default(&path);
+    assert_eq!(saved.play_sound_pair, "original");
+    assert!(!saved.play_sounds);
+}
+
+#[gpui_kit::test]
+fn playing_and_sounds_switches_share_the_profile_draft(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::Play);
     cx.update_window(window, |_, window, cx| {
         let sounds = "settings-play-sounds";
@@ -386,18 +467,18 @@ fn playing_switches_show_profile_values_and_save_on_apply(cx: &mut TestAppContex
             cx.notify();
         });
         window.render_frame(cx);
-        assert_eq!(
-            window
-                .within("settings-modal-body")
-                .find_all_by_role(Role::Switch)
-                .len(),
-            2
-        );
-        assert_eq!(window.find(sounds).checked(), Some(false));
+        assert!(window.try_find(sounds).is_none());
         assert_eq!(window.find(automatic).checked(), Some(true));
+        window.click("settings-cat-sounds", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(automatic).is_none());
+        assert_eq!(window.find(sounds).checked(), Some(false));
         window.click(sounds, cx);
         window.render_frame(cx);
         assert_eq!(window.find(sounds).checked(), Some(true));
+        window.click("sound-select-walnuss", cx);
+        window.click("settings-cat-play", cx);
+        window.render_frame(cx);
         assert_eq!(window.find(automatic).checked(), Some(true));
         window.click(automatic, cx);
         window.render_frame(cx);
@@ -408,6 +489,7 @@ fn playing_switches_show_profile_values_and_save_on_apply(cx: &mut TestAppContex
         window.click("settings-modal-apply", cx);
         let draft = &settings.read(cx).draft;
         assert!(draft.saved_config.general.play_sounds);
+        assert_eq!(LocalUiState::sound_pair(cx).id, "walnuss");
         assert!(!draft.saved_config.play.training_auto_analysis);
         assert!(!draft.is_dirty());
     })
