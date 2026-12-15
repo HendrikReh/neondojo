@@ -76,6 +76,50 @@ In the five-point archive, Stage 12 scored 0.886 on checker decisions and 1.962 
 
 Keep Stage 12 experimental pending independent checks of the 0.6–0.8 raw checker PR target, cube decisions, preset calibration and deep-search latency. Reuse the PureTD training pipeline for future weights. The app verifies the pinned files in `tools/puretd/assets.sha256` and never discovers new checkpoints automatically.
 
+### Stage 12.1 independent checker benchmark
+
+GNU Backgammon plays both sides of 800 new money games without the cube or Jacoby. A separate deterministic dice stream per game skips opening doubles. GNUbg scores **every legal play** at native 2-ply (3-ply in NeonDojo), with deterministic internal pruning and no root move filters. The three evaluators under test have no influence on the trajectories or selection. They choose at raw 1-ply without search, cube or bearoff lookup. Terminal outcomes follow the rules.
+
+Use GNUbg with embedded Python, a checkout of the PureTD revision pinned in `tools/puretd/revision` and the two asset variables [above](#reproduce-the-stage-12-comparison). Run from the NeonDojo root. Replace `../bgsage` with the standalone NeonGammon checkout containing the local benchmarks and training files.
+
+```sh
+python3 tools/neongammon/generate_stage12.py target/stage121/standard --workers 6
+python3 tools/neongammon/holdout_stage12.py target/stage121/standard ../bgsage target/stage121/results
+```
+
+- After an interruption, repeat the generation command with the same binary, settings and generator to complete the remaining games. Keep the game files, generator snapshot, configuration and SHA-256 manifest together. To score another candidate, reuse the sealed archive and choose a new results directory. The scorer builds the release example unless supplied with `--binary`.
+- The scorer checks the archived dice, continuity, terminal result and hashes. The Rust example independently checks equality of the complete set of legal resulting boards, including single moves and passes. Missing alternatives invalidate the run. Passes and forced moves do not count toward PR.
+- Drop any decision whose board or any legal successor appears in the exclusion sources, ignoring dice and checking both player orientations. Keep the first eligible occurrence of each root. This removes many common openings and endings and changes the position mix. Earlier self-play histories are incomplete, so overlap with all training data cannot be ruled out.
+- The default seed is `12120261215`. A full run requires at least 25,000 retained decisions. For a smoke test, generate with `--games 4` in a separate folder and score with `--pilot`. Use a fresh `--seed` for subsequent independent tests. Reserve `protected.jsonl` for exclusion from training and supply it to the scorer of the next independent sample with `--exclude` (repeatable, one JSON object per line with `board` and optional `candidates`).
+- `report.md` lists the largest losses and the 24 Stage 11R root categories. In contact pairs the mover comes first. Only the separate race category has broken contact. `decisions.jsonl` records each reference and selected play, dice, Position ID, game and turn (both zero-based). `report.json` includes the source digests, model fingerprint, paired differences and loss shares. Compare the source digests before comparing runs. Keep these files local.
+
+Checker PR is 500 times the mean equity loss. Each type contributes its PR weighted by its share of decisions. The 95% intervals use 10,000 paired bootstrap draws of entire games. A type represented in just one game has no interval. Small groups are exploratory. The intervals measure sampling uncertainty and omit any systematic error of the referee.
+
+To check the most costly mistakes, run the following command against the original archive with the same GNUbg binary. It reproduces the native 2-ply scores for every alternative on each Stage 12 loss of at least 80 mEq (the configured blunder threshold), then evaluates all of them at native 3-ply. The separate `blunders-native3.json` is a diagnostic sample selected by loss. Substituting these scores into the overall PR would bias the comparison.
+
+```sh
+python3 tools/neongammon/recheck_stage12.py target/stage121/standard target/stage121/results
+```
+
+#### December 15, 2026 results
+
+GNUbg 1.08.003 produced 45,140 rolls. Screening against 2,674,191 distinct boards from 178 local sources left **31,365 decisions** with 644,276 legal alternatives. The SHA-256 of `protected.jsonl` was `7b8dcd17de3bdfeddf63b0995d9e5b00013408a43d14466aad05a75166ad1e19`. Use that digest to check that a repeat run retained the same boards, dice and alternatives.
+
+| Selection | Decisions | Games | Stage 11R PR | Stage 12 PR | Stage 12 95% interval | Contribution to total PR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All | 31,365 | 800 | 1.581 | 0.670 | 0.629–0.712 | 0.670 |
+| Pure race | 5,609 | 769 | 0.399 | 0.125 | 0.090–0.166 | 0.022 |
+| All contact | 25,756 | 800 | 1.838 | 0.788 | 0.740–0.838 | 0.647 |
+| Racing vs racing | 2,015 | 390 | 2.464 | 1.021 | 0.844–1.206 | 0.066 |
+| Attacking vs anchoring | 2,639 | 567 | 1.838 | 0.763 | 0.669–0.862 | 0.064 |
+| Anchoring vs racing | 2,058 | 592 | 2.252 | 0.952 | 0.779–1.164 | 0.062 |
+| Early containment | 185 | 54 | 3.044 | 2.727 | 1.209–4.576 | 0.016 |
+| Massive backgame | 140 | 15 | 3.844 | 3.074 | 1.870–4.537 | 0.014 |
+
+The last five rows are subsets of contact. The three most costly types together accounted for 28.7% of the total loss. Stage 12 lost at least 20 mEq on 600 decisions, including 10 losses of at least 80 mEq. The paired change from Stage 11R was −0.911 PR (95% interval −0.973 to −0.849). No retained position triggered Snake, so Prob5 alone made the same choices as Stage 12. The result falls within the target range against this referee. See the [separate Snake experiments](#snake-specialists-and-selective-double-review) for specialist coverage. An independent stronger reference is still needed before promoting the model. The GNUbg and XG measurements differ in both sample and referee and cannot establish a change in strength over time.
+
+Six of the ten losses of at least 80 mEq remained above that threshold at native 3-ply. In game 456, turn 37 (Position ID `2QIAAMb7BgUAAA`, roll 21), the deeper search preferred Stage 12's 7/6 7/5. In game 442, two early containment losses remained above 120 mEq. Keeping the two decisions together in the bootstrap accounts for their shared game.
+
 ### Snake specialists and selective double review
 
 The specialists and the double review are opt-in. Set `NEONDOJO_NEONGAMMON_MODEL` before launching the executable directly. The Finder launcher always selects `stage12`. Each experimental profile needs only the matching weight file in addition to the Stage 12 assets. Set the corresponding variable to its local path. These files stay outside the app bundle and Git. A missing or mismatched checkpoint fails the probe.

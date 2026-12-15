@@ -15,6 +15,9 @@ struct Decision {
     board: Board,
     dice: [i32; 2],
     candidates: Vec<Board>,
+    // Historical XG exports carry a shortlist. Stage 12.1 requires the full set.
+    #[serde(default)]
+    complete: bool,
 }
 
 #[derive(Deserialize)]
@@ -98,7 +101,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Decision {
             board,
             dice,
-            candidates,
+            mut candidates,
+            complete,
         } = serde_json::from_str(&line)?;
         validate_board(&board)?;
         if check_game_over(&board) != GameResult::NotOver {
@@ -106,7 +110,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let legal = possible_boards(&board, dice[0], dice[1])?;
-        if candidates.iter().any(|b| !legal.contains(b)) {
+        if complete {
+            candidates.sort_unstable();
+            if candidates != legal {
+                return Err(
+                    format!("Incomplete or invalid legal plays at row {}", index + 1).into(),
+                );
+            }
+        } else if candidates.iter().any(|b| !legal.contains(b)) {
             println!("{}", json!({"excluded":"illegal_alternative"}));
             continue;
         }
@@ -124,7 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         println!(
             "{}",
-            json!({"slot":slot, "race":is_race(&board),
+            json!({"slot":slot, "race":is_race(&board), "legal_count":legal.len(),
             "picks":[legal[stage11],legal[prob5],legal[stage12]]})
         );
     }
