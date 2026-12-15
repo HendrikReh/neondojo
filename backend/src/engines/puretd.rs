@@ -691,9 +691,17 @@ fn evaluate_successor(
             let mover_mwc = if after.is_game_over() {
                 ctx.terminal_win_mwc(after.game_result(), met)
             } else {
-                let opp_ctx = ctx.flipped();
+                // Match the streaming search's reply filter on a shared handle.
+                // The single-board API reads its filter from the engine config.
+                let mut config = *eng.config();
+                if puretd_depth == 2 {
+                    config.level1_filter = AnalysisPreset::Analysis2Ply.level1_filter();
+                }
                 let opp_mwc = eng
-                    .eval_match_pre_cube(after, opp_ctx, puretd_depth)
+                    .with_met(Arc::clone(met))
+                    .with_config(config)
+                    .map_err(search_err)?
+                    .eval_match_pre_cube(after, ctx.flipped(), puretd_depth)
                     .map_err(search_err)?;
                 1.0 - opp_mwc
             };
@@ -712,11 +720,8 @@ pub(crate) struct PureTdCubeChoice {
     pub take: bool,
 }
 
-/// Evaluate all legal checker plays for `dice` at `neondojo_plies` (`1..=4`),
-/// returning candidates sorted best-first (or a single `"Cannot move"` entry on
-/// a forced pass). At NeonDojo `4-ply` (`AnalysisPreset::Analysis3PlyCube`),
-/// checker search is capped at PureTD `2-ply` (NeonDojo `3-ply`) and each
-/// candidate records its truthful `3-ply` depth.
+/// PureTD ranks match plays by depth first, then equity. A screened move
+/// retains its earlier score. Even at 4-ply, checker search caps at 3-ply.
 fn checker_plays(
     loaded: &LoadedPureTd,
     turn: &Turn,
@@ -814,7 +819,7 @@ fn checker_plays(
                         notation: text,
                         equity: eq,
                         probabilities: probs.to_vec(),
-                        plies: Some(checker_neondojo_plies),
+                        plies: Some(i32::from(m.depth) + 1),
                     },
                     after: board_to_absolute(&m.state),
                 });
@@ -1051,16 +1056,15 @@ fn path_notation(turn: &Turn, after: [i32; 26]) -> Option<String> {
     })
 }
 
-/// Rank legal plays, ensuring the actually played board `after` is included
-/// (evaluating `after` alone at `neondojo_plies` if the 3-ply root filter
-/// pruned it) and breaks exact equity ties in favor of the played move.
-fn with_played(
+/// Match review and practice grade one board. Live feedback compares every
+/// legal board, so it needs all of them at the requested checker depth.
+fn graded_plays(
     loaded: &LoadedPureTd,
     turn: &Turn,
     neondojo_plies: i32,
     cubeful: bool,
-    after: [i32; 26],
-) -> Result<(Vec<Candidate>, usize)> {
+    played: Option<[i32; 26]>,
+) -> Result<Vec<Scored>> {
     let dice = turn.dice.context("Missing dice")?;
     let mut scored = checker_plays(
         loaded,
@@ -1070,19 +1074,35 @@ fn with_played(
         cubeful,
         AnalysisPreset::Analysis2Ply,
     )?;
-    if !scored.iter().any(|s| s.after == after) {
-        let checker_depth =
-            puretd_plies(neondojo_plies)?.min(AnalysisPreset::Analysis3PlyCube.checker_max_depth());
-        let checker_neondojo_plies = neondojo_plies.min(3);
-        let after_board = board_from_absolute(&after, 1 - turn.player)?;
-        let (equity, probs) =
-            evaluate_successor(loaded, turn, &after_board, checker_depth, cubeful)?;
+    let checker_neondojo_plies = neondojo_plies.min(3);
+    let checker_depth = puretd_plies(checker_neondojo_plies)?;
+    let evaluate = |after: &[i32; 26]| {
+        let board = board_from_absolute(after, 1 - turn.player)?;
+        evaluate_successor(loaded, turn, &board, checker_depth, cubeful)
+    };
+    let mut rerank = false;
+    for play in &mut scored {
+        if played.is_some_and(|after| play.after != after)
+            || play.candidate.plies == Some(checker_neondojo_plies)
+        {
+            continue;
+        }
+        let (equity, probs) = evaluate(&play.after)?;
+        play.candidate.equity = equity;
+        play.candidate.probabilities = probs.to_vec();
+        play.candidate.plies = Some(checker_neondojo_plies);
+        rerank = true;
+    }
+    if let Some(after) = played
+        && !scored.iter().any(|s| s.after == after)
+    {
         let notation = if after == turn.absolute {
             "Cannot move".into()
         } else {
             path_notation(turn, after).context("The played board is not a legal play")?
         };
-        let played_cand = Scored {
+        let (equity, probs) = evaluate(&after)?;
+        scored.push(Scored {
             candidate: Candidate {
                 rank: 0,
                 path: (after != turn.absolute).then(|| notation.clone()),
@@ -1092,13 +1112,29 @@ fn with_played(
                 plies: Some(checker_neondojo_plies),
             },
             after,
-        };
-        let index = scored
-            .iter()
-            .position(|s| s.candidate.equity < played_cand.candidate.equity)
-            .unwrap_or(scored.len());
-        scored.insert(index, played_cand);
+        });
+        rerank = true;
     }
+    if rerank {
+        scored.sort_by(|a, b| {
+            b.candidate
+                .plies
+                .cmp(&a.candidate.plies)
+                .then_with(|| b.candidate.equity.total_cmp(&a.candidate.equity))
+        });
+    }
+    Ok(scored)
+}
+
+/// Break exact equity ties in favor of the played move.
+fn with_played(
+    loaded: &LoadedPureTd,
+    turn: &Turn,
+    neondojo_plies: i32,
+    cubeful: bool,
+    after: [i32; 26],
+) -> Result<(Vec<Candidate>, usize)> {
+    let mut scored = graded_plays(loaded, turn, neondojo_plies, cubeful, Some(after))?;
     let mut played = scored
         .iter()
         .position(|s| s.after == after)
@@ -1277,16 +1313,7 @@ impl PureTdEngine {
         );
         let cubeful = !self.snapshot.cubeless;
         let scored = self
-            .run(move |loaded| {
-                checker_plays(
-                    loaded,
-                    &turn,
-                    dice,
-                    plies,
-                    cubeful,
-                    AnalysisPreset::Analysis2Ply,
-                )
-            })
+            .run(move |loaded| graded_plays(loaded, &turn, plies, cubeful, None))
             .await?;
         Ok(scored
             .into_iter()
@@ -2079,6 +2106,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn real_puretd_deepens_a_screened_play_before_grading() {
+        if puretd_home().is_none() {
+            return;
+        }
+        let snapshot = PureTdSnapshot::probe(2).await.unwrap();
+        let loaded = load(&snapshot).unwrap();
+        let pid = ids::position_id(&crate::backgammon::initial_board(), 0);
+        let mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [3, 1]);
+        let turn = Turn::decode(&pid, &mid).unwrap();
+        let preset = AnalysisPreset::Analysis2Ply;
+        let raw = checker_plays(&loaded, &turn, (3, 1), 3, true, preset).unwrap();
+        let screened = raw
+            .iter()
+            .find(|s| s.candidate.plies < Some(3))
+            .expect("the opening has more legal plays than the root filter keeps");
+        let after = screened.after;
+        // Independent reference: search every root move, keeping the same
+        // reply filter as the streaming search.
+        let Scoring::Match { ctx } = turn.scoring else {
+            panic!("expected match play");
+        };
+        let eng = &loaded.prob5_match;
+        let mut config = *eng.config();
+        config.level1_filter = preset.level1_filter();
+        let reference = eng
+            .with_met(Arc::clone(eng.met()))
+            .with_config(config)
+            .unwrap()
+            .analyze_match_moves_at_depth(&turn.board, (3, 1), ctx, 2)
+            .unwrap();
+        let expected = reference
+            .iter()
+            .find(|m| board_to_absolute(&m.state) == after)
+            .unwrap();
+        assert_eq!(expected.depth, 2);
+        let full = match_mwc_to_emg(expected.mwc, &ctx, eng.met());
+        assert_ne!(screened.candidate.equity, full);
+        let engine = PureTdEngine::new(snapshot);
+        for depth in [3, 4] {
+            let (analysis, played) = engine
+                .analyze_played(&pid, &mid, depth, after)
+                .await
+                .unwrap();
+            let moves = &analysis.candidates;
+            assert_eq!(moves.len(), raw.len());
+            assert_eq!(moves[played].notation, screened.candidate.notation);
+            assert_eq!(moves[played].plies, Some(3));
+            assert!((moves[played].equity - full).abs() < 1e-10);
+            assert!(moves[0].equity >= moves[played].equity);
+            assert!(moves.iter().any(|m| matches!(m.plies, Some(1 | 2))));
+            assert!(moves.windows(2).all(|pair| {
+                pair[0].plies > pair[1].plies
+                    || (pair[0].plies == pair[1].plies && pair[0].equity >= pair[1].equity)
+            }));
+        }
+        let feedback = engine.legal_plays(&pid, &mid, 3).await.unwrap();
+        assert_eq!(feedback.len(), reference.len());
+        for choice in feedback {
+            let m = reference
+                .iter()
+                .find(|m| board_to_absolute(&m.state) == choice.after)
+                .unwrap();
+            assert!((choice.equity - match_mwc_to_emg(m.mwc, &ctx, eng.met())).abs() < 1e-10);
+        }
+    }
+
+    #[tokio::test]
     async fn real_puretd_evaluates_money_match_cube_and_forced_pass() {
         let Some(_) = puretd_home() else {
             return;
@@ -2213,11 +2307,12 @@ mod tests {
             .filter(|d| d.kind == "checker")
             .collect();
         assert_eq!(checkers4.len(), 2);
-        assert!(
-            checkers4
-                .iter()
-                .all(|d| d.checker_candidates.iter().all(|c| c.plies == Some(3)))
-        );
+        assert!(checkers4.iter().all(|d| {
+            d.checker_candidates[0].plies == Some(3)
+                && d.checker_candidates
+                    .iter()
+                    .all(|c| matches!(c.plies, Some(1..=3)))
+        }));
 
         // Legal plays (used by live play tutor feedback) and analyze_played (practice grading).
         let plays = engine.legal_plays(&pid, &money_mid, 1).await.unwrap();
