@@ -547,12 +547,16 @@ impl SettingsDraft {
 /// Whether two host settings agree on the fields that only `save_settings`
 /// writes: the GNUbg path, thread limits and parallel analysis jobs.
 pub(crate) fn same_host_fields(a: &AppSettings, b: &AppSettings) -> bool {
-    a.gnubg_path == b.gnubg_path
-        && a.gnubg_threads == b.gnubg_threads
-        && a.gnubg_play_threads == b.gnubg_play_threads
+    same_gnubg_fields(a, b)
         && a.neongammon_threads == b.neongammon_threads
         && a.neongammon_play_threads == b.neongammon_play_threads
         && a.parallel_analysis_jobs == b.parallel_analysis_jobs
+}
+
+pub(super) fn same_gnubg_fields(a: &AppSettings, b: &AppSettings) -> bool {
+    a.gnubg_path == b.gnubg_path
+        && a.gnubg_threads == b.gnubg_threads
+        && a.gnubg_play_threads == b.gnubg_play_threads
 }
 
 fn copy_host_fields(from: &AppSettings, to: &mut AppSettings) {

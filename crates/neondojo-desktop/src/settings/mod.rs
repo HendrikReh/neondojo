@@ -319,10 +319,13 @@ pub struct SettingsDialogView {
     gnubg_check_generation: u64,
 }
 
-/// Result of checking the applied GNUbg configuration.
-pub(crate) struct GnubgInstallationChecked(pub bool);
+/// Refresh analysis after a host settings save or an explicit installation check.
+pub(crate) struct EngineSettingsUpdated {
+    /// Only present when the applied GNUbg installation was checked.
+    pub gnubg_available: Option<bool>,
+}
 
-impl EventEmitter<GnubgInstallationChecked> for SettingsDialogView {}
+impl EventEmitter<EngineSettingsUpdated> for SettingsDialogView {}
 
 impl SettingsDialogView {
     #[allow(clippy::too_many_arguments)]
@@ -1091,10 +1094,13 @@ impl SettingsDialogView {
                 .rebase_profile(cfg_state.current_configuration, cfg_state.revision);
         }
         if let Some(host) = outcome.saved_host {
+            let checked_gnubg = !draft_guard::same_gnubg_fields(&self.draft.saved_host, &host);
             self.draft.saved_host = host.clone();
             self.draft.draft_host = host;
             self.draft.gnubg_edited = false;
-            cx.emit(GnubgInstallationChecked(true));
+            cx.emit(EngineSettingsUpdated {
+                gnubg_available: checked_gnubg.then_some(true),
+            });
         } else if let Some(latest) = outcome.latest_host {
             self.draft.rebase_host(latest);
         }
@@ -1281,7 +1287,9 @@ impl SettingsDialogView {
                 if view.draft.saved_host.gnubg_path == path
                     && view.draft.saved_host.gnubg_threads == threads
                 {
-                    cx.emit(GnubgInstallationChecked(res.is_ok()));
+                    cx.emit(EngineSettingsUpdated {
+                        gnubg_available: Some(res.is_ok()),
+                    });
                 }
                 match res {
                     Ok(ok) => {

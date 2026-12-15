@@ -43,7 +43,7 @@ use crate::keybindings::{
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
 use crate::settings::{
-    AppliedSettingsEvent, GnubgInstallationChecked, SavedPlayDefaults, SettingsDialogView,
+    AppliedSettingsEvent, EngineSettingsUpdated, SavedPlayDefaults, SettingsDialogView,
     open_settings_dialog,
 };
 use crate::startup_profile::{
@@ -2250,8 +2250,10 @@ impl AppShell {
                 });
             })),
         );
-        cx.subscribe(&view, |shell, _, result: &GnubgInstallationChecked, cx| {
-            shell.set_gnubg_availability(result.0, cx);
+        cx.subscribe(&view, |shell, _, update: &EngineSettingsUpdated, cx| {
+            if let Some(available) = update.gnubg_available {
+                shell.set_gnubg_availability(available, cx);
+            }
             if let Some(analysis) = &shell.workspaces.analysis {
                 let jobs = analysis.read(cx).job_controller.clone();
                 jobs.update(cx, |state, cx| state.refresh_engines(false, cx));
@@ -3575,7 +3577,9 @@ impl Render for ShellFooterView {
             ("neongammon", "NeonGammon", status.neongammon_health),
             ("puretd", "PureTD", status.puretd_health),
             ("tachiai", "TachiAI", status.tachiai_health),
-        ];
+        ]
+        .into_iter()
+        .filter(|(_, _, health)| *health == EngineHealth::Ready);
         let palette_label = I18n::t(locale, "ui-appearance", p.id.as_str());
         let mode_label = I18n::t(
             locale,
@@ -3616,7 +3620,7 @@ impl Render for ShellFooterView {
                         .h_flex()
                         .items_center()
                         .gap(px(10.0))
-                        .children(engines.into_iter().map(|(id, name, health)| {
+                        .children(engines.map(|(id, name, health)| {
                             let label = FooterEngineStatus::engine_label(locale, name, health);
                             let focus = window
                                 .use_keyed_state(
@@ -4390,6 +4394,48 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn footer_only_shows_ready_engines(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.set_engine_status(
+                    FooterEngineStatus {
+                        gnubg_health: EngineHealth::Unavailable,
+                        neongammon_health: EngineHealth::Ready,
+                        puretd_health: EngineHealth::Busy,
+                        tachiai_health: EngineHealth::Warning,
+                    },
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert!(window.find("footer-neongammon-trigger").visible());
+            assert!(window.try_find("footer-gnubg-trigger").is_none());
+            assert!(window.try_find("footer-puretd-trigger").is_none());
+            assert!(window.try_find("footer-tachiai-trigger").is_none());
+
+            shell.update(cx, |shell, cx| shell.set_gnubg_availability(true, cx));
+            window.render_frame(cx);
+            assert!(window.find("footer-gnubg-trigger").visible());
+
+            shell.update(cx, |shell, cx| shell.set_gnubg_availability(false, cx));
+            window.render_frame(cx);
+            assert!(window.try_find("footer-gnubg-trigger").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn footer_fits_all_engine_indicators_at_minimum_width(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{Bounds, WindowBounds, WindowOptions, size, test::TestWindowExt};
 
@@ -4413,7 +4459,7 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.active_jobs = 3;
-                shell.sync_footer_chrome(cx);
+                shell.set_engine_status(FooterEngineStatus::all(EngineHealth::Ready), cx);
             });
             window.render_frame(cx);
             let footer = window.find("app-footer").bounds();

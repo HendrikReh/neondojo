@@ -1123,6 +1123,41 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     );
 }
 
+#[gpui_kit::test]
+fn applying_host_settings_refreshes_analysis_without_assuming_gnubg_is_ready(
+    cx: &mut TestAppContext,
+) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Engines);
+    let updates = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _subscription = cx.update(|cx| {
+        let updates = updates.clone();
+        cx.subscribe(&settings, move |_, update: &EngineSettingsUpdated, _| {
+            updates.borrow_mut().push(update.gnubg_available);
+        })
+    });
+
+    let mut host = settings.read_with(cx, |view, _| view.draft.saved_host.clone());
+    let apply = |cx: &mut TestAppContext, host| {
+        let outcome = ApplyDraftOutcome {
+            saved_host: Some(host),
+            ..Default::default()
+        };
+        cx.update_window(window, |_, window, cx| {
+            settings.update(cx, |view, cx| {
+                view.apply_draft_outcome(outcome, None, window, cx);
+            });
+        })
+        .unwrap();
+    };
+    host.parallel_analysis_jobs = Some(2);
+    apply(cx, host.clone());
+    assert_eq!(*updates.borrow(), [None]);
+
+    host.gnubg_path = "/verified/gnubg".into();
+    apply(cx, host);
+    assert_eq!(*updates.borrow(), [None, Some(true)]);
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 async fn only_checks_of_the_saved_gnubg_installation_update_health(cx: &mut TestAppContext) {
@@ -1143,7 +1178,7 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
 
     let (window, settings) = open_settings(cx, SettingsCategory::Engines);
-    let verification_count = Rc::new(Cell::new(0));
+    let checked = Rc::new(Cell::new(None));
     let _subscription = cx.update(|cx| {
         cx.background_executor().allow_parking();
         TokioBridge::init(cx).unwrap();
@@ -1152,9 +1187,9 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
             view.facade = Some(facade);
             view.draft.draft_host.gnubg_path = binary.to_str().unwrap().into();
         });
-        let verification_count = verification_count.clone();
-        cx.subscribe(&settings, move |_, status: &GnubgInstallationChecked, _| {
-            verification_count.set(if status.0 { 1 } else { 2 });
+        let checked = checked.clone();
+        cx.subscribe(&settings, move |_, update: &EngineSettingsUpdated, _| {
+            checked.set(update.gnubg_available);
         })
     });
 
@@ -1176,7 +1211,7 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
                 settings.read(cx).draft.gnubg_checked_version.as_deref(),
                 Some("GNU Backgammon fixture")
             );
-            assert_eq!(verification_count.get(), usize::from(saved));
+            assert_eq!(checked.get(), saved.then_some(true));
         });
     }
     std::fs::rename(&binary, dir.path().join("moved")).unwrap();
@@ -1189,7 +1224,7 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
         })
         .unwrap();
     task.await;
-    assert_eq!(verification_count.get(), 2);
+    assert_eq!(checked.get(), Some(false));
 }
 
 /// Backend stand-in that keeps the version rules of the real stores: a
