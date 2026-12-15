@@ -187,7 +187,9 @@ impl PlayWorkspace {
                 }
             }
             if is_new_cube_offer(prev, session) {
-                self.animation_entity.read(cx).play_cue(PlaySoundKind::Cube);
+                self.animation_entity
+                    .read(cx)
+                    .play_cue(PlaySoundKind::Cube, cx);
             }
         }
 

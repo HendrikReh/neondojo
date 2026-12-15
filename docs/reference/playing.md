@@ -96,7 +96,7 @@ After a match or money game, **Learning review** lists up to three evaluated hum
 ### Animation and game sounds
 
 - **Animation:** Opening rolls, bot turns, hits to the bar, bear-offs to the tray (stacks over five show a numeric count), and step undos animate smoothly with Core Video pacing on macOS. During a local checker flight, one click on a legal next source is queued. A queued step never confirms a turn. macOS Reduce Motion shortens playback. Use **S** or **Skip playback** to finish a bot animation or replay immediately.
-- **Game sounds:** Toggle immediately via **Game sounds** in the match bar or **Settings → Playing → Game sounds**. Plays bundled PCM WAV audio decoded from `sounds/` (`rollingDice.au`, `move.au`, `hit22.wav`, `double.au`). Loading checkpoints, hovering, undoing, and already-sounded confirmations stay silent; audio errors never interrupt play. To regenerate the bundled WAV files in `crates/neondojo-board/assets/play-sounds/`, run `python3 tools/prepare_play_sounds.py` with FFmpeg installed.
+- **Game sounds** can be toggled immediately in the match bar or via **Settings → Playing → Game sounds**. In [Extras → Game sounds](extras.md#game-sounds), preview and select the dice and checker sounds. **Original** uses `Roll 2d12.wav` and `checkerMove.wav`. Bear-offs use the checker sound. Hits and cube offers have separate sounds. Loading checkpoints, hovering, undoing, and already-sounded confirmations stay silent. Audio errors never interrupt play.
 
 ### Session persistence and rules engine
 

@@ -4,7 +4,8 @@
 //! `~/Library/Application Support/NeonDojo/ui-state.json` on macOS.
 
 use crate::theme::{NeonPaletteId, ThemeMode};
-use gpui_kit::Global;
+use gpui_kit::{App, Global};
+use neondojo_board::audio::SoundPair;
 use neondojo_rules::options::analysis_board_width_bounds;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -484,6 +485,8 @@ pub struct LocalUiState {
     pub move_preview_arrow_opacity: i32,
     #[serde(default = "default_true")]
     pub play_sounds: bool,
+    #[serde(default = "default_sound_pair")]
+    pub play_sound_pair: String,
     #[serde(default)]
     pub play_options: crate::workspaces::play::PlayOptions,
     #[serde(default)]
@@ -559,6 +562,7 @@ impl Default for LocalUiState {
             move_preview_arrow_color: default_move_preview_arrow_color(),
             move_preview_arrow_opacity: default_move_preview_arrow_opacity(),
             play_sounds: true,
+            play_sound_pair: default_sound_pair(),
             play_options: Default::default(),
             play_marks: Default::default(),
             workspace_selection: None,
@@ -584,6 +588,12 @@ impl Default for LocalUiState {
 }
 
 impl LocalUiState {
+    pub(crate) fn sound_pair(cx: &App) -> &'static SoundPair {
+        cx.try_global::<Self>()
+            .map(|state| SoundPair::by_id(&state.play_sound_pair))
+            .unwrap_or(&SoundPair::ORIGINAL)
+    }
+
     /// Returns the NeonDojo application-support directory.
     ///
     /// On macOS this resolves to `~/Library/Application Support/NeonDojo`.
@@ -682,9 +692,10 @@ impl LocalUiState {
         if let Some(width) = &mut self.study_board_width {
             *width = (*width).clamp(360, 1680);
         }
-        if !matches!(self.extras_tool.as_str(), "benchmark" | "duels" | "backup") {
-            self.extras_tool = default_extras_tool();
-        }
+        self.extras_tool = crate::workspaces::extras::ExtrasTool::parse_lossy(&self.extras_tool)
+            .as_str()
+            .to_owned();
+        self.play_sound_pair = SoundPair::by_id(&self.play_sound_pair).id.to_owned();
         if self.study.deck_id.trim().is_empty() {
             self.study.deck_id = default_deck_id();
         }
@@ -870,6 +881,10 @@ fn default_extras_tool() -> String {
     DEFAULT_EXTRAS_TOOL.to_string()
 }
 
+fn default_sound_pair() -> String {
+    SoundPair::ORIGINAL.id.to_owned()
+}
+
 fn default_deck_id() -> String {
     ALL_CARDS_DECK.to_string()
 }
@@ -920,6 +935,27 @@ mod tests {
             .unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(saved["tables"], tables);
+    }
+
+    #[test]
+    fn sound_pair_survives_relaunch_and_unknown_ids_preserve_other_preferences() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("ui-state.json");
+        for (pair, expected) in [
+            (None, "original"),
+            (Some("spielsaal"), "spielsaal"),
+            (Some("retired"), "original"),
+        ] {
+            let mut state = serde_json::json!({"extras_tool":"sounds","play_sounds":false});
+            if let Some(id) = pair {
+                state["play_sound_pair"] = id.into();
+            }
+            fs::write(&path, state.to_string()).unwrap();
+            let loaded = LocalUiState::load_or_default(&path);
+            assert_eq!(loaded.extras_tool, "sounds");
+            assert_eq!(loaded.play_sound_pair, expected);
+            assert!(!loaded.play_sounds);
+        }
     }
 
     #[test]

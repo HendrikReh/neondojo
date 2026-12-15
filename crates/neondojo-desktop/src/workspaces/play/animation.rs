@@ -10,8 +10,9 @@
 //! - session reload / cancel (`cancel`)
 //! - `Z` undo (`reverse_frame` carries `sound: None`).
 
+use crate::local_state::LocalUiState;
 use crate::workspaces::play::interruption::PlayActionKind;
-use gpui_kit::{Context, EventEmitter, WeakEntity, Window};
+use gpui_kit::{App, Context, EventEmitter, WeakEntity, Window};
 use neondojo_board::{
     ActiveVisual, BoardAnimationState, BoardView, PlayAudioEngine, PlayFrame, PlaySoundKind,
 };
@@ -216,10 +217,8 @@ impl PlayAnimationEntity {
 
     /// Plays a standalone cue (such as `PlaySoundKind::Cube` on a new bot double)
     /// only while visible and unmuted.
-    pub fn play_cue(&self, kind: PlaySoundKind) {
-        if self.visible {
-            self.audio.play_one(kind);
-        }
+    pub fn play_cue(&self, kind: PlaySoundKind, cx: &App) {
+        self.dispatch_tick_sounds(&[kind], cx);
     }
 
     /// Starts or clears the indeterminate rolling-dice animation while waiting
@@ -291,7 +290,7 @@ impl PlayAnimationEntity {
 
         // Immediately sample t=0 so the first visual & cue fire without 1-frame delay.
         let tick = self.state.sample(now);
-        self.dispatch_tick_sounds(&tick.sounds);
+        self.dispatch_tick_sounds(&tick.sounds, cx);
         self.current_visual = tick.visual;
         self.push_visual_to_board(Some(now), cx);
 
@@ -342,7 +341,7 @@ impl PlayAnimationEntity {
         let prev_key = self.stage_key();
         self.tick_count = self.tick_count.saturating_add(1);
         let tick = self.state.sample(now);
-        self.dispatch_tick_sounds(&tick.sounds);
+        self.dispatch_tick_sounds(&tick.sounds, cx);
         self.current_visual = tick.visual;
 
         let settled = !tick.needs_next_frame && !self.state.is_active();
@@ -366,9 +365,10 @@ impl PlayAnimationEntity {
         }
     }
 
-    fn dispatch_tick_sounds(&self, sounds: &[PlaySoundKind]) {
+    fn dispatch_tick_sounds(&self, sounds: &[PlaySoundKind], cx: &App) {
         if self.visible && !sounds.is_empty() {
-            self.audio.play(sounds);
+            self.audio
+                .play_with_pair(LocalUiState::sound_pair(cx), sounds);
         }
     }
 

@@ -11,10 +11,18 @@ the board looks or choose how much help to get.
 | Keep two different sets of preferences | [Configuration profiles](#configuration-profiles) |
 | Tell NeonDojo which games are mine | [General](#general) |
 | Get fewer warnings | [Playing](#playing) and [Error grades](#error-grades) |
+| Change the dice and checker sounds | [Game sounds](#game-sounds) |
 | Start playing or check a missing engine | [Engines on this computer](#engines-on-this-computer) |
 | Find out how long deeper analysis takes | [Benchmark](#benchmark) |
 
 ## Extras
+
+### Game sounds
+
+In **Extras → Game sounds**, use **Preview** to compare a roll and two moves.
+Select the name of a pair to use it on this Mac, including in the current game.
+Choose **Original** to restore the default. To mute play, use **Game sounds**
+in the match bar.
 
 ### Database backup
 

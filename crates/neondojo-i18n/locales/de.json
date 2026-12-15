@@ -1549,6 +1549,36 @@
     "title": "Was die Züge unterscheidet",
     "win": "Gewinnchance: {best} nach dem besten Zug, {played} nach dem gewählten Zug."
   },
+  "sound-pair": {
+    "title": "Würfel und Checker",
+    "help": "Wähle ein Klangpaar für alle Partien auf diesem Mac. Vorhören spielt einen Wurf und zwei Züge ab, ohne die Auswahl zu ändern.",
+    "preview": "Vorhören",
+    "listen": "{name} vorhören",
+    "original": "Original",
+    "esche": "Esche",
+    "walnuss": "Walnuss",
+    "filz": "Filz",
+    "turnier": "Turnier",
+    "wuerfelbecher": "Würfelbecher",
+    "blitz": "Blitz",
+    "acryl": "Acryl",
+    "leder": "Leder",
+    "bakelit": "Bakelit",
+    "spielsaal": "Spielsaal"
+  },
+  "sound-character": {
+    "original": "Langer Würfelwurf, kurzer Checkerzug",
+    "esche": "Trocken und ausgewogen",
+    "walnuss": "Tief und voll",
+    "filz": "Sanft und gedämpft",
+    "turnier": "Schnell und deutlich",
+    "wuerfelbecher": "Mit kurzem Schütteln",
+    "blitz": "Sehr kurz und direkt",
+    "acryl": "Hell und knackig",
+    "leder": "Weich und bassbetont",
+    "bakelit": "Zwei markante Anschläge",
+    "spielsaal": "Räumlich mit langem Ausklang"
+  },
   "play": {
     "filterHistory": "Verlauf filtern",
     "cardHelp": "Öffne den Zug in der Analyse. Schließe dort eine Analyse ab, um unterstützte Entscheidungen einem Lernstapel hinzuzufügen.",

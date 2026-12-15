@@ -25,6 +25,61 @@ const ROLLING_DICE_WAV: &[u8] = include_bytes!("../assets/play-sounds/rolling-di
 const CHECKER_HIT_WAV: &[u8] = include_bytes!("../assets/play-sounds/checker-hit.wav");
 const CUBE_DOUBLE_WAV: &[u8] = include_bytes!("../assets/play-sounds/cube-double.wav");
 
+/// One matched roll and checker recording. The ID is also the local preference key.
+pub struct SoundPair {
+    pub id: &'static str,
+    roll: &'static [u8],
+    movement: &'static [u8],
+}
+
+macro_rules! pair {
+    ($id:literal) => {
+        SoundPair {
+            id: $id,
+            roll: include_bytes!(concat!("../assets/play-sounds/pairs/", $id, "/roll.wav")),
+            movement: include_bytes!(concat!("../assets/play-sounds/pairs/", $id, "/move.wav")),
+        }
+    };
+}
+
+impl SoundPair {
+    pub const ORIGINAL: Self = Self {
+        id: "original",
+        roll: ROLLING_DICE_WAV,
+        movement: CHECKER_MOVE_WAV,
+    };
+
+    pub const ALL: &'static [Self] = &[
+        Self::ORIGINAL,
+        pair!("esche"),
+        pair!("walnuss"),
+        pair!("filz"),
+        pair!("turnier"),
+        pair!("wuerfelbecher"),
+        pair!("blitz"),
+        pair!("acryl"),
+        pair!("leder"),
+        pair!("bakelit"),
+        pair!("spielsaal"),
+    ];
+
+    pub fn by_id(id: &str) -> &'static Self {
+        Self::ALL
+            .iter()
+            .find(|pair| pair.id == id)
+            .unwrap_or(&Self::ORIGINAL)
+    }
+
+    const fn wav_bytes(&self, kind: PlaySoundKind) -> &'static [u8] {
+        match kind {
+            PlaySoundKind::Move | PlaySoundKind::BearOff => self.movement,
+            PlaySoundKind::Roll => self.roll,
+            PlaySoundKind::Hit => CHECKER_HIT_WAV,
+            PlaySoundKind::Cube => CUBE_DOUBLE_WAV,
+        }
+    }
+}
+
 /// Logical play sound cues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlaySoundKind {
@@ -38,15 +93,9 @@ pub enum PlaySoundKind {
 impl PlaySoundKind {
     /// Returns the embedded canonical PCM WAV bytes for this cue.
     ///
-    /// `BearOff` reuses `checker-move.wav` because no dedicated recording was
-    /// supplied in `sounds/`.
+    /// Normal checker moves and bear-offs share `checker-move.wav`.
     pub const fn wav_bytes(self) -> &'static [u8] {
-        match self {
-            Self::Move | Self::BearOff => CHECKER_MOVE_WAV,
-            Self::Roll => ROLLING_DICE_WAV,
-            Self::Hit => CHECKER_HIT_WAV,
-            Self::Cube => CUBE_DOUBLE_WAV,
-        }
+        SoundPair::ORIGINAL.wav_bytes(self)
     }
 }
 
@@ -155,10 +204,14 @@ impl DecodedClip {
     }
 }
 
-/// Decodes one of the 4 embedded PCM WAV recordings into a `DecodedClip`.
+/// Decodes a default game sound.
 pub fn decode_embedded_wav(kind: PlaySoundKind) -> Result<DecodedClip> {
-    let decoder = Decoder::new_wav(Cursor::new(kind.wav_bytes()))
-        .with_context(|| format!("decode embedded WAV for {kind:?}"))?;
+    decode_sound(&SoundPair::ORIGINAL, kind)
+}
+
+fn decode_sound(pair: &SoundPair, kind: PlaySoundKind) -> Result<DecodedClip> {
+    let decoder = Decoder::new_wav(Cursor::new(pair.wav_bytes(kind)))
+        .with_context(|| format!("decode embedded WAV for {} {kind:?}", pair.id))?;
     let channels = decoder.channels();
     let sample_rate = decoder.sample_rate();
     let samples: Vec<f32> = decoder.collect();
@@ -192,10 +245,10 @@ struct DecodedBank {
 }
 
 impl DecodedBank {
-    fn load() -> Result<Self> {
+    fn load(pair: &SoundPair) -> Result<Self> {
         Ok(Self {
-            move_clip: decode_embedded_wav(PlaySoundKind::Move)?,
-            roll_clip: decode_embedded_wav(PlaySoundKind::Roll)?,
+            move_clip: decode_sound(pair, PlaySoundKind::Move)?,
+            roll_clip: decode_sound(pair, PlaySoundKind::Roll)?,
             hit_clip: decode_embedded_wav(PlaySoundKind::Hit)?,
             cube_clip: decode_embedded_wav(PlaySoundKind::Cube)?,
         })
@@ -209,12 +262,35 @@ impl DecodedBank {
             PlaySoundKind::Cube => &self.cube_clip,
         }
     }
+
+    /// Match the audition sequence, with the two checker attacks 200 ms apart.
+    fn preview(&self) -> rodio::buffer::SamplesBuffer {
+        let roll = &self.roll_clip;
+        let step = &self.move_clip;
+        let frames = |ms: usize| roll.sample_rate as usize * ms / 1000;
+        let first = roll.frame_count() + frames(145);
+        let second = first + frames(200);
+        let channels = usize::from(roll.channels);
+        let mut samples = Vec::with_capacity(second * channels + step.samples.len());
+        samples.extend_from_slice(&roll.samples);
+        for start in [first, second] {
+            samples.resize(start * channels, 0.0);
+            samples.extend_from_slice(&step.samples);
+        }
+        rodio::buffer::SamplesBuffer::new(roll.channels, roll.sample_rate, samples)
+    }
+}
+
+enum Playback {
+    Game(Vec<PlaySoundKind>),
+    Preview,
 }
 
 enum AudioCommand {
     Play {
         generation: u64,
-        sounds: Vec<PlaySoundKind>,
+        pair: &'static SoundPair,
+        playback: Playback,
     },
     Clear,
     SetVolume(f32),
@@ -337,8 +413,23 @@ impl PlayAudioEngine {
 
     /// Queues one or more sounds sequentially at `DEFAULT_PLAY_SOUND_VOLUME`.
     pub fn play(&self, sounds: &[PlaySoundKind]) {
-        if sounds.is_empty()
-            || !self.controller.flags.enabled.load(Ordering::Acquire)
+        self.play_with_pair(&SoundPair::ORIGINAL, sounds);
+    }
+
+    pub fn play_with_pair(&self, pair: &'static SoundPair, sounds: &[PlaySoundKind]) {
+        if !sounds.is_empty() {
+            self.enqueue(pair, Playback::Game(sounds.to_vec()));
+        }
+    }
+
+    /// Replace the previous audition instead of queueing previews behind each other.
+    pub fn preview(&self, pair: &'static SoundPair) {
+        self.stop();
+        self.enqueue(pair, Playback::Preview);
+    }
+
+    fn enqueue(&self, pair: &'static SoundPair, playback: Playback) {
+        if !self.controller.flags.enabled.load(Ordering::Acquire)
             || !self.controller.flags.window_active.load(Ordering::Acquire)
         {
             return;
@@ -347,7 +438,8 @@ impl PlayAudioEngine {
             let generation = self.controller.flags.generation.load(Ordering::Acquire);
             let _ = tx.send(AudioCommand::Play {
                 generation,
-                sounds: sounds.to_vec(),
+                pair,
+                playback,
             });
         }
     }
@@ -380,8 +472,8 @@ fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, flags: &AudioFlags) {
     // Decode embedded WAV clips and open the default output lazily on first
     // Play so idle launches and muted sessions never touch CoreAudio or decode
     // WAVs on the main thread.
-    let mut bank: Option<DecodedBank> = None;
-    let mut bank_failed = false;
+    let mut bank = None;
+    let mut loaded_pair = None;
     let mut output: Option<(rodio::OutputStream, Sink)> = None;
     let mut output_failed = false;
     let mut volume = DEFAULT_PLAY_SOUND_VOLUME;
@@ -405,21 +497,24 @@ fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, flags: &AudioFlags) {
                     sink.set_volume(volume);
                 }
             }
-            AudioCommand::Play { generation, sounds } => {
+            AudioCommand::Play {
+                generation,
+                pair,
+                playback,
+            } => {
                 if generation != flags.generation.load(Ordering::Acquire)
                     || !flags.enabled.load(Ordering::Acquire)
                     || !flags.window_active.load(Ordering::Acquire)
                 {
                     continue;
                 }
-                if bank.is_none() && !bank_failed {
-                    match DecodedBank::load() {
-                        Ok(loaded) => bank = Some(loaded),
-                        Err(err) => {
-                            tracing::warn!("embedded play sounds failed to decode: {err:#}");
-                            bank_failed = true;
-                        }
-                    }
+                if loaded_pair != Some(pair.id) {
+                    loaded_pair = Some(pair.id);
+                    bank = DecodedBank::load(pair)
+                        .inspect_err(|err| {
+                            tracing::warn!("embedded play sounds failed to decode: {err:#}")
+                        })
+                        .ok();
                 }
                 let Some(decoded_bank) = bank.as_ref() else {
                     continue;
@@ -439,12 +534,16 @@ fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, flags: &AudioFlags) {
                     }
                 }
                 if let Some((_, sink)) = &output {
-                    for kind in sounds {
-                        if generation != flags.generation.load(Ordering::Acquire) {
-                            sink.clear();
-                            break;
+                    if generation != flags.generation.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    match playback {
+                        Playback::Preview => sink.append(decoded_bank.preview()),
+                        Playback::Game(sounds) => {
+                            for kind in sounds {
+                                sink.append(decoded_bank.clip(kind).to_source());
+                            }
                         }
-                        sink.append(decoded_bank.clip(kind).to_source());
                     }
                     sink.play();
                 }
@@ -460,16 +559,16 @@ mod tests {
     #[test]
     fn embedded_wav_clips_match_canonical_rates_frames_and_energy() {
         let expected = [
-            (PlaySoundKind::Move, 8_012u32, 3_247usize),
-            (PlaySoundKind::Roll, 8_012, 2_204),
-            (PlaySoundKind::Hit, 22_000, 1_123),
-            (PlaySoundKind::Cube, 8_012, 1_238),
-            (PlaySoundKind::BearOff, 8_012, 3_247),
+            (PlaySoundKind::Move, 2, 44_100, 4_410),
+            (PlaySoundKind::Roll, 2, 44_100, 73_077),
+            (PlaySoundKind::Hit, 1, 22_000, 1_123),
+            (PlaySoundKind::Cube, 1, 8_012, 1_238),
+            (PlaySoundKind::BearOff, 2, 44_100, 4_410),
         ];
 
-        for (kind, rate, frames) in expected {
+        for (kind, channels, rate, frames) in expected {
             let clip = decode_embedded_wav(kind).expect("embedded wav decodes");
-            assert_eq!(clip.channels, 1, "{kind:?} must be mono");
+            assert_eq!(clip.channels, channels, "{kind:?} channel count mismatch");
             assert_eq!(clip.sample_rate, rate, "{kind:?} sample rate mismatch");
             assert_eq!(clip.frame_count(), frames, "{kind:?} frame count mismatch");
             assert!(
@@ -477,6 +576,35 @@ mod tests {
                 "{kind:?} RMS energy too low: {}",
                 clip.rms()
             );
+        }
+    }
+
+    #[test]
+    fn preview_uses_the_same_roll_and_moves_as_play_for_every_pair() {
+        let mut ids = std::collections::HashSet::new();
+        let mut moves = std::collections::HashSet::new();
+        let mut rolls = std::collections::HashSet::new();
+        assert_eq!(SoundPair::ALL.len(), 11);
+        for pair in SoundPair::ALL {
+            assert!(ids.insert(pair.id));
+            assert!(moves.insert(pair.movement));
+            assert!(rolls.insert(pair.roll));
+            let bank = DecodedBank::load(SoundPair::by_id(pair.id)).unwrap();
+            let roll = bank.clip(PlaySoundKind::Roll);
+            let step = bank.clip(PlaySoundKind::Move);
+            for clip in [roll, step] {
+                assert_eq!((clip.channels, clip.sample_rate), (2, 44_100));
+                assert!(clip.rms() > 0.005);
+            }
+            assert!(std::ptr::eq(step, bank.clip(PlaySoundKind::BearOff)));
+            assert_eq!(pair.wav_bytes(PlaySoundKind::Hit), CHECKER_HIT_WAV);
+            assert_eq!(pair.wav_bytes(PlaySoundKind::Cube), CUBE_DOUBLE_WAV);
+            let preview: Vec<_> = bank.preview().collect();
+            let first = roll.samples.len() + 6_394 * 2;
+            let second = first + 8_820 * 2;
+            assert_eq!(&preview[..roll.samples.len()], &*roll.samples);
+            assert_eq!(&preview[first..first + step.samples.len()], &*step.samples);
+            assert_eq!(&preview[second..], &*step.samples);
         }
     }
 

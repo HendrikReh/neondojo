@@ -2136,6 +2136,12 @@ mod tests {
         for ws in WorkspaceId::ALL {
             used.insert(("workspace".to_string(), ws.i18n_key().to_string()));
         }
+        // Extras looks up the names and descriptions by the board's sound pair IDs.
+        for pair in neondojo_board::audio::SoundPair::ALL {
+            for group in ["sound-pair", "sound-character"] {
+                used.insert((group.to_owned(), pair.id.to_owned()));
+            }
+        }
         for scope in ["match", "game", "position"] {
             used.insert(("analysis-catalog".to_string(), scope.to_string()));
         }

@@ -1549,6 +1549,36 @@
     "title": "What the plays do differently",
     "win": "Chance to win the game: {best} after the best play, {played} after the chosen play."
   },
+  "sound-pair": {
+    "title": "Dice and checkers",
+    "help": "Choose a sound pair for all games on this Mac. Preview plays one roll and two moves without changing your selection.",
+    "preview": "Preview",
+    "listen": "Preview {name}",
+    "original": "Original",
+    "esche": "Ash",
+    "walnuss": "Walnut",
+    "filz": "Felt",
+    "turnier": "Tournament",
+    "wuerfelbecher": "Dice cup",
+    "blitz": "Blitz",
+    "acryl": "Acrylic",
+    "leder": "Leather",
+    "bakelit": "Bakelite",
+    "spielsaal": "Game room"
+  },
+  "sound-character": {
+    "original": "Long dice roll, short checker tap",
+    "esche": "Dry and balanced",
+    "walnuss": "Deep and full",
+    "filz": "Soft and muted",
+    "turnier": "Quick and clear",
+    "wuerfelbecher": "A short shake before the roll",
+    "blitz": "Very short and direct",
+    "acryl": "Bright and crisp",
+    "leder": "Soft with a deep thud",
+    "bakelit": "Two distinct taps",
+    "spielsaal": "Spacious with a long echo"
+  },
   "play": {
     "filterHistory": "Filter history",
     "cardHelp": "Open the recorded turn in Analysis. Complete an analysis there to add supported decisions to a study deck.",
