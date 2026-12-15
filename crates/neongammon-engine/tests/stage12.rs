@@ -5,7 +5,7 @@ use neongammon_engine::cube::{CubeInfo, cube_decision_1ply};
 use neongammon_engine::moves::possible_boards;
 use neongammon_engine::{
     Assets, Board, CubeContext, CubeOwner, Difficulty, DifficultyPolicy, EngineError, MatchInfo,
-    RolloutConfig, RolloutControl, STARTING_BOARD,
+    RolloutConfig, RolloutControl, STARTING_BOARD, SnakeCheckpoint,
 };
 use puretd_nn::{EvalScratch, Model};
 use std::path::PathBuf;
@@ -314,4 +314,146 @@ fn search_depths_difficulty_and_rollouts() {
     engine
         .rollout_cube_action(&OPEN31, &cube, &config, &control)
         .unwrap();
+}
+
+#[test]
+fn snake_checkpoints_replace_only_the_pinned_expert() {
+    check_expert(SnakeCheckpoint::V2, "NEONDOJO_SNAKE_V2_WEIGHTS");
+    check_expert(SnakeCheckpoint::V3, "NEONDOJO_SNAKE_V3_WEIGHTS");
+    check_expert(SnakeCheckpoint::V4, "NEONDOJO_SNAKE_V4_WEIGHTS");
+    check_expert(SnakeCheckpoint::V5, "NEONDOJO_SNAKE_V5_WEIGHTS");
+}
+
+fn check_expert(checkpoint: SnakeCheckpoint, variable: &str) {
+    let Some(assets) = ASSETS.as_ref() else {
+        return;
+    };
+    let dir = PathBuf::from(std::env::var_os("NEONDOJO_NEONGAMMON_ASSETS").unwrap());
+    assert!(matches!(
+        Assets::load_stage12_snake(
+            &dir,
+            &home(),
+            checkpoint,
+            &dir.join("models/sl_s11r_bg_snake.weights.best")
+        ),
+        Err(EngineError::IntegrityMismatch(_))
+    ));
+    let Some(path) = std::env::var_os(variable) else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    let next = Assets::load_stage12_snake(&dir, &home(), checkpoint, &path).unwrap();
+    let wrong = if checkpoint == SnakeCheckpoint::V2 {
+        SnakeCheckpoint::V3
+    } else {
+        SnakeCheckpoint::V2
+    };
+    assert!(matches!(
+        Assets::load_stage12_snake(&dir, &home(), wrong, &path),
+        Err(EngineError::IntegrityMismatch(_))
+    ));
+    assert_eq!(
+        next.fingerprint(),
+        Assets::stage12_snake_fingerprint(checkpoint)
+    );
+    if checkpoint == SnakeCheckpoint::V2 {
+        assert_eq!(
+            next.fingerprint(),
+            "307864b45dd7596929f6615a72ca25e0c2b80e519d1534d7236f869dbe89bb76"
+        );
+    }
+    assert_ne!(next.fingerprint(), assets.fingerprint());
+    let new = next.engine(true);
+    let old = assets.engine(true);
+    assert_eq!(
+        old.candidate_probs(&[OPEN31], &STARTING_BOARD),
+        new.candidate_probs(&[OPEN31], &STARTING_BOARD)
+    );
+    let plays = possible_boards(&SNAKE, 6, 4).unwrap();
+    assert_ne!(
+        old.candidate_probs(&plays, &SNAKE),
+        new.candidate_probs(&plays, &SNAKE)
+    );
+    assert_eq!(new.model().routing().root_pin_for(&SNAKE), Some(22));
+}
+
+#[test]
+fn selective_review_only_checks_a_live_stage12_snake_offer() {
+    let Some(assets) = ASSETS.as_ref() else {
+        return;
+    };
+    let engine = assets.engine(true).with_search_threads(2).unwrap();
+    let holder = [
+        0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 3, 3, 3, 2, 1, 1, 0, 0, 0, 0, -4, -10, 0,
+    ];
+    let cube = CubeContext::default();
+    let eligible = engine
+        .cube_action(&holder, &cube, 2)
+        .unwrap()
+        .decision
+        .should_double;
+    assert!(eligible);
+    for (board, ctx, offer) in [
+        (holder, cube, false),
+        (flip(&holder), cube, true),
+        (STARTING_BOARD, cube, true),
+        (
+            holder,
+            CubeContext {
+                owner: CubeOwner::Opponent,
+                cube_value: 2,
+                ..cube
+            },
+            true,
+        ),
+        (
+            holder,
+            CubeContext {
+                max_cube_value: 1,
+                ..cube
+            },
+            true,
+        ),
+        (
+            holder,
+            CubeContext {
+                jacoby: false,
+                ..cube
+            },
+            true,
+        ),
+        (
+            holder,
+            CubeContext {
+                match_info: MatchInfo::new(5, 5, false).unwrap(),
+                ..cube
+            },
+            true,
+        ),
+    ] {
+        assert!(
+            engine
+                .review_snake_double(&board, &ctx, offer)
+                .unwrap()
+                .is_none()
+        );
+    }
+    let check = engine
+        .review_snake_double(&holder, &cube, eligible)
+        .unwrap()
+        .unwrap();
+    let direct = engine
+        .rollout_cube_action(
+            &holder,
+            &cube,
+            &RolloutConfig {
+                trials: 72,
+                truncation_depth: 5,
+                ultra_late_threshold: 2,
+                ..Default::default()
+            },
+            &RolloutControl::default(),
+        )
+        .unwrap();
+    assert_eq!(check, direct);
 }

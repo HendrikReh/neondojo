@@ -23,7 +23,7 @@ use neongammon_engine::moves::possible_boards;
 use neongammon_engine::nn::nested_probs;
 use neongammon_engine::{
     Assets, CubeContext, Difficulty, DifficultyPolicy, Engine, MatchInfo, RolloutConfig,
-    RolloutControl, ScoredMove, move_notation,
+    RolloutControl, ScoredMove, SnakeCheckpoint, move_notation,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -32,7 +32,105 @@ use std::time::{Duration, Instant};
 
 /// The NeonGammon release the port reproduces.
 pub(crate) const PACKAGE_VERSION: &str = "5.0.0";
-pub(crate) const STAGE12_VERSION: &str = "5.0.0+stage12.1";
+
+/// The version identifies the playing policy. Variants with identical weights
+/// share the asset cache and fingerprint.
+pub(super) struct Stage12 {
+    pub name: &'static str,
+    pub version: &'static str,
+    checkpoint: Option<SnakeCheckpoint>,
+    review: bool,
+}
+
+pub(super) const STAGE12_MODELS: [Stage12; 10] = [
+    Stage12 {
+        name: "stage12",
+        version: "5.0.0+stage12.1",
+        checkpoint: None,
+        review: false,
+    },
+    Stage12 {
+        name: "stage12-check",
+        version: "5.0.0+stage12.1.check",
+        checkpoint: None,
+        review: true,
+    },
+    Stage12 {
+        name: "stage12-snake-v2",
+        version: "5.0.0+stage12.2",
+        checkpoint: Some(SnakeCheckpoint::V2),
+        review: false,
+    },
+    Stage12 {
+        name: "stage12-snake-v2-check",
+        version: "5.0.0+stage12.2.check",
+        checkpoint: Some(SnakeCheckpoint::V2),
+        review: true,
+    },
+    Stage12 {
+        name: "stage12-snake-v3",
+        version: "5.0.0+stage12.3",
+        checkpoint: Some(SnakeCheckpoint::V3),
+        review: false,
+    },
+    Stage12 {
+        name: "stage12-snake-v3-check",
+        version: "5.0.0+stage12.3.check",
+        checkpoint: Some(SnakeCheckpoint::V3),
+        review: true,
+    },
+    Stage12 {
+        name: "stage12-snake-v4",
+        version: "5.0.0+stage12.4",
+        checkpoint: Some(SnakeCheckpoint::V4),
+        review: false,
+    },
+    Stage12 {
+        name: "stage12-snake-v4-check",
+        version: "5.0.0+stage12.4.check",
+        checkpoint: Some(SnakeCheckpoint::V4),
+        review: true,
+    },
+    Stage12 {
+        name: "stage12-snake-v5",
+        version: "5.0.0+stage12.5",
+        checkpoint: Some(SnakeCheckpoint::V5),
+        review: false,
+    },
+    Stage12 {
+        name: "stage12-snake-v5-check",
+        version: "5.0.0+stage12.5.check",
+        checkpoint: Some(SnakeCheckpoint::V5),
+        review: true,
+    },
+];
+
+impl Stage12 {
+    pub(super) fn by_version(version: &str) -> Option<&'static Self> {
+        STAGE12_MODELS.iter().find(|m| m.version == version)
+    }
+
+    pub(super) fn fingerprint(&self) -> &'static str {
+        static BASE: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(Assets::stage12_fingerprint);
+        static V2: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V2));
+        static V3: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V3));
+        static V4: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V4));
+        static V5: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V5));
+        match self.checkpoint {
+            None => &BASE,
+            Some(SnakeCheckpoint::V2) => &V2,
+            Some(SnakeCheckpoint::V3) => &V3,
+            Some(SnakeCheckpoint::V4) => &V4,
+            Some(SnakeCheckpoint::V5) => &V5,
+        }
+    }
+}
+
 /// Overrides where the assets are found.
 pub(crate) const ASSETS_ENV: &str = "NEONDOJO_NEONGAMMON_ASSETS";
 /// The assets inside `NeonDojo.app/Contents/Resources`.
@@ -72,6 +170,10 @@ pub(crate) fn assets_dir() -> Option<PathBuf> {
 
 static ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
 static STAGE12_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
+static SNAKE_V2_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
+static SNAKE_V3_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
+static SNAKE_V4_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
+static SNAKE_V5_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
 
 /// The verified assets, loaded on first use. A failed load is not kept, so
 /// installing the assets later needs no restart.
@@ -80,10 +182,17 @@ pub(crate) fn assets() -> Result<Arc<Assets>> {
 }
 
 fn assets_for(version: &str) -> Result<Arc<Assets>> {
-    let cache = match version {
-        PACKAGE_VERSION => &ASSETS,
-        STAGE12_VERSION => &STAGE12_ASSETS,
-        _ => bail!("Unsupported NeonGammon version {version}"),
+    let model = Stage12::by_version(version);
+    let cache = match model {
+        Some(m) => match m.checkpoint {
+            None => &STAGE12_ASSETS,
+            Some(SnakeCheckpoint::V2) => &SNAKE_V2_ASSETS,
+            Some(SnakeCheckpoint::V3) => &SNAKE_V3_ASSETS,
+            Some(SnakeCheckpoint::V4) => &SNAKE_V4_ASSETS,
+            Some(SnakeCheckpoint::V5) => &SNAKE_V5_ASSETS,
+        },
+        None if version == PACKAGE_VERSION => &ASSETS,
+        None => bail!("Unsupported NeonGammon version {version}"),
     };
     let mut cached = cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(assets) = cached.as_ref() {
@@ -92,9 +201,21 @@ fn assets_for(version: &str) -> Result<Arc<Assets>> {
     let dir = assets_dir().context(
         "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS",
     )?;
-    let loaded = if version == STAGE12_VERSION {
+    let loaded = if let Some(model) = model {
         let home = super::puretd_home().context("Stage 12 requires the bundled PureTD assets")?;
-        Assets::load_stage12(&dir, &home)
+        if let Some(checkpoint) = model.checkpoint {
+            let variable = match checkpoint {
+                SnakeCheckpoint::V2 => "NEONDOJO_SNAKE_V2_WEIGHTS",
+                SnakeCheckpoint::V3 => "NEONDOJO_SNAKE_V3_WEIGHTS",
+                SnakeCheckpoint::V4 => "NEONDOJO_SNAKE_V4_WEIGHTS",
+                SnakeCheckpoint::V5 => "NEONDOJO_SNAKE_V5_WEIGHTS",
+            };
+            let weights = std::env::var_os(variable)
+                .with_context(|| format!("Set {variable} to the pinned Snake checkpoint"))?;
+            Assets::load_stage12_snake(&dir, &home, checkpoint, Path::new(&weights))
+        } else {
+            Assets::load_stage12(&dir, &home)
+        }
     } else {
         Assets::load(&dir)
     };
@@ -112,12 +233,6 @@ fn assets_for(version: &str) -> Result<Arc<Assets>> {
 pub(crate) fn pinned_fingerprint() -> &'static str {
     static PINNED: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(Assets::pinned_fingerprint);
-    &PINNED
-}
-
-pub(crate) fn stage12_fingerprint() -> &'static str {
-    static PINNED: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(Assets::stage12_fingerprint);
     &PINNED
 }
 
@@ -453,6 +568,26 @@ impl Runtime {
         self.checker_output(&input, moves)
     }
 
+    // Only the offer in actual play can be vetoed. Fixed-depth analysis,
+    // take/drop and resignation valuations keep their requested search.
+    fn reviewed_offer(
+        &self,
+        board: &Board,
+        ctx: &context::Context,
+        cube: &CubeContext,
+        decision: neongammon_engine::CubeDecision,
+    ) -> Result<neongammon_engine::CubeDecision> {
+        if !ctx.pending_double
+            && Stage12::by_version(&self.profile.package_version).is_some_and(|m| m.review)
+            && let Some(check) =
+                self.engine
+                    .review_snake_double(board, cube, decision.should_double)?
+        {
+            return Ok(check.decision);
+        }
+        Ok(decision)
+    }
+
     fn cube(&self, request: &CubeRequest) -> Result<Response> {
         validate_board(&request.board)?;
         let cube = cube_context(&request.context)?;
@@ -463,7 +598,11 @@ impl Runtime {
         let action = self
             .engine
             .cube_action(&request.board, &cube, self.plies())?;
-        let d = action.decision;
+        let d = if matches!(request.scope, CubeScope::Decision) && self.plies() == 2 {
+            self.reviewed_offer(&request.board, &request.context, &cube, action.decision)?
+        } else {
+            action.decision
+        };
         let equities = [d.equity_nd, d.equity_dt, d.equity_dp].map(f64::from);
         if matches!(request.scope, CubeScope::Decision) {
             ensure!(
@@ -574,8 +713,13 @@ impl Runtime {
         let cube = cube_context(&request.context)?;
         let mut policy = self.opponent_policy(request.difficulty, request.seed)?;
         let decision = policy.cube_decision(&self.engine, &request.board, &cube)?;
+        let offer = if request.difficulty == NeonGammonDifficulty::FullStrength {
+            self.reviewed_offer(&request.board, &request.context, &cube, decision)?
+        } else {
+            decision
+        };
         Ok(NeonGammonOpponentCube {
-            should_double: decision.should_double,
+            should_double: offer.should_double,
             should_take: decision.should_take,
         })
     }

@@ -74,15 +74,18 @@ impl NeonGammonSnapshot {
     }
 
     fn for_model(plies: i32, threads: u32, model: Option<&str>) -> Result<Self> {
-        match model {
-            Some("stage11r") => Ok(Self::native(plies, threads)),
-            Some("stage12") => Ok(Self {
-                package_version: super::native::STAGE12_VERSION.into(),
-                artifact_fingerprint: super::native::stage12_fingerprint().into(),
-                ..Self::native(plies, threads)
-            }),
-            _ => anyhow::bail!("NEONDOJO_NEONGAMMON_MODEL must be stage11r or stage12"),
+        if model == Some("stage11r") {
+            return Ok(Self::native(plies, threads));
         }
+        let variant = super::native::STAGE12_MODELS
+            .iter()
+            .find(|m| Some(m.name) == model)
+            .ok_or_else(|| anyhow::anyhow!("Unknown NEONDOJO_NEONGAMMON_MODEL {model:?}"))?;
+        Ok(Self {
+            package_version: variant.version.into(),
+            artifact_fingerprint: variant.fingerprint().into(),
+            ..Self::native(plies, threads)
+        })
     }
 
     pub(crate) fn engine_id(&self) -> EngineId {
@@ -95,10 +98,8 @@ impl NeonGammonSnapshot {
             super::native::PACKAGE_VERSION => {
                 self.artifact_fingerprint == super::native::pinned_fingerprint()
             }
-            super::native::STAGE12_VERSION => {
-                self.artifact_fingerprint == super::native::stage12_fingerprint()
-            }
-            _ => false,
+            version => super::native::Stage12::by_version(version)
+                .is_some_and(|model| self.artifact_fingerprint == model.fingerprint()),
         }
     }
 
@@ -206,8 +207,8 @@ pub struct NeonGammonCubeEvaluation {
     pub probabilities: Vec<f64>,
 }
 
-/// A cube decision without probabilities, in the same perspective and with
-/// the same equities as [`NeonGammonCubeEvaluation`].
+/// Equities used for play in the doubler's perspective. An optional Stage 12
+/// offer review can replace the fixed-depth equities for that action.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NeonGammonCubeDecision {
     pub no_double: f64,
@@ -260,10 +261,8 @@ impl NeonGammonEngine {
             "Unsupported NeonGammon depth or thread count"
         );
         ensure!(
-            matches!(
-                snapshot.package_version.as_str(),
-                super::native::PACKAGE_VERSION | super::native::STAGE12_VERSION
-            ),
+            snapshot.package_version == super::native::PACKAGE_VERSION
+                || super::native::Stage12::by_version(&snapshot.package_version).is_some(),
             "Unsupported NeonGammon package version"
         );
         ensure!(
@@ -901,6 +900,123 @@ mod tests {
         };
         assert!(!mixed.supports_rollouts());
         assert!(NeonGammonSnapshot::for_model(1, 2, Some("stage13")).is_err());
+    }
+
+    #[test]
+    fn snake_profiles_preserve_weights_and_offer_policy_independently() {
+        let mut versions = std::collections::HashSet::new();
+        let models = [
+            "stage12",
+            "stage12-check",
+            "stage12-snake-v2",
+            "stage12-snake-v2-check",
+            "stage12-snake-v3",
+            "stage12-snake-v3-check",
+            "stage12-snake-v4",
+            "stage12-snake-v4-check",
+            "stage12-snake-v5",
+            "stage12-snake-v5-check",
+        ];
+        let profiles =
+            models.map(|model| NeonGammonSnapshot::for_model(2, 4, Some(model)).unwrap());
+        for p in &profiles {
+            assert!(versions.insert(p.package_version.clone()));
+            assert!(p.has_verified_release_fingerprint());
+            assert!(NeonGammonEngine::new(p.clone()).is_ok());
+        }
+        let mut weights = std::collections::HashSet::new();
+        for [plain, checked] in profiles.as_chunks::<2>().0 {
+            assert_eq!(plain.artifact_fingerprint, checked.artifact_fingerprint);
+            assert!(weights.insert(plain.artifact_fingerprint.clone()));
+        }
+        let mut mixed = profiles[5].clone();
+        mixed.artifact_fingerprint = profiles[0].artifact_fingerprint.clone();
+        assert!(!mixed.has_verified_release_fingerprint());
+    }
+
+    #[test]
+    #[ignore = "requires both pinned engines and the external Snake v2 checkpoint"]
+    fn snake_review_vetoes_only_play_offers() {
+        use super::super::native::Runtime;
+        use neongammon_engine::CubeOwner;
+        let board = [
+            0, 0, 0, -1, 0, 0, 0, 0, 0, 1, 1, 2, 3, 2, 2, 2, 2, 0, 0, 0, 0, 0, -6, -6, -2, 0,
+        ];
+        let context = context::Context {
+            cube_value: 1,
+            cube_owner: CubeOwner::Centered,
+            away1: 0,
+            away2: 0,
+            is_crawford: false,
+            jacoby: true,
+            player: 0,
+            dice: [0; 2],
+            pending_double: false,
+            beaver: false,
+            max_cube_value: 0,
+        };
+        let mut results = Vec::new();
+        let mut models = vec![
+            "stage12",
+            "stage12-check",
+            "stage12-snake-v2",
+            "stage12-snake-v2-check",
+        ];
+        if std::env::var_os("NEONDOJO_SNAKE_V3_WEIGHTS").is_some() {
+            models.extend(["stage12-snake-v3", "stage12-snake-v3-check"]);
+        }
+        if std::env::var_os("NEONDOJO_SNAKE_V4_WEIGHTS").is_some() {
+            models.extend(["stage12-snake-v4", "stage12-snake-v4-check"]);
+        }
+        if std::env::var_os("NEONDOJO_SNAKE_V5_WEIGHTS").is_some() {
+            models.extend(["stage12-snake-v5", "stage12-snake-v5-check"]);
+        }
+        for model in models {
+            let profile = NeonGammonSnapshot::for_model(2, 4, Some(model)).unwrap();
+            let (mut runtime, _) = Runtime::initialize(&profile).unwrap();
+            let mut run = |req| {
+                runtime
+                    .dispatch(&req, &|_, _| {}, &std::sync::atomic::AtomicBool::new(false))
+                    .unwrap()
+                    .0
+            };
+            let Response::OpponentCube(bot) = run(Request::OpponentCube(OpponentCubeRequest {
+                board,
+                context: context.clone(),
+                difficulty: NeonGammonDifficulty::FullStrength,
+                seed: 42,
+            })) else {
+                panic!()
+            };
+            let mut cube = |scope, pending_double| {
+                run(Request::Cube(CubeRequest {
+                    board,
+                    scope,
+                    context: context::Context {
+                        pending_double,
+                        ..context.clone()
+                    },
+                }))
+            };
+            let Response::CubeDecision(play) = cube(CubeScope::Decision, false) else {
+                panic!()
+            };
+            let Response::CubeDecision(response) = cube(CubeScope::Decision, true) else {
+                panic!()
+            };
+            let Response::CubeEvaluation(analysis) = cube(CubeScope::Evaluation, false) else {
+                panic!()
+            };
+            assert_eq!(play.take.min(play.pass) > play.no_double, bot.should_double);
+            assert_eq!(analysis.no_double, response.no_double);
+            assert_eq!(analysis.take, response.take);
+            results.push((bot.should_double, bot.should_take, analysis.no_double));
+        }
+        assert!(results[0].0 && !results[1].0);
+        for pair in results.as_chunks::<2>().0 {
+            assert_eq!(pair[0].1, pair[1].1);
+            assert_eq!(pair[0].2, pair[1].2);
+        }
     }
 
     #[test]

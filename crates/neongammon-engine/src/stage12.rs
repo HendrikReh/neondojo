@@ -17,13 +17,84 @@ use crate::cube::{CubeDecision, CubeInfo, CubeOwner, can_double, decision_from_r
 use crate::encoding::{TESAURO_INPUTS, tesauro_inputs};
 use crate::model::Evaluator;
 use crate::routing::RoutingManifest;
-use crate::{Board, EngineError, Probs};
+use crate::{Board, CubeActionRollout, Engine, EngineError, Probs, RolloutConfig, RolloutControl};
 
 const PROB5: &str = "cubeless_prob5_768_768_512_256_256.bin";
 const MONEY: &str = "cubeful_money_768_768_512_256_256.bin";
 const TABLE: &str = "bg_bearoff_c.bin";
 const SNAKE: usize = 22;
 const MANIFEST: &str = include_str!("../../../tools/puretd/assets.sha256");
+
+/// External specialists accepted by Stage 12. The original lives in the wheel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SnakeCheckpoint {
+    V2,
+    V3,
+    V4,
+    V5,
+}
+
+impl SnakeCheckpoint {
+    pub(super) fn sha256(self) -> &'static str {
+        match self {
+            Self::V2 => "f3ba0aa9dbcce99023953cdd8f7beacd5dc56024a33f7d8569ec486eeda7d8e8",
+            Self::V3 => "de125928f341517c1224d1f326cc54d259dfd1425d0ef7a7295bea11e8808b19",
+            Self::V4 => "d69beb819d6c82f4cd8772b701d2a6d859ff7f75243f3c3d04cbc1752b207dad",
+            Self::V5 => "e572908bc2f3efd1f8451695c51c12c817b9de3b80c97957a617cd83bf663f9d",
+        }
+    }
+
+    pub(super) fn fingerprint(self, base: &str) -> String {
+        let version = match self {
+            Self::V2 => "v2",
+            Self::V3 => "v3",
+            Self::V4 => "v4",
+            Self::V5 => "v5",
+        };
+        let hash = self.sha256();
+        format!(
+            "{:x}",
+            Sha256::digest(format!("stage12-snake-{version}\n{base}\n{hash}"))
+        )
+    }
+}
+
+impl Engine {
+    /// Optional second opinion for a proposed Stage 12 money-game double.
+    /// The caller retains the original take/pass decision. Rollouts use the
+    /// usual evaluator internally, never this top-level offer policy.
+    pub fn review_snake_double(
+        &self,
+        board: &Board,
+        cube: &crate::CubeContext,
+        proposed: bool,
+    ) -> Result<Option<CubeActionRollout>, EngineError> {
+        crate::board::validate_board(board)?;
+        cube.validate()?;
+        if !proposed
+            || self.model.deep.is_none()
+            || !cube.match_info.is_money()
+            || !cube.jacoby
+            || cube.max_cube_value != 0
+            || !can_double(&cube.cube_info(2))
+            || !crate::routing::p1_holds_snake(board)
+        {
+            return Ok(None);
+        }
+        let config = RolloutConfig {
+            trials: 72,
+            truncation_depth: 5,
+            ultra_late_threshold: 2,
+            threads: self
+                .pool
+                .as_ref()
+                .map_or(1, |pool| pool.current_num_threads()),
+            ..Default::default()
+        };
+        self.rollout_cube_action(board, cube, &config, &RolloutControl::default())
+            .map(Some)
+    }
+}
 
 fn digest(file: &str) -> &'static str {
     MANIFEST

@@ -44,6 +44,7 @@ pub use model::{Evaluator, Stage11};
 pub use nn::Probs;
 pub use notation::move_notation;
 pub use rollout::{CubeActionRollout, PostMoveRollout, RolloutConfig, RolloutControl};
+pub use stage12::SnakeCheckpoint;
 
 /// Errors the engine reports instead of substituting a result.
 #[derive(Debug, thiserror::Error)]

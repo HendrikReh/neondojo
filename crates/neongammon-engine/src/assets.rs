@@ -35,6 +35,28 @@ impl Assets {
     /// Opt-in Stage 12. Both asset sets must match their pinned digests.
     pub fn load_stage12(dir: &Path, home: &Path) -> Result<Self, EngineError> {
         let model = Stage11::load(&dir.join("models"))?.stage12(home)?;
+        Self::with_stage12_tables(dir, home, model)
+    }
+
+    /// The experimental checkpoint is external to the verified wheel.
+    pub fn load_stage12_snake(
+        dir: &Path,
+        home: &Path,
+        checkpoint: crate::SnakeCheckpoint,
+        weights: &Path,
+    ) -> Result<Self, EngineError> {
+        let model = Stage11::load(&dir.join("models"))?
+            .stage12(home)?
+            .with_snake(checkpoint, weights)?;
+        Self::with_stage12_tables(dir, home, model)
+    }
+
+    pub fn stage12_snake_fingerprint(checkpoint: crate::SnakeCheckpoint) -> String {
+        let base = crate::stage12::fingerprint(&Self::model_fingerprint());
+        combined_fingerprint(&checkpoint.fingerprint(&base))
+    }
+
+    fn with_stage12_tables(dir: &Path, home: &Path, model: Stage11) -> Result<Self, EngineError> {
         let mut bearoff = BearoffDb::load(&dir.join("data/bearoff_1sided.db"))?;
         bearoff.two_sided = Some(crate::stage12::load_bearoff(home)?);
         Ok(Self {
