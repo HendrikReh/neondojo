@@ -34,7 +34,7 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 - **Mac:** Apple Silicon Mac running macOS 14 or later.
 - **NeonGammon (5.0.0) — built in:** Default analysis and playing engine for new installations. Runs in process (`crates/neongammon-engine`) with bundled `stage11r` networks and bearoff database, requiring no Python setup. Supports 1–4 ply analysis, 1–2 ply play, **2-ply + Top-2 (10 mEq)**, four calibrated difficulty presets (including Full Strength at 3-ply checker / 2-ply cube), rollouts, benchmarks, and duels. When building from source, extract the pinned 5.0.0 wheel's assets under `local-data/` ([developer setup](docs/neongammon-native.md#developer-setup)).
 - **PureTD (0.1.6) — embedded:** Self-play reinforcement-learning Rust engine (`puretd-search` / `puretd-nn`) supporting 1–4 ply analysis (4-ply cube, 3-ply checker), 1–3 ply play and duels, practice grading, benchmarks, and all-core stratified variance-reduced rollouts. App bundles include its two 5L-Wide networks and `bg_bearoff_c.bin` (the published 2.3.0, 2.4.0, 2.4.1 and 2.5.0 archives lack them; set `NEONDOJO_PURETD_HOME` there); source builds bundle them from `local-data/puretd`, `NEONDOJO_PURETD_HOME`, or a sibling `../puretd/local-exports` directory ([PureTD](docs/reference/settings.md#puretd)).
-- **GNUbg — required for GNUbg analysis, MAT imports, and play rules:** Supports 1–5 ply analysis and 1–3 ply play; playing against any engine also requires GNUbg's embedded Python module for rules and scoring. Tested with GNUbg 1.08.003.
+- **GNUbg (optional)** supports 1–5 ply analysis and 1–3 ply play. Playing against GNUbg requires embedded Python. Tested with GNUbg 1.08.003.
 - **TachiAI — optional:** Native Rust port of BGBlitz's evaluator (`crates/neondojo-tachiai`) for 1–4 ply analysis, play, duels, benchmarks, and bit-exact rollouts. NeonDojo never ships BGBlitz's weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) to read its `v6_192_nf` networks and Bebop bearoff database ([TachiAI](docs/reference/settings.md#tachiai)).
 - **Building from source:** Rust (tested with 1.100.1), Xcode with the Metal toolchain (`xcrun -f metal`), the sibling `../puretd` checkout at [v0.1.6](https://github.com/HendrikReh/puretd/releases/tag/v0.1.6) (required by [the backend](backend/Cargo.toml) and [the NeonGammon engine](crates/neongammon-engine/Cargo.toml)), and extracted NeonGammon 5.0.0 assets under `local-data/`.
 
@@ -58,7 +58,7 @@ When rebuilding while an older `NeonDojo.app` from that path is running, pass `-
 After launching:
 
 1. **NeonGammon** is ready immediately as the default engine; check status dots in the workspace footer and full engine details in **NeonDojo → About NeonDojo**.
-2. Open **Settings → Engines** and click **Check installation** to verify GNUbg and its weights against a real position (if not found automatically, enter its path, run the check, and click **Apply**).
+2. Play and analyze with the bundled engines. If you choose GNUbg and need to verify its path or weights, use [**Settings → Engines → Check installation**](docs/user-guide/settings-and-extras.md#engines-on-this-computer).
 
 ### Try NeonGammon Stage 12 from source
 
@@ -79,7 +79,7 @@ Start with [first-game.sgf](docs/user-guide/first-game.sgf). This short practice
 3. Under **Checker → Candidate moves**, choose **Arrows**. Select **Played** and click **Pin A**, then **Best** and **Pin B**.
 4. Choose **Explore** and give Black 4–2 on both boards. Where can Black hit? [Compare the replies](docs/user-guide/analysis.md#trying-two-lines) and [save the question as a card](docs/user-guide/analysis.md#study-cards).
 
-For a longer match try [WC2014.xg](backend/tests/fixtures/WC2014.xg) or, with GNUbg installed, [tutorial.mat](backend/tests/fixtures/tutorial.mat). The [illustrated lesson](docs/user-guide/README.md#your-first-decision) walks through the controls.
+For a longer match try [WC2014.xg](backend/tests/fixtures/WC2014.xg) or [tutorial.mat](backend/tests/fixtures/tutorial.mat). The [illustrated lesson](docs/user-guide/README.md#your-first-decision) walks through the controls.
 
 ---
 

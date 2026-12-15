@@ -34,7 +34,7 @@ impl GameDice {
         let (opening, turns) = rolls.split_first().context("Missing played opening roll")?;
         ensure!(
             Some(sorted(*opening)) == self.opening.last().copied().map(sorted),
-            "GNUbg changed the opening roll"
+            "Game changed the opening roll"
         );
         ensure!(
             (consumed..=self.turns.len()).contains(&turns.len())
@@ -44,7 +44,7 @@ impl GameDice {
                     .copied()
                     .take(turns.len())
                     .map(sorted)),
-            "GNUbg did not use the scheduled turn rolls"
+            "Game did not use the scheduled turn rolls"
         );
         Ok(turns.len())
     }
@@ -70,6 +70,7 @@ pub(crate) struct GameProgress {
 pub(crate) struct GameCheckpoint {
     pub progress: GameProgress,
     native_id: String,
+    actions: usize,
     outcomes: Option<[[i32; 3]; 2]>,
     costs: [Option<SideCost>; 2],
     /// Global action ordinals and evaluations added by this game only.
@@ -199,6 +200,57 @@ pub(crate) async fn play(
     finished.and_then(|match_result| shutdown.map(|()| match_result))
 }
 
+/// Only a GNUbg participant needs its own process. Local games retain the
+/// current game's history and use checkpoint offsets for the full recording.
+enum DuelRules {
+    Local(Box<super::table::Table>),
+    Gnu(Box<RulesProcess>),
+}
+
+impl DuelRules {
+    async fn execute(
+        self,
+        request: &NativeRequest<'_>,
+        schedule: &GameDice,
+    ) -> Result<(Self, super::NativeSnapshot, String)> {
+        match self {
+            Self::Gnu(process) => {
+                let (process, snapshot, sgf) = process.execute(request).await?;
+                Ok((Self::Gnu(Box::new(process)), snapshot, sgf))
+            }
+            Self::Local(mut table) => {
+                let mut step = *request;
+                if step.action == "roll" {
+                    let index = table
+                        .rolls
+                        .len()
+                        .checked_sub(1)
+                        .context("Missing opening roll")?;
+                    step.manual_dice = Some(
+                        schedule
+                            .turns
+                            .get(index)
+                            .context("Duel dice exhausted")?
+                            .map(i32::from),
+                    );
+                }
+                let snapshot = table.step(&step).await?;
+                Ok((Self::Local(table), snapshot, String::new()))
+            }
+        }
+    }
+
+    async fn finish(self, sgf: String) -> Result<String> {
+        match self {
+            Self::Gnu(process) => {
+                process.finish().await?;
+                Ok(sgf)
+            }
+            Self::Local(table) => Ok(table.recording()),
+        }
+    }
+}
+
 pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
     playback: DuelPlayback<'_>,
     workers: &DuelWorkers<'_>,
@@ -217,6 +269,13 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
         DuelUnit::Match { length } => (length, 2 * length - 1, false),
         DuelUnit::MoneyCubeless { games } => (0, games, true),
     };
+    let local = sides.iter().all(|(bot, _)| !bot.id().is_rules_engine());
+    let mut action_offset = 0;
+    let mut move_offset = [0; 2];
+    if local && let Some(previous) = &resume {
+        action_offset = previous.state.actions;
+        move_offset = previous.state.costs.map(|side| side.map_or(0, |s| s.moves));
+    }
     let (mut saved, mut progress, mut outcomes, mut meter, mut checker_evaluations) = match resume {
         Some(SavedGame { sgf, state }) => {
             let progress = state.progress;
@@ -274,13 +333,30 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                 cubeless,
             };
             let mut batches = workers.begin_game_sides(swapped).await?;
-            let process = RulesProcess::start_with_dice(
-                rules,
-                saved.as_ref().map(|(_, sgf)| sgf.as_str()),
-                Some(&schedule),
-            )
-            .await?;
-            let (mut process, mut snapshot, _) = process.execute(&request).await?;
+            let process = if local {
+                DuelRules::Local(Box::new(super::table::Table::open(
+                    length,
+                    progress.scores,
+                    game,
+                    saved.as_ref().map_or("", |(_, sgf)| sgf.as_str()),
+                    cubeless,
+                    schedule
+                        .opening
+                        .iter()
+                        .map(|roll| roll.map(i32::from))
+                        .collect(),
+                )?))
+            } else {
+                DuelRules::Gnu(Box::new(
+                    RulesProcess::start_with_dice(
+                        rules,
+                        saved.as_ref().map(|(_, sgf)| sgf.as_str()),
+                        Some(&schedule),
+                    )
+                    .await?,
+                ))
+            };
+            let (mut process, mut snapshot, _) = process.execute(&request, &schedule).await?;
             ensure!(snapshot.game_no == game, "Unexpected native game number");
             let native_opening = snapshot
                 .opening
@@ -292,7 +368,7 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                     .iter()
                     .copied()
                     .eq(schedule.opening.iter().map(|roll| roll.map(i32::from))),
-                "GNUbg did not use the scheduled opening rolls"
+                "Game did not use the scheduled opening rolls"
             );
             let mut consumed = 0;
             let mut choice = ("start_opening_move", None);
@@ -305,11 +381,11 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                     ..request
                 };
                 let sgf;
-                (process, snapshot, sgf) = process.execute(&step).await?;
+                (process, snapshot, sgf) = process.execute(&step, &schedule).await?;
                 meter.add_native(&snapshot, native_bots);
                 consumed = schedule.verify_turns(&snapshot.match_rolls, consumed)?;
                 if matches!(snapshot.phase, PlayPhase::MatchOver | PlayPhase::GameOver) {
-                    process.finish().await?;
+                    let sgf = process.finish(sgf).await?;
                     batches.finish().await?;
                     return Ok((snapshot, sgf));
                 }
@@ -325,7 +401,7 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                         .await?;
                         if let Some(candidates) = chosen.checker.take() {
                             evaluations.push((
-                                snapshot.history.len(),
+                                action_offset + snapshot.history.len(),
                                 RetainedChecker::new(
                                     snapshot.native_id.clone(),
                                     bot.snapshot(),
@@ -364,11 +440,23 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
             scores: snapshot.scores,
             unit_finished: finished,
         };
+        let mut costs = meter.finish(&snapshot.history);
+        let actions = action_offset + snapshot.history.len();
+        if local {
+            action_offset = actions;
+            for (offset, side) in move_offset.iter_mut().zip(&mut costs) {
+                if let Some(side) = side {
+                    side.moves += *offset;
+                    *offset = side.moves;
+                }
+            }
+        }
         let mut checkpoint = GameCheckpoint {
+            actions,
             progress,
             native_id: snapshot.native_id,
             outcomes,
-            costs: meter.finish(&snapshot.history),
+            costs,
             evaluations,
         };
         let previous_sgf = saved.as_ref().map_or("", |(_, sgf)| sgf.as_str());

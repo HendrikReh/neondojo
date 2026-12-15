@@ -394,18 +394,8 @@ async fn enqueue(
         };
         let rules_version = if engine.id().is_rules_engine() {
             Some(version.clone())
-        } else if play.is_some() {
-            Some(
-                crate::engine::Engine::new(settings.gnubg_path.clone())
-                    .check_installation()
-                    .await
-                    .map_err(|e| ApiError::invalid(format!("GNUbg rules unavailable: {e:#}")))?,
-            )
         } else {
-            crate::engine::Engine::new(settings.gnubg_path.clone())
-                .version()
-                .await
-                .ok()
+            None
         };
         let saved_snapshot = serde_json::json!({"engine":snapshot,"rules_version":rules_version});
         prepared.push((depth, analysis, play, version, path, saved_snapshot));
@@ -524,7 +514,7 @@ mod tests {
             play_latency::reference_for("neongammon", 2)
                 .unwrap()
                 .protocol_id,
-            "neongammon-checker-turn-v1-2ply-2threads-gnubg-rules"
+            "neongammon-checker-turn-v2-2ply-2threads-neondojo-rules"
         );
         assert!(play_latency::reference_for("bgsage", 2).is_err());
         assert!(known_protocol_id(
@@ -543,13 +533,13 @@ mod tests {
             play_latency::reference_for("tachiai", 4)
                 .unwrap()
                 .protocol_id,
-            "tachiai-checker-turn-v1-4ply-2threads-gnubg-rules"
+            "tachiai-checker-turn-v2-4ply-2threads-neondojo-rules"
         );
         assert_eq!(
             play_latency::reference_for("puretd", 3)
                 .unwrap()
                 .protocol_id,
-            "puretd-checker-turn-v1-3ply-2threads-gnubg-rules"
+            "puretd-checker-turn-v2-3ply-2threads-neondojo-rules"
         );
         // v1 play timings include the slower pinned-version check.
         assert_eq!(

@@ -1,4 +1,4 @@
-//! NeonGammon chooses actions; GNUbg alone executes rules, rolls dice and scores games.
+//! NeonGammon chooses from the legal plays of the current position.
 use super::{NativeSnapshot, PlayAlternative, PlayPhase, PlaySession};
 use crate::{
     api::AppState,
@@ -129,7 +129,7 @@ pub(super) async fn chosen_move(
         match_neongammon_board(&legal, |(_, board)| board, &best.board, snapshot.player)
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "NeonGammon best move is absent from GNUbg legal results for {} (player {}, dice {:?}): best {:?} -> {:?}; GNUbg has {} candidates",
+                    "NeonGammon best move is absent from legal results for {} (player {}, dice {:?}): best {:?} -> {:?}; {} legal candidates",
                     snapshot.native_id,
                     snapshot.player,
                     snapshot.dice,
@@ -329,7 +329,7 @@ fn checker_alternatives(
         )
         .context("NeonGammon omitted a legal checker result")?;
         alternatives.push(PlayAlternative {
-            rating_decisions: 0,
+            rating_decisions: i32::from(session.legal_moves.len() > 1),
             action: "move".into(),
             move_index: Some(index),
             notation: session.legal_moves[index].notation.clone(),
@@ -342,10 +342,7 @@ fn checker_alternatives(
     Ok(alternatives)
 }
 
-/// NeonGammon feedback alternatives. `rating_decisions` stays 0: it only
-/// corrects GNUbg's native game statistics (unforced moves, close cube
-/// decisions) for first attempts, and NeonGammon game analysis has no such
-/// statistics, so its play reviews report no first-attempt PR.
+/// NeonGammon feedback alternatives for first attempts and retries.
 pub(super) async fn alternatives(
     session: &PlaySession,
     engine: &NeonGammonEngine,
@@ -375,7 +372,7 @@ pub(super) async fn alternatives(
         cube.take,
         cube.pass,
         probabilities,
-        |_| 0,
+        None,
     ))
 }
 
@@ -383,7 +380,6 @@ pub(super) async fn alternatives(
 mod tests {
     use super::super::external::{ExternalBot, benchmark_checker_turn};
     use super::*;
-    use crate::engine::Engine;
 
     #[test]
     fn terminal_bearoff_hint_matches_early_stop_neongammon_candidate() {
@@ -552,17 +548,15 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires locked NeonGammon and GNUbg with embedded Python; no database"]
-    async fn neongammon_executes_reference_checker_turns_using_gnubg_rules() {
+    #[ignore = "requires locked NeonGammon; no database"]
+    async fn neongammon_executes_reference_checker_turns_standalone() {
         let workers = crate::engines::hold_workers().await;
         let bot = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
-        let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
         let turns: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
         for turn in turns {
             benchmark_checker_turn(
                 &ExternalBot::NeonGammon(&bot),
-                &rules,
                 (
                     turn["sgf"].as_str().unwrap(),
                     turn["native_id"].as_str().unwrap(),
@@ -573,57 +567,6 @@ mod tests {
             .await
             .unwrap();
         }
-        workers.release().await;
-    }
-}
-
-#[cfg(test)]
-mod reuse_tests {
-    use super::super::external::{ExternalBot, benchmark_checker_turn};
-    use super::*;
-    use crate::engine::Engine;
-    use std::os::unix::fs::PermissionsExt;
-
-    #[tokio::test]
-    #[ignore = "requires GNUbg Python and the NeonGammon assets"]
-    async fn neongammon_reference_uses_one_rules_process_per_turn() {
-        let workers = crate::engines::hold_workers().await;
-        let bot = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
-        let directory = tempfile::tempdir().unwrap();
-        let binary =
-            crate::engine::resolve_binary(&std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()))
-                .unwrap();
-        let counter = directory.path().join("starts");
-        let wrapper = directory.path().join("gnubg-wrapper");
-        let script = format!(
-            "#!/usr/bin/env python3\nimport os,sys\nif '-c' in sys.argv:\n with open({},'a') as f: f.write('start\\n')\nbinary={}\nos.execv(binary,[binary,*sys.argv[1:]])\n",
-            serde_json::to_string(counter.to_str().unwrap()).unwrap(),
-            serde_json::to_string(&binary).unwrap()
-        );
-        std::fs::write(&wrapper, script).unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let rules = Engine::new(wrapper.to_str().unwrap().into());
-        let turns: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
-        for turn in &turns {
-            benchmark_checker_turn(
-                &ExternalBot::NeonGammon(&bot),
-                &rules,
-                (
-                    turn["sgf"].as_str().unwrap(),
-                    turn["native_id"].as_str().unwrap(),
-                ),
-                turn["bot_player"].as_i64().unwrap() as i32,
-                serde_json::from_value(turn["dice"].clone()).unwrap(),
-            )
-            .await
-            .unwrap();
-        }
-        assert_eq!(
-            std::fs::read_to_string(counter).unwrap().lines().count(),
-            turns.len(),
-            "Each NeonGammon checker turn must retain one GNUbg process for inspection and execution"
-        );
         workers.release().await;
     }
 }

@@ -1,14 +1,10 @@
-//! Bots other than GNUbg: NeonGammon, PureTD and TachiAI choose actions; GNUbg alone
-//! executes rules, rolls dice and scores games.
+//! Native bots select actions against the shared Rust rules.
 use super::{
     NativeRequest, NativeSnapshot, PlayPhase, PlaySession,
     neongammon::{self, ChosenAction},
-    rules_process::RulesProcess,
+    table::Table,
 };
-use crate::{
-    engine::Engine,
-    engines::{NeonGammonEngine, PureTdEngine, TachiEngine},
-};
+use crate::engines::{NeonGammonEngine, PureTdEngine, TachiEngine};
 use anyhow::{Context, Result, bail, ensure};
 use std::time::Duration;
 
@@ -54,7 +50,7 @@ impl ExternalBot<'_> {
 }
 
 /// TachiAI's action at `snapshot`: BGBlitz's checker play, matched to one
-/// of GNUbg's legal moves, or its cube action. TachiAI reports no engine
+/// of the legal moves, or its cube action. TachiAI reports no engine
 /// cost and no retained candidates.
 pub(super) async fn choose_tachiai(
     bot: &TachiEngine,
@@ -70,7 +66,7 @@ pub(super) async fn choose_tachiai(
             None => {
                 ensure!(
                     snapshot.legal_moves.is_empty(),
-                    "TachiAI found no checker play where GNUbg has legal moves"
+                    "TachiAI found no checker play where the position has legal moves"
                 );
                 ("pass", None)
             }
@@ -89,7 +85,7 @@ pub(super) async fn choose_tachiai(
                     })
                     .with_context(|| {
                         format!(
-                            "TachiAI's checker play is absent from GNUbg's legal moves for {} \
+                            "TachiAI's checker play is absent from the legal moves for {} \
                              (player {}, dice {:?})",
                             snapshot.native_id, snapshot.player, snapshot.dice
                         )
@@ -117,7 +113,7 @@ pub(super) async fn choose_tachiai(
 }
 
 /// PureTD's action at `snapshot`: PureTD's checker play, matched to one of
-/// GNUbg's legal moves, or its cube action. PureTD reports no engine cost and
+/// the legal moves, or its cube action. PureTD reports no engine cost and
 /// no retained candidates.
 pub(super) async fn choose_puretd(
     bot: &PureTdEngine,
@@ -133,7 +129,7 @@ pub(super) async fn choose_puretd(
             None => {
                 ensure!(
                     snapshot.legal_moves.is_empty(),
-                    "PureTD found no checker play where GNUbg has legal moves"
+                    "PureTD found no checker play where the position has legal moves"
                 );
                 ("pass", None)
             }
@@ -152,7 +148,7 @@ pub(super) async fn choose_puretd(
                     })
                     .with_context(|| {
                         format!(
-                            "PureTD's checker play is absent from GNUbg's legal moves for {} \
+                            "PureTD's checker play is absent from the legal moves for {} \
                              (player {}, dice {:?})",
                             snapshot.native_id, snapshot.player, snapshot.dice
                         )
@@ -179,13 +175,12 @@ pub(super) async fn choose_puretd(
     })
 }
 
-/// Applies the human's `action` in GNUbg, then plays the bot's turns until
+/// Applies the human's `action`, then plays the bot's turns until
 /// the human is to act or the game ends.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn advance(
     session: &PlaySession,
     bot: &ExternalBot<'_>,
-    rules: &Engine,
     previous: Option<(&str, &str)>,
     action: &str,
     notation: Option<&str>,
@@ -224,11 +219,10 @@ pub(super) async fn advance(
             match_bots: None,
             cubeless: false,
         };
-        let process = RulesProcess::start(rules, previous.map(|(sgf, _)| sgf)).await?;
-        let (mut process, mut snapshot, mut sgf) = process.execute(&request).await?;
+        let mut table = Table::live(session, previous, &request)?;
+        let mut snapshot = table.step(&request).await?;
         if action == "opening_roll" || snapshot.resignation_declined {
-            process.finish().await?;
-            return Ok((snapshot, sgf));
+            return Ok((snapshot, table.recording()));
         }
         // A pass can leave the bot on roll again after a blocked human turn, but
         // every completed checker turn ordinarily yields; bound the full chain.
@@ -236,8 +230,7 @@ pub(super) async fn advance(
             if snapshot.player == session.human_player
                 || matches!(snapshot.phase, PlayPhase::GameOver | PlayPhase::MatchOver)
             {
-                process.finish().await?;
-                return Ok((snapshot, sgf));
+                return Ok((snapshot, table.recording()));
             }
             let (action, notation) = match (bot, session.engine.difficulty) {
                 (ExternalBot::NeonGammon(neongammon), Some(difficulty)) => {
@@ -264,13 +257,13 @@ pub(super) async fn advance(
                     (choice.action, choice.notation)
                 }
             };
-            // In manual-dice mode, never let GNUbg draw random dice for the bot:
+            // In manual-dice mode, never draw random dice for the bot:
             // once the bot declines to double (or cannot double), yield at Roll
             // so the user enters the bot's dice.
             if session.manual_dice && action == "roll" {
                 snapshot.can_double = false;
-                process.finish().await?;
-                return Ok((snapshot, sgf));
+
+                return Ok((snapshot, table.recording()));
             }
             let request = NativeRequest {
                 new: false,
@@ -289,7 +282,7 @@ pub(super) async fn advance(
                 match_bots: None,
                 cubeless: false,
             };
-            (process, snapshot, sgf) = process.execute(&request).await?;
+            snapshot = table.step(&request).await?;
         }
         bail!("{name} did not yield within the bounded action chain")
     })
@@ -299,11 +292,9 @@ pub(super) async fn advance(
     })?
 }
 
-/// One timed benchmark turn: restore the checkpoint in GNUbg, let `bot`
-/// choose the checker play for the recorded dice and have GNUbg play it.
+/// Restore a reference position, choose and apply exactly one checker turn.
 pub(super) async fn benchmark_checker_turn(
     bot: &ExternalBot<'_>,
-    rules: &Engine,
     previous: (&str, &str),
     bot_player: i32,
     dice: [i32; 2],
@@ -326,8 +317,8 @@ pub(super) async fn benchmark_checker_turn(
             match_bots: None,
             cubeless: false,
         };
-        let process = RulesProcess::start(rules, Some(previous.0)).await?;
-        let (process, before, _) = process.execute(&request).await?;
+        let mut table = Table::restore(previous.1, 1, previous.0)?;
+        let before = table.step(&request).await?;
         ensure!(
             before.player == bot_player && before.dice == dice,
             "Benchmark checkpoint differs from reference"
@@ -348,7 +339,7 @@ pub(super) async fn benchmark_checker_turn(
         request.action = if notation.is_some() { "move" } else { "pass" };
         request.notation = notation.as_deref();
         request.native_id = &before.native_id;
-        let (process, after, _) = process.execute(&request).await?;
+        let after = table.step(&request).await?;
         ensure!(
             after.history.len() == before.history.len() + 1
                 && after
@@ -357,7 +348,7 @@ pub(super) async fn benchmark_checker_turn(
                     .is_some_and(|turn| turn.player == bot_player && turn.dice == dice),
             "The engine did not complete exactly one checker turn"
         );
-        process.finish().await?;
+
         Ok(())
     })
     .await
@@ -368,8 +359,8 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    #[ignore = "requires a BGBlitz install and GNUbg with embedded Python; no database"]
-    async fn tachiai_executes_reference_checker_turns_using_gnubg_rules() {
+    #[ignore = "requires a BGBlitz install; no database"]
+    async fn tachiai_executes_reference_checker_turns_standalone() {
         let bot = TachiEngine::new(crate::engines::TachiSnapshot::probe(2).await.unwrap());
         for plies in [1, 4] {
             execute_reference_turns(ExternalBot::TachiAi(&bot, plies)).await;
@@ -377,8 +368,8 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires PureTD assets and GNUbg with embedded Python; no database"]
-    async fn puretd_executes_reference_checker_turns_using_gnubg_rules() {
+    #[ignore = "requires PureTD assets; no database"]
+    async fn puretd_executes_reference_checker_turns_standalone() {
         let bot = PureTdEngine::new(crate::engines::PureTdSnapshot::probe(2).await.unwrap());
         for plies in [1, 2, 3] {
             execute_reference_turns(ExternalBot::PureTd(&bot, plies)).await;
@@ -386,13 +377,11 @@ mod tests {
     }
 
     async fn execute_reference_turns(bot: ExternalBot<'_>) {
-        let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
         let turns: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
         for turn in &turns {
             benchmark_checker_turn(
                 &bot,
-                &rules,
                 (
                     turn["sgf"].as_str().unwrap(),
                     turn["native_id"].as_str().unwrap(),

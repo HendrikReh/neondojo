@@ -322,7 +322,7 @@ A game row narrows the review to that game. **Inaccuracies** combines all four
 
 **PR** means performance rating. Lower means less equity lost per rated decision.
 In the lesson you can see individual losses even though the PR field is blank.
-A calculated native PR requires a complete GNU Backgammon whole-match analysis.
+For a PR, analyze the **Entire match** with any available engine.
 **Partial coverage** means some decisions are missing. Check coverage before
 comparing totals. [Why a PR can be missing](reference-and-help.md#troubleshooting)
 

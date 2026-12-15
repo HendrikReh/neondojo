@@ -2,9 +2,8 @@
 //! own module, in the migrations' format check and in the shared configuration
 //! options; the matches below then name every property it must answer.
 
-use crate::{engine::Engine, model::ImportWarning};
+use crate::model::ImportWarning;
 use anyhow::{Context, Result};
-use std::future::Future;
 
 /// The stored format of a match. Its text value is the one in the database,
 /// the API and, except for `.txt` transcripts, the file extension.
@@ -68,16 +67,14 @@ impl MatchFormat {
         }
     }
 
-    /// Converts an uploaded file to canonical SGF. Only MAT needs GNUbg; the
-    /// other conversions run off the async workers. The outer error is a
+    /// Converts an uploaded file to canonical SGF off the async workers. The outer error is a
     /// failure of NeonDojo, the inner one a fault of the file.
     pub(crate) async fn convert(
         self,
         bytes: impl AsRef<[u8]> + Send + 'static,
-        gnubg: impl Future<Output = Result<Engine>>,
     ) -> Result<Result<ConvertedMatch>> {
         let read: Read<ConvertedMatch> = match self {
-            Self::Mat => return Ok(super::mat::import_mat(&gnubg.await?, bytes.as_ref()).await),
+            Self::Mat => super::mat::import_mat,
             Self::Sgf => |bytes| {
                 let sgf = std::str::from_utf8(bytes).context("SGF must be UTF-8")?;
                 Ok(sgf.to_owned().into())
@@ -213,9 +210,7 @@ mod tests {
             (MatchFormat::Ogxm, "ogxm", "OGXM import failed: "),
         ] {
             let error = format
-                .convert(b"\xff\xfe".as_slice(), async {
-                    panic!("only MAT needs GNUbg")
-                })
+                .convert(b"\xff\xfe".as_slice())
                 .await
                 .unwrap()
                 .unwrap_err();

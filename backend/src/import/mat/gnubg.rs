@@ -1,7 +1,7 @@
-//! GNUbg-backed Jellyfish MAT import and resignation dialect normalization.
+//! Test-only GNUbg reference reader for comparing native MAT imports.
 
-use super::{event_date, normalize_native_sgf, recover};
-use crate::{async_temp_dir::AsyncTempDir, engine::Engine, import::ConvertedMatch};
+use super::{event_date, normalize_native_sgf};
+use crate::{async_temp_dir::AsyncTempDir, engine::Engine};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -42,25 +42,6 @@ pub async fn normalize_mat(engine: &Engine, bytes: &[u8]) -> Result<String> {
         .await
         .context("GNUbg could not import this MAT file")?;
     normalize_native_sgf(&native, event_date(bytes))
-}
-
-/// Import a MAT transcript, ending each game before a move that fails
-/// [`normalize_mat`]. The warnings name every such game and each
-/// header score that contradicts the previous result.
-pub(crate) async fn import_mat(engine: &Engine, bytes: &[u8]) -> Result<ConvertedMatch> {
-    ensure!(
-        bytes.len() <= super::MAX_FILE,
-        "MAT file exceeds 32 MiB limit"
-    );
-    let recovered = recover(
-        bytes,
-        |text| async move { normalize_mat(engine, &text).await },
-    )
-    .await?;
-    Ok(ConvertedMatch {
-        sgf: recovered.sgf,
-        warnings: recovered.warnings,
-    })
 }
 
 fn normalize_mat_resignations(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -239,12 +220,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oversized_mat_is_rejected_before_running_gnubg() {
-        let engine = Engine::new("/nonexistent/gnubg".into());
-        let oversized = vec![b' '; super::super::MAX_FILE + 1];
-        let err = import_mat(&engine, &oversized).await.unwrap_err();
-        assert!(err.to_string().contains("32 MiB"), "{err:#}");
-        let err = normalize_mat(&engine, &oversized).await.unwrap_err();
-        assert!(err.to_string().contains("32 MiB"), "{err:#}");
+    #[ignore = "requires local GNUbg"]
+    async fn native_matches_real_gnubg_transcripts() {
+        let engine = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
+        for source in [
+            include_bytes!("../../../tests/fixtures/tutorial.mat").as_slice(),
+            include_bytes!("../../../tests/fixtures/WC2014.mat").as_slice(),
+            include_bytes!("../../../tests/fixtures/WC1988-final.txt").as_slice(),
+        ] {
+            let native = crate::import::mat::normalize_mat(source).unwrap();
+            let oracle = normalize_mat(&engine, source).await.unwrap();
+            let expected = crate::import::parse_sgf(&oracle).unwrap();
+            let actual = crate::import::parse_sgf(&native).unwrap();
+            assert_eq!(actual.players, expected.players);
+            assert_eq!(actual.games, expected.games);
+            assert_eq!(actual.positions.len(), expected.positions.len());
+            for (a, e) in actual.positions.iter().zip(&expected.positions) {
+                assert_eq!(a.position_id, e.position_id);
+                assert_eq!(a.match_id, e.match_id);
+            }
+        }
     }
 }

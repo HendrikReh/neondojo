@@ -3,7 +3,7 @@
 //!
 //! Analysis (checker plays, cube decisions and whole games) and bot play:
 //! the checker play BGBlitz's bot chooses, its cube actions and whether it
-//! accepts a resignation. GNUbg runs the game; TachiAI only decides. A saved
+//! accepts a resignation. NeonDojo handles the game rules. A saved
 //! [`TachiSnapshot`] pins the install, weight set and a SHA-256 of the files
 //! the evaluator reads; a job whose files changed fails instead of
 //! evaluating with other weights.
@@ -675,16 +675,7 @@ impl TachiEngine {
             checkers == game.positions.len(),
             "Incomplete TachiAI game coverage"
         );
-        for (index, decision) in decisions.iter_mut().enumerate() {
-            decision.decision_no = i32::try_from(index + 1)?;
-        }
-        Ok(AnalyzedGame {
-            cube_enabled,
-            engine: self.version(),
-            game_no: game.game_no,
-            decisions,
-            statistics: None,
-        })
+        game.analyzed(self.version(), decisions)
     }
 
     async fn checker_decision(

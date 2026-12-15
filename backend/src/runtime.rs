@@ -111,13 +111,8 @@ async fn open_storage(storage: Storage) -> Result<crate::library::Library> {
 
 async fn init_state(config: CoreConfig) -> Result<api::AppState> {
     let library = open_storage(config.storage).await?;
+    // Engine availability checks use the saved settings once the library is open.
     let engine = Engine::new(config.gnubg_binary);
-    match engine.version().await {
-        Ok(version) => tracing::info!(%version, "Local engine ready"),
-        Err(error) => {
-            tracing::warn!(%error, "GNUbg unavailable; analysis jobs will fail until configured")
-        }
-    }
     let mut dotenv_layers = Vec::with_capacity(config.assessment_dotenv_paths.len());
     for path in config.assessment_dotenv_paths {
         match tokio::fs::read(&path).await {

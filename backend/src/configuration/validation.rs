@@ -579,9 +579,18 @@ async fn unavailable(
     }
     let mut issues = vec![];
     if let Some(settings) = host {
-        if settings.gnubg().check_installation().await.is_err() {
+        let gnubg_path = if config.analysis.engine == ConfigurationEngine::Gnubg {
+            Some("analysis.engine")
+        } else if config.play.engine == ConfigurationEngine::Gnubg {
+            Some("play.engine")
+        } else {
+            None
+        };
+        if let Some(path) = gnubg_path
+            && settings.gnubg().check_installation().await.is_err()
+        {
             issues.push(ConfigurationIssue {
-                path: "analysis.engine".into(),
+                path: path.into(),
                 code: "engine_unavailable".into(),
                 message: "The configured GNUbg installation is unavailable".into(),
                 engine: Some(ConfigurationEngine::Gnubg),

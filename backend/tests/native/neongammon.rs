@@ -62,7 +62,7 @@ async fn native_checker_cube_and_match_analysis() {
             .await
             .unwrap();
         assert_eq!(game.decisions.len(), 1);
-        assert!(game.statistics.is_none());
+        assert_eq!(game.statistics.unwrap()[0].unforced_checker_moves, 1);
         assert!(game.decisions[0].played_equity.is_some());
         let cube = engine.cube("4HPwATDgc/ABMA", "cAkHAAAAAAAE").await.unwrap();
         assert!(cube.no_double.is_finite() && cube.take.is_finite() && cube.pass.is_finite());

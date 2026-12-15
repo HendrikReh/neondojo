@@ -59,7 +59,7 @@ list of games that need attention, [save a filter](#search-and-filters).
 | File | What to know before opening |
 | --- | --- |
 | `.sgf` | A GNU Backgammon recording. The example uses this format. |
-| `.mat` or `.txt` | A match transcript. Conversion needs GNUbg. A plain text note is not a match transcript. |
+| `.mat` or `.txt` | A match transcript. NeonDojo reads it directly. A plain text note is not a match transcript. |
 | `.xg` | eXtreme Gammon XG2, versions 24–40. The importer can keep evaluations and rollouts. |
 | `.bgf` | BGBlitz 1.0, including supported saved evaluations. |
 | `.ogxm` | HedgeHog v2. Stream files with the `.ogxms` extension are unsupported. |
@@ -336,7 +336,7 @@ single rated match, enough to inspect a result but too little to show a trend.
 - Use **Analyze selection** for the filtered group. On **Profile**, choose
   **Entire profile · Analyze …** to find eligible matches across all
   databases. Check the count in the dialog before starting. For a calculated
-  PR choose GNUbg and the whole match.
+  PR choose the whole match and wait for complete coverage.
   Assisted or running bot games still appear in the list without contributing to PR.
 
 #### Choose what to practice in Insights

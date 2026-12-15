@@ -549,7 +549,8 @@ pub(crate) async fn save_settings(
     settings: AppSettings,
 ) -> Result<AppSettings, DomainError> {
     validate(&settings)?;
-    let current = load(state).await?;
+    let saved = load_row(state).await?;
+    let current = saved.settings;
     if current.version != settings.version {
         return Err(conflict().into());
     }
@@ -592,11 +593,21 @@ pub(crate) async fn save_settings(
     }
     // Validate before the compare-and-swap. No partial changes are ever persisted,
     // and the final version predicate also fences concurrent checks/writes.
-    let version = settings
-        .gnubg()
-        .check_installation()
-        .await
-        .map_err(|e| DomainError::invalid(format!("GNUbg installation check failed: {e:#}")))?;
+    let selects_gnubg =
+        |next: &str, before: &str| next != before && EngineId::parse(next) == Some(EngineId::Gnubg);
+    let version =
+        if settings.gnubg_path != current.gnubg_path
+            || settings.gnubg_threads != current.gnubg_threads
+            || settings.gnubg_play_threads != current.gnubg_play_threads
+            || selects_gnubg(&settings.analysis_engine, &current.analysis_engine)
+            || selects_gnubg(&settings.play_engine, &current.play_engine)
+        {
+            Some(settings.gnubg().check_installation().await.map_err(|e| {
+                DomainError::invalid(format!("GNUbg installation check failed: {e:#}"))
+            })?)
+        } else {
+            saved._gnubg_version
+        };
     if settings.gnubg_play_threads != current.gnubg_play_threads
         && settings.gnubg_play_threads != settings.gnubg_threads
     {
@@ -641,7 +652,7 @@ pub(crate) async fn save_settings(
 pub(crate) async fn store_settings(
     state: &AppState,
     settings: AppSettings,
-    version: String,
+    version: Option<String>,
 ) -> Result<AppSettings, DomainError> {
     state
         .library()
@@ -650,7 +661,7 @@ pub(crate) async fn store_settings(
                 return Err(conflict().into());
             }
             sqlite::save_app(tx, &settings)?;
-            sqlite::save_host_settings(tx, &settings, &version)?;
+            sqlite::save_host_settings(tx, &settings, version.as_deref())?;
             Ok(sqlite::settings(tx)?.0)
         })
         .await

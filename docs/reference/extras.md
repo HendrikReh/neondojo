@@ -51,7 +51,7 @@ Reference benchmarks always use the fixed thread counts above regardless of thre
 ### Play-turn latency benchmark
 
 - Plays 11 fixed checker turns sampled from opening, contact, race, and bear-off positions in WC2014 (with dice already rolled) and reports the arithmetic mean in milliseconds.
-- Each sample restores its SGF checkpoint through the Playing adapter, executes one bot turn (GNUbg drives rules for NeonGammon, TachiAI, and PureTD), and reads the resulting snapshot. Queue wait, installation checks, database writes, and UI animation are outside the timer.
+- Each sample restores its SGF checkpoint through the Playing adapter, executes one bot turn (NeonDojo handles the rules for NeonGammon, TachiAI and PureTD), and reads the resulting snapshot. Queue wait, installation checks, database writes, and UI animation are outside the timer.
 - Play-turn measurements are independent of analysis time estimates and do not add matches to the library.
 
 ### Execution, comparison, and history
@@ -65,7 +65,7 @@ Reference benchmarks always use the fixed thread counts above regardless of thre
 
 ## Engine duels
 
-In **Extras → Engine duels**, run multi-match or cubeless money-game series between any two supported engine configurations (**NeonGammon** 1–4 ply, **GNUbg** 1–5 ply, **PureTD** 1–3 ply, **TachiAI** 1–4 ply; GNUbg executes rules, scoring, and Crawford state).
+In **Extras → Engine duels**, run multi-match or cubeless money-game series between any two supported engine configurations (**NeonGammon** 1–4 ply, **GNUbg** 1–5 ply, **PureTD** 1–3 ply, **TachiAI** 1–4 ply). NeonDojo handles the rules, scoring and Crawford state unless one side plays as GNUbg.
 
 ### Series formats and dice pairing
 

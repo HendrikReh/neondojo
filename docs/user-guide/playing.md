@@ -8,10 +8,8 @@ commit a costly move.
 
 ## Starting a match
 
-**Before playing**, open **Settings → Engines** and use **Check installation**
-for GNU Backgammon (GNUbg). It handles legal moves, dice and scoring in live
-games, even with a different opponent. Playing needs GNUbg with its embedded
-Python support. If it is unavailable, you can still [try the analysis lesson](README.md#your-first-decision).
+You can play immediately with **NeonGammon**, **PureTD** or **Two Humans**.
+NeonDojo handles legal moves, dice and scoring. No extra installation is needed.
 
 1. Press **⌘N** or open **Playing → New match**. Choose **vs Bot**, enter
    your name and choose **White**. Use the same name next time to keep your games together.
@@ -26,6 +24,12 @@ Python support. If it is unavailable, you can still [try the analysis lesson](RE
 
 These choices apply to this match. Change [Playing defaults](settings-and-extras.md#playing)
 to reuse them. A paused game keeps its original engines and playing strength.
+
+**Choosing GNU Backgammon (GNUbg)?** Only this opponent needs GNUbg with
+embedded Python. If NeonDojo cannot find it, use **Settings → Engines →
+[Check installation](settings-and-extras.md#engines-on-this-computer)**.
+If you also selected GNUbg for analysis, switch that setting to a bundled
+engine to play and get advice without GNUbg.
 
 ## The match screen
 

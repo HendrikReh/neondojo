@@ -17,6 +17,7 @@ pub(crate) use native::retain_hint_paths;
 use native::*;
 
 pub const PERFORMANCE_RATING_METHOD: &str = "gnubg_emg_500_v1";
+const NEONDOJO_RATING_METHOD: &str = "neondojo_emg_500_v1";
 const CUBEFUL_RATING_PROFILE_SUFFIX: &str = "-ply cubeful deterministic";
 const RULE_AWARE_RATING_PROFILE_SUFFIX: &str = "-ply source cube rules deterministic";
 
@@ -28,8 +29,63 @@ pub(crate) fn performance_rating_profile(engine: &str, plies: i32) -> String {
     format!("{engine}; {plies}{CUBEFUL_RATING_PROFILE_SUFFIX}")
 }
 
-pub(crate) fn rule_aware_rating_profile(engine: &str, plies: i32) -> String {
-    format!("{engine}; {plies}{RULE_AWARE_RATING_PROFILE_SUFFIX}")
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RatingMethod {
+    Gnubg,
+    NeonDojo,
+}
+
+impl RatingMethod {
+    pub(crate) fn for_engine(engine: crate::engines::EngineId) -> Self {
+        use crate::engines::EngineId;
+        match engine {
+            EngineId::Gnubg => Self::Gnubg,
+            EngineId::NeonGammonNative | EngineId::TachiAi | EngineId::PureTd => Self::NeonDojo,
+        }
+    }
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Gnubg => PERFORMANCE_RATING_METHOD,
+            Self::NeonDojo => NEONDOJO_RATING_METHOD,
+        }
+    }
+
+    pub(crate) fn first_attempt_id(self) -> &'static str {
+        match self {
+            Self::Gnubg => "gnubg-original-choices-emg500-reached-positions-v1",
+            Self::NeonDojo => "neondojo-original-choices-emg500-reached-positions-v1",
+        }
+    }
+
+    /// Player history groups results by this label. Include the method and
+    /// PureTD's split depths so different measurements cannot be pooled.
+    pub(crate) fn profile(self, engine: &str, plies: i32, cubeful: bool) -> String {
+        let mut label = if cubeful {
+            performance_rating_profile(engine, plies)
+        } else {
+            format!("{engine}; {plies}{RULE_AWARE_RATING_PROFILE_SUFFIX}")
+        };
+        if self == Self::NeonDojo {
+            if plies == 4 && engine.starts_with(crate::engines::EngineId::PureTd.product_name()) {
+                label.push_str(" (3-ply checker)");
+            }
+            label.push_str(" · NeonDojo PR v1");
+        }
+        label
+    }
+}
+
+/// Shared by the library browse query and player rating history.
+pub(crate) fn valid_rating_profile(method: &str, profile: &str, engine: &str, plies: i32) -> bool {
+    let method = match method {
+        PERFORMANCE_RATING_METHOD => RatingMethod::Gnubg,
+        NEONDOJO_RATING_METHOD => RatingMethod::NeonDojo,
+        _ => return false,
+    };
+    [true, false]
+        .into_iter()
+        .any(|cubeful| profile == method.profile(engine, plies, cubeful))
 }
 
 /// Return a whole-result rating only with complete native statistical coverage.
@@ -46,9 +102,12 @@ pub fn match_performance_rating(
         || summary.analyzed_moves != summary.total_moves
         || summary.players.iter().any(|p| p.unavailable != 0)
         || rating.games != summary.total_games
-        || rating.method != PERFORMANCE_RATING_METHOD
-        || !(rating.profile == performance_rating_profile(&summary.engine, summary.plies)
-            || rating.profile == rule_aware_rating_profile(&summary.engine, summary.plies))
+        || !valid_rating_profile(
+            &rating.method,
+            &rating.profile,
+            &summary.engine,
+            summary.plies,
+        )
     {
         return None;
     }
@@ -83,19 +142,25 @@ pub struct AnalyzedGame {
     pub engine: String,
     pub game_no: i32,
     pub decisions: Vec<Decision>,
-    /// Authoritative native statistics. Absent if the export cannot prove full coverage.
+    /// Absent if the engine did not cover every rating decision in the game.
     #[serde(default)]
     pub statistics: Option<[NativePlayerStatistics; 2]>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NativePlayerStatistics {
     pub total_checker_moves: i32,
     pub total_cube_decisions: i32,
     pub unforced_checker_moves: i32,
     pub close_cube_decisions: i32,
-    /// GNUbg's combined normalized Error total EMG, exported to six decimals.
+    /// Combined normalized loss from the GNUbg export or NeonDojo's evaluated decisions.
     pub normalized_equity_loss: f64,
+}
+
+/// GNUbg's isCloseCubedecision uses single precision and a literal 1.0,
+/// even in match play. Use the same rule for all engines before rounding.
+pub(crate) fn close_cube(optimal: f64, take: f64) -> bool {
+    (optimal as f32 - (take as f32).min(1.0)) < 0.16_f32
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

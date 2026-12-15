@@ -433,11 +433,17 @@ pub fn render_play_setup_form(
 
     let analysis_engine_name = crate::review::engine_display_name(&choices.analysis_engine);
     let engine_footer_line = format!(
-        "{} · {} · {} / {} · GNUbg",
+        "{} · {} · {} / {} · {}",
         I18n::t(locale, "settings", "analysisEngine"),
         analysis_engine_name,
         format_ply(locale, choices.analysis_plies.max(1) as u32),
         I18n::t(locale, "play", "rulesEngine"),
+        if choices.opponent == PlayOpponent::Bot && choices.bot_engine == MatchAnalysisEngine::Gnubg
+        {
+            "GNUbg"
+        } else {
+            "NeonDojo"
+        },
     );
 
     let on_settings = cb.on_open_settings.clone();

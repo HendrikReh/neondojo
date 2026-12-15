@@ -90,9 +90,7 @@ impl EngineId {
         crate::configuration::engine_default_threads(self.id(), purpose)
     }
 
-    /// GNUbg is the independent rules engine: it validates legal moves and
-    /// drives the game loop, and it plays its own turns inside that loop.
-    /// Other engines yield to it for every bot decision.
+    /// Only GNUbg plays its turns inside its own rules process.
     pub(crate) const fn is_rules_engine(self) -> bool {
         match self {
             Self::Gnubg => true,
