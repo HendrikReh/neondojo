@@ -85,7 +85,7 @@ local-data/docs-venv/bin/zensical build --clean --strict
 local-data/docs-venv/bin/python tools/check_docs_site.py
 ```
 
-The checker verifies links, anchors, images, logo, favicon, links to repository files, and the static header repository label and release version (`zensical.toml` `project.extra.release_version`, kept in sync with `Cargo.toml`) in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all published screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+The checker verifies links, anchors, images, the [logo, favicon and social preview](../typography.md#brand-assets), links to repository files, and the static header repository label and release version (`zensical.toml` `project.extra.release_version`, kept in sync with `Cargo.toml`) in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all published screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
 #### Publish to GitHub Pages
 

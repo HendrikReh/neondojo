@@ -29,11 +29,8 @@ role.
 
 Position IDs and code use the shared monospace stack `--font-mono`, including
 the exact position-search input. Board SVG lettering and BGBlitz theme artwork retain
-their own fonts. The brand mark is the text-free logo
-[`crates/neondojo-desktop/assets/neondojo-logo.svg`](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/assets/neondojo-logo.svg), which also
-serves as the app icon source and the documentation site's favicon; the name beside it uses the shared stack. Table actions
-inherit the table size; compact metadata and icon controls can use smaller
-roles without changing ordinary form controls.
+their own fonts. Table actions inherit the table size. Compact metadata and icon
+controls can use smaller roles without changing ordinary form controls.
 
 The November 2026 rendered audit found serif page titles ranging from 25–30 px,
 a 21 px sans-serif Study title, differing table weights/sizes and form controls
@@ -42,3 +39,17 @@ inherited the UI family; their size is now the shared 13 px field size.
 
 Different text roles remain visually distinct to preserve the dense analysis
 hierarchy.
+
+## Brand assets
+
+The [desktop logo](assets/neondojo-logo.svg) supplies the app icon and the
+handbook header. The name beside it uses the shared font stack. Use the
+[transparent SVG](assets/neondojo-logo-transparent.svg) on dark backgrounds.
+The [favicon](assets/favicon.svg) keeps the dark tile and omits the glow
+so the gate stays distinct at tab size.
+
+The handbook uses the [GitHub social preview](assets/github-social-preview.png)
+for shared links. To regenerate it on macOS with Avenir Next installed, run
+`resvg assets/github-social-preview.svg assets/github-social-preview.png`
+from the repository root. GitHub manages the repository preview separately
+under **Settings → Social preview**.

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title">
+  <title id="title">NeonDojo — Backgammon for macOS</title>
+  <defs>
+    <radialGradient id="felt" cy=".35" r=".72">
+      <stop stop-color="#173535"/>
+      <stop offset=".58" stop-color="#0b1c22"/>
+      <stop offset="1" stop-color="#080f16"/>
+    </radialGradient>
+    <linearGradient id="point" x2="0" y2="1">
+      <stop stop-color="#217e7e" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#3df2e0" stop-opacity=".02"/>
+    </linearGradient>
+    <linearGradient id="opposite" x2="0" y2="1">
+      <stop stop-color="#9f396d" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#ff4fa3" stop-opacity=".02"/>
+    </linearGradient>
+    <g id="pair">
+      <path d="M0 0H96L48 260Z" fill="url(#point)"/>
+      <path d="M100 0H196L148 260Z" fill="url(#opposite)"/>
+    </g>
+    <g id="half">
+      <use xlink:href="#pair"/>
+      <use xlink:href="#pair" x="200"/>
+      <use xlink:href="#pair" x="400"/>
+    </g>
+    <g id="row">
+      <use xlink:href="#half" x="2"/>
+      <use xlink:href="#half" x="682"/>
+    </g>
+    <linearGradient id="edges">
+      <stop stop-color="#fff"/>
+      <stop offset=".38" stop-color="#fff" stop-opacity=".04"/>
+      <stop offset=".62" stop-color="#fff" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <mask id="fade">
+      <rect width="1280" height="640" fill="url(#edges)"/>
+    </mask>
+    <g id="checker">
+      <circle r="43" fill="#0b1821" stroke-width="2"/>
+      <circle r="41" fill="currentColor" opacity=".18" stroke="none"/>
+      <circle r="29" fill="none" stroke-width="3" opacity=".6"/>
+    </g>
+    <g id="stack">
+      <use xlink:href="#checker"/>
+      <use xlink:href="#checker" y="91"/>
+      <use xlink:href="#checker" y="182"/>
+    </g>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#felt)"/>
+  <g mask="url(#fade)">
+    <use xlink:href="#row"/>
+    <use xlink:href="#row" transform="rotate(180 640 320)"/>
+    <g opacity=".8" stroke="currentColor">
+      <use xlink:href="#stack" color="#3df2e0" transform="translate(150 18)"/>
+      <use xlink:href="#stack" color="#ff4fa3" transform="translate(1130 622) scale(1 -1)"/>
+      <use xlink:href="#checker" color="#ff4fa3" x="1230" y="18"/>
+      <use xlink:href="#checker" color="#ff4fa3" x="1230" y="109"/>
+      <use xlink:href="#checker" color="#3df2e0" x="50" y="622"/>
+      <use xlink:href="#checker" color="#3df2e0" x="50" y="531"/>
+    </g>
+  </g>
+
+  <image xlink:href="neondojo-logo-transparent.svg" x="476" y="23" width="328" height="328"/>
+  <g font-family="Avenir Next, sans-serif" text-anchor="middle">
+    <text x="640" y="451" font-size="144" font-weight="700" letter-spacing="-6" fill="#f3fbfa"><tspan fill="#3df2e0">Neon</tspan>Dojo</text>
+    <text x="640" y="539" font-size="42" font-weight="500" fill="#bad5d5">Backgammon for macOS</text>
+  </g>
+</svg>
