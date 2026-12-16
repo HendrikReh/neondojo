@@ -63,6 +63,16 @@ prior SOFA context is relevant, or the work produces reusable guidance.
 - **Players.** Use [player scope](backend/src/player_scope/sqlite.rs) for real and virtual profiles and `player_match_sides` for rating eligibility. Catalogue the human side of bot matches under `neondojo`. Exclude assisted and running bot matches from ratings.
 - **Study.** Count cards by identity across decks. Recommendations count due cards belonging to a deck. Checking an answer evaluates the decision. Submitting a rating updates the card’s single shared [FSRS schedule](docs/reference/study.md#native-card-review-and-fsrs-scheduling).
 
+## NeonGammonSuite training
+
+Before planning training, generating labels, changing routing, comparing engines or qualifying a model, read the [shared roadmap and experiment register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md). Set `SUITE_PURETD` to a current PureTD checkout containing `experiments/suite/README.md` and the queue tool.
+
+1. Run `python3 "$SUITE_PURETD/tools/suite_queue.py" status`. Check previous results and running jobs, including XG and the dashboard. Reuse existing evidence. Record one owner, run ID, frozen splits, baseline hashes, budget and stopping rule before launch.
+2. Use `reserve` with the plan before a heavy job on the shared Mac. Start only after a successful reservation. Run one such job at a time across all three repositories. Reserve latency separately on an idle machine.
+3. Exclude test games from training and model selection, including test roots and all legal successors in both orientations. Report the referee, actual depth, units, denominator and uncertainty. After workers stop, use `finish` with the decision and report, including interrupted or negative results. Record reviewed outcomes in PureTD’s register.
+
+Use the current PureTD checkout for coordination and leave the [build pin](tools/puretd/revision) intact. Own Stage 12 integration, independent evaluation and PR consistency here. Check played and best moves at equal depth, decision eligibility and scoring convention. Verify centered Jacoby offers without beavers against standalone PureTD, independent rollouts and actual cube histories. Keep private regression cases local and outside training.
+
 ## NeonGammon Stage 12
 
 - Keep Stage 11R as the default. [Stage 12](docs/neongammon-native.md#experimental-stage-12) is an opt-in evaluator under `neongammon`. Scope `NEONDOJO_NEONGAMMON_MODEL=stage12` to the test process. Preserve the [version and fingerprint](backend/src/engines/neongammon.rs) of saved profiles and keep historical dice luck on Stage 11R. The `puretd` engine remains independent.
