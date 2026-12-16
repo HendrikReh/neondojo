@@ -279,6 +279,14 @@ done
 
 The two reference generation steps can run alongside development. Keep `selection.json`, both `report.json` files, the deeper `review/differences.json` files and the raw archives. The standalone command `"$ENGINE" stage123 "$V3" "$PT/runs/stage123/selected.bin"` reads one JSON object with `board` and `dice` per line and returns the route and chosen resulting board for non-forced decisions. It uses the engine's 26-entry board orientation with the positive side on roll. If you also supply `candidates`, they must cover the entire legal set.
 
+### Stage 12.4 contact distillation
+
+The [independent reference protocol](development/stage124.md) reserves 2,900 test games before selecting a contact checkpoint on 400 validation games. PureTD trains on 2,000 other games with expert probability and move-ranking targets. The native comparison covers Stage 11R, the original Stage 12 and the three offline candidates. All trial weights stay outside application profiles.
+
+### Stage 12.5 combined checker experiment
+
+The [Stage 12.5 protocol](development/stage125.md) combines the Stage 12.3 Snake selector with Stage 12.4 contact weights. It checks a separate contact correction on validation games and scores the selected routes on new games. The historical XG control and the new batch stay outside training. No application profile or bundled weight changes.
+
 ### Snake specialists and selective double review
 
 The specialists and the double review are opt-in. Set `NEONDOJO_NEONGAMMON_MODEL` before launching the executable directly. The Finder launcher always selects `stage12`. Each experimental profile needs only the matching weight file in addition to the Stage 12 assets. Set the corresponding variable to its local path. These files stay outside the app bundle and Git. A missing or mismatched checkpoint fails the probe.
