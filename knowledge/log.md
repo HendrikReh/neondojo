@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* Clarified why [Snake counts a checker on the bar as trapped](neongammon/routing.md) while [Stage 12 counts only points 19–24 toward the home-board minimum](suite/stage-12.md).
 * Clarified [which engine runs](suite/projects.md), how [Snake qualifies with empty bars](neongammon/routing.md) and when [Stage 12 keeps the specialist](suite/stage-12.md) during search.
 * Added [shared match comparisons](metrics/performance-rating.md) and explained why decision counts can differ across profiles.
 * Updated [centered offers](metrics/centered-offers.md), [checker scores](metrics/checker-benchmark.md) and [Snake controls](suite/snake-study.md) with the latest reported evidence. These results leave Stage 11R as the default.

@@ -1,9 +1,9 @@
 ---
 type: Reference
 title: "Stage 11R network selection"
-description: "Trace the 24 model slots and check whether either player holds a Snake prime, even with both bars empty."
+description: "Trace the 24 model slots and check how Snake counts opposing checkers on the board and on the bar."
 tags: [neongammon, stage11r, snake, routing]
-generated: { by: "codex/gpt-6", at: "2026-12-16T19:19:59Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T20:01:13Z" }
 sources:
   - id: weights
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/weights.py#L22"
@@ -45,10 +45,12 @@ The classifier checks Snake, containment and massive backgames before deep, midd
 After ruling out a pure race, the classifier checks both orientations. Number the [board](boards.md) from the potential prime holder’s perspective. All three conditions must hold in the same orientation.[^routing][^selector][^shape]
 
 1. Within points 13–24, find the longest run of consecutive points with at least two of the holder’s checkers on each. It must span at least four points.
-2. The opponent has at least ten checkers on points 19–24, their home board.
-3. At least one opposing checker is on the bar or on a point numbered below the start of the run.
+2. The opponent has at least ten checkers on points 19–24, their home board. **Checkers on the bar do not count toward this minimum.**[^shape]
+3. At least one opposing checker is on the bar or on a point numbered below the start of the run. Either location satisfies the trapped-checker condition.[^shape]
 
-For example, the Stage 12 test board has a prime on 20–23. The opponent has eight checkers on 19, five on 24 and stragglers on 6 and 17. **Both bars are empty.** The board and its mirror select slot 22, and Stage 12 gives the same candidate probabilities as Stage 11R for a 6–4 roll.[^example]
+With a qualifying prime, nine opposing checkers home and one on the bar fail the home-board test. Ten home and one on the bar satisfy both checker conditions.[^routing][^shape]
+
+**Both bars can be empty.** In the Stage 12 test position the prime covers 20–23. The opponent has eight checkers on 19 and five on 24, for a total of 13 home. The checkers on 6 and 17 are trapped. Those on 19 also count as trapped because 19 is below the start of the prime. The board and its mirror select slot 22, and Stage 12 gives the same candidate probabilities as Stage 11R for a 6–4 roll.[^example][^shape]
 
 NeonDojo’s [Stage 12](../suite/stage-12.md) keeps this specialist. When the root selects Snake, [deeper search](search.md) keeps slot 22 for contact positions. Races and exact [bearoff](bearoff.md) lookups bypass the pin.[^slots][^pinning]
 
