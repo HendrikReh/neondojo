@@ -2,10 +2,10 @@
 
 # NeonDojo
 
-<!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
+<!-- Update the release badge and its tag link when publishing a release. -->
 [![NeonDojo 2.11.0 release notes](https://img.shields.io/badge/release-2.11.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.11.0)
 [![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
-[![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
+[![NeonDojo Noncommercial License 1.1](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
 [![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)
 [![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
@@ -182,4 +182,8 @@ Historical design specs under [`docs/superpowers/`](docs/superpowers/), engineer
 
 ## License
 
-You may use, modify, and share NeonDojo for noncommercial purposes, including personal study and free, unpaid instruction. Commercial use and the use of NeonDojo to prepare or deliver paid courses or coaching are prohibited. See the [NeonDojo Noncommercial License](LICENSE) for the full terms.
+The [NeonDojo Noncommercial License 1.1](LICENSE) permits personal study, free unpaid instruction, and noncommercial modification and sharing.
+
+You may not use NeonDojo to create materials for sale or paid access, including training decks, position analyses, diagrams, slides, or recordings. This applies even if someone else sells them. You also may not use NeonDojo to prepare or deliver paid lectures, coaching, or training sessions, even if you only use the app during preparation.
+
+Separately licensed components retain their own terms, including the [MPL-2.0](backend/licenses/MPL-2.0.txt) engine code.
