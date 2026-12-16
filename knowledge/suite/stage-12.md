@@ -4,37 +4,61 @@ title: "Stage 12 in NeonDojo"
 description: "See when NeonGammon keeps its Snake specialist, when Stage 12 uses PureTD’s Prob5 and how money equity works."
 tags: [suite, stage12, neondojo, neongammon, puretd, snake]
 generated: { by: "codex/gpt-6", at: "2026-12-16T19:19:59Z" }
+status: stable
+stale_after: "2027-01-15T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: native
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#experimental-stage-12"
     title: "Native NeonGammon integration and experiments"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:38:48Z"
   - id: profile
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/neongammon.rs#L883"
     title: "NeonGammon snapshots and fingerprint checks"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: tree
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/tree.rs#L277"
     title: "Native search and root routing"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T08:08:54Z"
   - id: stage
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/stage12.rs#L191"
     title: "Stage 12 afterstates and money eligibility"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md"
     title: "NeonGammonSuite experiment register"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: slots
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/stage12.rs#L118"
     title: "Stage 12 generalist and Snake slots"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: shape
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L175"
     title: "Snake prime, straggler and home-board counts"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: selector
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L310"
     title: "Race check, both orientations and root selection"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: pinning
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/tree.rs#L339"
     title: "Contact search, race routing and exact bearoff priority"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T08:08:54Z"
   - id: control
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#what-changed"
     title: "Offline Stage 12.6 bar condition"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T16:35:55Z"
 ---
 
 Stage 11R is the default. With [both asset sets](../playbooks/desktop-setup.md), `NEONDOJO_NEONGAMMON_MODEL=stage12` selects a new NeonGammon profile for that process. **About NeonDojo** shows `5.0.0+stage12.1`. Saved jobs, duels and sessions keep their own version and fingerprint. Historical [dice luck](../metrics/dice-equity.md) stays on Stage 11R.[^native][^profile]

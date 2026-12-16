@@ -4,28 +4,46 @@ title: "Snake routing in the Stage 12.6 study"
 description: "Distinguish the offline opponent-bar rule from the deployed specialist and interpret its sampling limits."
 tags: [suite, neondojo, neongammon, stage12, snake, evidence]
 generated: { by: "codex/gpt-6", at: "2026-12-16T18:29:35Z" }
+status: stable
+stale_after: "2027-01-15T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: bar
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/stage126.py#L42"
     title: "Experimental checker selection and screening"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:38:48Z"
   - id: controls
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/test_stage126.py#L158"
     title: "Policy, perspective and sampling regression tests"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:38:48Z"
   - id: stage126
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/stage126.md"
     title: "Stage 12.6 checker and cube controls"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:38:48Z"
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md"
     title: "NeonGammonSuite experiment register"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: synthetic
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#synthetic-snake-positions"
     title: "Synthetic bar and prime-holder controls"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T16:35:55Z"
   - id: decision
     resource: "https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#decisions-already-made"
     title: "Specialist results and selection limits"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T18:01:07Z"
   - id: rollouts
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#independent-checks"
     title: "Snake rollout settings and treatment of agreements"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T16:35:55Z"
 ---
 
 The offline experiment asked whether to use Prob5 for a narrow subset of [Snake](../neongammon/routing.md) roots. Its selector checks slot 22, an opponent checker on the bar at index 0 and an empty mover’s bar at index 25. Own-bar and mixed-bar cases keep the original [Stage 12](stage-12.md) choice. The test changes no application profile.[^bar][^controls][^stage126]

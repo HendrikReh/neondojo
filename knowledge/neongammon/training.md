@@ -3,23 +3,37 @@ type: Reference
 title: "Specialist training and encoding regression"
 description: "Locate the surviving training primitives and the regression tests for feature changes."
 tags: [neongammon, training, encoding, mlx]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T22:08:56Z" }
+status: stable
+stale_after: "2027-01-15T22:08:56Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:08:56Z" }
 sources:
   - id: ngtrain
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/docs/training.md"
     title: "Feature encodings and supervised training"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-06T08:48:17Z"
   - id: golden
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/tests/test_encoding_golden.py"
     title: "Golden encoder regression tests"
+    author: "human:HendrikReh"
+    last_modified: "2026-11-27T10:10:31Z"
   - id: mlx
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/sl_train.py"
     title: "MLX supervised trainer"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-05T23:40:46Z"
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md"
     title: "NeonGammonSuite experiment register"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
 ---
 
-NeonGammon distinguishes 196 Tesauro inputs for the pure race from the 244-input extended contact encoding. Each contact half includes point occupancy, bar, three borne-off buckets and 22 further features. The golden encoder test compares 1,000 positions, including 900 contact cases and 100 races, for exact agreement.[^ngtrain][^golden]
+NeonGammon distinguishes 196 Tesauro inputs for the pure race from the 244-input extended contact encoding. Each contact half includes point occupancy, bar, three borne-off buckets and 22 further features.[^ngtrain]
+
+The golden tests cover 1,000 positions, including 900 contact positions with blots and 100 races. For each board and its mirror, they require exact agreement for `hitting_shots`, `double_hitting_shots` and `compute_piploss`. For selected values from `compute_extended_contact_inputs`, they allow an absolute error of up to `1e-6`.[^golden]
 
 # Follow the pipeline
 

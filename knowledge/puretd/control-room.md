@@ -4,28 +4,46 @@ title: "Training dashboard and resumable state"
 description: "Distinguish the model file from the optimizer state needed to resume a PureTD run."
 tags: [puretd, dashboard, training, resume]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: dashboard
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/dashboard.md"
     title: "Grandmaster Control Room guide"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-13T19:05:03Z"
   - id: launch
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/tools/training_dashboard.py"
     title: "Dashboard launcher"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-06T14:00:45Z"
   - id: runner
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/tools/dashboard/runner.py#L395"
     title: "Job manager and resume options"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-13T19:05:03Z"
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md#reserve-the-mac"
     title: "NeonGammonSuite experiment register"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: training
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/training-guide.md"
     title: "PureTD model families and training"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-10T20:11:13Z"
   - id: ptrain
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/train_prob5.py#L2023"
     title: "Prob5 trainer and resume state"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T15:44:07Z"
   - id: batchtrain
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/train_batch.py#L442"
     title: "Batch trainer flags and constraints"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-08T12:26:03Z"
 ---
 
 The local Grandmaster Control Room shows active work, run history, model lineage and evaluation gates. Its launcher is `tools/training_dashboard.py`. The dashboard’s job manager constructs trainer commands and streams events. The [suite reservation](../playbooks/experiments.md) coordinates heavy work across repositories separately.[^dashboard][^launch][^runner][^register]

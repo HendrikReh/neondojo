@@ -4,19 +4,31 @@ title: "Recorded games and difficulty policies"
 description: "Separate the analyzer’s recommendation from the action a simulated player actually chooses."
 tags: [neongammon, simulation, difficulty, python]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: sim
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/docs/simulation.md#opponent-difficulty"
     title: "Recorded games and policy selection"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-08T12:06:31Z"
   - id: simcode
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/simulation.py#L99"
     title: "Simulation rules and player defaults"
+    author: "process:claude"
+    last_modified: "2026-12-02T13:44:20Z"
   - id: engine
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/docs/engine.md"
     title: "Standalone evaluator behavior and filters"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-08T12:06:31Z"
   - id: difficulty
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/difficulty.py#L69"
     title: "Difficulty policies and sampling"
+    author: "human:HendrikReh"
+    last_modified: "2026-11-30T10:02:02Z"
 ---
 
 `simulate_game` and `simulate_match` record dice, turns and decisions. Python coordinates the game and native code generates legal moves and evaluates them. With no `players` argument both sides use the default 1-ply [analyzer](analyzer.md). Explicit players take precedence.[^sim][^simcode][^engine]

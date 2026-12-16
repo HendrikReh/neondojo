@@ -4,22 +4,36 @@ title: "Expectimax, cube phases and match equity"
 description: "Follow a PureTD search from pre-cube and post-cube values to a money or match result."
 tags: [puretd, rust, search, cube, expectimax]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: search
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/expectimax/engine.rs"
     title: "Expectimax engine and cube phases"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T08:54:25Z"
   - id: expand
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/expectimax/expand.rs"
     title: "Dice weights and deduplicated expansion"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T15:44:07Z"
   - id: presets
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/expectimax/types.rs#L500"
     title: "Search presets and cube values"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T15:44:07Z"
   - id: met
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/match_play/met.rs"
     title: "Match equity table and score conversion"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T15:44:07Z"
   - id: bearoff
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/bearoff/lookup.rs"
     title: "Exact bearoff tiers"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T15:44:07Z"
 ---
 
 The Rust engine distinguishes `V` before a cube decision from `W` after it. The cube action changes ownership or ends the game before dice expansion. The search represents the next roll with 21 pairs and their multiplicities, with deduplication for shared successors.[^search][^expand][^presets]

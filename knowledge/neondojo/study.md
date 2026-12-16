@@ -4,19 +4,31 @@ title: "Native flashcards and FSRS"
 description: "Separate a card’s identity, answer evaluation, rating and shared review schedule."
 tags: [neondojo, study, fsrs, flashcards]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: study
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/study.md#native-card-review-and-fsrs-scheduling"
     title: "Study, practice, packages and scheduling"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T20:55:30Z"
   - id: analysis
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/analysis.md"
     title: "Analysis scope, source selection and evidence"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: cards
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/study.rs#L411"
     title: "Study, review and package operations"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T20:38:17Z"
   - id: scheduler
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/learning/scheduler.rs"
     title: "Native scheduler and review replay"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-06T12:54:44Z"
 ---
 
 A native card represents a [board with full context](positions.md) and a question type. A checker question and a cube question can therefore differ on the same board. Multiple decks can contain one card with a single history and schedule. Removing a deck leaves its cards and history available.[^study]
