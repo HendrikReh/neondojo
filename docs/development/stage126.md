@@ -1,6 +1,6 @@
 # Stage 12.6 checker and cube controls
 
-**Keep Stage 11R as the default.** XG favored the original Stage 12 over the newer contact weights. The narrower Snake rule never fired in the game samples. The clearest opportunity is to [check missed doubles](#independent-check-of-the-centered-offer-rule) against real cube histories and independent cubeful rollouts. The [4-ply timings](#isolated-latency) also show a slow double-threes search.
+**Keep Stage 11R as the default.** XG favored the original Stage 12 over the newer contact weights. The narrower Snake rule never fired in the game samples. A [follow-up with live cube histories](stage12-centered.md#games-with-live-doubling) supports an experimental correction for missed doubles. The [4-ply timings](#isolated-latency) also show a slow double-threes search.
 
 ## What changed
 
@@ -95,7 +95,7 @@ The follow-up froze that single rule before generating 512 further games. After 
 
 Both depths found the same 46 improvements, 28 ties and zero losses among the 74 changed offers. At 3-ply the paired difference from Stage 11R was −0.3230 [−0.8234, +0.0316]. These data support improving Stage 12's centered offers. They do not establish superiority over Stage 11R. Both checks use the same positions and referee family. Independent cubeful rollouts and tests on real cube histories should precede an application change. The follow-up manifest had SHA-256 `0e5c1b77a05512413fe5dbe0f41d7c20ea539b29569b71ba0069d5c9d10becda`.
 
-The [centered-cube follow-up](stage12-centered.md) matched the frozen choices against native PureTD and played out all 74 changes under TachiAI. The paired improvement persisted on these hypothetical roots. Validation on actual cube histories remains open.
+The [centered-cube follow-up](stage12-centered.md) matched the frozen choices against native PureTD and played out all 74 changes under TachiAI. The paired improvement persisted on these hypothetical roots. A separate [live cube study](stage12-centered.md#games-with-live-doubling) confirmed the average gain on 4,289 centered offers in ordinary contact.
 
 ### Isolated latency
 
