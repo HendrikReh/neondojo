@@ -3,7 +3,7 @@ type: Metric
 title: "Performance rating and decision counts"
 description: "Interpret Classic and XG-style PR and compare analysis profiles on the same rated player sides."
 tags: [neondojo, metrics, pr, rating, xg]
-generated: { by: "codex/gpt-6", at: "2026-12-16T18:07:08Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T18:29:35Z" }
 sources:
   - id: results
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/user-guide/reading-results.md#player-statistics"
@@ -43,7 +43,7 @@ The scale is 500 times average normalized loss, rising to 750 for XG-style PR in
 
 # Compare analysis profiles on the same matches
 
-In **Player database → Profile**, **All rated matches** gives each analysis profile its own sample. To compare [engine profiles](../neondojo/engines.md), choose **Comparison group → Shared matches** and check at least two profiles. Each checked profile must have fully rated the same side of a match. If one profile rated only White and another only Black, that match drops out even when a virtual player represents both sides.[^profile][^sides]
+In **Player database → Profile**, **Comparison group** appears when the player has at least two analysis profiles. **All rated matches** gives each profile its own sample. To compare [engine profiles](../neondojo/engines.md), choose **Shared matches** and check at least two profiles. Each checked profile must have fully rated the same side of a match. If one profile rated only White and another only Black, that match drops out even when a virtual player represents both sides.[^profile][^sides]
 
 Each profile keeps its own decision counts. The total weights decisions using unrounded losses, so averaging the displayed match PRs can give a different result. The table shows total, checker and cube PR to two decimal places. The shared set also filters the Profile match list and CSV export. The database selector can narrow both further. Each match keeps its displayed analysis, and Stats, Insights and bulk analysis stay unchanged.[^profile][^sides][^display]
 

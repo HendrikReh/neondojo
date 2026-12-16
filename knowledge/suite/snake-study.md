@@ -3,7 +3,7 @@ type: Reference
 title: "Snake routing in the Stage 12.6 study"
 description: "Distinguish the offline opponent-bar rule from the deployed specialist and interpret its sampling limits."
 tags: [suite, neondojo, neongammon, stage12, snake, evidence]
-generated: { by: "codex/gpt-6", at: "2026-12-16T18:07:08Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T18:29:35Z" }
 sources:
   - id: bar
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/stage126.py#L42"
@@ -23,6 +23,9 @@ sources:
   - id: decision
     resource: "https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#decisions-already-made"
     title: "Specialist results and selection limits"
+  - id: rollouts
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#independent-checks"
+    title: "Snake rollout settings and treatment of agreements"
 ---
 
 The offline experiment asked whether to use Prob5 for a narrow subset of [Snake](../neongammon/routing.md) roots. Its selector checks slot 22, an opponent checker on the bar at index 0 and an empty mover’s bar at index 25. Own-bar and mixed-bar cases keep the original [Stage 12](stage-12.md) choice. The test changes no application profile.[^bar][^controls][^stage126]
@@ -35,7 +38,9 @@ In the generated specialist sample, 214 of 3,200 positions met the rule and 177 
 
 # Does the gain extend to prime holders?
 
-On 200 synthetic bar positions the narrow rule scored −21.56 PR relative to original Stage 12 in cubeless TachiAI rollouts (95% interval −25.32 to −17.88). On 200 prime holders the change was +0.65 (−0.75 to +2.30). Both estimates include agreements. Only 14 prime holders had an opposing checker on the bar, and ten of those changed moves. The prime-holder result leaves the risk on those boards unresolved. Keep these cases separate when evaluating [specialist training](../neongammon/training.md).[^synthetic][^decision]
+TachiAI compared selected moves with 432 cubeless trials per disagreement, using common dice, 1-ply checker play and a cutoff of 14 half-moves. Both group estimates include agreements.[^rollouts]
+
+On 200 synthetic bar positions the narrow rule scored −21.56 PR relative to original Stage 12 (95% interval −25.32 to −17.88). On 200 prime holders the change was +0.65 PR (95% interval −0.75 to +2.30). Only 14 prime holders had an opposing checker on the bar, and ten of those changed moves. The prime-holder result leaves the risk on those boards unresolved. Keep these cases separate when evaluating [specialist training](../neongammon/training.md).[^synthetic][^decision]
 
 [Across the suite](index.md) · [All topics](../index.md)
 
@@ -45,3 +50,4 @@ On 200 synthetic bar positions the narrow rule scored −21.56 PR relative to or
 [^register]: PureTD · [NeonGammonSuite experiment register](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md) · `experiments/suite/README.md`
 [^synthetic]: NeonDojo · [Synthetic bar and prime-holder controls](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#synthetic-snake-positions) · `docs/development/stage126.md`
 [^decision]: PureTD · [Specialist results and selection limits](https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#decisions-already-made) · `experiments/suite/README.md`
+[^rollouts]: NeonDojo · [Snake rollout settings and treatment of agreements](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#independent-checks) · `docs/development/stage126.md`
