@@ -68,6 +68,8 @@ Build the app above with both [NeonGammon](docs/neongammon-native.md#developer-s
 
 On 5,109 raw 1-ply checker decisions scored against an XG 4-ply export, Stage 12 measured **0.880 PR** (95% interval 0.772–1.002). The sample contained no Snake positions. The [Stage 12.1 checker benchmark](docs/neongammon-native.md#stage-121-independent-checker-benchmark) measured **0.670 PR** (0.629–0.712) on 31,365 decisions from 800 new GNUbg games and breaks down losses by position type. The [two protocols](docs/neongammon-native.md#reproduce-the-stage-12-comparison) use different referees and positions. The **0.6–0.8 PR** target is met on the GNUbg sample. Both samples lack Snake coverage. The [Stage 12.2 experiment](docs/neongammon-native.md#stage-122-contact-experiment) tests Snake and backgame positions separately and evaluates contact training on fresh games. [Stage 12.3](docs/neongammon-native.md#stage-123-selective-checker-experiment) tests board-based Snake selection and an isolated priming expert on a new sample. [Stage 12.4](docs/development/stage124.md) evaluates general contact distillation against GNUbg, an independent TachiAI sample and paired rollouts. [Stage 12.5](docs/development/stage125.md) combines the Snake selector and the contact network, with a separate XG comparison.
 
+The [Stage 12.6 study](docs/development/stage126.md) reports the returned XG scores and tests a narrower Snake rule. It also found that Stage 12 misses doubles with a centered cube in Jacoby money games without beavers. A separate [512-game check](docs/development/stage126.md#independent-check-of-the-centered-offer-rule) supports testing a correction. Both experiments remain offline. Stage 11R is still the default.
+
 ---
 
 ## Analyze your first match

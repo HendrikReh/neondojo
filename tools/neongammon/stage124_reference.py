@@ -30,9 +30,9 @@ def fingerprint(executable):
     }
 
 
-def judge(binary, queries, workers):
+def judge(binary, queries, workers, *, long=False):
     def batch(rows):
-        results = native(binary, [], rows)
+        results = native(binary, ["--long"] if long else [], rows)
         for (_, _, moves, _), values in zip(rows, results, strict=True):
             if len(values) != len(moves) or not all(math.isfinite(x) for x in values):
                 raise ValueError("Invalid secondary coverage")

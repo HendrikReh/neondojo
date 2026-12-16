@@ -77,7 +77,7 @@ The selected policy and Stage 12.4 picked the same moves throughout the 512 new 
 
 The archival XG check retained 880 of 1,000 decisions from 210 games. GNUbg and TachiAI chose different plays 143 times. Among 127 pairs with a shared depth XG favored GNUbg 86 times and TachiAI 35 times, with six ties. Across 864 comparable decisions including agreements, the signed GNUbg minus TachiAI difference was −0.5940 [−0.8135, −0.3888]. This result depends on the archived settings and coverage. Against the original Stage 12, 12.5 had 866 agreements, 13 comparable differences and one missing pair. Its signed change was +0.0514 [0.0072, 0.1054] over 879 decisions. All 880 picks agreed with Stage 12.4.
 
-The fresh batch holds 1,280 decisions and 1,829 played moves across 15 files. XG analysis of this batch is pending.
+The [fresh XG analysis](stage126.md#why-keep-the-original-contact-network) covered 1,280 decisions and 1,829 played moves across 15 files. XG Roller++ scored all 241 differences against the parent. The signed difference over all 19,125 decisions was +0.0201 PR [+0.0064, +0.0351], favoring the parent.
 
 ## Follow-up sensitivity checks
 
