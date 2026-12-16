@@ -1,6 +1,6 @@
-<img src="assets/neondojo-logo.svg" alt="A torii gate formed by backgammon points, with a checker as the rising sun" width="128" height="128">
-
-# NeonDojo
+<h1 id="neondojo">
+  <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study &amp; play" width="100%">
+</h1>
 
 <!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
 [![NeonDojo 2.11.0 release notes](https://img.shields.io/badge/release-2.11.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.11.0)
@@ -10,6 +10,8 @@
 [![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
 NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs, designed for dense desktop use with mouse and keyboard in English and German. Import matches, compare checker plays and cube decisions across engines, run local rollouts, turn mistakes into FSRS flashcards (with native `.ndeck` and Anki `.apkg`/`.colpkg` support), and play matches or money sessions against built-in **NeonGammon**, embedded **PureTD**, **GNU Backgammon (GNUbg)**, or optional **TachiAI** (NeonDojo's native port of BGBlitz's evaluator).
+
+[![NeonDojo in Tutor mode showing White’s legal moves for a 6–1 roll against NeonGammon](docs/user-guide/images/playing-match.webp)](docs/user-guide/images/playing-match.webp)
 
 > **Name & architecture.** “Neon” nods to Arm's Neon SIMD instructions on Apple Silicon. The native GPUI desktop app runs its Rust backend in process over a local SQLite 3.51.3 library (`rusqlite` 0.39.0) and is NeonDojo's only user interface ([maintenance decision](docs/reviews/gpui-client-retirement.md)). Mobile devices are outside the product scope.
 
