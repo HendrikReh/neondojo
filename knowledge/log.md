@@ -2,11 +2,22 @@
 
 ## 2026-12-16
 
+* Added [shared match comparisons](metrics/performance-rating.md) and explained why decision counts can differ across profiles.
+* Updated [centered offers](metrics/centered-offers.md), [checker scores](metrics/checker-benchmark.md) and [Snake controls](suite/snake-study.md) with the latest reported evidence. These results leave Stage 11R as the default.
+
+### Source snapshots
+
+* [NeonDojo at `a9b4f5e585ba`](https://github.com/HendrikReh/neondojo/tree/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7)
+* [NeonGammon at `0e18f8ef7f44`](https://github.com/HendrikReh/neongammon/tree/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa)
+* [PureTD at `1db3fa51024c`](https://github.com/HendrikReh/puretd/tree/1db3fa51024ca3779494efc676791c65869d8f3a)
+
+### Initial bundle and review
+
 * Clarified the [centered offer sample sizes](metrics/centered-offers.md) and added the [local app bundle check](playbooks/desktop-setup.md).
 * Created the [NeonGammonSuite knowledge base](index.md) in OKF 0.3 with 40 concepts from the three local repositories.
 * Recorded source revisions for the handbooks, implementation, tests and experiment register. The bundle contains no engine weights, private match files or raw experiment banks.
 
-### Source snapshots
+### Initial source snapshots
 
 * [NeonDojo at `ee9be65df568`](https://github.com/HendrikReh/neondojo/tree/ee9be65df568b823659fb485a807a6eed611dc33)
 * [NeonGammon at `0e18f8ef7f44`](https://github.com/HendrikReh/neongammon/tree/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa)

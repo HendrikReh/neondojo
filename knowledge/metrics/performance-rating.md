@@ -1,9 +1,9 @@
 ---
 type: Metric
 title: "Performance rating and decision counts"
-description: "Interpret Classic and XG-style PR, including one-point matches, missing evaluations and excluded decisions."
+description: "Interpret Classic and XG-style PR and compare analysis profiles on the same rated player sides."
 tags: [neondojo, metrics, pr, rating, xg]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T18:07:08Z" }
 sources:
   - id: results
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/user-guide/reading-results.md#player-statistics"
@@ -20,6 +20,15 @@ sources:
   - id: xg
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/match_analysis/xg.rs#L43"
     title: "XG-style decision counts and match multiplier"
+  - id: profile
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/reference/library.md#player-database"
+    title: "Player database and comparison groups"
+  - id: sides
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/backend/src/player_directory/comparison.rs#L11"
+    title: "Intersecting rated sides and accumulating each profile separately"
+  - id: display
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neondojo-desktop/src/workspaces/players/comparison.rs#L8"
+    title: "Profile filters and PR display precision"
 ---
 
 Performance rating (PR) measures normalized equity lost per rated decision. Lower is better. At the usual scale, losing 1.000 across 100 counted decisions gives PR 5. Loss rate can include a different set of analyzed decisions. Check [eligibility](../neondojo/play.md) and complete [match coverage](../neondojo/analysis.md) first.[^results][^pr][^analysis]
@@ -32,6 +41,12 @@ XG-style counts a checker choice only when the saved equity range, including the
 
 The scale is 500 times average normalized loss, rising to 750 for XG-style PR in a one-point match. Double match point inside a longer match keeps 500. Keep method, engine and [depth](../suite/depth.md) together when reading player history.[^xg][^pr][^settings]
 
+# Compare analysis profiles on the same matches
+
+In **Player database → Profile**, **All rated matches** gives each analysis profile its own sample. To compare [engine profiles](../neondojo/engines.md), choose **Comparison group → Shared matches** and check at least two profiles. Each checked profile must have fully rated the same side of a match. If one profile rated only White and another only Black, that match drops out even when a virtual player represents both sides.[^profile][^sides]
+
+Each profile keeps its own decision counts. The total weights decisions using unrounded losses, so averaging the displayed match PRs can give a different result. The table shows total, checker and cube PR to two decimal places. The shared set also filters the Profile match list and CSV export. The database selector can narrow both further. Each match keeps its displayed analysis, and Stats, Insights and bulk analysis stay unchanged.[^profile][^sides][^display]
+
 [Metrics and evidence](index.md) · [All topics](../index.md)
 
 [^results]: NeonDojo · [Interpreting ratings and loss rates](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/user-guide/reading-results.md#player-statistics) · `docs/user-guide/reading-results.md`
@@ -39,3 +54,6 @@ The scale is 500 times average normalized loss, rising to 750 for XG-style PR in
 [^analysis]: NeonDojo · [Analysis scope, source selection and evidence](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/analysis.md) · `docs/reference/analysis.md`
 [^settings]: NeonDojo · [Engine settings, profiles and conventions](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/settings.md#pr-calculation) · `docs/reference/settings.md`
 [^xg]: NeonDojo · [XG-style decision counts and match multiplier](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/match_analysis/xg.rs#L43) · `backend/src/match_analysis/xg.rs`
+[^profile]: NeonDojo · [Player database and comparison groups](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/reference/library.md#player-database) · `docs/reference/library.md`
+[^sides]: NeonDojo · [Intersecting rated sides and accumulating each profile separately](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/backend/src/player_directory/comparison.rs#L11) · `backend/src/player_directory/comparison.rs`
+[^display]: NeonDojo · [Profile filters and PR display precision](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neondojo-desktop/src/workspaces/players/comparison.rs#L8) · `crates/neondojo-desktop/src/workspaces/players/comparison.rs`

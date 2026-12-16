@@ -1,9 +1,9 @@
 ---
 type: Metric
 title: "Reading the Stage 12 checker evidence"
-description: "Compare the scope and uncertainty of two documented raw checker measurements without pooling their samples."
+description: "Compare raw checker measurements across referees and distinguish matched comparisons from independent samples."
 tags: [neondojo, metrics, stage12, checker, pr, evidence]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T18:07:08Z" }
 sources:
   - id: native
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#reproduce-the-stage-12-comparison"
@@ -17,6 +17,12 @@ sources:
   - id: holdout
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/holdout_stage12.py"
     title: "Stage 12 holdout scoring and exclusions"
+  - id: matched
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#december-16-2026-results"
+    title: "Matched referee scores for Stage 12 and 12.6"
+  - id: controls
+    resource: "https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#decisions-already-made"
+    title: "Raw checker sample and referee dependence"
 ---
 
 The [Stage 12](../suite/stage-12.md) checker target concerns raw 1-ply selection without search, cube or bearoff lookup. These historical figures report different referees and position sets. They measure loss on retained decisions and do not form a time series.[^native][^register]
@@ -32,9 +38,15 @@ The XG export retained some shallower alternatives and charged missing picks the
 
 Neither sample exercised [Snake](../suite/snake-study.md). The GNUbg result meets the 0.6–0.8 target for that referee. Specialist selection, centered Jacoby cube offers without beavers, actual cube histories, presets and latency still require separate evidence under the [suite evaluation protocol](../playbooks/experiments.md).[^native][^register]
 
+# What if only the referee changes?
+
+In a separate 1,024-game study, Stage 12.6 and original Stage 12 chose the same moves on all 38,343 retained decisions. GNUbg at native 2-ply gave 0.6621 PR (95% interval 0.6313 to 0.6933). On a shared subset of 2,048 decisions, GNUbg gave **0.7142** and TachiAI gave **1.3051**. The target depends on who grades the moves. No natural Snake decisions survived the filters. Keep [local verification](../playbooks/verification.md) separate from the evidence for adopting a route.[^matched][^controls]
+
 [Metrics and evidence](index.md) · [All topics](../index.md)
 
 [^native]: NeonDojo · [Native NeonGammon integration and experiments](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#reproduce-the-stage-12-comparison) · `docs/neongammon-native.md`
 [^register]: PureTD · [NeonGammonSuite experiment register](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md#evaluation-and-release) · `experiments/suite/README.md`
 [^benchmark]: NeonDojo · [Scoring against archived alternatives](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/benchmark_stage12.py#L78) · `tools/neongammon/benchmark_stage12.py`
 [^holdout]: NeonDojo · [Stage 12 holdout scoring and exclusions](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/holdout_stage12.py) · `tools/neongammon/holdout_stage12.py`
+[^matched]: NeonDojo · [Matched referee scores for Stage 12 and 12.6](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#december-16-2026-results) · `docs/development/stage126.md`
+[^controls]: PureTD · [Raw checker sample and referee dependence](https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#decisions-already-made) · `experiments/suite/README.md`

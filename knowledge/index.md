@@ -12,6 +12,7 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | Question | Follow the evidence |
 | --- | --- |
 | Why is my match missing a rating? | [Analysis coverage](neondojo/analysis.md) → [Eligible sides](neondojo/play.md) → [PR denominator](metrics/performance-rating.md) |
+| How do I compare profiles on the same matches? | [Engine profiles](neondojo/engines.md) → [Shared matches and decision counts](metrics/performance-rating.md) |
 | Why do two engines disagree on a move? | [Decision context](neondojo/positions.md) → [Ply conversion](suite/depth.md) → [Investigation steps](playbooks/disagreement.md) |
 | Which player does this board represent? | [NeonGammon board](neongammon/boards.md) → [PureTD successor](puretd/boards.md) → [Prob5 output](puretd/models.md) |
 | Which evaluator is running? | [Stage 11R routing](neongammon/routing.md) → [Stage 12](suite/stage-12.md) → [Python hybrid](neongammon/puretd-policy.md) |
@@ -30,6 +31,6 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 
 ## Sources and review
 
-The [history](log.md) identifies the three source snapshots. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
+The [history](log.md) records all three source revisions for each update. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
 
 The concepts are generated and have no recorded verification. OKF validation checks the bundle structure. Historical measurements are sourced reports, with no executable attestations.
