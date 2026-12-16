@@ -280,6 +280,7 @@ pub(crate) struct Tree<'a> {
     /// Depth of the entry node of the current search.
     top_plies: AtomicU8,
     cache: Mutex<HashMap<NodeKey, (Vec<f32>, Probs)>>,
+    pub(crate) batch_money_rolls: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -298,6 +299,7 @@ impl<'a> Tree<'a> {
             pinned: AtomicUsize::new(Self::pin_for(model, root)),
             top_plies: AtomicU8::new(0),
             cache: Mutex::new(HashMap::new()),
+            batch_money_rolls: false,
         }
     }
 
@@ -488,82 +490,179 @@ impl<'a> Tree<'a> {
         roll: usize,
     ) -> (Vec<f32>, Probs) {
         let (d1, d2, weight) = ROLLS[roll];
-        let w = weight as f32;
         let mut all = Vec::with_capacity(32);
         possible_boards_unsorted(board, d1, d2, &mut all).expect("valid dice");
         let candidates = self.prefilter(board, all, plies);
+        let (chosen, post) = self.choose(board, states[0], &candidates, None, plies == 2);
+        self.finish_roll(expanded, plies, weight, chosen, post)
+    }
 
-        let (chosen, chosen_post) = if candidates.len() == 1 {
-            (candidates[0], None)
+    // Only the last decision in an unfiltered 4-ply money checker tree.
+    // The 21 rolls share a cube context. Score each distinct afterstate
+    // once, keeping the order and weights of the individual rolls intact.
+    fn money_rolls(
+        &self,
+        board: &Board,
+        primary: CubeInfo,
+        expanded: &[CubeState],
+    ) -> Vec<(Vec<f32>, Probs)> {
+        let rolls = ROLLS.map(|(d1, d2, _)| {
+            let mut plays = Vec::with_capacity(32);
+            possible_boards_unsorted(board, d1, d2, &mut plays).expect("valid dice");
+            plays
+        });
+        let mut unique = Vec::new();
+        let mut lookup = HashMap::with_capacity(rolls.iter().map(Vec::len).sum());
+        let mut indices = Vec::new();
+        for plays in &rolls {
+            if plays.len() > 1 {
+                for &play in plays {
+                    let i = lookup.entry(play.map(|p| p as i8)).or_insert_with(|| {
+                        unique.push(play);
+                        unique.len() - 1
+                    });
+                    indices.push(*i);
+                }
+            }
+        }
+        let scores = self
+            .model
+            .money_scores(board, &unique, self.bearoff, &primary);
+        let mut indices = indices.into_iter();
+        let mut direct = Vec::new();
+        let mut winners = [[0; 26]; ROLLS.len()];
+        let mut probs = [[0.0; 5]; ROLLS.len()];
+        let mut pending = Vec::new();
+        for (i, plays) in rolls.iter().enumerate() {
+            if plays.len() == 1 {
+                winners[i] = plays[0];
+                continue;
+            }
+            direct.clear();
+            direct.extend(indices.by_ref().take(plays.len()).map(|j| scores.get(j)));
+            let (winner, post) = self.choose(board, Some(primary), plays, Some(&direct), true);
+            winners[i] = winner;
+            if let Some(p) = post {
+                probs[i] = p;
+            } else if self.model.select(&winner) != 0 {
+                // A contact play can enter Snake. Its arithmetic depends on
+                // group size, so keep the original single-winner evaluation.
+                self.candidate_probs(&winners, &[i], &mut probs);
+                clamp_probs_to_board(&mut probs[i], &winner);
+            } else {
+                pending.push(i);
+            }
+        }
+        // PureTD's Prob5 rows are bit-identical across batch sizes. Ties
+        // already used their probabilities in the original per-roll groups.
+        self.candidate_probs(&winners, &pending, &mut probs);
+        for i in pending {
+            clamp_probs_to_board(&mut probs[i], &winners[i]);
+        }
+        rolls
+            .iter()
+            .enumerate()
+            .map(|(i, plays)| {
+                let post = (plays.len() > 1).then_some(probs[i]);
+                self.finish_roll(expanded, 2, ROLLS[i].2, winners[i], post)
+            })
+            .collect()
+    }
+
+    fn choose(
+        &self,
+        board: &Board,
+        state: CubeState,
+        candidates: &[Board],
+        batch: Option<&[Option<f32>]>,
+        leaf: bool,
+    ) -> (Board, Option<Probs>) {
+        if candidates.len() == 1 {
+            return (candidates[0], None);
+        }
+        let primary = &state.expect("the primary cube state is live");
+        let mut probs = vec![[0.0f32; 5]; candidates.len()];
+        let mut live = Vec::with_capacity(candidates.len());
+        for (i, c) in candidates.iter().enumerate() {
+            match check_game_over(c) {
+                GameResult::NotOver => live.push(i),
+                result => probs[i] = terminal_probs(result),
+            }
+        }
+        let single;
+        let direct = if let Some(scores) = batch {
+            scores
+        } else if self.pinned().is_some() && !is_race(board) {
+            &[]
         } else {
-            let mut probs = vec![[0.0f32; 5]; candidates.len()];
-            let mut live = Vec::with_capacity(candidates.len());
-            for (i, c) in candidates.iter().enumerate() {
-                match check_game_over(c) {
-                    GameResult::NotOver => live.push(i),
-                    result => probs[i] = terminal_probs(result),
-                }
-            }
-            let primary = states[0].expect("the primary cube state is live");
-            let direct = if self.pinned().is_some() && !is_race(board) {
-                Default::default()
-            } else {
-                self.model
-                    .money_scores(board, &candidates, self.bearoff, &primary)
-            };
-            // Scalar money values already rank these plays. Only the winner
-            // at a leaf and any tied plays need the second network.
-            if direct.is_active() {
-                live.retain(|&i| direct.get(i).is_none());
-            }
-            if !live.is_empty() {
-                self.candidate_probs(&candidates, &live, &mut probs);
-            }
-            let needs_x = cube_uses_efficiency(&primary) && primary.cube_x_override < 0.0;
-            let fixed_x = if primary.cube_x_override >= 0.0 {
-                primary.cube_x_override
-            } else {
-                0.0
-            };
-            let values: Vec<f32> = candidates
-                .iter()
-                .zip(probs.iter_mut())
-                .enumerate()
-                .map(|(i, (c, p))| {
-                    clamp_probs_to_board(p, c);
-                    if let Some(value) = direct.get(i) {
-                        return value;
-                    }
-                    let x = if needs_x {
-                        let (pp, op) = pip_counts(c);
-                        resolve_cube_x(&primary, is_race(c), pp, op)
-                    } else {
-                        fixed_x
-                    };
-                    cl2cf(p, &primary, x)
-                })
-                .collect();
-            if direct.is_active() {
-                let best_value = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                let tied = |v: f32| v >= best_value - MOVE_TIE_EPSILON;
-                let need_probs =
-                    plies <= 2 || values.iter().filter(|&&v| tied(v)).take(2).count() > 1;
-                if need_probs {
-                    live.clear();
-                    live.extend(
-                        (0..values.len()).filter(|&i| tied(values[i]) && direct.get(i).is_some()),
-                    );
-                    if !live.is_empty() {
-                        self.candidate_probs(&candidates, &live, &mut probs);
-                        for &i in &live {
-                            clamp_probs_to_board(&mut probs[i], &candidates[i]);
-                        }
-                    }
-                }
-            }
-            let best = pick_best_with_tiebreak(&values, &probs);
-            (candidates[best], Some(probs[best]))
+            single = self
+                .model
+                .money_scores(board, candidates, self.bearoff, primary);
+            single.as_slice()
         };
+        // Scalar money values already rank these plays. Only the winner
+        // at a leaf and any tied plays need the second network.
+        if !direct.is_empty() {
+            live.retain(|&i| direct[i].is_none());
+        }
+        if !live.is_empty() {
+            self.candidate_probs(candidates, &live, &mut probs);
+        }
+        let needs_x = cube_uses_efficiency(primary) && primary.cube_x_override < 0.0;
+        let fixed_x = if primary.cube_x_override >= 0.0 {
+            primary.cube_x_override
+        } else {
+            0.0
+        };
+        let values: Vec<f32> = candidates
+            .iter()
+            .zip(probs.iter_mut())
+            .enumerate()
+            .map(|(i, (c, p))| {
+                clamp_probs_to_board(p, c);
+                if let Some(&Some(value)) = direct.get(i) {
+                    return value;
+                }
+                let x = if needs_x {
+                    let (pp, op) = pip_counts(c);
+                    resolve_cube_x(primary, is_race(c), pp, op)
+                } else {
+                    fixed_x
+                };
+                cl2cf(p, primary, x)
+            })
+            .collect();
+        let mut deferred = false;
+        if !direct.is_empty() {
+            let best_value = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let tied = |v: f32| v >= best_value - MOVE_TIE_EPSILON;
+            deferred = (!leaf || batch.is_some())
+                && values.iter().filter(|&&v| tied(v)).take(2).count() == 1;
+            if !deferred {
+                live.clear();
+                live.extend((0..values.len()).filter(|&i| tied(values[i]) && direct[i].is_some()));
+                if !live.is_empty() {
+                    self.candidate_probs(candidates, &live, &mut probs);
+                    for &i in &live {
+                        clamp_probs_to_board(&mut probs[i], &candidates[i]);
+                    }
+                }
+            }
+        }
+        let best = pick_best_with_tiebreak(&values, &probs);
+        let pending = deferred && direct[best].is_some();
+        (candidates[best], (!pending).then_some(probs[best]))
+    }
+
+    fn finish_roll(
+        &self,
+        expanded: &[CubeState],
+        plies: u8,
+        weight: i32,
+        chosen: Board,
+        chosen_post: Option<Probs>,
+    ) -> (Vec<f32>, Probs) {
+        let w = weight as f32;
 
         let result = check_game_over(&chosen);
         if result != GameResult::NotOver {
@@ -637,10 +736,18 @@ impl<'a> Tree<'a> {
 
         let expanded = expand(states, top, true);
         let roll = |r| self.roll(board, states, &expanded, plies, r);
-        let rolls: Vec<(Vec<f32>, Probs)> = match self.pool {
-            // Collected in roll order; inside the pool `install` runs inline.
-            Some(pool) => pool.install(|| (0..ROLLS.len()).into_par_iter().map(roll).collect()),
-            None => (0..ROLLS.len()).map(roll).collect(),
+        let rolls: Vec<(Vec<f32>, Probs)> = if plies == 2
+            && self.batch_money_rolls
+            && let Some(primary) = states[0]
+            && self.model.uses_money(board, &primary)
+        {
+            self.money_rolls(board, primary, &expanded)
+        } else {
+            match self.pool {
+                // Collected in roll order; inside the pool `install` runs inline.
+                Some(pool) => pool.install(|| (0..ROLLS.len()).into_par_iter().map(roll).collect()),
+                None => (0..ROLLS.len()).map(roll).collect(),
+            }
         };
 
         let mut sums = vec![0.0f32; expanded.len()];
@@ -853,6 +960,55 @@ mod tests {
     use super::*;
     use crate::board::STARTING_BOARD;
     use crate::cube::cube_efficiency;
+
+    #[test]
+    fn batched_money_rolls_match_each_individual_roll() {
+        let (Some(dir), Some(home)) = (
+            std::env::var_os("NEONDOJO_NEONGAMMON_ASSETS"),
+            std::env::var_os("NEONDOJO_PURETD_HOME"),
+        ) else {
+            return;
+        };
+        let assets = crate::Assets::load_stage12(dir.as_ref(), home.as_ref()).unwrap();
+        let engine = assets.engine(true);
+        let mut closed = [0; 26];
+        closed[25] = 1;
+        closed[13] = 14;
+        closed[19..25].fill(-2);
+        let mut race = [0; 26];
+        race[2] = 2;
+        race[23] = -3;
+        for board in [STARTING_BOARD, closed, race] {
+            let tree = Tree::new(
+                &engine.model,
+                engine.bearoff.as_deref(),
+                false,
+                Some(&board),
+            );
+            for owner in [CubeOwner::Centered, CubeOwner::Player, CubeOwner::Opponent] {
+                let ci = CubeInfo {
+                    owner,
+                    cube_value: if owner == CubeOwner::Centered { 1 } else { 2 },
+                    jacoby: true,
+                    beaver: false,
+                    ..CubeInfo::default()
+                };
+                assert!(tree.model.uses_money(&board, &ci));
+                let states = [Some(ci)];
+                let expanded = expand(&states, false, true);
+                let batch = tree.money_rolls(&board, ci, &expanded);
+                assert_eq!(batch.len(), ROLLS.len());
+                for (i, (values, probs)) in batch.into_iter().enumerate() {
+                    let (v, p) = tree.roll(&board, &states, &expanded, 2, i);
+                    assert_eq!(
+                        values.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                        v.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+                    );
+                    assert_eq!(probs.map(f32::to_bits), p.map(f32::to_bits));
+                }
+            }
+        }
+    }
 
     #[test]
     fn collapse_uses_optimal_beaver_and_dead_beaver_4cv() {

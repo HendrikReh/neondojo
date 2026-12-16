@@ -246,8 +246,8 @@ fn standard_money(ci: &CubeInfo) -> bool {
 pub(super) struct MoneyScores(Vec<Option<f32>>);
 
 impl MoneyScores {
-    pub(super) fn is_active(&self) -> bool {
-        !self.0.is_empty()
+    pub(super) fn as_slice(&self) -> &[Option<f32>] {
+        &self.0
     }
 
     pub(super) fn get(&self, i: usize) -> Option<f32> {

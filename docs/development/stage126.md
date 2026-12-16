@@ -99,6 +99,8 @@ The [centered-cube follow-up](stage12-centered.md) matched the frozen choices ag
 
 ### Isolated latency
 
+The [4-ply follow-up](stage12-latency.md) repeats the slow 3–3 position and compares all ranked plays and cube equities on 40 positions. The original measurements below remain the historical baseline.
+
 These are elapsed times on the M4 Pro with four search threads. The 4-ply checker and cube probes use the original Stage 12 engine. The offline rule only operates on raw 1-ply choices. Each sampled position was timed once, with model loading excluded.
 
 | Sample | Positions | Median checker | Slowest checker | Median cube | Slowest cube |
