@@ -70,11 +70,11 @@ The December 15, 2026 run used the pinned exports without additional training. L
 | Money with Jacoby and beavers | 17,535 | 2.363 | — | 1.093 |
 | Five-point matches | 18,292 | 2.214 | — | 1.014 |
 
-The XG export retained some lower-depth alternatives. Eight terminal rows were excluded. The scorer charges an unlisted raw pick the worst stored equity (26 Stage 12 picks). Resampling 2,961 source games 10,000 times gave a 95% interval of **0.772–1.002** for Stage 12. The sample contains no Snake positions. The specialist set uses the broader Snake file once and served to choose the route, so its result needs independent confirmation. The cubeful references mix search and rollouts. They cover the rule-based conversion, while direct scalar money play without beavers still needs its own strength benchmark.
+The XG export retained some lower-depth alternatives. Eight terminal rows were excluded. The scorer charges an unlisted raw pick the worst stored equity (26 Stage 12 picks). Resampling 2,961 source games 10,000 times gave a 95% interval of **0.772–1.002** for Stage 12. The sample contains no Snake positions. The specialist set uses the broader Snake file once and served to choose the route, so its result needs independent confirmation. The cubeful references mix search and rollouts. They cover the rule-based conversion. A separate [direct money check](development/stage126.md#direct-money-cube) found missed doubles with a centered cube under Jacoby rules without beavers.
 
 In the five-point archive, Stage 12 scored 0.886 on checker decisions and 1.962 on cube decisions. The seeded opponents scored 19.16 (Beginner), 13.85 (Casual) and 6.90 (Intermediate). The corresponding Stage 11R results were 20.01, 14.72 and 7.64. This check uses the same seed per decision for both evaluators. The historical calibration below uses different samples and expected losses. Full Strength uses deeper searches and is outside this 1-ply check.
 
-Keep Stage 12 experimental pending independent checks of the 0.6–0.8 raw checker PR target, cube decisions, preset calibration and deep-search latency. Reuse the PureTD training pipeline for future weights. The app verifies the pinned files in `tools/puretd/assets.sha256` and never discovers new checkpoints automatically.
+Keep Stage 12 experimental. The [latest checks](development/stage126.md) reproduced the preset scores and met the raw checker target under GNUbg. The result depends on the referee. The centered cube decisions and long 4-ply searches need further work. Reuse the PureTD training pipeline for future weights. The app verifies the pinned files in `tools/puretd/assets.sha256` and never discovers new checkpoints automatically.
 
 ### Stage 12.1 independent checker benchmark
 
@@ -286,6 +286,10 @@ The [independent reference protocol](development/stage124.md) reserves 2,900 tes
 ### Stage 12.5 combined checker experiment
 
 The [Stage 12.5 protocol](development/stage125.md) combines the Stage 12.3 Snake selector with Stage 12.4 contact weights. It checks a separate contact correction on validation games and scores the selected routes on new games. The historical XG control and the new batch stay outside training. No application profile or bundled weight changes.
+
+### Stage 12.6 bar experiment
+
+The [Stage 12.6 comparison](development/stage126.md) keeps the original contact network and tests Prob5 on Snake roots with only the opponent on the bar. It reports the completed XG batch, new games, longer specialist rollouts and a separate Jacoby cube control without beavers.
 
 ### Snake specialists and selective double review
 

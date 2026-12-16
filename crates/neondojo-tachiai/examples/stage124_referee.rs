@@ -1,6 +1,7 @@
 //! Offline second referee for Stage 12.4. No NeonGammon or PureTD model is loaded.
 //! Read [root, dice, afterstates, seed] per line. Seed zero asks for an
 //! exhaustive two-ply comparison. Nonzero seeds roll out a subset on shared dice.
+//! Pass --long for the independent Stage 12.6 review (432 trials, 14 half-moves).
 use std::io::{self, BufRead};
 use std::path::PathBuf;
 
@@ -47,6 +48,12 @@ fn boards((root, dice, plays, seed): Query) -> Result<(Board, Vec<Board>, i32), 
 }
 
 fn main() -> Result<(), Error> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (trials, depth) = match args.as_slice() {
+        [] => (144, 6),
+        [arg] if arg == "--long" => (432, 14),
+        _ => return Err("expected --long or no arguments".into()),
+    };
     let home = std::env::var_os("BGBLITZ_HOME")
         .map_or_else(|| PathBuf::from(DEFAULT_BGBLITZ_HOME), PathBuf::from);
     let mut engine = Evaluator::load(&home, DEFAULT_WEIGHT_SET)?;
@@ -73,10 +80,10 @@ fn main() -> Result<(), Error> {
                 game: RolloutGame::Money { jacoby: false },
             };
             let settings = RolloutSettings {
-                trials: 144,
+                trials,
                 ply: 1,
                 seed,
-                truncation: Some(6),
+                truncation: Some(depth),
                 variance_reduction: true,
                 cubeful: false,
             };

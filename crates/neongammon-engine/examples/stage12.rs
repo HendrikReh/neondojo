@@ -32,6 +32,8 @@ struct Cubeful {
     away2: i32,
     #[serde(default)]
     is_crawford: bool,
+    // Historical money and match archives retain the engine's default.
+    beaver: Option<bool>,
 }
 
 impl Cubeful {
@@ -44,6 +46,7 @@ impl Cubeful {
         let mut policy = DifficultyPolicy::with_plies(level, seed, 1, 1)?;
         let cube = CubeContext {
             cube_value: self.cube_value,
+            beaver: self.beaver.unwrap_or(CubeContext::default().beaver),
             owner: match self.cube_owner.as_str() {
                 "centered" => CubeOwner::Centered,
                 "player" => CubeOwner::Player,
