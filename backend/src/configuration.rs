@@ -109,6 +109,14 @@ pub(crate) fn available_cpu_threads() -> Option<i32> {
         .and_then(|count| i32::try_from(count.get()).ok())
 }
 string_enum!(ConfigurationScope { Game=>"game", Match=>"match" });
+string_enum!(PrMethod { Classic=>"classic", Xg=>"xg" });
+
+impl Default for PrMethod {
+    fn default() -> Self {
+        serde_json::from_value(OPTIONS["default_pr_method"].clone())
+            .expect("valid embedded PR method")
+    }
+}
 string_enum!(ConfigurationSearchFilter { EngineDefault=>"engine_default" });
 string_enum!(ConfigurationMode { Light=>"light", Dark=>"dark", System=>"system" });
 string_enum!(ConfigurationUiTheme { Graphite=>"graphite", Club=>"club", Paper=>"paper", Ocean=>"ocean", Leonie=>"leonie" });
@@ -145,6 +153,9 @@ pub struct ConfigurationAnalysis {
     pub engine: ConfigurationEngine,
     pub plies: i32,
     pub scope: ConfigurationScope,
+    /// A reporting preference. It does not change the engine or its analysis.
+    #[serde(default)]
+    pub pr_method: PrMethod,
     pub search_filter: ConfigurationSearchFilter,
     pub error_thresholds: ErrorThresholds,
 }
@@ -820,6 +831,24 @@ mod tests {
             err.1.issues.unwrap()[0].path,
             "learning.filters.position_id"
         );
+    }
+
+    #[test]
+    fn pr_method_defaults_on_legacy_profiles_and_rejects_unknown_methods() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/configuration-normalization.json"
+        ))
+        .unwrap();
+        let mut old = fixture["base"].clone();
+        assert_eq!(old["analysis"]["pr_method"], OPTIONS["default_pr_method"]);
+        old["analysis"].as_object_mut().unwrap().remove("pr_method");
+        let mut parsed: ProfileConfiguration = serde_json::from_value(old).unwrap();
+        assert_eq!(parsed.analysis.pr_method, PrMethod::Classic);
+        parsed.analysis.pr_method = PrMethod::Xg;
+        let mut saved = store::value(&parsed);
+        assert_eq!(saved["analysis"]["pr_method"], "xg");
+        saved["analysis"]["pr_method"] = serde_json::json!("unsupported");
+        assert!(serde_json::from_value::<ProfileConfiguration>(saved).is_err());
     }
 
     #[test]

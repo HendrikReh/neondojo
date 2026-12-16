@@ -305,6 +305,8 @@ pub struct PlayersWorkspace {
 
 impl PlayersWorkspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<crate::app_context::RatingPreference>(Self::mark_dirty_or_refresh)
+            .detach();
         let search_input = localized_input("player-directory", "searchHint", window, cx);
 
         let sub = cx.subscribe(&search_input, |this, _, event: &InputEvent, cx| {

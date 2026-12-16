@@ -657,6 +657,18 @@ impl AnalysisThresholds {
     }
 }
 
+#[derive(Clone, PartialEq, Default)]
+pub(crate) struct RatingPreference(pub neondojo::configuration::PrMethod);
+impl Global for RatingPreference {}
+
+impl RatingPreference {
+    pub fn publish(value: &neondojo::configuration::PrMethod, cx: &mut gpui_kit::App) {
+        if &cx.try_global::<Self>().cloned().unwrap_or_default().0 != value {
+            cx.set_global(Self(value.clone()));
+        }
+    }
+}
+
 impl DesktopAppContext {
     pub fn new(bootstrap: ResolvedBootstrap) -> Self {
         let themes_dir = bootstrap.custom_themes_dir.clone();

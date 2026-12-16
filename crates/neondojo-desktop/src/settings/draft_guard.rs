@@ -224,6 +224,7 @@ pub fn default_profile_configuration(
             engine: ConfigurationEngine::Gnubg,
             plies: 3,
             scope: ConfigurationScope::Game,
+            pr_method: Default::default(),
             search_filter: ConfigurationSearchFilter::EngineDefault,
             error_thresholds: ErrorThresholds::default(),
         },

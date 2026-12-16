@@ -218,6 +218,7 @@ impl rusqlite::functions::Aggregate<f64, Option<f64>> for CheckerLoss {
 /// Register every function the main library schema uses on `db`.
 pub fn register(db: &Connection) -> rusqlite::Result<()> {
     store_functions::register(db)?;
+    crate::match_analysis::xg::sqlite::register(db)?;
     db.create_scalar_function("nd_valid_rating_profile", 4, SCHEMA_FUNCTION, |ctx| {
         let (Ok(method), Ok(profile), Ok(engine), Ok(plies)) = (
             ctx.get_raw(0).as_str(),

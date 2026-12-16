@@ -348,15 +348,15 @@ impl RatingHistory {
         let total = self.totals.entry(rating.profile.clone()).or_default();
         total
             .overall
-            .include(player.normalized_equity_loss, decisions);
+            .include(player.normalized_equity_loss * rating.multiplier, decisions);
         if total.last_match != Some(match_id) {
             total.matches += 1;
             total.last_match = Some(match_id);
         }
         let (checker_value, cube_value) = match checker_loss {
             Some(saved_loss) => {
-                let checker = saved_loss.min(player.normalized_equity_loss);
-                let cube = player.normalized_equity_loss - checker;
+                let checker = saved_loss.min(player.normalized_equity_loss) * rating.multiplier;
+                let cube = player.normalized_equity_loss * rating.multiplier - checker;
                 total.checker.include(checker, checker_count);
                 total.cube.include(cube, cube_count);
                 (

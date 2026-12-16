@@ -1347,6 +1347,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::app_context::RatingPreference::publish(
+            &cfg.current_configuration.analysis.pr_method,
+            cx,
+        );
         crate::app_context::AnalysisThresholds::publish(
             cfg.current_configuration.analysis.error_thresholds,
             cx,

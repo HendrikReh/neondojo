@@ -325,10 +325,11 @@ pub(super) fn ratings(
     virtual_profile: bool,
 ) -> rusqlite::Result<(Vec<super::PlayerRating>, Vec<super::PlayerRatingPoint>)> {
     let sides = crate::player_scope::sqlite::sides(virtual_profile, true);
+    let rated_result = crate::match_analysis::xg::sqlite::rated_result();
     let sql = format!(
         "WITH participants AS ({sides}),
          candidates AS MATERIALIZED (
-             SELECT j.match_uuid, j.result, j.id AS job_id,
+             SELECT j.match_uuid, {rated_result} AS result, j.id AS job_id,
                  {PLAYED} AS played
              FROM (SELECT DISTINCT match_id FROM participants) x
              CROSS JOIN matches m ON m.id = x.match_id
@@ -339,7 +340,7 @@ pub(super) fn ratings(
                  AND (newer.created_at, newer.id) > (j.created_at, j.id)))
          SELECT c.match_uuid, p.side, c.result, c.played, {CHECKER_LOSS}
          FROM candidates c JOIN participants p ON p.match_id = c.match_uuid
-         ORDER BY c.match_uuid",
+         WHERE c.result IS NOT NULL ORDER BY c.match_uuid",
         rated_job("j"),
         rated_job("newer"),
     );

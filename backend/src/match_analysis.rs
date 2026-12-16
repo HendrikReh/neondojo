@@ -12,6 +12,7 @@ use tokio::io::AsyncReadExt;
 
 mod export_parse;
 mod native;
+pub mod xg;
 use export_parse::*;
 pub(crate) use native::retain_hint_paths;
 use native::*;
@@ -81,6 +82,15 @@ impl RatingMethod {
 
 /// Shared by the library browse query and player rating history.
 pub(crate) fn valid_rating_profile(method: &str, profile: &str, engine: &str, plies: i32) -> bool {
+    if method == xg::METHOD {
+        return profile
+            .strip_prefix(xg::PROFILE_PREFIX)
+            .is_some_and(|classic| {
+                [PERFORMANCE_RATING_METHOD, NEONDOJO_RATING_METHOD]
+                    .into_iter()
+                    .any(|base| valid_rating_profile(base, classic, engine, plies))
+            });
+    }
     let method = match method {
         PERFORMANCE_RATING_METHOD => RatingMethod::Gnubg,
         NEONDOJO_RATING_METHOD => RatingMethod::NeonDojo,
@@ -99,7 +109,16 @@ pub fn match_performance_rating(
 ) -> Option<crate::model::PerformanceRatingSummary> {
     let summary: crate::model::MatchAnalysisSummary =
         serde_json::from_value(result.clone()).ok()?;
-    let rating = summary.performance_rating?;
+    validated_rating(&summary).cloned()
+}
+
+fn validated_rating(
+    summary: &crate::model::MatchAnalysisSummary,
+) -> Option<&crate::model::PerformanceRatingSummary> {
+    let rating = summary.performance_rating.as_ref()?;
+    if rating.multiplier != 1.0 && !(rating.method == xg::METHOD && rating.multiplier == 1.5) {
+        return None;
+    }
     if summary.total_games <= 0
         || summary.completed_games != summary.total_games
         || summary.analyzed_moves != summary.total_moves
@@ -126,8 +145,10 @@ pub fn match_performance_rating(
         let decisions = player
             .unforced_checker_moves
             .checked_add(player.close_cube_decisions)?;
-        let expected =
-            performance_rating_value(player.normalized_equity_loss, i64::from(decisions));
+        let expected = performance_rating_value(
+            player.normalized_equity_loss * rating.multiplier,
+            i64::from(decisions),
+        );
         match (player.value, expected) {
             (Some(value), Some(expected))
                 if value.is_finite() && (value - expected).abs() <= 1e-9 => {}

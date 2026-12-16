@@ -209,7 +209,7 @@ mod tests {
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 3020);
+        assert_eq!(en_total, 3027);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {
@@ -219,6 +219,20 @@ mod tests {
             let en_keys: Vec<&str> = en_entries.keys().map(String::as_str).collect();
             let de_keys: Vec<&str> = de_entries.keys().map(String::as_str).collect();
             assert_eq!(en_keys, de_keys, "key mismatch in group `{group}`");
+        }
+    }
+
+    #[test]
+    fn pr_labels_match_in_settings_and_profile_differences() {
+        for locale in [Locale::En, Locale::De] {
+            let messages = catalog(locale);
+            for (field, label) in [
+                ("pr_method", "prMethod"),
+                ("classic", "prClassic"),
+                ("xg", "prXg"),
+            ] {
+                assert_eq!(messages["profile"][field], messages["settings"][label]);
+            }
         }
     }
 
