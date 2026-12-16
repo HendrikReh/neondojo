@@ -55,6 +55,7 @@ pub fn engine_display_name(engine_id: &str) -> &str {
         "neongammon" => "NeonGammon",
         "gnubg" => "GNUbg",
         "tachiai" => "TachiAI",
+        "tachiai_enhanced" => "TachiAI Enhanced",
         "puretd" => "PureTD",
         other => other,
     }

@@ -43,7 +43,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
   - **GNU Backgammon** (1.08.003 via **Settings → Engines → Check installation**)
   - **TachiAI** (when BGBlitz is installed in `/Applications/BGBlitz` or `NEONDOJO_BGBLITZ_HOME`)
 - [ ] Click **Copy version information** and confirm the clipboard contains the full report.
-- [ ] Close the window with **⌘W**, choose **File → New Window** and confirm the footer rechecks all four engines and agrees with **About NeonDojo**.
+- [ ] Close the window with **⌘W**, choose **File → New Window** and confirm the footer shows only the engines marked available in **About NeonDojo** after the checks finish.
 - [ ] Confirm NeonDojo never silently switches engines when a selected engine is unavailable.
 
 ### 3. Match import and duplicate detection

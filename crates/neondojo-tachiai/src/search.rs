@@ -36,7 +36,7 @@ use crate::outputs::Equity;
 use crate::{Evaluator, movegen, zobrist};
 
 /// The 21 rolls in BGBlitz's order (`i.k`, `i.l`) with their weights (`i.m`).
-const ROLLS: [(i32, i32, i32); 21] = {
+pub(crate) const ROLLS: [(i32, i32, i32); 21] = {
     let mut rolls = [(0, 0, 0); 21];
     let mut n = 0;
     let mut a = 1;
@@ -611,7 +611,7 @@ impl Evaluator {
 
     /// Applies `f` to every item on up to `self.threads` threads; the
     /// results come back in item order.
-    fn map<T: Sync, R: Send>(&self, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    pub(crate) fn map<T: Sync, R: Send>(&self, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
         let threads = self.threads.min(items.len());
         if threads <= 1 || SERIAL.get() {
             return items.iter().map(f).collect();

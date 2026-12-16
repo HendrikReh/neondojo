@@ -154,6 +154,7 @@ fn engine_display_name(engine: &ConfigurationEngine) -> &'static str {
         ConfigurationEngine::NeonGammonNative => "NeonGammon",
         ConfigurationEngine::Gnubg => "GNUbg",
         ConfigurationEngine::TachiAi => "TachiAI",
+        ConfigurationEngine::TachiAiEnhanced => "TachiAI Enhanced",
         ConfigurationEngine::PureTd => "PureTD",
     }
 }

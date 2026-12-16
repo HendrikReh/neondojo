@@ -173,6 +173,8 @@ pub(super) fn format_compact_source(hit: &DecisionHitRow) -> (String, String) {
         "NG"
     } else if lower.contains("gnubg") || lower.contains("gnu") {
         "GNUbg"
+    } else if lower.contains("tachiai enhanced") || lower.contains("tachiai_enhanced") {
+        "TachiAI+"
     } else if lower.contains("bgblitz") || lower.contains("tachiai") {
         "BGB"
     } else if lower.contains("xg") || lower.contains("extreme") {

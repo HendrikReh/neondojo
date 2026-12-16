@@ -48,6 +48,7 @@ pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngi
         ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
         ConfigurationEngine::NeonGammonNative => MatchAnalysisEngine::NeonGammonNative,
         ConfigurationEngine::TachiAi => MatchAnalysisEngine::Tachiai,
+        ConfigurationEngine::TachiAiEnhanced => MatchAnalysisEngine::TachiaiEnhanced,
         ConfigurationEngine::PureTd => MatchAnalysisEngine::Puretd,
     }
 }
@@ -57,6 +58,7 @@ pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
         MatchAnalysisEngine::Gnubg => "gnubg",
         MatchAnalysisEngine::NeonGammonNative => "neongammon",
         MatchAnalysisEngine::Tachiai => "tachiai",
+        MatchAnalysisEngine::TachiaiEnhanced => "tachiai_enhanced",
         MatchAnalysisEngine::Puretd => "puretd",
     }
 }
@@ -73,6 +75,7 @@ pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> Configuration
         MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
         MatchAnalysisEngine::NeonGammonNative => ConfigurationEngine::NeonGammonNative,
         MatchAnalysisEngine::Tachiai => ConfigurationEngine::TachiAi,
+        MatchAnalysisEngine::TachiaiEnhanced => ConfigurationEngine::TachiAiEnhanced,
         MatchAnalysisEngine::Puretd => ConfigurationEngine::PureTd,
     }
 }
@@ -90,6 +93,7 @@ impl EnginePurpose {
             (MatchAnalysisEngine::Gnubg, "GNUbg"),
             (MatchAnalysisEngine::NeonGammonNative, "NeonGammon"),
             (MatchAnalysisEngine::Tachiai, "TachiAI"),
+            (MatchAnalysisEngine::TachiaiEnhanced, "TachiAI Enhanced"),
             (MatchAnalysisEngine::Puretd, "PureTD"),
         ]
     }

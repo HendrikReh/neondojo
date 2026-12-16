@@ -58,6 +58,9 @@ pub struct TachiSnapshot {
     /// Checker plays valued without the cube (games without a cube).
     #[serde(default)]
     pub cubeless: bool,
+    /// The cube search is a property of the job, never of the cached weights.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enhanced: bool,
 }
 
 impl TachiSnapshot {
@@ -74,6 +77,7 @@ impl TachiSnapshot {
                 port_version: neondojo_tachiai::VERSION.into(),
                 threads: threads.max(1),
                 cubeless: false,
+                enhanced: false,
             };
             check_evaluation(&*load(&snapshot)?)?;
             Ok(snapshot)
@@ -84,7 +88,7 @@ impl TachiSnapshot {
     /// The install path and engine name a probe would record now, without
     /// loading or hashing the weights: `None` when a file the evaluator
     /// reads is missing. For reads that must stay quick.
-    pub(crate) async fn installed() -> Option<(String, String)> {
+    pub(crate) async fn installed(provider: super::EngineId) -> Option<(String, String)> {
         let home = bgblitz_home();
         tokio::task::spawn_blocking(move || {
             neondojo_tachiai::data_files(&home, DEFAULT_WEIGHT_SET)
@@ -99,6 +103,7 @@ impl TachiSnapshot {
                         port_version: neondojo_tachiai::VERSION.into(),
                         threads: 1,
                         cubeless: false,
+                        enhanced: provider == super::EngineId::TachiAiEnhanced,
                     };
                     (snapshot.bgblitz_home.clone(), snapshot.name())
                 })
@@ -108,11 +113,20 @@ impl TachiSnapshot {
         .flatten()
     }
 
+    pub(crate) fn provider(&self) -> super::EngineId {
+        if self.enhanced {
+            super::EngineId::TachiAiEnhanced
+        } else {
+            super::EngineId::TachiAi
+        }
+    }
+
     /// The name analyses record as their engine.
     pub fn name(&self) -> String {
+        let name = self.provider().display_name();
         match &self.bgblitz_version {
-            Some(version) => format!("TachiAI (BGBlitz {version}, {})", self.weight_set),
-            None => format!("TachiAI (BGBlitz, {})", self.weight_set),
+            Some(version) => format!("{name} (BGBlitz {version}, {})", self.weight_set),
+            None => format!("{name} (BGBlitz, {})", self.weight_set),
         }
     }
 }
@@ -152,7 +166,8 @@ fn cache() -> &'static Mutex<HashMap<CacheKey, Arc<Evaluator>>> {
 /// saved fingerprint.
 fn load(snapshot: &TachiSnapshot) -> Result<Arc<Evaluator>> {
     ensure!(
-        snapshot.port_version == neondojo_tachiai::VERSION,
+        snapshot.port_version == neondojo_tachiai::VERSION
+            || (!snapshot.enhanced && snapshot.port_version == "0.2.0"),
         "This TachiAI profile was saved by port version {}, not {}",
         snapshot.port_version,
         neondojo_tachiai::VERSION
@@ -379,11 +394,36 @@ fn checker_plays(
     Ok(scored)
 }
 
+fn analyze_cube(
+    evaluator: &Evaluator,
+    turn: &Turn,
+    plies: u32,
+    enhanced: bool,
+) -> Result<neondojo_tachiai::CubeAnalysis> {
+    let analyze = if enhanced {
+        Evaluator::analyze_cube_enhanced
+    } else {
+        Evaluator::analyze_cube
+    };
+    Ok(analyze(
+        evaluator,
+        &turn.board,
+        turn.side,
+        plies,
+        &turn.scoring,
+    )?)
+}
+
 /// Cube equities from the view of the player on roll, normalised to the
 /// current cube (EMG in match play).
-fn cube_equities(evaluator: &Evaluator, turn: &Turn, plies: u32) -> Result<CubeEquities> {
+fn cube_equities(
+    evaluator: &Evaluator,
+    turn: &Turn,
+    plies: u32,
+    enhanced: bool,
+) -> Result<CubeEquities> {
     ensure!(turn.can_double, "The player on roll cannot double");
-    let cube = evaluator.analyze_cube(&turn.board, turn.side, plies, &turn.scoring)?;
+    let cube = analyze_cube(evaluator, turn, plies, enhanced)?;
     let (Some(no_double), Some(take), Some(pass)) =
         (cube.no_double, cube.double_take, cube.double_pass)
     else {
@@ -558,8 +598,9 @@ impl TachiEngine {
             "A cubeless TachiAI profile has no cube decisions"
         );
         let turn = Turn::decode(position_id, match_id)?;
+        let enhanced = self.snapshot.enhanced;
         let equities = self
-            .run(move |evaluator| cube_equities(evaluator, &turn, depth))
+            .run(move |evaluator| cube_equities(evaluator, &turn, depth, enhanced))
             .await?;
         Ok((self.version(), plies, equities))
     }
@@ -642,8 +683,9 @@ impl TachiEngine {
                     decisions.push(unavailable_decision(event.player, "cube", &played));
                     continue;
                 }
+                let enhanced = self.snapshot.enhanced;
                 let cube = self
-                    .run(move |evaluator| cube_equities(evaluator, &turn, depth))
+                    .run(move |evaluator| cube_equities(evaluator, &turn, depth, enhanced))
                     .await?;
                 let response = matches!(played.as_str(), "take" | "drop");
                 let sign = if response { -1.0 } else { 1.0 };
@@ -1024,8 +1066,9 @@ impl TachiEngine {
         );
         let turn = Turn::decode(position_id, match_id)?;
         ensure!(turn.can_double, "The player on roll cannot double");
+        let enhanced = self.snapshot.enhanced;
         self.run(move |evaluator| {
-            let cube = evaluator.analyze_cube(&turn.board, turn.side, depth, &turn.scoring)?;
+            let cube = analyze_cube(evaluator, &turn, depth, enhanced)?;
             ensure!(
                 cube.no_double.is_some(),
                 "TachiAI computed no cube decision for this position"
@@ -1060,6 +1103,7 @@ impl TachiEngine {
         );
         let turn = Turn::decode(position_id, match_id)?;
         let cubeful = !self.snapshot.cubeless;
+        let enhanced = self.snapshot.enhanced;
         self.run(move |evaluator| {
             let playing_on = match turn.dice {
                 Some(dice) => {
@@ -1068,8 +1112,7 @@ impl TachiEngine {
                         .equity
                 }
                 None => {
-                    let cube =
-                        evaluator.analyze_cube(&turn.board, turn.side, depth, &turn.scoring)?;
+                    let cube = analyze_cube(evaluator, &turn, depth, enhanced)?;
                     match &turn.scoring {
                         Scoring::Money { .. } => cube.decision.cubeful,
                         Scoring::Match { game, .. } => {
@@ -1604,6 +1647,40 @@ mod tests {
         assert!(chosen.equity < analysis.candidates[0].equity);
         let best = &analysis.candidates[0].notation;
         assert!(best.starts_with("24/") && best.ends_with("/13"), "{best}");
+    }
+
+    #[tokio::test]
+    async fn enhanced_snapshot_selects_the_same_search_for_analysis_and_play() {
+        let Some(original) = installed().await else {
+            return;
+        };
+        let mut board = [0; 26];
+        board[6] = 1;
+        board[24] = -1;
+        let pid = crate::backgammon::ids::position_id(&board, 0);
+        let mid = crate::backgammon::ids::match_id(3, [1, 2], 1, 3, false, false, 0, [0, 0]);
+        let old = serde_json::to_value(original.snapshot()).unwrap();
+        assert!(old.get("enhanced").is_none());
+        let mut snapshot: TachiSnapshot = serde_json::from_value(old).unwrap();
+        assert!(!snapshot.enhanced);
+        snapshot.enhanced = true;
+        let bot = TachiEngine::new(
+            serde_json::from_value(serde_json::to_value(snapshot).unwrap()).unwrap(),
+        );
+        let (name, depth, cube) = bot.cube_equities(&pid, &mid, 3).await.unwrap();
+        assert!(name.starts_with("TachiAI Enhanced (BGBlitz"));
+        assert_eq!(depth, 3);
+        assert_eq!((cube.no_double, cube.take, cube.pass), (0.5, 2.0, 1.0));
+        assert_eq!(
+            bot.choose_cube(&pid, &mid, 3).await.unwrap(),
+            CubeChoice {
+                double: true,
+                take: false
+            }
+        );
+        // An evaluator shared through the weight cache must remain unchanged.
+        let (_, _, baseline) = original.cube_equities(&pid, &mid, 3).await.unwrap();
+        assert!((baseline.no_double - 0.925).abs() < 1e-10);
     }
 
     #[tokio::test]

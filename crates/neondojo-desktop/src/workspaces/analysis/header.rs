@@ -327,6 +327,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                     MatchAnalysisEngine::Gnubg => "GNUbg",
                     MatchAnalysisEngine::NeonGammonNative => "NeonGammon",
                     MatchAnalysisEngine::Tachiai => "TachiAI",
+                    MatchAnalysisEngine::TachiaiEnhanced => "TachiAI Enhanced",
                     MatchAnalysisEngine::Puretd => "PureTD",
                 };
                 I18n::format(

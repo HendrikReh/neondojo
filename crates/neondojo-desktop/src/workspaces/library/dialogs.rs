@@ -1880,7 +1880,13 @@ mod tests {
                     }
                 };
             let gnubg_depths = ["1-ply", "2-ply", "3-ply", "4-ply", "5-ply"];
-            let engine_names = ["GNUbg", "NeonGammon", "TachiAI", "PureTD"];
+            let engine_names = [
+                "GNUbg",
+                "NeonGammon",
+                "TachiAI",
+                "TachiAI Enhanced",
+                "PureTD",
+            ];
             assert_radios(window, engines, &engine_names, 0);
             assert_radios(window, depths, &gnubg_depths, 2);
             window.within(depths).click(4usize, cx);
@@ -1920,13 +1926,13 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
-            // The four engines; GNUbg reports no depths.
+            // Keep every engine visible even when GNUbg reports no depths.
             assert_eq!(
                 window
                     .within(engines)
                     .find_all_by_role(Role::RadioButton)
                     .len(),
-                4,
+                engine_names.len(),
             );
             for depth in gnubg_depths {
                 assert!(window.try_find_by_label(depth).is_none());

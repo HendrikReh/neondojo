@@ -89,7 +89,7 @@ impl AnalysisEngine {
         match self {
             Self::Gnubg(_) => EngineId::Gnubg,
             Self::NeonGammon(engine) => engine.snapshot().engine_id(),
-            Self::TachiAi(_) => EngineId::TachiAi,
+            Self::TachiAi(engine) => engine.snapshot().provider(),
             Self::PureTd(_) => EngineId::PureTd,
         }
     }

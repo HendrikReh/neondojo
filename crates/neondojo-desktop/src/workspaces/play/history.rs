@@ -425,6 +425,8 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("neongammon") {
         "NeonGammon".to_string()
+    } else if lower.contains("tachiai enhanced") || lower.contains("tachiai_enhanced") {
+        "TachiAI Enhanced".to_string()
     } else if lower.contains("tachiai") {
         "TachiAI".to_string()
     } else if lower.contains("puretd") {

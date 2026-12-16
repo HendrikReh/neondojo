@@ -23,7 +23,7 @@ impl ExternalBot<'_> {
     fn name(&self) -> &'static str {
         match self {
             Self::NeonGammon(_) => "NeonGammon",
-            Self::TachiAi(..) => "TachiAI",
+            Self::TachiAi(engine, _) => engine.snapshot().provider().display_name(),
             Self::PureTd(..) => "PureTD",
         }
     }

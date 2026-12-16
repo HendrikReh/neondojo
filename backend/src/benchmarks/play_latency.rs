@@ -41,9 +41,9 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
     let mut value = reference()?;
     match crate::engines::EngineId::require(engine)? {
         crate::engines::EngineId::Gnubg => {}
-        crate::engines::EngineId::TachiAi => {
+        crate::engines::EngineId::TachiAi | crate::engines::EngineId::TachiAiEnhanced => {
             value.protocol_id =
-                format!("tachiai-checker-turn-v2-{plies}ply-2threads-neondojo-rules");
+                format!("{engine}-checker-turn-v2-{plies}ply-2threads-neondojo-rules");
         }
         crate::engines::EngineId::NeonGammonNative => {
             value.protocol_id =

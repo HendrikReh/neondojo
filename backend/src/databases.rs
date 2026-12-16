@@ -333,10 +333,12 @@ impl LibraryRefinements {
         if self.recent_days == Some(0)
             || self.min_plies.is_some_and(|n| !(1..=5).contains(&n))
             || self.loss_milli == Some(0)
-            || self
-                .engine
-                .as_deref()
-                .is_some_and(|e| !matches!(e, "gnubg" | "neongammon" | "puretd" | "tachiai"))
+            || self.engine.as_deref().is_some_and(|e| {
+                !matches!(
+                    e,
+                    "gnubg" | "neongammon" | "puretd" | "tachiai" | "tachiai_enhanced"
+                )
+            })
         {
             return Err(ApiError::invalid("Invalid library filter"));
         }

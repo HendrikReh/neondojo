@@ -22,7 +22,7 @@ NeonDojo handles rules, dice, scoring and MAT imports locally. GNUbg is optional
 3. Under **Settings → Engines**, **NeonGammon threads for analysis** and **NeonGammon threads for playing** can each be set from 2 up to the number of logical CPUs. **Default (4)** uses 4 threads for analyses and engine duels, and **Default (2)** uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. A search spreads the rolls of a node, the plays of a checker decision and the rows of a batch over these threads; each sum keeps its order, so the results do not depend on the thread count. GNUbg and NeonGammon reserve their threads from one host CPU budget. [Settings and engines](reference/settings.md#settings-and-engines)
 4. Under **Extras → Benchmark**, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings. [Engine benchmark](reference/extras.md#engine-benchmark)
 
-The footer shows one status dot for **NeonGammon**, and the **About NeonDojo** dialog lists it with its version. NeonDojo never falls back to another engine on its own: missing or changed assets and failed evaluations produce errors, not substitute results.
+The footer shows **NeonGammon** once it passes the availability check. **About NeonDojo** lists its status and detected version. If assets are missing or changed or an evaluation fails, NeonDojo reports the error and keeps the selected engine.
 
 ## Experimental Stage 12
 

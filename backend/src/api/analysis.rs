@@ -13,6 +13,8 @@ pub enum MatchAnalysisEngine {
     #[serde(rename = "neongammon")]
     NeonGammonNative,
     Tachiai,
+    #[serde(rename = "tachiai_enhanced")]
+    TachiaiEnhanced,
     Puretd,
 }
 
@@ -28,6 +30,7 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
             MatchAnalysisEngine::Gnubg => Self::Gnubg,
             MatchAnalysisEngine::NeonGammonNative => Self::NeonGammonNative,
             MatchAnalysisEngine::Tachiai => Self::TachiAi,
+            MatchAnalysisEngine::TachiaiEnhanced => Self::TachiAiEnhanced,
             MatchAnalysisEngine::Puretd => Self::PureTd,
         }
     }

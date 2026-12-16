@@ -218,8 +218,9 @@ still lets you mute a game immediately.
 
 #### Engines
 
-Click an engine indicator in the footer to jump here. See [which engine you need](#engines-on-this-computer)
-before changing paths or computing resources.
+The footer shows only engines that have passed their availability check.
+Click an indicator to open **Settings → Engines**. If an engine is missing,
+check **NeonDojo → About NeonDojo** and [its installation requirements](#engines-on-this-computer).
 
 #### AI provider
 

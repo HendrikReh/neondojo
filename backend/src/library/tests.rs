@@ -1112,15 +1112,25 @@ async fn notifications_leave_a_library_only_after_the_commit() -> Result<()> {
 }
 
 #[tokio::test]
-async fn settings_accept_tachiai_at_its_playing_depths() -> Result<()> {
+async fn upgrading_v20_preserves_settings_and_accepts_both_tachiai_modes() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+    static V20: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(20).0,
+        ..super::SCHEMA
+    };
     let fixture = fixture();
+    let old = Store::open(fixture.path.clone(), &V20).await?;
+    old.write(|tx| -> Result<()> {
+        tx.execute_batch("INSERT INTO app_settings (singleton, version, gnubg_path, play_engine, play_plies) VALUES (1, 17, '/opt/gnubg', 'tachiai', 4)")?;
+        Ok(())
+    }).await?;
+    old.close().await?;
     let library = open(fixture.path.clone()).await?;
     let accepted = library
         .write(|tx| -> Result<Vec<bool>> {
-            tx.execute(
-                "INSERT INTO app_settings (singleton, gnubg_path) VALUES (1, '/opt/gnubg')",
-                [],
-            )?;
+            assert!(tx.query_row("SELECT version=17 AND gnubg_path='/opt/gnubg' AND play_engine='tachiai' AND play_plies=4 FROM app_settings", [], |row| row.get::<_,bool>(0))?);
+            tx.execute_batch("UPDATE app_settings SET analysis_engine='tachiai_enhanced', analysis_plies=3")?;
+            assert!(tx.execute_batch("UPDATE app_settings SET analysis_plies=5").is_err());
             let set = |engine: &str, plies: i32| {
                 tx.execute(
                     "UPDATE app_settings SET play_engine = ?1, play_plies = ?2",
@@ -1129,6 +1139,8 @@ async fn settings_accept_tachiai_at_its_playing_depths() -> Result<()> {
                 .is_ok()
             };
             Ok(vec![
+                set("tachiai_enhanced", 4),
+                set("tachiai_enhanced", 5),
                 set("tachiai", 4),
                 set("tachiai", 1),
                 set("tachiai", 5),
@@ -1138,7 +1150,10 @@ async fn settings_accept_tachiai_at_its_playing_depths() -> Result<()> {
             ])
         })
         .await?;
-    assert_eq!(accepted, [true, true, false, false, false, false]);
+    assert_eq!(
+        accepted,
+        [true, false, true, true, false, false, false, false]
+    );
     library.close().await
 }
 

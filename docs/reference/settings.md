@@ -72,6 +72,7 @@ New installations default to **NeonGammon** for both analysis and playing. Analy
 | **GNUbg** | `gnubg` | 1–5 ply (default 3) | 1–3 ply (default 1) | 1–5 ply | 3-ply | — | 1 / 1 (min 1) |
 | **PureTD** *(embedded)* | `puretd` | 1–4 ply *(4-ply cube, 3-ply checker)* | 1–3 ply | 1–3 ply | 3-ply | All-core stratified VR | 4 / 2 (fixed) |
 | **TachiAI** *(optional)* | `tachiai` | 1–4 ply | 1–4 ply | 1–4 ply | 2-ply | Bit-exact BGBlitz | 4 / 2 (fixed) |
+| **[TachiAI Enhanced](#tachiai-enhanced)** *(optional)* | `tachiai_enhanced` | 1–4 ply | 1–4 ply | 1–4 ply | 2-ply | — | 4 / 2 (fixed) |
 
 - **NeonGammon** (`neongammon`) is NeonDojo's in-process Rust port of NeonGammon 5.0.0. Its networks and bearoff database ship inside `NeonDojo.app`, are SHA-256 verified before first use, and require no Python environment. Its 2–4 ply searches and game analyses run deterministically across the configured thread count. The former Python engine (`bgsage`) was retired on December 5, 2026 ([Retirement of the Python engine](../neongammon-native.md#retirement-of-the-python-engine)).
 - **NeonGammon Stage 12** is an [experimental evaluator](../neongammon-native.md#experimental-stage-12) enabled at launch for new NeonGammon profiles. Stage 11R remains the default.
@@ -114,6 +115,16 @@ NeonDojo computes BGBlitz's default match equity table internally (no `.met` fil
 - **Bit-exact parity:** Network evaluations, multi-ply search, candidate filters, match equity table, cube model, analysis values, and rollouts match BGBlitz bit for bit (with BGBlitz's cache off and noise 0), verified by [TachiAI checks against BGBlitz](../development/testing.md#tachiai-checks-against-bgblitz).
 - **Analysis & play details:** Match search ranks by MWC; checker analyses list kept plays valued cubefully as BGBlitz's analyser does (adding any dropped played move evaluated alone at that depth; play feedback grades dropped moves at up to 2-ply, capped at the weakest kept move). As a bot, TachiAI makes BGBlitz's checker, cube, and resignation decisions (respecting Jacoby on centered-cube gammon resignations) while NeonDojo handles game rules.
 - **Integrity:** Selecting TachiAI or starting a job hashes the weight and bearoff files and checks the opening position; each job records install path, BGBlitz version, weight set, SHA-256 fingerprint, and port version, failing closed if files change on disk. **About NeonDojo** reports the detected BGBlitz version and weight set.
+
+### TachiAI Enhanced
+
+Choose **TachiAI Enhanced** (`tachiai_enhanced`) for analysis or play at **3-ply** or **4-ply** to search the next cube opportunity explicitly. Both TachiAI modes read the same local BGBlitz installation and use the same checker search. You can save analyses from both modes side by side and select each one in **Compare moves**.
+
+The extra search applies when the player on roll can double, the opponent needs at most the current cube value, and the roller needs more than that value but at most twice as much. For example, at 2-away, 1-away after Crawford, a take puts the match at stake. Waiting lets the roller offer the cube next turn or play on for a gammon.
+
+Enhanced searches each player's 21 possible rolls, weighted by frequency. It chooses checker plays separately for waiting and for double/take. At the next cube opportunity it estimates the value of playing on from TachiAI's winning and gammon chances, discounting the chance to cash later in short bearoffs. At 4-ply it searches another roll on the best lines. The extra search can take longer and can change cube errors and performance ratings.
+
+Other scores, money games and depths below 3-ply use the original evaluation. For BGBlitz parity and [position rollouts](analysis.md#tachiai-rollouts), select **TachiAI**.
 
 ### PureTD
 
