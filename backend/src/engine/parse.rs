@@ -19,6 +19,7 @@ pub(super) fn reported_threads(output: &str) -> Option<i32> {
 }
 
 pub(crate) struct CubeEquities {
+    pub(crate) jacoby_cash: Option<crate::match_analysis::JacobyCash>,
     pub(crate) no_double: f64,
     pub(crate) take: f64,
     pub(crate) pass: f64,
@@ -89,6 +90,7 @@ pub(crate) fn parse_cube_equities(output: &str) -> Result<CubeEquities> {
         bail!("GNUbg returned incomplete cube analysis");
     };
     Ok(CubeEquities {
+        jacoby_cash: None,
         no_double,
         take,
         pass,

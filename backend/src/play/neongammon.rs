@@ -207,14 +207,11 @@ pub(super) async fn choose(
             if snapshot.can_double {
                 let (cube, measured) = bot.play_cube_decision(position, context, batch).await?;
                 cost = measured;
-                let (best, _, _) = crate::match_analysis::cube_options(
-                    "no double",
-                    cube.no_double,
-                    cube.take,
-                    cube.pass,
-                )
-                .context("Missing cube offer options")?;
-                if best == "double" { "double" } else { "roll" }
+                if cube.should_double() {
+                    "double"
+                } else {
+                    "roll"
+                }
             } else {
                 "roll"
             }
@@ -329,6 +326,7 @@ fn checker_alternatives(
         )
         .context("NeonGammon omitted a legal checker result")?;
         alternatives.push(PlayAlternative {
+            jacoby_cash: None,
             rating_decisions: i32::from(session.legal_moves.len() > 1),
             action: "move".into(),
             move_index: Some(index),
@@ -362,19 +360,40 @@ pub(super) async fn alternatives(
             &session.position.gnubg_match_id,
         )
         .await?;
+    cube_feedback(&session.phase, cube)
+}
+
+fn cube_feedback(
+    phase: &PlayPhase,
+    cube: crate::engines::NeonGammonCubeEvaluation,
+) -> Result<Vec<PlayAlternative>> {
     let probabilities: [f64; 6] = cube
         .probabilities
         .try_into()
         .map_err(|_| anyhow::anyhow!("NeonGammon cube probabilities must have 6 values"))?;
-    Ok(super::feedback::cube_alternatives(
-        &session.phase,
+    let mut alternatives = super::feedback::cube_alternatives(
+        phase,
         cube.no_double,
         cube.take,
         cube.pass,
         probabilities,
         None,
-    ))
+    );
+    if !matches!(phase, PlayPhase::DoubleResponse)
+        && let Some(cash) = cube.jacoby_cash
+    {
+        let offer = alternatives
+            .iter_mut()
+            .find(|a| a.action == "double")
+            .context("Missing double in NeonGammon feedback")?;
+        offer.jacoby_cash = Some(cash);
+        alternatives.sort_by_key(|a| a.jacoby_cash.is_none());
+    }
+    Ok(alternatives)
 }
+
+#[cfg(test)]
+mod cash_replay;
 
 #[cfg(test)]
 mod tests {

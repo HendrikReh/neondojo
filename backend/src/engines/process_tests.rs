@@ -325,6 +325,7 @@ impl FakeTransport {
                     probabilities: vec![],
                 }]),
                 "bad_cube" => Response::CubeEvaluation(NeonGammonCubeEvaluation {
+                    jacoby_cash: None,
                     no_double: 0.0,
                     take: 0.0,
                     pass: 1.0,
@@ -403,6 +404,7 @@ impl FakeTransport {
             }
             Request::Cube(_) if mode == "batch_costed" => {
                 Response::CubeDecision(NeonGammonCubeDecision {
+                    jacoby_cash: None,
                     no_double: 0.25,
                     take: 0.5,
                     pass: 1.0,
@@ -411,6 +413,7 @@ impl FakeTransport {
             Request::CubeBatch(rows) => Response::CubeBatch(
                 rows.iter()
                     .map(|_| NeonGammonCubeEvaluation {
+                        jacoby_cash: None,
                         no_double: 0.25,
                         take: 0.5,
                         pass: 1.0,
@@ -861,11 +864,13 @@ fn only_decision_only_cube_responses_may_omit_probabilities() {
     let fake = FakeWorker::new("clean");
     let profile = &fake.profile;
     let decision = Response::CubeDecision(NeonGammonCubeDecision {
+        jacoby_cash: None,
         no_double: 0.2,
         take: 0.3,
         pass: 1.0,
     });
     let full = Response::CubeEvaluation(NeonGammonCubeEvaluation {
+        jacoby_cash: None,
         no_double: 0.2,
         take: 0.3,
         pass: 1.0,
@@ -886,6 +891,7 @@ fn only_decision_only_cube_responses_may_omit_probabilities() {
             profile,
             &decision_req,
             &Response::CubeDecision(NeonGammonCubeDecision {
+                jacoby_cash: None,
                 no_double: 0.2,
                 take: f64::NAN,
                 pass: 1.0,

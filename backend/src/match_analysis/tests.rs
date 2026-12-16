@@ -1,5 +1,37 @@
 use super::*;
 use crate::import::parse_sgf;
+
+#[test]
+fn jacoby_cash_prefers_double_without_creating_a_loss() {
+    let cash = JacobyCash {
+        raw_no_double: 1.04,
+        double_take: 1.3,
+    };
+    for played in ["no double", "double"] {
+        let d = evaluated_cube_decision_with_cash(0, played, 1., 1.3, 1., Some(cash)).unwrap();
+        let data = serde_json::to_vec(&d).unwrap();
+        let restored: Decision = serde_json::from_slice(&data).unwrap();
+        assert_eq!(restored.best, "double");
+        assert_eq!(restored.equity_loss, 0.);
+        assert_eq!(evaluated_equities(&restored), Some((1., 1.)));
+        assert_eq!(restored.cube_evaluation.unwrap().jacoby_cash, Some(cash));
+        let historical = evaluated_cube_decision(0, played, 1., 1.3, 1.).unwrap();
+        assert_eq!(historical.best, "no double");
+        assert!(
+            serde_json::to_value(&historical).unwrap()["cube_evaluation"]
+                .get("jacoby_cash")
+                .is_none()
+        );
+    }
+    assert_eq!(
+        cube_options_with_cash("take", -1., -1., -1., None)
+            .unwrap()
+            .0,
+        "take"
+    );
+    assert!(!recommend_double(1., 1., 1., Some(cash)));
+}
+
 const MATCH: &str = include_str!("../../tests/fixtures/WC2014.gnubg.sgf");
 
 async fn run_native_game_analysis(

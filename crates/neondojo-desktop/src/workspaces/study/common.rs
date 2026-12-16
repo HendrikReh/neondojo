@@ -497,6 +497,7 @@ pub fn position_to_board_position(pos: &Position) -> BoardPosition {
 /// Converts a backend [`CubeEvaluation`] into shared [`CubeEvaluationData`].
 pub fn cube_eval_to_view_data(eval: &CubeEvaluation) -> CubeEvaluationData {
     CubeEvaluationData {
+        jacoby_cash: eval.jacoby_cash.is_some(),
         no_double: eval.no_double,
         double_take: eval.double_take,
         double_pass: eval.double_pass,

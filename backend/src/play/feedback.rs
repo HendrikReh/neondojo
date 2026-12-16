@@ -24,6 +24,8 @@ pub(crate) fn default_auto_analysis() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayAlternative {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jacoby_cash: Option<crate::match_analysis::JacobyCash>,
     #[serde(default)]
     pub rating_decisions: i32,
     pub action: String,
@@ -349,6 +351,7 @@ pub(super) fn build_review(
 
 pub(super) fn forced_pass_alternative() -> PlayAlternative {
     PlayAlternative {
+        jacoby_cash: None,
         rating_decisions: 0,
         action: "pass".into(),
         move_index: None,
@@ -389,6 +392,7 @@ pub(super) fn cube_alternatives(
     values
         .into_iter()
         .map(|(action, equity)| PlayAlternative {
+            jacoby_cash: None,
             rating_decisions: i32::from(action != "roll" || close),
             action: action.into(),
             move_index: None,
@@ -455,6 +459,7 @@ async fn tachiai_alternatives(
             .find(|play| play.after == after)
             .context("TachiAI omitted a legal checker result")?;
         alternatives.push(PlayAlternative {
+            jacoby_cash: None,
             rating_decisions: i32::from(session.legal_moves.len() > 1),
             action: "move".into(),
             move_index: Some(index),
@@ -517,6 +522,7 @@ async fn puretd_alternatives(
             .find(|play| play.after == after)
             .context("PureTD omitted a legal checker result")?;
         alternatives.push(PlayAlternative {
+            jacoby_cash: None,
             rating_decisions: i32::from(session.legal_moves.len() > 1),
             action: "move".into(),
             move_index: Some(index),
@@ -584,6 +590,7 @@ pub(super) async fn analyze_decision(
                 .position(|m| m.notation == candidate.notation)
                 .context("Evaluated checker move is absent from legal catalog")?;
             alternatives.push(PlayAlternative {
+                jacoby_cash: None,
                 rating_decisions: i32::from(session.legal_moves.len() > 1),
                 action: "move".into(),
                 move_index: Some(index),
@@ -600,6 +607,7 @@ pub(super) async fn analyze_decision(
         return Ok(alternatives);
     }
     let crate::engine::CubeEquities {
+        jacoby_cash: _,
         no_double,
         take,
         pass,
@@ -732,6 +740,7 @@ mod tests {
     fn alternatives() -> Vec<PlayAlternative> {
         vec![
             PlayAlternative {
+                jacoby_cash: None,
                 rating_decisions: 1,
                 action: "move".into(),
                 move_index: Some(0),
@@ -741,6 +750,7 @@ mod tests {
                 probabilities: Some(vec![0.5; 6]),
             },
             PlayAlternative {
+                jacoby_cash: None,
                 rating_decisions: 1,
                 action: "move".into(),
                 move_index: Some(1),
@@ -917,6 +927,7 @@ mod tests {
         state.learning_used = true;
         let cube = vec![
             PlayAlternative {
+                jacoby_cash: None,
                 rating_decisions: 0,
                 action: "roll".into(),
                 move_index: None,
@@ -926,6 +937,7 @@ mod tests {
                 probabilities: None,
             },
             PlayAlternative {
+                jacoby_cash: None,
                 rating_decisions: 1,
                 action: "double".into(),
                 move_index: None,
@@ -1066,6 +1078,7 @@ mod tests {
         for (loss, pauses) in [(0.019999, false), (0.02, true)] {
             state.pending_decision = None;
             let roll = PlayAlternative {
+                jacoby_cash: None,
                 rating_decisions: 1,
                 action: "roll".into(),
                 move_index: None,

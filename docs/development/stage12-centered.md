@@ -1,6 +1,6 @@
 # Centered Jacoby offers in Stage 12
 
-**Continue offline.** The offer correction matched pinned PureTD on the Stage 12.6 sample and improved the average result under a second referee. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) tracks the next validation. Keep Stage 11R as the default. This study changes no app profile, engine weights, search or scoring code.
+**Continue testing with an opt-in profile.** The offer correction matched pinned PureTD on the Stage 12.6 sample and improved the average result under a second referee. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) tracks the next validation. Stage 11R remains the default. The original Stage 12 profile and weights are unchanged.
 
 ## Which decision changes?
 
@@ -51,6 +51,24 @@ cargo test --locked --release -p neondojo --lib \
 ```
 
 The test prints aggregate counts. Keep session data, catalogs and local audit scripts in ignored `local-data/`. Never use private records for training or pool these checks with independent strength measurements.
+
+## Compare bot play with saved analysis
+
+Select [`stage12-cash`](../neongammon-native.md#experimental-stage-12) for new profiles. The native adapter applies the rule only to a direct 1-ply offer. When the rule changes an action, it records the raw no-double and double/take values in `jacoby_cash` and bounds no-double at the +1 pass value. This lets play, review and practice recommend double/pass while charging zero loss for either choice. Older evaluations without the marker keep their usual preference for waiting on a tie. A pending double still uses the original take and pass equities.
+
+Use the pinned assets from the developer setup below. The first test compares the original and corrected profiles on an affected offer from generated game 444 at 1 through 4 ply. The second runs the bot on each pre-roll decision and response, serializes and reloads the game analysis, and compares the recommendations. Supply the verified sessions described above. For a single game, the optional `expected_cash_turns` array checks the exact zero-based checker turns where the offer changes.
+
+```sh
+cargo test --locked --release -p neondojo --lib \
+  engines::neongammon::tests::cash_agrees_across_play_and_analysis_at_each_depth \
+  -- --exact --ignored
+NEONDOJO_NEONGAMMON_MODEL=stage12-cash \
+  cargo test --locked --release -p neondojo --lib \
+  play::neongammon::cash_replay::cash_matches_saved_analysis \
+  -- --exact --ignored --nocapture < "$VERIFIED_SESSIONS_JSONL"
+```
+
+Run `centered-cube-126-04` found no disagreements in 13,919 offer decisions and 674 replies across the same 512 games. All 40 changes occurred at the expected turns. Ten separate test prefixes replaced the affected double/take with a roll and stopped after the checker move. Each recommended double/pass and scored waiting at zero loss. The archived sessions also agreed. On game 444, both paths matched original Stage 12 at depths 2 through 4. This verifies one deeper position. Keep the replays separate from strength measurements.
 
 ## Reproduce the comparison
 

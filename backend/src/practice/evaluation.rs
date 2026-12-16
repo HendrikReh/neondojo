@@ -5,7 +5,8 @@ use crate::{
     engine::{Candidate, CubeEquities},
     engines::AnalysisEngine,
     match_analysis::{
-        CubeEquityUnit, CubeEvaluation, Decision, cube_options, evaluated_equities, normalized_loss,
+        CubeEquityUnit, CubeEvaluation, Decision, cube_options_with_cash, evaluated_equities,
+        normalized_loss,
     },
     model::Position,
     move_assessments::after_play,
@@ -247,7 +248,9 @@ impl CubeAnswer {
             ..
         } = equities;
         match self {
-            Self::Offer(_) => cube_options(self.notation(), no_double, take, pass),
+            Self::Offer(_) => {
+                cube_options_with_cash(self.notation(), no_double, take, pass, equities.jacoby_cash)
+            }
             Self::Response(_) => {
                 practice::cube_response_options(self.notation(), no_double, take, pass)
             }
@@ -538,8 +541,17 @@ async fn fresh_cube(
     let response = matches!(answer, CubeAnswer::Response(_));
     let sign = if response { -1.0 } else { 1.0 };
     let cube_evaluation = CubeEvaluation {
+        jacoby_cash: if response { None } else { equities.jacoby_cash },
         unit: CubeEquityUnit::Cubeful,
-        no_double: sign * equities.no_double,
+        // Practice reconstructs a pre-offer ID even for a response card.
+        no_double: sign
+            * if response {
+                equities
+                    .jacoby_cash
+                    .map_or(equities.no_double, |cash| cash.raw_no_double)
+            } else {
+                equities.no_double
+            },
         double_take: sign * equities.take,
         double_pass: sign * equities.pass,
         probabilities: if response {

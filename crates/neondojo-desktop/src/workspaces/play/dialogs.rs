@@ -311,6 +311,7 @@ fn extract_cube_evaluation(
         let take = find_eq(&["take"])?;
         let pass = find_eq(&["drop", "pass"])?;
         Some(CubeEvaluationData {
+            jacoby_cash: false,
             no_double: 0.0,
             double_take: take,
             double_pass: pass,
@@ -320,9 +321,11 @@ fn extract_cube_evaluation(
     } else {
         let no_double = find_eq(&["roll", "no_double"])?;
         let double_eq = find_eq(&["double"])?;
+        let cash = decision.alternatives.iter().find_map(|a| a.jacoby_cash);
         Some(CubeEvaluationData {
+            jacoby_cash: cash.is_some(),
             no_double,
-            double_take: double_eq,
+            double_take: cash.map_or(double_eq, |c| c.double_take),
             double_pass: 1.0,
             unit: CubeEquityUnit::NormalizedCubeful,
             probabilities: probs,

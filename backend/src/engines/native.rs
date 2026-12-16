@@ -42,7 +42,15 @@ pub(super) struct Stage12 {
     review: bool,
 }
 
-pub(super) const STAGE12_MODELS: [Stage12; 10] = [
+const CASH_VERSION: &str = "5.0.0+stage12.6.cash";
+
+pub(super) const STAGE12_MODELS: [Stage12; 11] = [
+    Stage12 {
+        name: "stage12-cash",
+        version: CASH_VERSION,
+        checkpoint: None,
+        review: false,
+    },
     Stage12 {
         name: "stage12",
         version: "5.0.0+stage12.1",
@@ -302,6 +310,45 @@ fn cube_context(ctx: &context::Context) -> Result<CubeContext> {
         max_cube_value: ctx.max_cube_value,
     })
 }
+
+// This is an offer policy at the root, never a change to a search leaf or a response.
+// Only the unturned, direct Jacoby leaf has the +1 bound used by the frozen study.
+fn centered_cash(
+    profile: &NeonGammonSnapshot,
+    request: &CubeRequest,
+    cube: &CubeContext,
+    d: &neongammon_engine::CubeDecision,
+) -> Option<crate::match_analysis::JacobyCash> {
+    let centered = CubeContext {
+        beaver: false,
+        ..Default::default()
+    };
+    if profile.package_version != CASH_VERSION
+        || profile.plies != 1
+        || request.context.pending_double
+        || *cube != centered
+        || d.should_double
+        || d.should_take
+        || d.equity_dt <= d.equity_dp
+        || d.equity_nd < d.equity_dp
+        || !d.equity_nd.is_finite()
+        || request.board == STARTING_BOARD
+        || neongammon_engine::board::check_game_over(&request.board)
+            != neongammon_engine::GameResult::NotOver
+        || !(1..=16).contains(
+            &neongammon_engine::routing::RoutingManifest::stage11_phased().select(&request.board),
+        )
+    {
+        return None;
+    }
+    Some(crate::match_analysis::JacobyCash {
+        raw_no_double: f64::from(d.equity_nd),
+        double_take: f64::from(d.equity_dt),
+    })
+}
+
+#[cfg(test)]
+mod cash_tests;
 
 fn engine_difficulty(difficulty: NeonGammonDifficulty) -> Difficulty {
     match difficulty {
@@ -603,7 +650,13 @@ impl Runtime {
         } else {
             action.decision
         };
-        let equities = [d.equity_nd, d.equity_dt, d.equity_dp].map(f64::from);
+        let jacoby_cash = centered_cash(&self.profile, request, &cube, &d);
+        let nd = if jacoby_cash.is_some() {
+            d.equity_dp
+        } else {
+            d.equity_nd
+        };
+        let equities = [nd, d.equity_dt, d.equity_dp].map(f64::from);
         if matches!(request.scope, CubeScope::Decision) {
             ensure!(
                 equities
@@ -614,6 +667,7 @@ impl Runtime {
                 request.board
             );
             return Ok(Response::CubeDecision(NeonGammonCubeDecision {
+                jacoby_cash,
                 no_double: equities[0],
                 take: equities[1],
                 pass: equities[2],
@@ -628,6 +682,7 @@ impl Runtime {
             "Non-finite cube equity"
         );
         Ok(Response::CubeEvaluation(NeonGammonCubeEvaluation {
+            jacoby_cash,
             no_double: equities[0],
             take: equities[1],
             pass: equities[2],

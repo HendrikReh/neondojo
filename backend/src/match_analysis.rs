@@ -194,9 +194,19 @@ pub enum CubeEquityUnit {
     Mwc,
 }
 
+/// Evidence for the one-ply Jacoby offer tie-break. Play feedback otherwise
+/// retains only the minimum of the take/pass values, losing the predicted reply.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct JacobyCash {
+    pub raw_no_double: f64,
+    pub double_take: f64,
+}
+
 /// Recorded cube outcomes, from the player making the decision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CubeEvaluation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jacoby_cash: Option<crate::match_analysis::JacobyCash>,
     pub unit: CubeEquityUnit,
     pub no_double: f64,
     pub double_take: f64,
@@ -332,12 +342,27 @@ pub(crate) fn unavailable_decision(player: i32, kind: &str, played: &str) -> Dec
     result
 }
 
+/// Only an explicitly corrected offer changes the usual preference at equality.
+pub(crate) fn recommend_double(nd: f64, dt: f64, dp: f64, cash: Option<JacobyCash>) -> bool {
+    dt.min(dp) > nd || (cash.is_some() && dt > dp && nd == dp)
+}
+
 /// The response values are already in the responder's perspective here.
 pub(crate) fn cube_options(
     played: &str,
     nd: f64,
     dt: f64,
     dp: f64,
+) -> Option<(&'static str, f64, f64)> {
+    cube_options_with_cash(played, nd, dt, dp, None)
+}
+
+pub(crate) fn cube_options_with_cash(
+    played: &str,
+    nd: f64,
+    dt: f64,
+    dp: f64,
+    cash: Option<JacobyCash>,
 ) -> Option<(&'static str, f64, f64)> {
     match played {
         "take" | "drop" => Some((
@@ -348,7 +373,11 @@ pub(crate) fn cube_options(
         "no double" | "double" => {
             let double = dt.min(dp);
             Some((
-                if nd >= double { "no double" } else { "double" },
+                if recommend_double(nd, dt, dp, cash) {
+                    "double"
+                } else {
+                    "no double"
+                },
                 if played == "double" { double } else { nd },
                 nd.max(double),
             ))
@@ -364,10 +393,23 @@ pub(crate) fn evaluated_cube_decision(
     double_take: f64,
     double_pass: f64,
 ) -> Result<Decision> {
-    let (best, actual, optimal) = cube_options(played, no_double, double_take, double_pass)
-        .context("Unsupported native cube decision")?;
+    evaluated_cube_decision_with_cash(player, played, no_double, double_take, double_pass, None)
+}
+
+pub(crate) fn evaluated_cube_decision_with_cash(
+    player: i32,
+    played: &str,
+    no_double: f64,
+    double_take: f64,
+    double_pass: f64,
+    jacoby_cash: Option<JacobyCash>,
+) -> Result<Decision> {
+    let (best, actual, optimal) =
+        cube_options_with_cash(played, no_double, double_take, double_pass, jacoby_cash)
+            .context("Unsupported native cube decision")?;
     let mut result = decision(player, "cube", played, best, Some((actual, optimal)));
     result.cube_evaluation = Some(CubeEvaluation {
+        jacoby_cash,
         unit: CubeEquityUnit::Cubeful,
         no_double,
         double_take,

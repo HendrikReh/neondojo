@@ -44,6 +44,7 @@ pub enum CubeOutcome {
 /// Saved or live cube evaluation values belonging to the deciding player.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CubeEvaluationData {
+    pub jacoby_cash: bool,
     pub no_double: f64,
     pub double_take: f64,
     pub double_pass: f64,
@@ -76,6 +77,9 @@ pub fn too_good_to_double(evaluation: &CubeEvaluationData, response: bool) -> bo
 /// Optimal outcome when both sides act correctly, from either player's perspective.
 /// Delegates to `neondojo_rules::backgammon::cube::proper_cube_outcome`.
 pub fn proper_cube_outcome(evaluation: &CubeEvaluationData, response: bool) -> CubeOutcome {
+    if !response && evaluation.jacoby_cash {
+        return CubeOutcome::DoublePass;
+    }
     match neondojo_rules::backgammon::cube::proper_cube_outcome(
         evaluation.no_double,
         evaluation.double_take,
@@ -804,8 +808,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_recorded_cash_overrides_the_offer_tie() {
+        let mut data = CubeEvaluationData {
+            no_double: 1.0,
+            double_take: 1.2,
+            double_pass: 1.0,
+            unit: CubeEquityUnit::NormalizedCubeful,
+            probabilities: None,
+            jacoby_cash: false,
+        };
+        assert_eq!(proper_cube_outcome(&data, false), CubeOutcome::NoDouble);
+        data.jacoby_cash = true;
+        assert_eq!(proper_cube_outcome(&data, false), CubeOutcome::DoublePass);
+        assert!(!too_good_to_double(&data, false));
+    }
+
+    #[test]
     fn detects_too_good_and_proper_cube_outcome_for_offer_and_response() {
         let too_good = CubeEvaluationData {
+            jacoby_cash: false,
             no_double: 1.15,
             double_take: 1.25,
             double_pass: 1.0,
@@ -816,6 +837,7 @@ mod tests {
         assert_eq!(proper_cube_outcome(&too_good, false), CubeOutcome::NoDouble);
 
         let clear_double_take = CubeEvaluationData {
+            jacoby_cash: false,
             no_double: 0.45,
             double_take: 0.62,
             double_pass: 1.0,
@@ -829,6 +851,7 @@ mod tests {
         );
 
         let clear_double_pass = CubeEvaluationData {
+            jacoby_cash: false,
             no_double: 0.85,
             double_take: 1.18,
             double_pass: 1.0,
@@ -843,6 +866,7 @@ mod tests {
 
         // Responder's values are negated relative to the doubler.
         let responder_take = CubeEvaluationData {
+            jacoby_cash: false,
             no_double: -0.45,
             double_take: -0.62,
             double_pass: -1.0,

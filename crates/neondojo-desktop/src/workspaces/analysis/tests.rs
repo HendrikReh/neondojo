@@ -511,6 +511,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
             evaluation_status: "evaluated".to_string(),
             checker_candidates: vec![],
             cube_evaluation: Some(CubeEvaluation {
+                jacoby_cash: None,
                 unit: CubeEquityUnit::Cubeful,
                 no_double: 0.25,
                 double_take: 0.10,

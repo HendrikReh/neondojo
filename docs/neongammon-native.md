@@ -44,6 +44,8 @@ Stage 12 loads the same pinned 5L-Wide Prob5 and money exports as the bundled Pu
 
 The scalar money network applies to unlimited Jacoby games without beavers outside the Snake route. Matches, capped cubes, beavers and games without Jacoby use NeonGammon's existing cube rules with the selected evaluator's probabilities. With bearoff lookup enabled, the two-sided PureTD table handles covered endings and NeonGammon's one-sided table covers the remaining eligible positions. Missing or modified assets fail initialization. The historical [preset measurements](#opponent-preset-measurements) and [wheel parity](#parity-with-the-500-wheel) refer to Stage 11R.
 
+To test the [centered-cube correction](development/stage12-centered.md#compare-bot-play-with-saved-analysis), use `NEONDOJO_NEONGAMMON_MODEL=stage12-cash` in the same launch command. Check for `5.0.0+stage12.6.cash` and choose **1-ply** for both the bot and analysis. This profile uses the original Stage 12 weights. In ordinary contact during uncapped Jacoby money play without beavers, it can recommend double/pass at a centered one-cube when playing on and cashing both score +1. Either choice has zero measured loss. The correction leaves take/drop decisions, checker play, deeper searches and difficulty presets alone.
+
 ### Reproduce the Stage 12 comparison
 
 Use an external NeonGammon checkout containing the local benchmark files. The two asset paths below assume a main checkout with extracted assets. In a separate worktree, point them at the main checkout's `local-data`.

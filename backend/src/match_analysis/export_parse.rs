@@ -109,6 +109,7 @@ pub(super) fn moves(nodes: &[Node]) -> Result<Vec<(i32, &str, &Node)>> {
 
 pub(super) fn cube_decision(block: &str, player: i32, played: &str) -> Result<Decision> {
     let crate::engine::CubeEquities {
+        jacoby_cash: _,
         mut no_double,
         mut take,
         mut pass,
