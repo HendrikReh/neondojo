@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-labelledby="title">
+  <title id="title">NeonDojo</title>
+  <rect width="16" height="16" rx="3.5" fill="#0e2022"/>
+  <circle cx="8" cy="8" r="3.5" fill="#ff4fa3"/>
+  <g fill="#3df2e0">
+    <path d="M1 2.5 Q8 4.5 15 2.5 L14.5 4 Q8 6 1.5 4Z"/>
+    <path d="M4.5 4 6 13H3Z M11.5 4 13 13H10Z"/>
+    <path d="M7.5 4H8.5V6H7.5Z M3 6H13V7.25H3Z"/>
+    <rect x="2" y="13" width="12" height="1" rx=".5" opacity=".65"/>
+  </g>
+</svg>

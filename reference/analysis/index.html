@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/reference/analysis/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Analysis – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/analysis/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1963,7 +1973,7 @@ Then choose the kind of comparison you need.</p>
 <p>The macOS app opens on <strong>Home</strong> (click the NeonDojo logo or press <strong>⌘0</strong> to return there; <strong>Quick start</strong> resumes your last match, game, and move). The workspace header lists <strong>Playing</strong>, <strong>Analysis</strong>, <strong>Study</strong>, <strong>Positions</strong>, <strong>Match database</strong>, <strong>Player database</strong>, and <strong>Extras</strong>, followed by <strong>Help</strong> and <strong>Settings</strong>. Arrow keys and <strong>Home</strong>/<strong>End</strong> navigate both header tabs and Analysis detail tabs (<strong>Checker</strong>, <strong>Cube</strong>, <strong>Statistics</strong>, <strong>Notes</strong>, <strong>Study cards</strong>); inside Analysis outside text inputs and modals, <strong>1</strong>–<strong>5</strong> jump directly to those five tabs.</p>
 <ul>
 <li><strong>Match restoration &amp; error recovery:</strong> NeonDojo remembers the last match, game, and move locally. If a match was deleted, Analysis forgets it and returns to the welcome screen with a notice. If a match fails to load temporarily, Analysis keeps it selected and offers <strong>Try again</strong> and a close button. Switching tabs preserves filters, note drafts, and pending job tracking.</li>
-<li><strong>Match header &amp; game picker:</strong> Displays clickable player links (opening <strong>Player database</strong>), match ID, length, result, date, event (plus round, location, and <strong>Import notes</strong> count when present), and PR per player (one decimal, shown when <strong>Displayed analysis</strong> is a complete native GNUbg whole-match analysis). The game picker searches by game number, score, or Crawford status, and its arrows step through all games including cube-only games.</li>
+<li><strong>Match header &amp; game picker:</strong> Displays clickable player links (opening <strong>Player database</strong>), match ID, length, result, date, event (plus round, location, and <strong>Import notes</strong> count when present), and PR per player (one decimal, shown when <strong>Displayed analysis</strong> is a complete whole-match analysis of an eligible match). The game picker searches by game number, score, or Crawford status, and its arrows step through all games including cube-only games.</li>
 <li><strong>Checker layout &amp; sub-tabs:</strong> Places move history on the left, the board (with a score/away/Crawford/score-situation context strip and inline cube-action banner) in the center, and <strong>Candidate moves</strong>, <strong>Compare moves</strong>, <strong>Dice equity</strong>, and <strong>Game rolls</strong> / <strong>Match rolls</strong> on the right. For a bookmarked position whose source match was deleted, <strong>Statistics</strong> and <strong>Cube</strong> are hidden. The board and move history become interactive immediately while assessments load. <strong>Game rolls</strong> / <strong>Match rolls</strong> counts observed recorded rolls on demand (not equity evaluations), showing per-player White/Black roll splits, an expected-frequency tick, a <strong>Doubles</strong> summary (<code>exp 16.7%</code>), and <strong>Avg pips</strong> (<code>exp 8.17</code>).</li>
 <li><strong>Starting analyses:</strong></li>
 <li><strong>Single position:</strong> Open <strong>Checker → Candidate moves → Recalculate position</strong> (or <strong>Recalculate dice equity</strong> in <strong>Dice equity</strong>).</li>
@@ -2059,6 +2069,7 @@ purpose. It lets you try the current roll again before confirming a live turn.</
 <li><strong>Move history:</strong> Shows all checker moves in the selected game by default with uniform row height and signed equity loss (<code>0.000</code> for zero loss, <code>—</code> when unevaluated). Combine severity filters (<strong>All moves</strong>, <strong>All errors</strong>, or a single grade) with the <strong>All | White | Black</strong> player filter without changing the board selection. Under <strong>All moves</strong>, recorded doubles, takes, and passes appear inline between checker moves (showing <strong>Not evaluated</strong> when unevaluated); clicking one opens its review in <strong>Cube</strong>.</li>
 <li><strong>Checker &amp; Cube error stepping:</strong> When the displayed analysis has matching errors, <strong>Previous error</strong> / <strong>Next error</strong> (<strong>Shift+E</strong> / <strong>E</strong>) step across the entire match (<code>Match error i of N</code>, jumping across games when needed) in <strong>Checker</strong> and across matching decisions (<code>Decision i of N</code>) in <strong>Cube</strong>.</li>
 <li><strong>Cube review filters &amp; pagination:</strong> A compact two-row filter bar provides <strong>Inaccuracies only</strong> (starting at <strong>Questionable</strong>; toggle off for all cube decisions), player, severity, game (or <strong>All games in this analysis</strong>), and <strong>Reset filters</strong>. Long cube lists paginate with <code>Showing X of Y</code> and a <strong>Load more</strong> button. Opening <strong>Cube</strong> with no cube decision selected jumps to the next matching decision from the current board; <strong>Back to the checker move</strong> returns to the checker position.</li>
+<li><strong>PR calculation</strong> in <a href="../settings/#pr-calculation">Settings → Analysis</a> switches between Classic and XG-style ratings for complete local analyses. The setting applies to both sides of a comparison.</li>
 <li><strong>Statistics drill-down, luck &amp; comparison:</strong> Clicking any count in <strong>Statistics</strong> opens <strong>Checker</strong> (jumping straight to the first matching game) or <strong>Cube</strong> filtered to that player, severity, and game scope. Statistics also displays match <strong>Luck</strong> KPIs per player (with on-demand <strong>Calculate luck</strong> when not yet computed) and per-game <strong>Result</strong>, <strong>Moves</strong>, <strong>Luck W</strong>, <strong>Luck B</strong>, and color-coded <strong>PR</strong> columns. <strong>Compare saved analyses</strong> places any two catalog entries side by side without altering <strong>Displayed analysis</strong>.</li>
 <li><strong>Engine rules &amp; coverage edge cases:</strong></li>
 <li><strong>Cube-disabled games (<code>RU[NoCube]</code>):</strong> Evaluated cubelessly with zero cube decisions. GNUbg, TachiAI, and PureTD support cubeless evaluation across match/money games; NeonGammon supports cubeless checker evaluation in money games without Jacoby and rejects other cube-disabled configurations. Cube-disabled checker flashcards keep their own identity and FSRS schedule separate from cube-enabled games.</li>
@@ -2083,7 +2094,7 @@ inspect their loss.</p>
 <li><strong>Compact candidate layout:</strong> Local, imported, and opening-book tables place a single-row action bar above the grid (<strong>EMG</strong> / <strong>MWC</strong> unit toggle in match play, <strong>Hover preview</strong>, <strong>Rollout (N)</strong> / <strong>Roll out selected moves</strong>, quick flashcard add, and <strong>Recalculate position</strong>). Rows mark <strong>Best</strong> and <strong>Played</strong> separately from <strong>Preview</strong>, show signed loss with severity pills, render an inline win/loss proportion bar, and display <strong>Wins</strong> and <strong>Losses</strong> (total, gammon, backgammon; total includes gammons/backgammons, gammon excludes backgammons) at one decimal place. Missing or inconsistent values appear as dashes. Equity differences require the same known unit; MWC differences use percentage points, and converted match-play values are labeled <strong>converted</strong>.</li>
 <li>Hover over <strong>EMG</strong> or <strong>MWC</strong> to see how to read the table. <strong>EMG</strong> (Equivalent Money Game) uses +1 for a single win and −1 for a single loss at the current cube value. <strong>MWC</strong> (Match Winning Chance) estimates the chance of winning the whole match after the move. If the best move gives 55% and another gives 54%, <strong>Loss</strong> for the second move is −1 percentage point.</li>
 <li><strong>Hover preview &amp; rollout badges:</strong> Enable <strong>Hover preview</strong> to display board arrows while hovering over candidate rows (or step with <strong>Alt+↑</strong> / <strong>Alt+↓</strong>). Whenever saved local or imported rollouts exist for the current position, a clickable <strong>Rollout (N)</strong> badge opens <strong>Saved rollouts</strong> directly.</li>
-<li><strong>Compare moves</strong> aligns plays reaching the same end board across saved <strong>eXtreme Gammon</strong>, <strong>GNU Backgammon</strong>, <strong>NeonGammon</strong>, <strong>TachiAI</strong>, and <strong>PureTD</strong> analyses with dynamic engine columns. Each column starts on its latest, deepest saved analysis (switchable via column header menus, with searchable dropdowns when 5+ analyses exist).</li>
+<li><strong>Compare moves</strong> aligns plays reaching the same end board across saved <strong>eXtreme Gammon</strong>, <strong>GNU Backgammon</strong>, <strong>NeonGammon</strong>, <strong>TachiAI</strong>, <strong><a href="../settings/#tachiai-enhanced">TachiAI Enhanced</a></strong>, and <strong>PureTD</strong> analyses with dynamic engine columns. Each column starts on its latest, deepest saved analysis (switchable via column header menus, with searchable dropdowns when 5+ analyses exist).</li>
 <li>When you return to <strong>Analysis</strong> after running another engine in <strong>Match database</strong> or <strong>Player database</strong>, the comparison includes the newly saved results for the current move. An explicit <strong>Displayed analysis</strong> choice stays selected.</li>
 <li>Values default to compact <strong>3 dec</strong> precision; use the <strong>3 dec</strong> / <strong>6 dec</strong> toggle to switch to full 6-decimal precision (hovering a cell shows the 6-decimal value in a tooltip).</li>
 <li>Choose a <strong>Reference</strong> engine. <strong>|Δ|</strong> sorts another column by absolute equity difference from that reference. Deltas require compatible known units. Rank arrows show higher or lower rankings. <strong>Rank changes</strong> keeps shared moves with differing ranks. Agreement on the best board requires comparable readings from at least two engines. A rollout suggestion never starts a calculation. The latest completed local checker rollout displays its own two play labels, engine, unit and gap. A 95% interval spanning zero is marked <strong>Too close to call</strong>. When no interval was recorded, uncertainty stays unavailable.</li>
@@ -2191,11 +2202,11 @@ inspect their loss.</p>
 <p>While running, the header shows <strong>Estimated time remaining: approx. …</strong> using a monotonic clock (excluding queue/CPU wait time), switching from the benchmark baseline to actual measured per-move pace after the first completed game and counting down smoothly between games. Confirmed timing survives restarts and resumptions; if a game outlasts its estimate, the UI shows <strong>Recalculating time remaining …</strong>.</p>
 <hr />
 <h2 id="analysis-jobs">Analysis jobs</h2>
-<p>Supported analysis depths: <strong>NeonGammon</strong> 1–4 ply, <strong>GNUbg</strong> 1–5 ply, <strong>PureTD</strong> 1–4 ply (4-ply cube / 3-ply checker), <strong>TachiAI</strong> 1–4 ply (default 3-ply).</p>
+<p>Supported analysis depths: <strong>NeonGammon</strong> 1–4 ply, <strong>GNUbg</strong> 1–5 ply, <strong>PureTD</strong> 1–4 ply (4-ply cube / 3-ply checker), <strong>TachiAI</strong> and <strong>TachiAI Enhanced</strong> 1–4 ply (default 3-ply).</p>
 <ul>
 <li><strong>Lifecycle &amp; deduplication:</strong> Jobs progress <code>queued → running → completed|failed</code>. Active jobs deduplicate by target, scope, depth, engine, and pinned installation/version. Up to <code>1–8</code> simultaneous jobs run (default <code>1</code>, configured in <strong>Settings → Engines</strong>), sharing the host CPU budget with interactive playing/hints/Study reserved ahead of background batches.</li>
 <li><strong>Checkpointing &amp; recovery:</strong> Match analyses validate and checkpoint each completed game atomically in batches of 500 decisions so completed games survive cancellations or later failures. Workers renew a 120-second lease every 20 seconds (retrying transient errors); expired jobs reclaim automatically up to 3 attempts, resuming at the next incomplete game.</li>
-<li><strong>Time limits:</strong> Limits begin only once the job acquires its CPU threads. GNUbg allows 90 s per position/MAT/dice roll and 600 s per game; NeonGammon allows 180 s per batch row/evaluation, 600 s per game, and 120 s for init/verification.</li>
+<li><strong>Time limits:</strong> Limits begin only once the job acquires its CPU threads. GNUbg allows 90 s per position/dice roll and 600 s per game; NeonGammon allows 180 s per batch row/evaluation, 600 s per game, and 120 s for init/verification.</li>
 <li><strong>Cancellation &amp; deletion:</strong> <strong>Cancel analysis</strong> terminates queued or running jobs immediately (ending as <code>failed</code> / <code>Cancelled by user</code>, shown as cancelled, while retaining finished games). <strong>Delete analysis</strong> under <strong>Displayed analysis</strong> permanently removes a saved analysis without touching the match or source file.</li>
 <li><strong>Saved candidates &amp; forced passes:</strong> New native game/match analyses persist ranked checker candidates, equities, probabilities, and actual depths (export cap 64 MiB for GNUbg SGF output). Forced passes record zero loss with no alternative equity (<code>forced</code>). Cube equities use the deciding player's perspective and pre-offer cube value.</li>
 </ul>

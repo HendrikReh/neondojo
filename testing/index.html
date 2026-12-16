@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/testing/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../assets/neondojo-logo.svg">
+      <link rel="icon" href="../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Tester &amp; QA Guide – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/testing/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1719,10 +1729,11 @@
 <ul>
 <li>[ ] Open <strong>NeonDojo → About NeonDojo</strong> and expand <strong>Technical details</strong>. Confirm the release version, full commit SHA, and availability/versions of:</li>
 <li><strong>NeonGammon</strong> (bundled 5.0.0 assets)</li>
-<li><strong>PureTD</strong> (0.1.5, both bundled 5L-Wide networks and <code>bg_bearoff_c.bin</code>)</li>
+<li><strong>PureTD</strong> (0.1.6, both bundled 5L-Wide networks and <code>bg_bearoff_c.bin</code>)</li>
 <li><strong>GNU Backgammon</strong> (1.08.003 via <strong>Settings → Engines → Check installation</strong>)</li>
 <li><strong>TachiAI</strong> (when BGBlitz is installed in <code>/Applications/BGBlitz</code> or <code>NEONDOJO_BGBLITZ_HOME</code>)</li>
 <li>[ ] Click <strong>Copy version information</strong> and confirm the clipboard contains the full report.</li>
+<li>[ ] Close the window with <strong>⌘W</strong>, choose <strong>File → New Window</strong> and confirm the footer shows only the engines marked available in <strong>About NeonDojo</strong> after the checks finish.</li>
 <li>[ ] Confirm NeonDojo never silently switches engines when a selected engine is unavailable.</li>
 </ul>
 <h3 id="3-match-import-and-duplicate-detection">3. Match import and duplicate detection</h3>

@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/user-guide/playing/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="1. Playing – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/user-guide/playing/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1584,10 +1594,8 @@ one choice and find that turn again</strong>. The computer can warn you before y
 commit a costly move.</p>
 <p><a href="#moving-checkers">First turn</a> · <a href="#play-modes">Tutor and Coach</a> · <a href="#the-doubling-cube">Doubling</a> · <a href="#hints-resigning-pausing-and-forfeiting">Pause and resume</a></p>
 <h2 id="starting-a-match">Starting a match</h2>
-<p><strong>Before playing</strong>, open <strong>Settings → Engines</strong> and use <strong>Check installation</strong>
-for GNU Backgammon (GNUbg). It handles legal moves, dice and scoring in live
-games, even with a different opponent. Playing needs GNUbg with its embedded
-Python support. If it is unavailable, you can still <a href="../#your-first-decision">try the analysis lesson</a>.</p>
+<p>You can play immediately with <strong>NeonGammon</strong>, <strong>PureTD</strong> or <strong>Two Humans</strong>.
+NeonDojo handles legal moves, dice and scoring. No extra installation is needed.</p>
 <ol>
 <li>Press <strong>⌘N</strong> or open <strong>Playing → New match</strong>. Choose <strong>vs Bot</strong>, enter
    your name and choose <strong>White</strong>. Use the same name next time to keep your games together.</li>
@@ -1601,6 +1609,11 @@ Python support. If it is unavailable, you can still <a href="../#your-first-deci
 <p><a href="../images/playing-setup.webp"><img alt="New match with Alex playing White against NeonGammon Beginner, automatic dice, three points and Tutor" src="../images/playing-setup.webp" /></a></p>
 <p>These choices apply to this match. Change <a href="../settings-and-extras/#playing">Playing defaults</a>
 to reuse them. A paused game keeps its original engines and playing strength.</p>
+<p><strong>Choosing GNU Backgammon (GNUbg)?</strong> Only this opponent needs GNUbg with
+embedded Python. If NeonDojo cannot find it, use <strong>Settings → Engines →
+<a href="../settings-and-extras/#engines-on-this-computer">Check installation</a></strong>.
+If you also selected GNUbg for analysis, switch that setting to a bundled
+engine to play and get advice without GNUbg.</p>
 <h2 id="the-match-screen">The match screen</h2>
 <p><a href="../images/playing-match.webp"><img alt="White’s turn in Tutor with a 6–1 roll, legal steps from point 8 and the turn controls on the right" src="../images/playing-match.webp" /></a></p>
 <ul>

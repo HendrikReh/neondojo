@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/typography/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../assets/neondojo-logo.svg">
+      <link rel="icon" href="../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Typography – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/typography/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1133,6 +1143,23 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Typography
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="././" class="md-nav__link md-nav__link--active">
         
   
@@ -1148,6 +1175,37 @@
   
 
       </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#brand-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Brand assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1236,6 +1294,25 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#brand-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Brand assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -1362,17 +1439,25 @@ Table headings use normal casing and tracking. Italics are not a default UI
 role.</p>
 <p>Position IDs and code use the shared monospace stack <code>--font-mono</code>, including
 the exact position-search input. Board SVG lettering and BGBlitz theme artwork retain
-their own fonts. The brand mark is the text-free logo
-<a href="https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/assets/neondojo-logo.svg"><code>crates/neondojo-desktop/assets/neondojo-logo.svg</code></a>, which also
-serves as the app icon source and the documentation site's favicon; the name beside it uses the shared stack. Table actions
-inherit the table size; compact metadata and icon controls can use smaller
-roles without changing ordinary form controls.</p>
+their own fonts. Table actions inherit the table size. Compact metadata and icon
+controls can use smaller roles without changing ordinary form controls.</p>
 <p>The November 2026 rendered audit found serif page titles ranging from 25–30 px,
 a 21 px sans-serif Study title, differing table weights/sizes and form controls
 between 11–14 px. These were normalized to the shared roles. Note editors already
 inherited the UI family; their size is now the shared 13 px field size.</p>
 <p>Different text roles remain visually distinct to preserve the dense analysis
 hierarchy.</p>
+<h2 id="brand-assets">Brand assets</h2>
+<p>The <a href="../assets/neondojo-logo.svg">desktop logo</a> supplies the app icon and the
+handbook header. The name beside it uses the shared font stack. Use the
+<a href="../assets/neondojo-logo-transparent.svg">transparent SVG</a> on dark backgrounds.
+The <a href="../assets/favicon.svg">favicon</a> keeps the dark tile and omits the glow
+so the gate stays distinct at tab size.</p>
+<p>The handbook uses the <a href="../assets/github-social-preview.png">GitHub social preview</a>
+for shared links. To regenerate it on macOS with Avenir Next installed, run
+<code>resvg assets/github-social-preview.svg assets/github-social-preview.png</code>
+from the repository root. GitHub manages the repository preview separately
+under <strong>Settings → Social preview</strong>.</p>
 
 
 

@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/development/architecture/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Architecture &amp; Storage – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/architecture/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1624,7 +1634,7 @@
 </tr>
 <tr>
 <td><code>../puretd/rust/puretd-{nn,search,sys}</code></td>
-<td>Sibling-repository embedded PureTD 0.1.5 Rust engine (linked via path dependencies in <code>backend/Cargo.toml</code>)</td>
+<td>Sibling-repository embedded PureTD 0.1.6 Rust engine (linked via path dependencies in <code>backend/Cargo.toml</code>)</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-rules"><code>crates/neondojo-rules/</code></a></td>
@@ -1690,7 +1700,7 @@
 </table>
 <p>The desktop starts <code>CoreRuntime</code> on its SQLite library and obtains a typed <code>BackendFacade</code>. Each running instance owns its opening-book caches and its Study, Play and Anki operation limits.</p>
 <h3 id="engine-providers">Engine providers</h3>
-<p>Stored snapshots and settings use the engine ID strings <code>gnubg</code>, <code>neongammon</code> (NeonGammon, the in-process Rust port in <code>crates/neongammon-engine</code>), <code>tachiai</code> (TachiAI, the in-process port in <code>crates/neondojo-tachiai</code>) and <code>puretd</code> (PureTD, embedded in process via <code>puretd-search</code> and <code>puretd-nn</code>). The retired Python engine's ID <code>bgsage</code> is rejected. <a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/provider.rs"><code>engines/provider.rs</code></a> parses them into <code>EngineId</code>, which owns the display and product names, the verified depths and thread minimums from <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration options</a>, and every capability that differs between engines: GNUbg as the rules engine, use of the GNUbg thread settings, verified NeonGammon profiles, difficulty presets, top-2 play and practice depth caps. Unknown IDs parse to nothing and fail; nothing falls back to another engine. <code>AnalysisEngine</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/dispatch.rs"><code>engines/dispatch.rs</code></a> dispatches the operations the engines share (analysis, cube equities, installation checks, benchmark binary identity, cold-worker restart). Feature modules that need an engine-specific implementation, such as play feedback, duel turns, the play benchmark and practice checker scoring, match <code>AnalysisEngine</code> exhaustively, so a new engine is a compile error at each of them.</p>
+<p>Stored snapshots and settings use the engine ID strings <code>gnubg</code>, <code>neongammon</code> (NeonGammon, the in-process Rust port in <code>crates/neongammon-engine</code>), <code>tachiai</code> (TachiAI, the in-process port in <code>crates/neondojo-tachiai</code>) and <code>puretd</code> (PureTD, embedded in process via <code>puretd-search</code> and <code>puretd-nn</code>). The retired Python engine's ID <code>bgsage</code> is rejected. <a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/provider.rs"><code>engines/provider.rs</code></a> parses them into <code>EngineId</code>, which owns the display and product names, the verified depths and thread minimums from <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration options</a>, and every capability that differs between engines: GNUbg's own play process, use of the GNUbg thread settings, verified NeonGammon profiles, difficulty presets, top-2 play and practice depth caps. Unknown IDs parse to nothing and fail; nothing falls back to another engine. <code>AnalysisEngine</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/dispatch.rs"><code>engines/dispatch.rs</code></a> dispatches the operations the engines share (analysis, cube equities, installation checks, benchmark binary identity, cold-worker restart). Feature modules that need an engine-specific implementation, such as play feedback, duel turns, the play benchmark and practice checker scoring, match <code>AnalysisEngine</code> exhaustively, so a new engine is a compile error at each of them.</p>
 <h3 id="study-and-play-workspaces">Study and Play workspaces</h3>
 <p>The GPUI entities in <code>workspaces/study/mod.rs</code> and <code>workspaces/play/mod.rs</code> own view state, subscriptions and the workspace lifecycle. Their child modules implement the workflows. The <a href="../testing/#study-and-play-workspace-benchmarks">desktop tests and benchmarks</a> exercise the boundaries between them.</p>
 <ul>

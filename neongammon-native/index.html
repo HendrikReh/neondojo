@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/neongammon-native/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../assets/neondojo-logo.svg">
+      <link rel="icon" href="../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="NeonGammon Engine – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/neongammon-native/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1124,6 +1134,384 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#experimental-stage-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Experimental Stage 12
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Experimental Stage 12">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-stage-12-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the Stage 12 comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-121-independent-checker-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.1 independent checker benchmark
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage 12.1 independent checker benchmark">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#december-15-2026-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        December 15, 2026 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-122-contact-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.2 contact experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage 12.2 contact experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#independent-specialist-sample" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Independent specialist sample
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#contact-training-and-independent-games" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Contact training and independent games
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#contact-results-on-december-15-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Contact results on December 15, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the experiment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-123-selective-checker-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.3 selective checker experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage 12.3 selective checker experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#predeclared-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Predeclared selection
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-separation-and-comparisons" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Data separation and comparisons
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-123-results-on-december-15-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.3 results on December 15, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-stage-123" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Stage 12.3
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-124-contact-distillation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.4 contact distillation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-125-combined-checker-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.5 combined checker experiment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-126-bar-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.6 bar experiment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-specialists-and-selective-double-review" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake specialists and selective double review
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v2-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v2 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v2 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#results-on-december-15-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Results on December 15, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v2
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v3-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v3 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v3 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#snake-v3-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v3 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v3" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v3
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v4-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v4 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v4 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#snake-v4-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v4 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v4" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v4
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v5-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v5 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v5 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#snake-v5-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v5 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v5" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v5
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#bundled-assets" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1812,6 +2200,384 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#experimental-stage-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Experimental Stage 12
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Experimental Stage 12">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-stage-12-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the Stage 12 comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-121-independent-checker-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.1 independent checker benchmark
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage 12.1 independent checker benchmark">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#december-15-2026-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        December 15, 2026 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-122-contact-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.2 contact experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage 12.2 contact experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#independent-specialist-sample" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Independent specialist sample
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#contact-training-and-independent-games" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Contact training and independent games
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#contact-results-on-december-15-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Contact results on December 15, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the experiment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-123-selective-checker-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.3 selective checker experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage 12.3 selective checker experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#predeclared-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Predeclared selection
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-separation-and-comparisons" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Data separation and comparisons
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-123-results-on-december-15-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.3 results on December 15, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-stage-123" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Stage 12.3
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-124-contact-distillation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.4 contact distillation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-125-combined-checker-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.5 combined checker experiment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-126-bar-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stage 12.6 bar experiment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-specialists-and-selective-double-review" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake specialists and selective double review
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v2-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v2 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v2 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#results-on-december-15-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Results on December 15, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v2
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v3-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v3 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v3 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#snake-v3-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v3 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v3" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v3
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v4-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v4 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v4 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#snake-v4-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v4 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v4" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v4
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#snake-v5-experiment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v5 experiment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snake v5 experiment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#snake-v5-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Snake v5 results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-snake-v5" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce Snake v5
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#bundled-assets" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2348,7 +3114,7 @@
 </tr>
 </tbody>
 </table>
-<p>GNUbg remains required. It runs the rules, dice and scoring of every game, including games against NeonGammon, so playing needs GNUbg with its embedded Python module. GNUbg also converts MAT imports. <a href="../reference/playing/#playing-against-an-engine">Playing against an engine</a></p>
+<p>NeonDojo handles rules, dice, scoring and MAT imports locally. GNUbg is optional. Only playing against GNUbg requires its embedded Python module. <a href="../reference/playing/#playing-against-an-engine">Playing against an engine</a></p>
 <h2 id="use-in-neondojo">Use in NeonDojo</h2>
 <ol>
 <li>Launch the native NeonDojo desktop app. For a first launch from source, follow the <a href="https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui">native macOS quick start</a> and the <a href="#developer-setup">developer setup</a>.</li>
@@ -2356,17 +3122,1112 @@
 <li>Under <strong>Settings → Engines</strong>, <strong>NeonGammon threads for analysis</strong> and <strong>NeonGammon threads for playing</strong> can each be set from 2 up to the number of logical CPUs. <strong>Default (4)</strong> uses 4 threads for analyses and engine duels, and <strong>Default (2)</strong> uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. A search spreads the rolls of a node, the plays of a checker decision and the rows of a batch over these threads; each sum keeps its order, so the results do not depend on the thread count. GNUbg and NeonGammon reserve their threads from one host CPU budget. <a href="../reference/settings/#settings-and-engines">Settings and engines</a></li>
 <li>Under <strong>Extras → Benchmark</strong>, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings. <a href="../reference/extras/#engine-benchmark">Engine benchmark</a></li>
 </ol>
-<p>The footer shows one status dot for <strong>NeonGammon</strong>, and the <strong>About NeonDojo</strong> dialog lists it with its version. NeonDojo never falls back to another engine on its own: missing or changed assets and failed evaluations produce errors, not substitute results.</p>
+<p>The footer shows <strong>NeonGammon</strong> once it passes the availability check. <strong>About NeonDojo</strong> lists its status and detected version. If assets are missing or changed or an evaluation fails, NeonDojo reports the error and keeps the selected engine.</p>
+<h2 id="experimental-stage-12">Experimental Stage 12</h2>
+<p>The default evaluator is <strong>Stage 11R</strong>. To try Stage 12, build this checkout with both sets of assets and double-click <code>tools/neongammon/Stage12.command</code> in Finder. The launcher uses the local app bundle and keeps test settings and the library under <code>target/stage12/preview</code>. Cleaning the build directory removes that library. Use only disposable test data there.</p>
+<p>To run with a fresh library from the repository root, use the following commands.</p>
+<div class="highlight"><pre><span></span><code>tools/build_local_desktop.sh<span class="w"> </span>--locked
+<span class="nv">trial</span><span class="o">=</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span>
+<span class="nv">NEONDOJO_NEONGAMMON_MODEL</span><span class="o">=</span>stage12<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>target/local-desktop/NeonDojo.app/Contents/MacOS/neondojo-desktop<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--main-library<span class="w"> </span><span class="s2">"</span><span class="nv">$trial</span><span class="s2">/stage12.sqlite"</span>
+</code></pre></div>
+<p>Select <strong>NeonGammon</strong> as usual. The switch applies to new profiles for this process. Check <strong>About NeonDojo</strong> for <code>5.0.0+stage12.1</code>. Launch normally or set <code>NEONDOJO_NEONGAMMON_MODEL=stage11r</code> for the default. Unknown names fail the probe. Each saved job, duel and playing session keeps its model version and SHA-256 fingerprint. The historical dice-luck calculation stays on Stage 11R. PureTD remains separately selectable.</p>
+<p>Stage 12 loads the same pinned 5L-Wide Prob5 and money exports as the bundled PureTD engine. NeonGammon generates legal moves, searches to 4-ply, runs rollouts and applies the difficulty policies. The Stage 11R Snake network still handles its specialist positions, including the root pin during search. The other routes use Prob5. For a post-move position the next player rolls, so the evaluator flips the board and maps the five output probabilities back to the mover.</p>
+<p>The scalar money network applies to unlimited Jacoby games without beavers outside the Snake route. Matches, capped cubes, beavers and games without Jacoby use NeonGammon's existing cube rules with the selected evaluator's probabilities. With bearoff lookup enabled, the two-sided PureTD table handles covered endings and NeonGammon's one-sided table covers the remaining eligible positions. Missing or modified assets fail initialization. The historical <a href="#opponent-preset-measurements">preset measurements</a> and <a href="#parity-with-the-500-wheel">wheel parity</a> refer to Stage 11R.</p>
+<p>To test the <a href="../development/stage12-centered/#compare-bot-play-with-saved-analysis">centered-cube correction</a>, use <code>NEONDOJO_NEONGAMMON_MODEL=stage12-cash</code> in the same launch command. Check for <code>5.0.0+stage12.6.cash</code> and choose <strong>1-ply</strong> for both the bot and analysis. This profile uses the original Stage 12 weights. In ordinary contact during uncapped Jacoby money play without beavers, it can recommend double/pass at a centered one-cube when playing on and cashing both score +1. Either choice has zero measured loss. The correction leaves take/drop decisions, checker play, deeper searches and difficulty presets alone.</p>
+<h3 id="reproduce-the-stage-12-comparison">Reproduce the Stage 12 comparison</h3>
+<p>Use an external NeonGammon checkout containing the local benchmark files. The two asset paths below assume a main checkout with extracted assets. In a separate worktree, point them at the main checkout's <code>local-data</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_NEONGAMMON_ASSETS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/neongammon-5.0.0/assets"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_PURETD_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/puretd"</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--test<span class="w"> </span>stage12<span class="w"> </span>--<span class="w"> </span>--include-ignored<span class="w"> </span>--nocapture
+<span class="nv">NEONDOJO_NEONGAMMON_MODEL</span><span class="o">=</span>stage12<span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--test<span class="w"> </span>library_facade<span class="w"> </span>--<span class="w"> </span>neongammon::native_checker_cube_and_match_analysis<span class="w"> </span>--exact<span class="w"> </span>--ignored
+python3<span class="w"> </span>tools/neongammon/benchmark_stage12.py<span class="w"> </span>../bgsage
+python3<span class="w"> </span>tools/neongammon/benchmark_stage12.py<span class="w"> </span>../bgsage<span class="w"> </span>--backgames
+python3<span class="w"> </span>tools/neongammon/benchmark_stage12.py<span class="w"> </span>../bgsage<span class="w"> </span>--cubeful
+python3<span class="w"> </span>tools/neongammon/benchmark_stage12.py<span class="w"> </span>../bgsage<span class="w"> </span>--presets
+</code></pre></div>
+<p>The December 15, 2026 run used the pinned exports without additional training. Lower PR is better. The first three rows score raw 1-ply checker choices without search, cube or bearoff lookup. The last two include checker and cube decisions with bearoff lookup enabled. Compare columns within a row because the reference methods and samples differ.</p>
+<table>
+<thead>
+<tr>
+<th>Reference</th>
+<th style="text-align: right;">Decisions</th>
+<th style="text-align: right;">Stage 11R</th>
+<th style="text-align: right;">Prob5 alone</th>
+<th style="text-align: right;">Stage 12</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>XG 4-ply export</td>
+<td style="text-align: right;">5,109</td>
+<td style="text-align: right;">2.084</td>
+<td style="text-align: right;">0.880</td>
+<td style="text-align: right;">0.880</td>
+</tr>
+<tr>
+<td>Archived rollout equities on the same positions</td>
+<td style="text-align: right;">5,109</td>
+<td style="text-align: right;">4.080</td>
+<td style="text-align: right;">2.849</td>
+<td style="text-align: right;">2.849</td>
+</tr>
+<tr>
+<td>Backgame and containment rollouts</td>
+<td style="text-align: right;">15,291</td>
+<td style="text-align: right;">3.951</td>
+<td style="text-align: right;">4.759</td>
+<td style="text-align: right;">2.826</td>
+</tr>
+<tr>
+<td>Money with Jacoby and beavers</td>
+<td style="text-align: right;">17,535</td>
+<td style="text-align: right;">2.363</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">1.093</td>
+</tr>
+<tr>
+<td>Five-point matches</td>
+<td style="text-align: right;">18,292</td>
+<td style="text-align: right;">2.214</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">1.014</td>
+</tr>
+</tbody>
+</table>
+<p>The XG export retained some lower-depth alternatives. Eight terminal rows were excluded. The scorer charges an unlisted raw pick the worst stored equity (26 Stage 12 picks). Resampling 2,961 source games 10,000 times gave a 95% interval of <strong>0.772–1.002</strong> for Stage 12. The sample contains no Snake positions. The specialist set uses the broader Snake file once and served to choose the route, so its result needs independent confirmation. The cubeful references mix search and rollouts. They cover the rule-based conversion. A separate <a href="../development/stage126/#direct-money-cube">direct money check</a> found missed doubles with a centered cube under Jacoby rules without beavers.</p>
+<p>In the five-point archive, Stage 12 scored 0.886 on checker decisions and 1.962 on cube decisions. The seeded opponents scored 19.16 (Beginner), 13.85 (Casual) and 6.90 (Intermediate). The corresponding Stage 11R results were 20.01, 14.72 and 7.64. This check uses the same seed per decision for both evaluators. The historical calibration below uses different samples and expected losses. Full Strength uses deeper searches and is outside this 1-ply check.</p>
+<p>Keep Stage 12 experimental. The <a href="../development/stage126/">latest checks</a> reproduced the preset scores and met the raw checker target under GNUbg. The result depends on the referee. The centered cube decisions and long 4-ply searches need further work. Reuse the PureTD training pipeline for future weights. The app verifies the pinned files in <code>tools/puretd/assets.sha256</code> and never discovers new checkpoints automatically.</p>
+<h3 id="stage-121-independent-checker-benchmark">Stage 12.1 independent checker benchmark</h3>
+<p>GNU Backgammon plays both sides of 800 new money games without the cube or Jacoby. A separate deterministic dice stream per game skips opening doubles. GNUbg scores <strong>every legal play</strong> at native 2-ply (3-ply in NeonDojo), with deterministic internal pruning and no root move filters. The three evaluators under test have no influence on the trajectories or selection. They choose at raw 1-ply without search, cube or bearoff lookup. Terminal outcomes follow the rules.</p>
+<p>Use GNUbg with embedded Python, a checkout of the PureTD revision pinned in <code>tools/puretd/revision</code> and the two asset variables <a href="#reproduce-the-stage-12-comparison">above</a>. Run from the NeonDojo root. Replace <code>../bgsage</code> with the standalone NeonGammon checkout containing the local benchmarks and training files.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/generate_stage12.py<span class="w"> </span>target/stage121/standard<span class="w"> </span>--workers<span class="w"> </span><span class="m">6</span>
+python3<span class="w"> </span>tools/neongammon/holdout_stage12.py<span class="w"> </span>target/stage121/standard<span class="w"> </span>../bgsage<span class="w"> </span>target/stage121/results
+</code></pre></div>
+<ul>
+<li>After an interruption, repeat the generation command with the same binary, settings and generator to complete the remaining games. Keep the game files, generator snapshot, configuration and SHA-256 manifest together. To score another candidate, reuse the sealed archive and choose a new results directory. The scorer builds the release example unless supplied with <code>--binary</code>.</li>
+<li>The scorer checks the archived dice, continuity, terminal result and hashes. The Rust example independently checks equality of the complete set of legal resulting boards, including single moves and passes. Missing alternatives invalidate the run. Passes and forced moves do not count toward PR.</li>
+<li>Drop any decision whose board or any legal successor appears in the exclusion sources, ignoring dice and checking both player orientations. Keep the first eligible occurrence of each root. This removes many common openings and endings and changes the position mix. Earlier self-play histories are incomplete, so overlap with all training data cannot be ruled out.</li>
+<li>The default seed is <code>12120261215</code>. A full run requires at least 25,000 retained decisions. For a smoke test, generate with <code>--games 4</code> in a separate folder and score with <code>--pilot</code>. Use a fresh <code>--seed</code> for subsequent independent tests. Reserve <code>protected.jsonl</code> for exclusion from training and supply it to the scorer of the next independent sample with <code>--exclude</code> (repeatable, one JSON object per line with <code>board</code> and optional <code>candidates</code>).</li>
+<li><code>report.md</code> lists the largest losses and the 24 Stage 11R root categories. In contact pairs the mover comes first. Only the separate race category has broken contact. <code>decisions.jsonl</code> records each reference and selected play, dice, Position ID, game and turn (both zero-based). <code>report.json</code> includes the source digests, model fingerprint, paired differences and loss shares. Compare the source digests before comparing runs. Keep these files local.</li>
+</ul>
+<p>Checker PR is 500 times the mean equity loss. Each type contributes its PR weighted by its share of decisions. The 95% intervals use 10,000 paired bootstrap draws of entire games. A type represented in just one game has no interval. Small groups are exploratory. The intervals measure sampling uncertainty and omit any systematic error of the referee.</p>
+<p>To check the most costly mistakes, run the following command against the original archive with the same GNUbg binary. It reproduces the native 2-ply scores for every alternative on each Stage 12 loss of at least 80 mEq (the configured blunder threshold), then evaluates all of them at native 3-ply. The separate <code>blunders-native3.json</code> is a diagnostic sample selected by loss. Substituting these scores into the overall PR would bias the comparison.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/recheck_stage12.py<span class="w"> </span>target/stage121/standard<span class="w"> </span>target/stage121/results
+</code></pre></div>
+<h4 id="december-15-2026-results">December 15, 2026 results</h4>
+<p>GNUbg 1.08.003 produced 45,140 rolls. Screening against 2,674,191 distinct boards from 178 local sources left <strong>31,365 decisions</strong> with 644,276 legal alternatives. The SHA-256 of <code>protected.jsonl</code> was <code>7b8dcd17de3bdfeddf63b0995d9e5b00013408a43d14466aad05a75166ad1e19</code>. Use that digest to check that a repeat run retained the same boards, dice and alternatives.</p>
+<table>
+<thead>
+<tr>
+<th>Selection</th>
+<th style="text-align: right;">Decisions</th>
+<th style="text-align: right;">Games</th>
+<th style="text-align: right;">Stage 11R PR</th>
+<th style="text-align: right;">Stage 12 PR</th>
+<th style="text-align: right;">Stage 12 95% interval</th>
+<th style="text-align: right;">Contribution to total PR</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All</td>
+<td style="text-align: right;">31,365</td>
+<td style="text-align: right;">800</td>
+<td style="text-align: right;">1.581</td>
+<td style="text-align: right;">0.670</td>
+<td style="text-align: right;">0.629–0.712</td>
+<td style="text-align: right;">0.670</td>
+</tr>
+<tr>
+<td>Pure race</td>
+<td style="text-align: right;">5,609</td>
+<td style="text-align: right;">769</td>
+<td style="text-align: right;">0.399</td>
+<td style="text-align: right;">0.125</td>
+<td style="text-align: right;">0.090–0.166</td>
+<td style="text-align: right;">0.022</td>
+</tr>
+<tr>
+<td>All contact</td>
+<td style="text-align: right;">25,756</td>
+<td style="text-align: right;">800</td>
+<td style="text-align: right;">1.838</td>
+<td style="text-align: right;">0.788</td>
+<td style="text-align: right;">0.740–0.838</td>
+<td style="text-align: right;">0.647</td>
+</tr>
+<tr>
+<td>Racing vs racing</td>
+<td style="text-align: right;">2,015</td>
+<td style="text-align: right;">390</td>
+<td style="text-align: right;">2.464</td>
+<td style="text-align: right;">1.021</td>
+<td style="text-align: right;">0.844–1.206</td>
+<td style="text-align: right;">0.066</td>
+</tr>
+<tr>
+<td>Attacking vs anchoring</td>
+<td style="text-align: right;">2,639</td>
+<td style="text-align: right;">567</td>
+<td style="text-align: right;">1.838</td>
+<td style="text-align: right;">0.763</td>
+<td style="text-align: right;">0.669–0.862</td>
+<td style="text-align: right;">0.064</td>
+</tr>
+<tr>
+<td>Anchoring vs racing</td>
+<td style="text-align: right;">2,058</td>
+<td style="text-align: right;">592</td>
+<td style="text-align: right;">2.252</td>
+<td style="text-align: right;">0.952</td>
+<td style="text-align: right;">0.779–1.164</td>
+<td style="text-align: right;">0.062</td>
+</tr>
+<tr>
+<td>Early containment</td>
+<td style="text-align: right;">185</td>
+<td style="text-align: right;">54</td>
+<td style="text-align: right;">3.044</td>
+<td style="text-align: right;">2.727</td>
+<td style="text-align: right;">1.209–4.576</td>
+<td style="text-align: right;">0.016</td>
+</tr>
+<tr>
+<td>Massive backgame</td>
+<td style="text-align: right;">140</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">3.844</td>
+<td style="text-align: right;">3.074</td>
+<td style="text-align: right;">1.870–4.537</td>
+<td style="text-align: right;">0.014</td>
+</tr>
+</tbody>
+</table>
+<p>The last five rows are subsets of contact. The three most costly types together accounted for 28.7% of the total loss. Stage 12 lost at least 20 mEq on 600 decisions, including 10 losses of at least 80 mEq. The paired change from Stage 11R was −0.911 PR (95% interval −0.973 to −0.849). No retained position triggered Snake, so Prob5 alone made the same choices as Stage 12. The result falls within the target range against this referee. See the <a href="#snake-specialists-and-selective-double-review">separate Snake experiments</a> for specialist coverage. An independent stronger reference is still needed before promoting the model. The GNUbg and XG measurements differ in both sample and referee and cannot establish a change in strength over time.</p>
+<p>Six of the ten losses of at least 80 mEq remained above that threshold at native 3-ply. In game 456, turn 37 (Position ID <code>2QIAAMb7BgUAAA</code>, roll 21), the deeper search preferred Stage 12's 7/6 7/5. In game 442, two early containment losses remained above 120 mEq. Keeping the two decisions together in the bootstrap accounts for their shared game.</p>
+<h3 id="stage-122-contact-experiment">Stage 12.2 contact experiment</h3>
+<p>This is an offline raw 1-ply experiment. The app already uses version <code>5.0.0+stage12.2</code> for the <a href="#snake-specialists-and-selective-double-review">Snake v2 profile</a>. That profile, the pinned exports and the Stage 11R default are unchanged.</p>
+<h4 id="independent-specialist-sample">Independent specialist sample</h4>
+<p>Freeze 200 decisions in each of 16 groups before obtaining any scores. Four groups reuse the Snake generators with a fresh seed (<code>1220107</code>). For each of six other routes, generate both the anchor holder and the opposing player on roll. Verify the root category and all legal plays in Rust. Exclude roots and every possible successor in either orientation against the earlier NeonGammon banks, all Stage 12.1 games, previous Snake experiments and each other. Check the frozen sample against the available PureTD banks before scoring. The December 15 run checked 3,853,715 historical board identities plus 129,275 from 129 PureTD files. These sets can overlap. Complete parent self-play histories are unavailable.</p>
+<p>Each evaluator plays raw, without search, cube or bearoff lookup. GNUbg 1.08.003 scores every alternative with the <a href="#stage-121-independent-checker-benchmark">Stage 12.1 settings</a>. The 3,200 synthetic roots have 139,510 legal alternatives. Their mix deliberately overrepresents difficult positions. Keep their PR separate from ordinary game PR.</p>
+<table>
+<thead>
+<tr>
+<th>Position type</th>
+<th style="text-align: right;">Decisions</th>
+<th style="text-align: right;">Stage 11R PR</th>
+<th style="text-align: right;">Stage 12 PR</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Deep backgame</td>
+<td style="text-align: right;">400</td>
+<td style="text-align: right;">8.150</td>
+<td style="text-align: right;">4.084</td>
+</tr>
+<tr>
+<td>Middle backgame</td>
+<td style="text-align: right;">400</td>
+<td style="text-align: right;">7.341</td>
+<td style="text-align: right;">3.473</td>
+</tr>
+<tr>
+<td>Double anchor</td>
+<td style="text-align: right;">400</td>
+<td style="text-align: right;">9.589</td>
+<td style="text-align: right;">4.164</td>
+</tr>
+<tr>
+<td>Massive backgame</td>
+<td style="text-align: right;">400</td>
+<td style="text-align: right;">9.513</td>
+<td style="text-align: right;">7.871</td>
+</tr>
+<tr>
+<td>Early containment</td>
+<td style="text-align: right;">400</td>
+<td style="text-align: right;">9.767</td>
+<td style="text-align: right;">6.344</td>
+</tr>
+<tr>
+<td>Containment</td>
+<td style="text-align: right;">400</td>
+<td style="text-align: right;">11.192</td>
+<td style="text-align: right;">7.229</td>
+</tr>
+<tr>
+<td>Combined</td>
+<td style="text-align: right;">2,400</td>
+<td style="text-align: right;">9.259</td>
+<td style="text-align: right;">5.527</td>
+</tr>
+</tbody>
+</table>
+<p>Stage 12 uses Prob5 on these six routes. Its paired difference from Stage 11R was <strong>−3.731 PR</strong> (95% interval −4.518 to −2.968). On Snake both use the same specialist. The table compares its choices with Prob5 alone and the four local specialist checkpoints. The last column changes the referee to native 3-ply. Negative differences favor the challenger.</p>
+<table>
+<thead>
+<tr>
+<th>Snake evaluator</th>
+<th style="text-align: right;">Raw PR</th>
+<th style="text-align: right;">Δ PR vs original</th>
+<th style="text-align: right;">Deeper Δ PR vs original (95% interval)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Original</td>
+<td style="text-align: right;">31.984</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Prob5 alone</td>
+<td style="text-align: right;">23.882</td>
+<td style="text-align: right;">−8.102</td>
+<td style="text-align: right;">−4.566 (−7.797 to −1.202)</td>
+</tr>
+<tr>
+<td>v2</td>
+<td style="text-align: right;">32.980</td>
+<td style="text-align: right;">+0.996</td>
+<td style="text-align: right;">+3.027 (+0.849 to +5.323)</td>
+</tr>
+<tr>
+<td>v3</td>
+<td style="text-align: right;">29.198</td>
+<td style="text-align: right;">−2.787</td>
+<td style="text-align: right;">−2.305 (−3.763 to −0.831)</td>
+</tr>
+<tr>
+<td>v4</td>
+<td style="text-align: right;">31.919</td>
+<td style="text-align: right;">−0.065</td>
+<td style="text-align: right;">−0.333 (−0.940 to +0.245)</td>
+</tr>
+<tr>
+<td>v5</td>
+<td style="text-align: right;">31.618</td>
+<td style="text-align: right;">−0.366</td>
+<td style="text-align: right;">−0.534 (−1.194 to +0.089)</td>
+</tr>
+</tbody>
+</table>
+<p>For the deeper check, reproduce the first referee scores for the 1,342 distinct choices on the 559 disagreements, then rescore those choices. All 241 agreements contribute zero. Only paired differences can be recovered this way. The 10,000 bootstrap draws preserve the four equally sized groups. Intervals are pointwise. Prob5's deeper difference from v3 was −2.261 (−5.515 to +1.019). Against the original, Prob5 gained 24.70 PR in the bar group and lost 15.68 in the tight group. These exploratory differences need confirmation on new positions before changing routing. Cube decisions and search have separate benchmarks.</p>
+<h4 id="contact-training-and-independent-games">Contact training and independent games</h4>
+<p>Use only Stage 12.1 aggregate counts to choose the five ordinary contact categories with the most losses of at least 20 mEq. The mover comes first. The categories are attacking vs anchoring (56), priming vs attacking (54), anchoring vs attacking (54), anchoring vs racing (51) and racing vs racing (44). The last pair still has contact.</p>
+<p>Generate 2,600 new GNUbg games with seed <code>12220261215</code>. Reserve games 0–849 for testing, 850–1099 for validation and 1100–2599 for training. Exclude the history and the full specialist benchmark throughout. Protect all turns and every alternative in earlier partitions, including excluded turns. Only development files for the five categories go to the <a href="https://github.com/HendrikReh/puretd/blob/main/tools/stage122_contact.py">PureTD trainer</a>. It chooses one checkpoint using validation PR. The native scorer checks the baseline decisions, replays validation and uses the selected export only on those five root categories. All other choices remain those of Stage 12 by construction.</p>
+<p>Report PR as half the mean loss in mEq. Resample whole games with 10,000 shared draws. Require improved validation in both implementations and a paired 95% interval strictly below zero on the targeted test positions for evidence of a gain. The second depth is a sensitivity check with the same referee. Preserve the test data for exclusion from future training.</p>
+<h4 id="contact-results-on-december-15-2026">Contact results on December 15, 2026</h4>
+<p>Of the 1,500 training games, 1,497 contributed 20,492 decisions with 487,758 alternatives. The two training schedules started from the identical 5L-Wide Prob5 weights. Updating the last two hidden layers and output for one epoch gave the best validation result among the 20 checkpoints. Two of 3,302 parent selections differed between PyTorch and Rust. Rust reproduced the selected checkpoint's validation PR of <strong>0.649</strong>, worse than the native parent's <strong>0.627</strong>.</p>
+<p>In the 850 independent test games, Stage 11R scored <strong>1.563</strong> (95% interval 1.495–1.634), the Stage 12 parent <strong>0.661</strong> (0.621–0.703) and the contact candidate <strong>0.657</strong> (0.617–0.698). Both Stage 12 results fall within the 0.6–0.8 target against this referee. The paired change was <strong>−0.0047 PR</strong> (−0.0113 to +0.0017). At native 3-ply the difference shrank to −0.0009 (−0.0079 to +0.0062). The deeper comparison covers all 210 changed choices, with zero difference on agreements.</p>
+<table>
+<thead>
+<tr>
+<th>Contact type</th>
+<th style="text-align: right;">Decisions</th>
+<th style="text-align: right;">Parent PR</th>
+<th style="text-align: right;">Candidate PR</th>
+<th style="text-align: right;">Errors ≥20 mEq, parent → candidate</th>
+<th style="text-align: right;">Deeper Δ PR</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Attacking vs anchoring</td>
+<td style="text-align: right;">2,788</td>
+<td style="text-align: right;">0.847</td>
+<td style="text-align: right;">0.835</td>
+<td style="text-align: right;">67 → 65</td>
+<td style="text-align: right;">−0.004</td>
+</tr>
+<tr>
+<td>Priming vs attacking</td>
+<td style="text-align: right;">2,249</td>
+<td style="text-align: right;">0.690</td>
+<td style="text-align: right;">0.620</td>
+<td style="text-align: right;">48 → 39</td>
+<td style="text-align: right;">−0.065</td>
+</tr>
+<tr>
+<td>Anchoring vs attacking</td>
+<td style="text-align: right;">2,569</td>
+<td style="text-align: right;">0.692</td>
+<td style="text-align: right;">0.677</td>
+<td style="text-align: right;">56 → 55</td>
+<td style="text-align: right;">−0.006</td>
+</tr>
+<tr>
+<td>Anchoring vs racing</td>
+<td style="text-align: right;">2,150</td>
+<td style="text-align: right;">0.811</td>
+<td style="text-align: right;">0.817</td>
+<td style="text-align: right;">24 → 25</td>
+<td style="text-align: right;">+0.007</td>
+</tr>
+<tr>
+<td>Racing vs racing</td>
+<td style="text-align: right;">2,028</td>
+<td style="text-align: right;">0.879</td>
+<td style="text-align: right;">0.908</td>
+<td style="text-align: right;">32 → 35</td>
+<td style="text-align: right;">+0.064</td>
+</tr>
+<tr>
+<td>Targeted</td>
+<td style="text-align: right;">11,784</td>
+<td style="text-align: right;">0.782</td>
+<td style="text-align: right;">0.769</td>
+<td style="text-align: right;">227 → 219</td>
+<td style="text-align: right;">−0.003</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Keep the parent.</strong> On the targeted categories the paired change was −0.0133 (−0.0316 to +0.0046). Twenty errors fell below 20 mEq and twelve new ones crossed the threshold. Both models made 19 errors of at least 80 mEq overall. The other 21,434 decisions were unchanged. The gains in priming vs attacking and the regression in racing vs racing are exploratory findings. Any change to the category selection needs fresh test games.</p>
+<h4 id="reproduce-the-experiment">Reproduce the experiment</h4>
+<p>Use the <a href="#reproduce-the-stage-12-comparison">asset variables</a>, the pinned sibling PureTD Rust checkout and GNUbg with embedded Python. Set <code>OLD</code> to the Stage 12.1 folder with <code>standard</code> and <code>results</code>, <code>NGS</code> to the external NeonGammon checkout and <code>HISTORY</code> to the folder containing <code>snake</code>, <code>snake-v3</code>, <code>snake-v4</code> and <code>snake-v5</code> from the experiments below. Set <code>PRIOR</code> to the existing PureTD <code>runs</code> directory, <code>PURETD</code> to the training checkout and <code>PTPY</code> to its Python interpreter with NumPy and PyTorch. Use absolute paths and fresh output directories. Run from NeonDojo.</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">DATA</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/stage122"</span>
+cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage12<span class="w"> </span>--example<span class="w"> </span>stage12_lab
+<span class="nb">export</span><span class="w"> </span><span class="nv">LAB</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/target/release/examples/stage12_lab"</span>
+python3<span class="w"> </span>tools/neongammon/stage122_positions.py<span class="w"> </span><span class="nb">history</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/history"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span><span class="w"> </span>--old<span class="w"> </span><span class="s2">"</span><span class="nv">$OLD</span><span class="s2">"</span><span class="w"> </span>--source<span class="w"> </span><span class="s2">"</span><span class="nv">$NGS</span><span class="s2">"</span><span class="w"> </span>--snake<span class="w"> </span><span class="s2">"</span><span class="nv">$HISTORY</span><span class="s2">"</span>
+python3<span class="w"> </span>tools/neongammon/stage122_positions.py<span class="w"> </span>freeze<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/special"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span><span class="w"> </span>--history<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/history"</span><span class="w"> </span>--count<span class="w"> </span><span class="m">200</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage122_prior.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--runs<span class="w"> </span><span class="s2">"</span><span class="nv">$PRIOR</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span>
+python3<span class="w"> </span>tools/neongammon/stage122_referee.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/special"</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">3</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage122_benchmark.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span><span class="w"> </span>--snake<span class="w"> </span><span class="s2">"</span><span class="nv">$HISTORY</span><span class="s2">"</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage122_review.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/special"</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">3</span>
+python3<span class="w"> </span>tools/neongammon/generate_stage12.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/games"</span><span class="w"> </span>--games<span class="w"> </span><span class="m">2600</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">12220261215</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">8</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage122_contact.py<span class="w"> </span>prepare<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span>
+<span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PURETD</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/stage122_contact.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/splits/development"</span><span class="w"> </span>runs/stage122<span class="o">)</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage122_contact.py<span class="w"> </span>compare<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span><span class="w"> </span>--fit<span class="w"> </span><span class="s2">"</span><span class="nv">$PURETD</span><span class="s2">/runs/stage122"</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage122_review.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--contact<span class="w"> </span>--workers<span class="w"> </span><span class="m">3</span>
+</code></pre></div>
+<p>Keep the local archives, manifests and both release examples together. The scorer verifies their hashes across phases. <code>special/scores/benchmark.json</code> contains the results by type, <code>splits/split.json</code> the exclusions and <code>evaluation/comparison.json</code> the native comparison. Both <code>special</code> and <code>evaluation</code> have per-decision results and <code>review/differences.json</code> for the deeper checks. Never install a trial export over the pinned assets.</p>
+<h3 id="stage-123-selective-checker-experiment">Stage 12.3 selective checker experiment</h3>
+<p>This is a raw 1-ply experiment in the Rust <code>stage12_lab</code> example. The existing <code>5.0.0+stage12.3</code> app profile still means Snake v3. Stage 11R remains the default. The experiment leaves production asset pins, search, rollouts and cube handling alone.</p>
+<h4 id="predeclared-selection">Predeclared selection</h4>
+<p>Classify the root once using the Stage 11R routing manifest. The same network evaluates every legal successor. No generator group, reference score or successor classification enters the selection.</p>
+<table>
+<thead>
+<tr>
+<th>Root</th>
+<th>Network</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Snake (22) with the mover holding a tight prime</td>
+<td>Pinned Snake v3</td>
+</tr>
+<tr>
+<td>Every other Snake, including either player on the bar</td>
+<td>Original 5L-Wide Prob5</td>
+</tr>
+<tr>
+<td>Priming vs attacking (10)</td>
+<td>Separately trained Prob5 copy</td>
+</tr>
+<tr>
+<td>Other positions, including attacking vs priming (7)</td>
+<td>Original 5L-Wide Prob5</td>
+</tr>
+</tbody>
+</table>
+<p>For the tight Snake route, both bars must be empty, 14 opposing checkers must be in their own home board and the last one in the mover's home board. The mover must own at least five consecutive points between 7 and 24. Slot 22 must already apply. These conditions reflect the <a href="#stage-122-contact-experiment">previous specialist experiment</a>. A fresh sample tests whether they generalize.</p>
+<h4 id="data-separation-and-comparisons">Data separation and comparisons</h4>
+<ol>
+<li>Reuse only the two Stage 12.2 development files for learning. Keep only slot 10. Draw three additional distinct, non-original rolls per turn from ordinary two-dice throws using seed <code>1236709</code>. Omit forced turns and reject the whole extra roll if any successor is already reserved. Validation has priority over training. The original turn and all its extra rolls stay together.</li>
+<li>Exclude all available historical boards, all 2,600 previous games including discarded turns and legal successors, the earlier special cases and all new development alternatives in either orientation. Freeze 400 new Snake decisions per group with seed <code>1230107</code> before scoring. Protect their roots and all legal successors from the game sample too.</li>
+<li>Fit two schedules sequentially in PureTD from the verified parent. Lock one export by validation PR, replay validation natively and record the selected model, comparator hashes and plan before opening test results. The test game seed is <code>12320261215</code>. Each of the 1,600 new games has a separate dice stream and GNUbg plays both sides.</li>
+<li>Use the same deterministic cubeless GNUbg reference as in Stage 12.1. Compare the Snake rule against original Stage 12, always using Prob5 and always using v3. Compare the priming expert against original Stage 12 and the five-category Stage 12.2 candidate. Check the remaining routes for exact agreement with the parent. Use 10,000 paired bootstrap draws within Snake groups or by whole game. Report the two samples separately.</li>
+<li>On every disagreement, reproduce the initial score for each selected play and evaluate those plays one ply deeper. Keep agreements at zero difference. Negative paired changes favor the new candidate. Treat group comparisons as exploratory and keep the previous model if validation or the independent result fails to confirm an improvement. The deeper comparison uses the same referee. Full historical self-play logs remain unavailable.</li>
+</ol>
+<h4 id="stage-123-results-on-december-15-2026">Stage 12.3 results on December 15, 2026</h4>
+<p><strong>Snake.</strong> The selector assigned 503 decisions to v3 and 1,097 to Prob5. The 1,600 fresh synthetic decisions had 94,217 legal alternatives. The four generators have equal weight. The table gives raw checker PR against native 2-ply GNUbg. The final column repeats the comparison against the original Snake network with a native 3-ply referee, retaining agreements at zero difference.</p>
+<table>
+<thead>
+<tr>
+<th>Sample</th>
+<th style="text-align: right;">Original</th>
+<th style="text-align: right;">Prob5 only</th>
+<th style="text-align: right;">v3 only</th>
+<th style="text-align: right;">Selective</th>
+<th style="text-align: right;">Deeper Δ vs original</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Holder</td>
+<td style="text-align: right;">40.782</td>
+<td style="text-align: right;">36.670</td>
+<td style="text-align: right;">40.265</td>
+<td style="text-align: right;">38.561</td>
+<td style="text-align: right;">−5.842</td>
+</tr>
+<tr>
+<td>Runner</td>
+<td style="text-align: right;">21.405</td>
+<td style="text-align: right;">15.313</td>
+<td style="text-align: right;">21.928</td>
+<td style="text-align: right;">15.313</td>
+<td style="text-align: right;">−3.424</td>
+</tr>
+<tr>
+<td>Tight</td>
+<td style="text-align: right;">28.642</td>
+<td style="text-align: right;">40.324</td>
+<td style="text-align: right;">25.336</td>
+<td style="text-align: right;">25.336</td>
+<td style="text-align: right;">−1.279</td>
+</tr>
+<tr>
+<td>Bar</td>
+<td style="text-align: right;">28.482</td>
+<td style="text-align: right;">6.859</td>
+<td style="text-align: right;">24.374</td>
+<td style="text-align: right;">6.859</td>
+<td style="text-align: right;">−24.426</td>
+</tr>
+<tr>
+<td>All</td>
+<td style="text-align: right;">29.828</td>
+<td style="text-align: right;">24.792</td>
+<td style="text-align: right;">27.976</td>
+<td style="text-align: right;">21.518</td>
+<td style="text-align: right;">−8.743</td>
+</tr>
+</tbody>
+</table>
+<p>The paired difference from the original was <strong>−8.310 PR</strong> (95% interval −10.233 to −6.390), with 275 losses of at least 80 mEq compared with 411. At the deeper setting the difference was −8.743 (−10.634 to −6.812). Against always using Prob5 the corresponding differences were −3.274 (−4.966 to −1.613) and −1.807 (−3.658 to +0.096). Against always using v3 they were −6.458 (−8.217 to −4.756) and −7.201 (−8.907 to −5.488). The deeper comparison against Prob5 remains inconclusive. The advantage depends on the mixture of positions.</p>
+<p><strong>Priming.</strong> Out of 14 training epochs, the first head-only epoch gave the lowest validation PR (0.609 compared with 0.704 for the parent). The same export won selection in a second identical fit. The validation sample was used for selection. The following measurements come from the separate 1,600-game test.</p>
+<table>
+<thead>
+<tr>
+<th>Independent decisions</th>
+<th style="text-align: right;">Stage 11R</th>
+<th style="text-align: right;">Stage 12 parent</th>
+<th style="text-align: right;">Broad 12.2</th>
+<th style="text-align: right;">Selective 12.3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Priming vs attacking (3,914)</td>
+<td style="text-align: right;">1.468</td>
+<td style="text-align: right;">0.705</td>
+<td style="text-align: right;">0.681</td>
+<td style="text-align: right;">0.698</td>
+</tr>
+<tr>
+<td>All (60,599)</td>
+<td style="text-align: right;">1.516</td>
+<td style="text-align: right;">0.6315</td>
+<td style="text-align: right;">0.6278</td>
+<td style="text-align: right;">0.6310</td>
+</tr>
+</tbody>
+</table>
+<p>The specialist changed 57 priming choices. Errors of at least 20 mEq fell from 83 to 80. The paired change against the parent was −0.0071 PR (−0.0514 to +0.0353), and against the broad 12.2 candidate it was +0.0166 (−0.0145 to +0.0496). The deeper change against the parent was −0.0233 (−0.0593 to +0.0104). The priming gain remains uncertain.</p>
+<p>The full sample's 95% interval was 0.6053–0.6579 for Stage 12.3. The paired difference from the parent was −0.00046 (−0.00330 to +0.00224). The other 56,685 choices were unchanged. No retained decision in the game sample triggered Snake. The synthetic and game results therefore answer different questions. Keep the existing app profiles. Further work on the Snake selector should include independent rollout judgments, actual Snake games, cube play and multi-ply root pinning before integration.</p>
+<h4 id="reproduce-stage-123">Reproduce Stage 12.3</h4>
+<p>Use the <a href="#reproduce-the-stage-12-comparison">asset variables</a> and the pinned sibling PureTD Rust revision. Set <code>PREV</code> to the complete local Stage 12.2 archive, <code>BROAD</code> to its PureTD run directory and <code>V3</code> to the verified Snake v3 weight file. Set <code>PT</code> to the current PureTD training checkout and <code>PTPY</code> to its Python with NumPy and PyTorch. Use absolute paths throughout and fresh directories for each experiment. Run from NeonDojo with GNUbg on the path.</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">DATA</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/stage123"</span>
+cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage12<span class="w"> </span>--example<span class="w"> </span>stage12_lab
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage12_lab
+<span class="nb">export</span><span class="w"> </span><span class="nv">ENGINE</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/target/release/examples/stage12_lab"</span>
+python3<span class="w"> </span>tools/neongammon/stage123_prepare.py<span class="w"> </span>reserve<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--previous<span class="w"> </span><span class="s2">"</span><span class="nv">$PREV</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$ENGINE</span><span class="s2">"</span>
+python3<span class="w"> </span>tools/neongammon/stage123_prepare.py<span class="w"> </span>prepare<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--previous<span class="w"> </span><span class="s2">"</span><span class="nv">$PREV</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$ENGINE</span><span class="s2">"</span>
+<span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PT</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/stage122_contact.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/development"</span><span class="w"> </span>runs/stage123<span class="o">)</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage123_evaluate.py<span class="w"> </span>lock<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$ENGINE</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--fit<span class="w"> </span><span class="s2">"</span><span class="nv">$PT</span><span class="s2">/runs/stage123"</span><span class="w"> </span>--broad<span class="w"> </span><span class="s2">"</span><span class="nv">$BROAD</span><span class="s2">"</span><span class="w"> </span>--v3<span class="w"> </span><span class="s2">"</span><span class="nv">$V3</span><span class="s2">"</span>
+<span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage123_evaluate.py<span class="w"> </span>reference<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$ENGINE</span><span class="s2">"</span>
+python3<span class="w"> </span>tools/neongammon/generate_stage12.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/games"</span><span class="w"> </span>--games<span class="w"> </span><span class="m">1600</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">12320261215</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">9</span>
+<span class="k">for</span><span class="w"> </span>sample<span class="w"> </span><span class="k">in</span><span class="w"> </span>snake<span class="w"> </span><span class="nb">test</span>
+<span class="k">do</span>
+<span class="w">    </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage123_evaluate.py<span class="w"> </span><span class="s2">"</span><span class="nv">$sample</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$ENGINE</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">        </span>--fit<span class="w"> </span><span class="s2">"</span><span class="nv">$PT</span><span class="s2">/runs/stage123"</span><span class="w"> </span>--broad<span class="w"> </span><span class="s2">"</span><span class="nv">$BROAD</span><span class="s2">"</span><span class="w"> </span>--v3<span class="w"> </span><span class="s2">"</span><span class="nv">$V3</span><span class="s2">"</span>
+<span class="w">    </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage123_review.py<span class="w"> </span><span class="s2">"</span><span class="nv">$sample</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span>
+<span class="k">done</span>
+</code></pre></div>
+<p>The two reference generation steps can run alongside development. Keep <code>selection.json</code>, both <code>report.json</code> files, the deeper <code>review/differences.json</code> files and the raw archives. The standalone command <code>"$ENGINE" stage123 "$V3" "$PT/runs/stage123/selected.bin"</code> reads one JSON object with <code>board</code> and <code>dice</code> per line and returns the route and chosen resulting board for non-forced decisions. It uses the engine's 26-entry board orientation with the positive side on roll. If you also supply <code>candidates</code>, they must cover the entire legal set.</p>
+<h3 id="stage-124-contact-distillation">Stage 12.4 contact distillation</h3>
+<p>The <a href="../development/stage124/">independent reference protocol</a> reserves 2,900 test games before selecting a contact checkpoint on 400 validation games. PureTD trains on 2,000 other games with expert probability and move-ranking targets. The native comparison covers Stage 11R, the original Stage 12 and the three offline candidates. All trial weights stay outside application profiles.</p>
+<h3 id="stage-125-combined-checker-experiment">Stage 12.5 combined checker experiment</h3>
+<p>The <a href="../development/stage125/">Stage 12.5 protocol</a> combines the Stage 12.3 Snake selector with Stage 12.4 contact weights. It checks a separate contact correction on validation games and scores the selected routes on new games. The historical XG control and the new batch stay outside training. No application profile or bundled weight changes.</p>
+<h3 id="stage-126-bar-experiment">Stage 12.6 bar experiment</h3>
+<p>The <a href="../development/stage126/">Stage 12.6 comparison</a> keeps the original contact network and tests Prob5 on Snake roots with only the opponent on the bar. It reports the completed XG batch, new games, longer specialist rollouts and a separate Jacoby cube control without beavers.</p>
+<h3 id="snake-specialists-and-selective-double-review">Snake specialists and selective double review</h3>
+<p>The specialists and the double review are opt-in. Set <code>NEONDOJO_NEONGAMMON_MODEL</code> before launching the executable directly. The Finder launcher always selects <code>stage12</code>. Each experimental profile needs only the matching weight file in addition to the Stage 12 assets. Set the corresponding variable to its local path. These files stay outside the app bundle and Git. A missing or mismatched checkpoint fails the probe.</p>
+<table>
+<thead>
+<tr>
+<th>Weight file</th>
+<th>Variable</th>
+<th>SHA-256</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>snake-v2.weights</code></td>
+<td><code>NEONDOJO_SNAKE_V2_WEIGHTS</code></td>
+<td><code>f3ba0aa9dbcce99023953cdd8f7beacd5dc56024a33f7d8569ec486eeda7d8e8</code></td>
+</tr>
+<tr>
+<td><code>snake-v3.weights</code></td>
+<td><code>NEONDOJO_SNAKE_V3_WEIGHTS</code></td>
+<td><code>de125928f341517c1224d1f326cc54d259dfd1425d0ef7a7295bea11e8808b19</code></td>
+</tr>
+<tr>
+<td><code>snake-v4.weights</code></td>
+<td><code>NEONDOJO_SNAKE_V4_WEIGHTS</code></td>
+<td><code>d69beb819d6c82f4cd8772b701d2a6d859ff7f75243f3c3d04cbc1752b207dad</code></td>
+</tr>
+<tr>
+<td><code>snake-v5.weights</code></td>
+<td><code>NEONDOJO_SNAKE_V5_WEIGHTS</code></td>
+<td><code>e572908bc2f3efd1f8451695c51c12c817b9de3b80c97957a617cd83bf663f9d</code></td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Version</th>
+<th>Pinned Snake network</th>
+<th>Review offers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stage12</code></td>
+<td><code>5.0.0+stage12.1</code></td>
+<td>Stage 11R</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>stage12-check</code></td>
+<td><code>5.0.0+stage12.1.check</code></td>
+<td>Stage 11R</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v2</code></td>
+<td><code>5.0.0+stage12.2</code></td>
+<td>v2</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v2-check</code></td>
+<td><code>5.0.0+stage12.2.check</code></td>
+<td>v2</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v3</code></td>
+<td><code>5.0.0+stage12.3</code></td>
+<td>v3</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v3-check</code></td>
+<td><code>5.0.0+stage12.3.check</code></td>
+<td>v3</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v4</code></td>
+<td><code>5.0.0+stage12.4</code></td>
+<td>v4</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v4-check</code></td>
+<td><code>5.0.0+stage12.4.check</code></td>
+<td>v4</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v5</code></td>
+<td><code>5.0.0+stage12.5</code></td>
+<td>v5</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>stage12-snake-v5-check</code></td>
+<td><code>5.0.0+stage12.5.check</code></td>
+<td>v5</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<p>During play, the review runs only when a <strong>2-ply cube decision</strong> would double for the side holding the Snake prime in unlimited Jacoby money play. This includes Full Strength's 2-ply cube decisions. The policy runs 72 stratified trials with 1-ply play, truncation after five half-moves and seed 42. A No Double result vetoes the offer. Responses, fixed-depth analysis, match play and explicit rollouts keep their usual paths. The review does not run recursively. The asset fingerprint identifies the weights and tables. The version also identifies the offer policy.</p>
+<h3 id="snake-v2-experiment">Snake v2 experiment</h3>
+<p>The 244–400–5 network starts from the verified Stage 11R Snake weights. The previous <code>snake broad</code> reference is now development data. Only rollout-graded alternatives supply training targets. Each validation root and its alternatives are excluded from training in both orientations. From 1,162 decisions, 232 were reserved for validation, 209 conflicting training roots were removed and 721 supplied 4,600 training examples. An additional 8,192 Snake and exit positions retain the parent's predictions. The objective emphasizes win probability and the differences in cubeless equity between moves from the same root. Epoch 320 of 400 minimized the validation error. Within-decision equity RMSE fell from 0.04582 to 0.03274. Two runs produced byte-identical weights.</p>
+<p>The independent test uses synthetic positions. The generator excludes the development archive and the local Stage 11 Snake and exit data and rollouts. It checks each root and all legal successors in both orientations against those exclusions and all earlier test cases. The audit found no overlap among the 560 roots and their 39,793 legal successors, or with the 133,030 excluded board identities. The original upstream Stage 11R training bank is unavailable for an exhaustive overlap check.</p>
+<ul>
+<li><strong>Broad</strong> contains 320 decisions, including 240 with the holder on roll. The far-side prime spans four, five or six points. The cube is centered or owned by the player. Jacoby and beavers are enabled.</li>
+<li><strong>Tight</strong> contains 160 further holder positions with a centered cube, Jacoby and no beavers. The second sample was added because only two broad positions triggered review for the parent. Its geometry was chosen to exercise offers.</li>
+<li><strong>Bar</strong> contains 80 further holder positions, 20 each with one to four opposing checkers on the bar. The holder has a far-side prime and two or three home points. This stress test was added to check the risk of missing good doubles. It uses the same cube rules as Tight.</li>
+</ul>
+<p>Both the networks and the review policy stayed fixed throughout the tests. The samples are reported separately. An additional control rejects every eligible offer unconditionally. Only the benchmark uses that control.</p>
+<p>Each model chooses from all legal plays at 1-ply and 2-ply. Each distinct chosen play receives a rollout on common dice, and each root receives a separate cube rollout. The primary referee uses the external NeonGammon Stage 11R engine with 648 trials, 1-ply play and a 24-half-move horizon. It shares the parent Snake weights. A second referee for Tight and Bar uses the standalone PureTD 5L-Wide money model with 324 stratified full-game trials, without either Snake network. The full-game estimates have higher sampling noise. The two referees use different play policies, so compare variants within each row.</p>
+<p>PR is 500 times the mean equity lost. Lower is better. Checker PR compares against the best rollout among the four selected plays, so these absolute values cannot be compared directly with the old archive. Offer PR counts every root. Response PR counts only positions where the reference prefers doubling. The reports resample whole decisions in pairs 10,000 times for 95% intervals. They do not measure variation across training runs or the prevalence of Snake positions in ordinary games.</p>
+<h4 id="results-on-december-15-2026">Results on December 15, 2026</h4>
+<p>Each checker column shows the original Snake network followed by v2. Each offer column shows the same network before and after the review. The last column rejects every eligible offer from the original network.</p>
+<table>
+<thead>
+<tr>
+<th>Sample</th>
+<th>Referee</th>
+<th style="text-align: right;">Roots</th>
+<th style="text-align: right;">Checker 1-ply</th>
+<th style="text-align: right;">Checker 2-ply</th>
+<th style="text-align: right;">Original offers</th>
+<th style="text-align: right;">v2 offers</th>
+<th style="text-align: right;">Reject all eligible</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Broad</td>
+<td>Stage 11R</td>
+<td style="text-align: right;">320</td>
+<td style="text-align: right;">11.62 → 11.41</td>
+<td style="text-align: right;">10.11 → 10.37</td>
+<td style="text-align: right;">0.57 → 0.51</td>
+<td style="text-align: right;">0.52 → 0.52</td>
+<td style="text-align: right;">0.51</td>
+</tr>
+<tr>
+<td>Tight</td>
+<td>Stage 11R</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">13.87 → 9.93</td>
+<td style="text-align: right;">14.10 → 14.68</td>
+<td style="text-align: right;">11.53 → 0.66</td>
+<td style="text-align: right;">14.43 → 0.52</td>
+<td style="text-align: right;">0.44</td>
+</tr>
+<tr>
+<td>Tight</td>
+<td>PureTD</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">30.16 → 49.54</td>
+<td style="text-align: right;">30.62 → 34.61</td>
+<td style="text-align: right;">62.61 → 5.91</td>
+<td style="text-align: right;">75.82 → 3.02</td>
+<td style="text-align: right;">2.32</td>
+</tr>
+<tr>
+<td>Bar</td>
+<td>Stage 11R</td>
+<td style="text-align: right;">80</td>
+<td style="text-align: right;">17.03 → 22.02</td>
+<td style="text-align: right;">12.15 → 11.36</td>
+<td style="text-align: right;">5.61 → 3.45</td>
+<td style="text-align: right;">5.61 → 3.45</td>
+<td style="text-align: right;">9.93</td>
+</tr>
+<tr>
+<td>Bar</td>
+<td>PureTD</td>
+<td style="text-align: right;">80</td>
+<td style="text-align: right;">32.47 → 32.46</td>
+<td style="text-align: right;">23.42 → 18.30</td>
+<td style="text-align: right;">9.89 → 8.68</td>
+<td style="text-align: right;">9.89 → 8.68</td>
+<td style="text-align: right;">23.91</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Keep the original network.</strong> Broad's paired PR differences for v2 were −0.21 at 1-ply (95% interval −3.19 to +2.76) and +0.26 at 2-ply (−1.92 to +2.41). On Bar, Stage 11R found a 1-ply regression of +4.99 (+0.64 to +10.18). PureTD found essentially no change. On Tight, Stage 11R favored v2 at 1-ply by 3.94 PR (difference −8.15 to +0.33), while PureTD found a regression of 19.38 (+4.35 to +36.79). Without review, v2 increased offer PR on Tight by 2.90 (+0.63 to +5.48) against Stage 11R and 13.21 (+5.33 to +22.23) against PureTD.</p>
+<p><strong>Try the review independently with <code>stage12-check</code>.</strong> It vetoed both eligible offers on Broad, 75 of 79 on Tight and only 4 of 35 on Bar. The difference on Tight was −10.87 PR (−13.73 to −8.09) against Stage 11R and −56.69 PR (−71.63 to −42.65) against PureTD. Both referees preferred a blanket veto on Tight. On Bar, the review preserved useful doubles that a blanket veto would have lost. Its advantage over the original policy there was uncertain with both referees. In the first four-thread run the median extra time per reviewed offer was 250 ms on Tight and 258 ms on Bar under concurrent load. All 560 positions reproduced the same decisions on a second run.</p>
+<h3 id="reproduce-snake-v2">Reproduce Snake v2</h3>
+<p>Start from the checkout root with both asset variables set as in the Stage 12 comparison. Set <code>NG</code> to an external NeonGammon checkout at <code>519eadb</code> with its compiled extension, NumPy and local Snake data. The December 15 run used its Python 3.14 environment and NumPy 2.5.5. Use a fresh output directory for each experiment. The pinned checkpoint requires the exact file produced on the training Mac. A different numeric environment may produce different bytes.</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">NG</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span><span class="nb">cd</span><span class="w"> </span>../bgsage<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">pwd</span><span class="k">)</span><span class="s2">"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">/python:</span><span class="nv">$NG</span><span class="s2">/build:</span><span class="nv">$NG</span><span class="s2">/scripts"</span>
+<span class="nv">py</span><span class="o">=</span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">/build/venv/bin/python"</span>
+<span class="nv">run</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/snake"</span>
+mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/tight"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/bar"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_SNAKE_V2_WEIGHTS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/snake-v2.weights"</span>
+<span class="nv">tool</span><span class="o">=</span>tools/neongammon/snake_v2.py
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$tool</span><span class="s2">"</span><span class="w"> </span>freeze<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$tool</span><span class="s2">"</span><span class="w"> </span>freeze<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/tight"</span><span class="w"> </span>--count<span class="w"> </span><span class="m">160</span><span class="w"> </span>--tight-excluding<span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/roots.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$tool</span><span class="s2">"</span><span class="w"> </span>freeze<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/bar"</span><span class="w"> </span>--count<span class="w"> </span><span class="m">80</span><span class="w"> </span>--bar-excluding<span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/roots.jsonl"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/tight/roots.jsonl"</span>
+<span class="nv">VECLIB_MAXIMUM_THREADS</span><span class="o">=</span><span class="m">2</span><span class="w"> </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/train_snake_v2.py<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$NEONDOJO_SNAKE_V2_WEIGHTS</span><span class="s2">"</span>
+<span class="k">for</span><span class="w"> </span>dir<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/tight"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/bar"</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v2<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$tool</span><span class="s2">"</span><span class="w"> </span>cube<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$tool</span><span class="s2">"</span><span class="w"> </span>checker<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$tool</span><span class="s2">"</span><span class="w"> </span>report<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/report.json"</span>
+<span class="k">done</span>
+<span class="k">for</span><span class="w"> </span>dir<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/tight"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">/bar"</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/puretd.jsonl"</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$tool</span><span class="s2">"</span><span class="w"> </span>report<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span><span class="w"> </span>--puretd<span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/puretd-report.json"</span>
+<span class="k">done</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--test<span class="w"> </span>stage12<span class="w"> </span>snake
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>snake_<span class="w"> </span>--<span class="w"> </span>--include-ignored<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<h3 id="snake-v3-experiment">Snake v3 experiment</h3>
+<p>The v3 specialist starts at the same Stage 11R checkpoint as v2. Each label comes from two independent implementations playing a money game with a centered cube, Jacoby and no beavers. Both play through to the end or a bearoff lookup with no fixed horizon.</p>
+<ul>
+<li>NeonGammon Stage 11R uses cubeful 1-ply play and the original Snake network.</li>
+<li>PureTD uses its 5L-Wide money model. It has no Snake network. Stage 12 also uses this model outside the specialist route.</li>
+</ul>
+<p>The generator reserved 320 training roots, 80 validation roots and 200 test roots before generating labels. Every split has 40% tight primes, 30% other holder positions, 20% bar positions and 10% runner positions. The audit checked all 600 roots and their 42,033 legal successors in both orientations. No root or child crossed a split or matched the 173,383 excluded board identities from the local training data, development archive and previous three benchmarks. The original Stage 11R training bank remains unavailable.</p>
+<p>For training and validation, each referee scores the original and v2 1-ply choices. On agreement it scores the original network's runner-up as the alternative. The two plays share dice within each referee. Training uses 144 trials per play and referee, validation and testing use 216. The training code reproduces Stage 12's centered Jacoby conversion within 0.000002 equity on all 800 development plays. It fits the signed difference between the two cubeful equities. A Huber loss with threshold 0.15 limits the influence of extreme outcomes and gives each referee equal weight. The fit also penalizes changes to the five parent probabilities on those training plays and 4,096 old Snake and exit positions.</p>
+<p>The validation criterion is the mean paired Huber loss over both referees every ten epochs up to epoch 300. On December 15, 2026 the best checkpoint was epoch 50. Validation loss fell from 0.017183 to 0.016795, then rose to 0.017146 at epoch 300. Two runs produced byte-identical weights. The two referees preferred different moves on 143 of 320 training pairs. The finite trial counts contribute sampling noise to these comparisons.</p>
+<p>On the frozen test positions, all three networks choose freely at 1-ply and 2-ply. Each referee grades every distinct choice and both cube branches. Offer review stays off. The checker baseline is the best graded choice at either depth across all three networks. The reported mean averages each position's PR losses across referees before paired resampling. The two references can disagree on whether a double is correct, so response scores remain separate. The 95% intervals use 10,000 paired samples of positions. They describe this mix of synthetic positions.</p>
+<h4 id="snake-v3-results">Snake v3 results</h4>
+<p>All 200 test roots have a checker decision and an offer decision. The table shows PR from the first dice stream, with the original Stage 12 network as v1. The last column gives the paired v3 change from v1 with its 95% interval. Negative values favor v3.</p>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Referee</th>
+<th style="text-align: right;">v1</th>
+<th style="text-align: right;">v2</th>
+<th style="text-align: right;">v3</th>
+<th style="text-align: right;">Change from v1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1-ply checker</td>
+<td>Stage 11R</td>
+<td style="text-align: right;">18.61</td>
+<td style="text-align: right;">19.07</td>
+<td style="text-align: right;">17.32</td>
+<td style="text-align: right;">−1.29 [−6.32, +3.76]</td>
+</tr>
+<tr>
+<td>1-ply checker</td>
+<td>PureTD</td>
+<td style="text-align: right;">54.92</td>
+<td style="text-align: right;">65.09</td>
+<td style="text-align: right;">40.81</td>
+<td style="text-align: right;">−14.11 [−30.48, +0.18]</td>
+</tr>
+<tr>
+<td>1-ply checker</td>
+<td>Mean</td>
+<td style="text-align: right;">36.77</td>
+<td style="text-align: right;">42.08</td>
+<td style="text-align: right;">29.07</td>
+<td style="text-align: right;">−7.70 [−15.98, −0.30]</td>
+</tr>
+<tr>
+<td>2-ply checker</td>
+<td>Stage 11R</td>
+<td style="text-align: right;">14.76</td>
+<td style="text-align: right;">12.28</td>
+<td style="text-align: right;">13.41</td>
+<td style="text-align: right;">−1.35 [−3.42, +0.33]</td>
+</tr>
+<tr>
+<td>2-ply checker</td>
+<td>PureTD</td>
+<td style="text-align: right;">36.14</td>
+<td style="text-align: right;">41.26</td>
+<td style="text-align: right;">43.67</td>
+<td style="text-align: right;">+7.53 [−1.17, +19.24]</td>
+</tr>
+<tr>
+<td>2-ply checker</td>
+<td>Mean</td>
+<td style="text-align: right;">25.45</td>
+<td style="text-align: right;">26.77</td>
+<td style="text-align: right;">28.54</td>
+<td style="text-align: right;">+3.09 [−1.18, +8.52]</td>
+</tr>
+<tr>
+<td>2-ply offer</td>
+<td>Mean</td>
+<td style="text-align: right;">20.46</td>
+<td style="text-align: right;">21.13</td>
+<td style="text-align: right;">20.17</td>
+<td style="text-align: right;">−0.29 [−0.86, 0.00]</td>
+</tr>
+</tbody>
+</table>
+<p>The networks chose 381 distinct plays. Compared with v1, v3 changed 42 checker decisions at 1-ply, 16 at 2-ply and only one offer. The two references both preferred the changed offer. Take PR was identical for v1 and v3 on each referee's recommended doubles. The mean 1-ply improvement depends heavily on PureTD's assessments.</p>
+<p>A second dice stream checked the v3–v1 difference on the same positions. We replayed both choices on the 56 roots where they differed at either depth. Equal choices contribute zero at that depth, including all 144 remaining roots. The second run gave <strong>−7.28 PR</strong> at 1-ply (95% interval −14.64 to −0.67) and <strong>+3.59 PR</strong> at 2-ply (−0.51 to +8.61). This checks sensitivity to dice sampling. It does not add new test positions.</p>
+<p>Use <code>stage12-snake-v3</code> experimentally for 1-ply Jacoby checker play. Keep the original Snake network for deeper play. The average 2-ply result remains uncertain and the referees favor different networks there. There is too little evidence to switch the offer policy. These tests cover centered money games without beavers. They do not establish strength for match play or other cube rules.</p>
+<h4 id="reproduce-snake-v3">Reproduce Snake v3</h4>
+<p>Start with the same <code>NG</code>, <code>py</code>, <code>PYTHONPATH</code>, engine assets and v2 weights as for Snake v2. Set <code>run</code> to the previous run containing the three frozen root files. Use a fresh directory for <code>v3</code>. The app checks the pinned weights even for an experimental model.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">v3</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/snake-v3"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_SNAKE_V3_WEIGHTS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">/snake-v3.weights"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>freeze<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span>
+<span class="k">for</span><span class="w"> </span>dir<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">/train"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">/valid"</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v2<span class="w"> </span>--<span class="w"> </span>--pairs<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/puretd.jsonl"</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>neon<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span>
+<span class="k">done</span>
+<span class="nv">VECLIB_MAXIMUM_THREADS</span><span class="o">=</span><span class="m">2</span><span class="w"> </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.train_snake_v3<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$NEONDOJO_SNAKE_V3_WEIGHTS</span><span class="s2">"</span>
+<span class="nv">dir</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">/test"</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v2<span class="w"> </span>--<span class="w"> </span>--v3<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/puretd.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>neon<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>report<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/report.json"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>repeat<span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span>
+<span class="nv">dir</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">/repeat"</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/puretd.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>neon<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>repeat<span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span><span class="w"> </span>--summarize<span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/report.json"</span>
+</code></pre></div>
+<h3 id="snake-v4-experiment">Snake v4 experiment</h3>
+<p>Snake v4 learns from the opponent's replies in Stage 12's native 2-ply checker search. It starts from the original Stage 11R Snake weights. The generator froze 320 new training roots, 80 validation roots and 1,200 benchmark roots before training. Each split uses the same four proportions and centered Jacoby rules as v3. It excludes 216,016 known board identities, including the previous experiments' roots and legal first plays, in both orientations. The complete upstream Stage 11R training bank remains unavailable.</p>
+<p>The new pairs contain the original network's 2-ply choice and v3's choice. If they agree, the original's runner-up supplies the second play. Another 320 pairs come exclusively from the v3 training split, where 1-ply search selected the alternatives. All pairs get freshly computed reply trees. The audit compares development roots, all legal first plays and every reply to the paired plays with all benchmark roots, legal first plays and their replies, including flipped boards. It dropped five pairs with a race after a first play, 200 more with benchmark overlap and one training pair overlapping validation. This left 228 new and 230 earlier training pairs, plus 56 validation pairs. All 1,200 test roots stayed fixed.</p>
+<p>A separate check of all 6,952,083 possible replies to the 92,287 legal first plays in the benchmark found 160 roots with at least one reply among the 216,016 earlier board identities. This broader exclusion also covers previous benchmarks. The additional comparison keeps the 1,040 roots with no such overlap. It uses only board identities to select the subset. The original 1,200-root comparison remains unchanged.</p>
+<p>For each of 916 candidate plays, the trainer enumerates 21 rolls and includes forced passes. It reselects the opponent's best reply each epoch from 212,973 candidates overall. The 97 race leaves use fixed Stage 12 probabilities. The search backs up the cube decisions and weights non-doubles twice and doubles once. The trainer checks the new pairs against the native 2-ply equities of both the original and v3 before fitting. The maximum absolute error was below 0.000001 equity.</p>
+<p>The target is the signed full-game equity difference between two plays. Each referee contributes a separate Huber loss with threshold 0.15. Gradients flow through the selected replies, and penalties on changes to the parent's five probabilities regularize both first plays and replies. Each referee uses 144 trials per training play and 216 per validation play. The checkpoint minimizes mean validation loss among epochs 5, 10, …, 120. Two runs produced byte-identical weights from epoch 5. The loss decreased from 0.014763 to 0.014715, then rose to 0.015957 by epoch 120.</p>
+<h4 id="snake-v4-results">Snake v4 results</h4>
+<p>Only the Snake weights vary. Each network uses the same 2-ply checker search with offer review off. Each referee plays two separate streams of 216 trials per distinct selected play on positions with a disagreement. Alternatives share dice within each stream. We average the two equity estimates for each play within each referee before computing PR against that referee's best selected play. Identical choices contribute zero relative loss. We then average losses across referees within each position. The paired 95% intervals resample all 1,200 positions 10,000 times. They describe this synthetic mix. The restricted choice set means that absolute PR values are specific to this comparison.</p>
+<p>The three networks agreed on 1,050 of the 1,200 positions. The other 150 positions yielded 309 distinct plays. Snake v4 changed 105 decisions from the original and 126 from v3. Both comparisons below use relative checker PR. Negative differences favor v4.</p>
+<table>
+<thead>
+<tr>
+<th>Sample</th>
+<th>Referee</th>
+<th style="text-align: right;">Original</th>
+<th style="text-align: right;">v3</th>
+<th style="text-align: right;">v4</th>
+<th style="text-align: right;">v4 minus original (95% interval)</th>
+<th style="text-align: right;">v4 minus v3 (95% interval)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1,200</td>
+<td>Stage 11R</td>
+<td style="text-align: right;">2.59</td>
+<td style="text-align: right;">3.16</td>
+<td style="text-align: right;">2.60</td>
+<td style="text-align: right;">+0.005 [−1.03, +1.04]</td>
+<td style="text-align: right;">−0.56 [−1.61, +0.49]</td>
+</tr>
+<tr>
+<td>1,200</td>
+<td>PureTD</td>
+<td style="text-align: right;">7.36</td>
+<td style="text-align: right;">6.93</td>
+<td style="text-align: right;">5.01</td>
+<td style="text-align: right;">−2.35 [−5.74, +0.59]</td>
+<td style="text-align: right;">−1.91 [−5.40, +1.16]</td>
+</tr>
+<tr>
+<td>1,200</td>
+<td>Mean</td>
+<td style="text-align: right;">4.98</td>
+<td style="text-align: right;">5.04</td>
+<td style="text-align: right;">3.81</td>
+<td style="text-align: right;">−1.17 [−2.90, +0.38]</td>
+<td style="text-align: right;">−1.24 [−3.03, +0.38]</td>
+</tr>
+<tr>
+<td>1,040</td>
+<td>Mean</td>
+<td style="text-align: right;">5.35</td>
+<td style="text-align: right;">5.23</td>
+<td style="text-align: right;">3.71</td>
+<td style="text-align: right;">−1.63 [−3.59, +0.05]</td>
+<td style="text-align: right;">−1.52 [−3.56, +0.32]</td>
+</tr>
+</tbody>
+</table>
+<p>Both dice streams favored v4 on average. Its differences from the original were −1.83 and −0.51 PR. Its differences from v3 were −1.68 and −0.79. The combined intervals include zero. The apparent advantage over the original comes almost entirely from PureTD's assessments.</p>
+<p><strong>Sensitivity to the first cube decision.</strong> Six positions account for the entire advantage over the original. In each, PureTD doubled and the original's move led to a pass in all 432 trials, while v4's move kept the game alive. Omitting these six after seeing the results gives +0.55 PR against the original. The corresponding six positions for v3 differ and omitting them gives +0.14 PR. These diagnostics leave both samples above intact.</p>
+<p>A second, post hoc control changed only PureTD's first cube decision after the selected checker play. PureTD used 2-ply for that decision and its usual 1-ply policy thereafter. The original Stage 11R referee, all three networks' checker choices, both dice streams and all root positions stayed fixed. The first cube action changed for 32 of 309 plays. Both streams reproduced the original equity exactly for each of the 277 unchanged actions. Five of the six decisive double/pass calls against the original became four double/takes and one no double.</p>
+<table>
+<thead>
+<tr>
+<th>Sample</th>
+<th style="text-align: right;">Mean PR original</th>
+<th style="text-align: right;">v3</th>
+<th style="text-align: right;">v4</th>
+<th style="text-align: right;">v4 minus original (95% interval)</th>
+<th style="text-align: right;">v4 minus v3 (95% interval)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1,200</td>
+<td style="text-align: right;">3.81</td>
+<td style="text-align: right;">4.03</td>
+<td style="text-align: right;">3.88</td>
+<td style="text-align: right;">+0.07 [−1.14, +1.16]</td>
+<td style="text-align: right;">−0.15 [−1.54, +1.16]</td>
+</tr>
+<tr>
+<td>1,040</td>
+<td style="text-align: right;">3.95</td>
+<td style="text-align: right;">4.29</td>
+<td style="text-align: right;">3.99</td>
+<td style="text-align: right;">+0.04 [−1.35, +1.26]</td>
+<td style="text-align: right;">−0.30 [−1.91, +1.19]</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Keep the original Stage 12 Snake network for 2-ply play.</strong> The estimated gain depends on the referee's initial cube policy. The experiment leaves v4 available for further trials. It covers checker choices in synthetic money games with a centered cube, Jacoby and no beavers. It does not evaluate the app's separate offer review, match play or overall playing strength.</p>
+<h4 id="reproduce-snake-v4">Reproduce Snake v4</h4>
+<p>Keep the v2 and v3 directories, including the v3 training pairs and both sets of reference grades. Use the same <code>NG</code>, <code>py</code>, <code>PYTHONPATH</code>, <code>run</code>, <code>v3</code> and engine asset variables as above. Use a fresh directory for <code>v4</code>. The two reference runs for the original and v3 can start before fitting. The trainer only reads development data. The comparison checks the frozen benchmark digest and verifies both baseline models and all of their choices again before reusing a grade.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">v4</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/snake-v4"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_SNAKE_V4_WEIGHTS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/snake-v4.weights"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">VECLIB_MAXIMUM_THREADS</span><span class="o">=</span><span class="m">2</span>
+<span class="nv">experiment</span><span class="o">=</span>tools.neongammon.snake_v4
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>freeze<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>audit<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span>
+<span class="k">for</span><span class="w"> </span>dir<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/train"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/valid"</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v4<span class="w"> </span>--<span class="w"> </span>--pairs<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/puretd.jsonl"</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>neon<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span>
+<span class="k">done</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_replies<span class="w"> </span>--<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span>
+mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/initial"</span>
+<span class="nv">dir</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/benchmark"</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v4<span class="w"> </span>--<span class="w"> </span>--baseline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/initial/all.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>initial<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span>
+<span class="k">for</span><span class="w"> </span>sample<span class="w"> </span><span class="k">in</span><span class="w"> </span>initial<span class="w"> </span>initial-repeat<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>neon<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/</span><span class="nv">$sample</span><span class="s2">"</span><span class="w"> </span>--threads<span class="w"> </span><span class="m">5</span>
+<span class="k">done</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.train_snake_v4<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$NEONDOJO_SNAKE_V4_WEIGHTS</span><span class="s2">"</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v4<span class="w"> </span>--<span class="w"> </span>--compare<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/all.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>prepare<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span>
+<span class="k">for</span><span class="w"> </span>suffix<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">""</span><span class="w"> </span><span class="s2">"-repeat"</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir$suffix</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir$suffix</span><span class="s2">/puretd.jsonl"</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span>--<span class="w"> </span>--first-cube<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir$suffix</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir$suffix</span><span class="s2">/first-cube.jsonl"</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="nb">test</span><span class="w"> </span>-s<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/extra</span><span class="nv">$suffix</span><span class="s2">/choices.jsonl"</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<span class="w">    </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>neon<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">/extra</span><span class="nv">$suffix</span><span class="s2">"</span><span class="w"> </span>--threads<span class="w"> </span><span class="m">5</span>
+<span class="w">  </span><span class="k">fi</span>
+<span class="k">done</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>report<span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/report.json"</span>
+</code></pre></div>
+<h3 id="snake-v5-experiment">Snake v5 experiment</h3>
+<p>The v5 experiment changes how PureTD grades the opponent's first cube decision after a checker play. It keeps the original Stage 11R starting weights, the 458 v4 training pairs, 56 validation pairs, reply trees, Stage 11R labels, loss function, optimizer and checkpoint rule. PureTD first compares 1-ply and 2-ply cube actions. It uses 3-ply if the actions differ, either search recommends double/pass, the 2-ply double/take equity is within 0.05 of the pass equity, or it is within 0.05 of no double. Otherwise it uses the 2-ply action. These thresholds are in units of the original cube.</p>
+<p>For a changed action the referee uses the same paired dice, with 144 trials per training play and 216 per validation play. A pass immediately costs the original player one cube. A take gives that player the doubled cube. PureTD rolls from the opponent's perspective and converts back to the original player's perspective and cube units. Subsequent play follows the previous rollout policy. A matching action reuses the previous full-game grade. This procedure only changes the offline labels. The app's optional offer review stays separate.</p>
+<p>Of 916 training plays, 275 reached 3-ply and 101 had a different first action from 1-ply, including 36 reversed passes. PureTD's grades changed on 81 pairs and its preferred move switched on 28 pairs. Among 112 validation plays, 24 reached 3-ply and nine changed action. Six validation pairs received different grades.</p>
+<p>Two runs produced byte-identical weights. Epoch 5 minimized validation loss among the 24 checkpoints sampled every five epochs through epoch 120. With the new labels, validation loss was 0.015534 for the original, 0.015511 for v4 and 0.015621 for v5. The v5 training loss decreased, but the original had lower validation loss than any trained checkpoint.</p>
+<h4 id="snake-v5-results">Snake v5 results</h4>
+<p>The generator froze a new set of 1,200 synthetic Jacoby decisions with a centered cube and no beavers. There are 480 tight primes, 360 other holder positions, 240 bar positions and 120 runner positions. The exclusion set contains the local development archive and Snake data, the roots and legal first plays from v2 through v4 and all reply candidates in the v4 and v5 training and validation trees. The generator checked the benchmark roots, all 86,769 legal first plays and 6,979,788 possible replies against those 540,169 board identities in both orientations. It rejected 404 candidates at the reply check before training. The complete original Stage 11R training bank remains unavailable.</p>
+<p>The three networks choose freely at 2-ply with offer review off. The primary comparison uses Stage 11R and PureTD with the first PureTD cube decision fixed at 2-ply. The additional control applies the selective 3-ply rule to that decision. Both use the same test positions and the two independent dice streams of 216 trials per distinct selected play and referee. The scoring follows the v4 method. Every identical choice contributes zero relative loss. The 95% intervals use 10,000 paired resamples of the 1,200 positions.</p>
+<p>The networks agreed on 1,084 positions. The other 116 yielded 233 distinct plays. Snake v5 differed from the original on 103 decisions and from v4 on 29. Each entry is relative checker PR, with lower values better. The last two columns give paired differences with their 95% intervals. Negative values favor v5.</p>
+<table>
+<thead>
+<tr>
+<th>Referee</th>
+<th style="text-align: right;">Original</th>
+<th style="text-align: right;">v4</th>
+<th style="text-align: right;">v5</th>
+<th style="text-align: right;">v5 minus original</th>
+<th style="text-align: right;">v5 minus v4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stage 11R</td>
+<td style="text-align: right;">1.54</td>
+<td style="text-align: right;">2.20</td>
+<td style="text-align: right;">2.39</td>
+<td style="text-align: right;">+0.84 [−0.03, +1.76]</td>
+<td style="text-align: right;">+0.18 [−0.21, +0.59]</td>
+</tr>
+<tr>
+<td>PureTD, first cube at 2-ply</td>
+<td style="text-align: right;">5.85</td>
+<td style="text-align: right;">4.46</td>
+<td style="text-align: right;">3.75</td>
+<td style="text-align: right;">−2.10 [−4.72, +0.36]</td>
+<td style="text-align: right;">−0.71 [−2.30, +0.63]</td>
+</tr>
+<tr>
+<td>Primary mean</td>
+<td style="text-align: right;">3.70</td>
+<td style="text-align: right;">3.33</td>
+<td style="text-align: right;">3.07</td>
+<td style="text-align: right;">−0.63 [−2.13, +0.82]</td>
+<td style="text-align: right;">−0.26 [−1.11, +0.47]</td>
+</tr>
+<tr>
+<td>PureTD, selective 3-ply control</td>
+<td style="text-align: right;">6.04</td>
+<td style="text-align: right;">3.45</td>
+<td style="text-align: right;">3.21</td>
+<td style="text-align: right;">−2.83 [−5.31, −0.60]</td>
+<td style="text-align: right;">−0.24 [−1.78, +1.04]</td>
+</tr>
+<tr>
+<td>Control mean with Stage 11R</td>
+<td style="text-align: right;">3.79</td>
+<td style="text-align: right;">2.83</td>
+<td style="text-align: right;">2.80</td>
+<td style="text-align: right;">−1.00 [−2.38, +0.31]</td>
+<td style="text-align: right;">−0.03 [−0.86, +0.68]</td>
+</tr>
+</tbody>
+</table>
+<p>The two primary dice streams gave v5 advantages of 0.90 and 0.36 PR over the original, and 0.22 and 0.30 PR over v4. The selective control reviewed 57 plays and changed 21 first cube actions. The control mean gave almost identical results for v4 and v5.</p>
+<p><strong>Keep the original Stage 12 network as the default.</strong> The two referees rank the networks in opposite orders, and both primary intervals include zero. The result against v4 is sensitive to one position. Omitting seed <code>7500854</code> changes the primary v5 difference from −0.262 to +0.005 PR. PureTD doubles and gets a pass after v4's move and a take after v5's move at both depths. All positions remain in the reported comparisons. This benchmark measures checker choices under the stated money rules. It does not measure overall match strength or the app's separate double review.</p>
+<h4 id="reproduce-snake-v5">Reproduce Snake v5</h4>
+<p>Keep the earlier run directories and use <code>NG</code>, <code>py</code>, <code>PYTHONPATH</code>, <code>run</code>, <code>v3</code>, <code>v4</code> and the asset variables from the preceding experiments. Use a fresh directory for <code>v5</code>. The app needs only its pinned Stage 12 assets and the v5 weight file to use the v5 profile.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">v5</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/snake-v5"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_SNAKE_V5_WEIGHTS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/snake-v5.weights"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">VECLIB_MAXIMUM_THREADS</span><span class="o">=</span><span class="m">2</span>
+<span class="nv">experiment</span><span class="o">=</span>tools.neongammon.snake_v5
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>freeze<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$run</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">"</span>
+<span class="k">for</span><span class="w"> </span>split<span class="w"> </span><span class="k">in</span><span class="w"> </span>train<span class="w"> </span>valid<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span><span class="nv">dir</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/</span><span class="nv">$split</span><span class="s2">"</span>
+<span class="w">  </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span>--<span class="w"> </span>--critical-cube<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/critical.jsonl"</span>
+<span class="k">done</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>train<span class="w"> </span><span class="s2">"</span><span class="nv">$NG</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v3</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v4</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$NEONDOJO_SNAKE_V5_WEIGHTS</span><span class="s2">"</span>
+mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/initial"</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v4<span class="w"> </span>--<span class="w"> </span>--v5-baseline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/benchmark/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/initial/all.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>initial<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">"</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_v4<span class="w"> </span>--<span class="w"> </span>--v5<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/benchmark/roots.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/benchmark/all.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>prepare<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">"</span>
+<span class="k">for</span><span class="w"> </span>split<span class="w"> </span><span class="k">in</span><span class="w"> </span>initial<span class="w"> </span>initial-repeat<span class="w"> </span>extra<span class="w"> </span>extra-repeat<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span><span class="nv">dir</span><span class="o">=</span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/</span><span class="nv">$split</span><span class="s2">"</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="nb">test</span><span class="w"> </span>-s<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<span class="w">    </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>tools.neongammon.snake_v3<span class="w"> </span>neon<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">"</span><span class="w"> </span>--threads<span class="w"> </span><span class="m">5</span>
+<span class="w">    </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span>--<span class="w"> </span>--first-cube<span class="w"> </span><span class="se">\</span>
+<span class="w">      </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/first-cube.jsonl"</span>
+<span class="w">    </span>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>snake_referee<span class="w"> </span>--<span class="w"> </span>--cube-control<span class="w"> </span><span class="se">\</span>
+<span class="w">      </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/choices.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$dir</span><span class="s2">/control.jsonl"</span>
+<span class="w">  </span><span class="k">fi</span>
+<span class="k">done</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$experiment</span><span class="s2">"</span><span class="w"> </span>report<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$v5</span><span class="s2">/benchmark/report.json"</span>
+</code></pre></div>
 <h2 id="bundled-assets">Bundled assets</h2>
 <p>NeonGammon uses the networks and the bearoff database of the NeonGammon 5.0.0 wheel (identical SHA-256-verified <code>stage11r</code> assets to 4.1.0/4.1.1, without the 3 retired Stage-9-only weights): the 21 <code>stage11r</code> weight files in <code>models/*.weights.best</code> and <code>data/bearoff_1sided.db</code>. The backend looks for them in this order (<code>assets_dir</code> in <code>native.rs</code>):</p>
 <ol>
 <li>The directory in <code>NEONDOJO_NEONGAMMON_ASSETS</code>, laid out like the wheel's <code>_assets</code> folder.</li>
 <li><code>NeonDojo.app/Contents/Resources/neongammon</code>, next to the app's executable.</li>
-<li><code>local-data/neongammon-5.0.0/assets</code> in the checkout the backend was built from or a parent directory, for development builds. A worktree under <code>target/worktrees/</code> therefore finds the main checkout's extracted assets.</li>
+<li><code>local-data/neongammon-5.0.0/assets</code> in the checkout or a parent directory for debug builds and unit tests only. A packaged app with no override requires the bundled files.</li>
 </ol>
 <p>The files are loaded once per process and verified against the SHA-256 digests NeonGammon 5.0.0 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.</p>
 <h2 id="developer-setup">Developer setup</h2>
-<p>Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit <code>4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f</code>, cp312 wheel SHA-256 <code>ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7</code>). Extract them once under <code>local-data/</code> of the main checkout; NeonDojo does not need a Python virtual environment, <code>pip</code>, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling <code>../puretd</code> checkout at v0.1.5 for the embedded PureTD crates declared in <code>backend/Cargo.toml</code>. Run the commands from the repository root.</p>
+<p>Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit <code>4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f</code>, cp312 wheel SHA-256 <code>ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7</code>). Extract them once under <code>local-data/</code> of the main checkout. NeonDojo does not need a Python virtual environment, <code>pip</code>, or NumPy. Building the workspace requires a sibling <code>../puretd</code> checkout at v0.1.6 for the embedded PureTD crates. Run the commands from the repository root.</p>
 <h3 id="download-and-extract-the-verified-wheel">Download and extract the verified wheel</h3>
 <p>On a connected ARM64 Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in <code>local-data/neongammon-5.0.0/wheels/</code> and skip the <code>gh</code> command.</p>
 <div class="highlight"><pre><span></span><code><span class="nv">engine_dir</span><span class="o">=</span>local-data/neongammon-5.0.0
@@ -2396,7 +4257,7 @@ gh<span class="w"> </span>release<span class="w"> </span>download<span class="w"
 <li><strong>Rollouts.</strong> Checker rollouts default to 1,296 trials per line (at most 20,736) at 2-ply with the bearoff database; cube rollouts default to 360 trials (at most 1,296), truncated after five half-moves at 1-ply. The limits come from <code>position_rollouts</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration-options.json</a>.</li>
 <li><strong>Match scores.</strong> Match evaluations support scores up to 25-away; games of a longer match outside that range are not analyzed.</li>
 </ul>
-<p>When playing, NeonGammon chooses among resulting boards, and the executed move notation comes from GNUbg's list of legal moves. On the last bear-off move NeonGammon can prefer a board that leaves playable dice unused; NeonDojo then uses the best-ranked board GNUbg accepts. NeonGammon does not provide GNUbg PR statistics.</p>
+<p>When playing, NeonGammon ranks resulting boards. NeonDojo selects the highest-ranked legal board and supplies the move notation. Complete eligible match analyses use NeonDojo PR v1.</p>
 <p>NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers) and one for all other work, each behind its own lock. A game analysis holds the general worker for the whole game but reserves CPU threads per request, so a bot move, hint or Study answer can run between its evaluations. NeonGammon analysis jobs start like GNUbg jobs, up to the number of simultaneous analysis jobs, but their games and single evaluations take turns on the general worker. Each engine duel keeps its own worker for each distinct NeonGammon profile. Benchmarks exclude all other engine work. A live NeonGammon play action has a 180-second deadline that includes waiting for engine access. Timeouts, cancellation and invalid results discard the worker. Cancelling native work other than a rollout stops waiting for it, but the computation finishes in the background. When an active NeonGammon game is created, opened or resumed, NeonDojo warms its bot worker in the background.</p>
 <h2 id="opponent-preset-measurements">Opponent preset measurements</h2>
 <p>The presets below were measured with the Python engine. NeonGammon makes the same seeded choices as the 5.0.0 wheel's <code>DifficultyPolicy</code> (see <a href="#parity-with-the-500-wheel">Parity with the 5.0.0 wheel</a>).</p>

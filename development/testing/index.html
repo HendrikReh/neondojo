@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/development/testing/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Automated Verification &amp; Tests – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/testing/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1206,6 +1216,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#tachiai-enhanced-cube-regression" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TachiAI Enhanced cube regression
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#tachiai-rollout-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1923,6 +1944,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#tachiai-enhanced-cube-regression" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TachiAI Enhanced cube regression
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#tachiai-rollout-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2086,7 +2118,7 @@ tools/verify_local.sh<span class="w"> </span>--in-place
 git<span class="w"> </span>pull<span class="w"> </span>--ff-only
 tools/verify_local.sh<span class="w"> </span>--release
 </code></pre></div>
-<p>A successful run includes the <code>--docs</code>, <code>--neongammon</code> and <code>--tachiai</code> checks, so it needs BGBlitz and its results as <a href="#local-verification"><code>--tachiai</code></a> does. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires 21 NeonGammon networks, both engines’ bearoff tables and the <a href="../../reference/settings/#puretd">PureTD</a> networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
+<p>A successful run includes the <code>--docs</code>, <code>--neongammon</code> and <code>--tachiai</code> checks, so it needs BGBlitz and its results as <a href="#local-verification"><code>--tachiai</code></a> does. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires 21 NeonGammon networks, both engines’ bearoff tables and the <a href="../../reference/settings/#puretd">PureTD</a> networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span><span class="s2">"/path/to/printed-release-directory"</span>
 shasum<span class="w"> </span>-a<span class="w"> </span><span class="m">256</span><span class="w"> </span>-c<span class="w"> </span>SHA256SUMS
 </code></pre></div>
@@ -2105,7 +2137,7 @@ local-data/docs-venv/bin/python<span class="w"> </span>-m<span class="w"> </span
 local-data/docs-venv/bin/zensical<span class="w"> </span>build<span class="w"> </span>--clean<span class="w"> </span>--strict
 local-data/docs-venv/bin/python<span class="w"> </span>tools/check_docs_site.py
 </code></pre></div>
-<p>The checker verifies links, anchors, images, logo, favicon, links to repository files, and the static header repository label and release version (<code>zensical.toml</code> <code>project.extra.release_version</code>, kept in sync with <code>Cargo.toml</code>) in <code>target/docs-site/</code>. It also serves the built handbook locally to check the content type and bytes of all published screenshots. Set <code>NEONDOJO_DOCS_PYTHON</code> to this virtual environment’s Python to reuse it with <code>tools/verify_local.sh --docs</code>. The screenshot checker tests also run locally with <code>python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v</code>.</p>
+<p>The checker verifies links, anchors, images, the <a href="../../typography/#brand-assets">logo, favicon and social preview</a>, links to repository files, and the static header repository label and release version (<code>zensical.toml</code> <code>project.extra.release_version</code>, kept in sync with <code>Cargo.toml</code>) in <code>target/docs-site/</code>. It also serves the built handbook locally to check the content type and bytes of all published screenshots. Set <code>NEONDOJO_DOCS_PYTHON</code> to this virtual environment’s Python to reuse it with <code>tools/verify_local.sh --docs</code>. The screenshot checker tests also run locally with <code>python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v</code>.</p>
 <h4 id="publish-to-github-pages">Publish to GitHub Pages</h4>
 <p>GitHub Pages publishes the handbook from the root of <code>gh-pages</code> in
 <code>HendrikReh/neondojo</code>. The publisher checks this source under <strong>Settings →
@@ -2870,6 +2902,12 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--test<span class="w"> </span>analysis
 </code></pre></div>
 <p>The release run compares 14,441 plays of 3,060 lists (half in money play, half in match play) and 218 played moves the list leaves out, bit for bit: the plays, their order, their cubeless evaluation and their value, at 1–3 ply, with and without the cube, with centred and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. The search hands BGBlitz its plays ordered by cubeless value already, so these lists do not show how plays of equal cubeful value are ordered. <code>cmds_order.txt</code> covers that: BGBlitz's list comparator sorts 400 lists of made-up values, 277 of them decided by the cubeless value, and the port must return the same order. Without the reference files the tests report that they were skipped.</p>
+<h3 id="tachiai-enhanced-cube-regression">TachiAI Enhanced cube regression</h3>
+<p>Keep the private 53-position JSON fixture in ignored <code>local-data/</code>. Set <code>TACHIAI_ENHANCED_CASES</code> to its absolute path and use the same local BGBlitz weights as the original analyses.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--test<span class="w"> </span>enhanced<span class="w"> </span>enhanced_against_rollouts<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
+</code></pre></div>
+<p>Each row in the JSON array contains a unique <code>key</code> (match, game and decision numbers), the absolute 26-count board <code>b</code>, player on roll <code>p</code> (0 or 1), away scores <code>ax</code> and <code>ay</code> from that player's perspective, cube <code>val</code>, owner <code>own</code> (<code>"0"</code> for centered or <code>"x"</code> for the roller) and <code>craw</code> (0). Both <code>gnu</code> and <code>sage</code> hold a pair of full-game rollout equities in EMG, with no double first and double/take second.</p>
+<p>Average GNUbg and Open Sage for each branch before computing the cost of waiting as <code>max(0, min(double_take, 1) - no_double)</code>. The 3-ply test checks mean loss, mean absolute errors in loss and no-double equity, and the number of loss errors above 0.020. These positions helped develop Enhanced, so they measure regression on this set. Use fresh positions to assess generalization.</p>
 <h3 id="tachiai-rollout-checks">TachiAI rollout checks</h3>
 <p>TachiAI's rollouts are checked against BGBlitz itself. The oracle drives the rollout job of the installed BGBlitz by reflection, with its evaluator cache off, and writes one JSON line per rollout into the git-ignored <code>local-data/tachiai-oracle/rollout/</code>. It needs a JDK and BGBlitz in <code>/Applications/BGBlitz</code>; the weights and BGBlitz's results stay out of the repository.</p>
 <div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/tachiai-oracle/rollout_cmds.py<span class="w"> </span><span class="se">\</span>
@@ -2914,7 +2952,7 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 </table>
 <p>The pinned path launches the executable it verified and resolves the configured path again when the process exits. Wrappers also report their version before and after execution. The unpinned probe skips the executable hashes and shows the variation in GNUbg startup and position evaluation. Timings cover backend work, excluding HTTP and database access.</p>
 <h3 id="optional-local-import-corpus">Optional local import corpus</h3>
-<p>The MAT corpus test normalizes each file under <code>games/mat</code> with GNUbg and parses the resulting SGF. Set <code>NEONDOJO_GAMES_DIR</code> to the parent of another <code>mat</code> directory and <code>GNUBG_BIN</code> to select the executable. The test skips if the directory is absent.</p>
+<p>The MAT corpus test reads each file under <code>games/mat</code> with the native importer and parses the resulting SGF. Set <code>NEONDOJO_GAMES_DIR</code> to the parent of another <code>mat</code> directory. The test skips if the directory is absent.</p>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--test<span class="w"> </span>library_facade<span class="w"> </span>mat_corpus::<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
 </code></pre></div>
 <p>Use the main app’s folder import with a disposable SQLite library to exercise a mixed-format corpus. The <a href="../../import-corpus-results/">historical import reports</a> record the file counts, duplicates and import failures observed with earlier builds.</p>
@@ -3018,13 +3056,14 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 </table>
 <p>The ten pairs alternated execution order within one release binary and used the same batch sizes and median calculation as above. The updated lookup consumes each attempt record once and distinguishes a no-double from a checker move on the same turn. The original notation-only timings describe a different operation.</p>
 <h3 id="native-play-tests">Native play tests</h3>
-<p>Run the play-session scenario on a temporary SQLite library. The second test exercises opening rolls, moves, pause, resume, forfeit and review with GNUbg.</p>
+<p>Run the play-session scenario on a temporary SQLite library. The standalone scenario exercises opening rolls, moves, pause, resume, forfeit and review with the bundled engines and an invalid GNUbg path. The GNUbg scenario requires embedded Python.</p>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>play_sessions_sqlite_facade_scenario
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>standalone_play_and_settings<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
 <span class="nv">GNUBG_BIN</span><span class="o">=</span>/absolute/path/to/gnubg<span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>play_with_gnubg_on_a_library<span class="w"> </span>--<span class="w"> </span>--ignored
 </code></pre></div>
 <h3 id="engine-duel-process-reuse">Engine Duel process reuse</h3>
-<p>The native regression plays a three-point match using dice seed 13, NeonGammon at 2-ply versus 3-ply, and four threads per side. It counts GNUbg rules processes per game, checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds. It needs GNUbg with embedded Python and the NeonGammon assets.</p>
-<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>two_neongammon_depths_use_one_rules_process_per_game<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
+<p>The native regression plays a three-point match using dice seed 13, NeonGammon at 2-ply versus 3-ply, and four threads per side. It checks that no GNUbg rules process starts, checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds. It needs the NeonGammon assets.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>standalone_duel_uses_no_rules_process<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
 </code></pre></div>
 <p>The measurement below predates NeonGammon: it counted the Python engine's worker processes, which the native engine no longer starts. On November 25, 2026, four local runs per version on an Apple M4 Pro used NeonGammon 3.1.2 and GNUbg 1.08.003 (20261117). Wall time covers one completed duel, including worker startup and SGF retention. The initial installation probes run before timing begins.</p>
 <table>

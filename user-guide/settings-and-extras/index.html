@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/user-guide/settings-and-extras/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="5. Extras, Profiles &amp; Settings – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/user-guide/settings-and-extras/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -679,6 +689,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Playing
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sounds
       </span>
     </span>
   </a>
@@ -1648,6 +1669,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sounds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#engines" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1763,6 +1795,10 @@ the board looks or choose how much help to get.</p>
 <tr>
 <td>Get fewer warnings</td>
 <td><a href="#playing">Playing</a> and <a href="#error-grades">Error grades</a></td>
+</tr>
+<tr>
+<td>Change the dice and checker sounds</td>
+<td><a href="#sounds">Sounds</a></td>
 </tr>
 <tr>
 <td>Start playing or check a missing engine</td>
@@ -1921,10 +1957,19 @@ defaults. An existing match keeps the choices it started with.</p>
 <p><a href="../images/settings-playing.webp"><img alt="Playing preferences with Coach and seven points selected. Choose Tutor and three points for the exercise" src="../images/settings-playing.webp" /></a></p>
 <p>For fewer interruptions adjust the warning level or <a href="../playing/#play-modes">change feedback mode</a>.
 In Training, turn off <strong>Open training analysis automatically</strong> to ask for
-help only when you want it. <strong>Game sounds</strong> controls audio.</p>
+help only when you want it.</p>
+<h4 id="sounds">Sounds</h4>
+<p>Open <strong>Settings → Sounds</strong> to turn <strong>Game sounds</strong> on or off. Use <strong>Preview</strong>
+to compare a roll and two moves without changing the selection. You can listen
+even with game sounds off.</p>
+<p>Select a pair and click <strong>Apply</strong> to use it for all games on this Mac.
+Choose <strong>Original</strong> to restore the default. The switch in the match bar
+still lets you mute a game immediately.</p>
+<p><a href="../images/settings-sounds.webp"><img alt="Sounds with Game room selected and a Preview button for each dice and checker pair" src="../images/settings-sounds.webp" /></a></p>
 <h4 id="engines">Engines</h4>
-<p>Click an engine indicator in the footer to jump here. See <a href="#engines-on-this-computer">which engine you need</a>
-before changing paths or computing resources.</p>
+<p>The footer shows only engines that have passed their availability check.
+Click an indicator to open <strong>Settings → Engines</strong>. If an engine is missing,
+check <strong>NeonDojo → About NeonDojo</strong> and <a href="#engines-on-this-computer">its installation requirements</a>.</p>
 <h4 id="ai-provider">AI provider</h4>
 <p>You can read reports and practice locally without setting this up. For an
 optional assessment, read <a href="../../reference/study/#ai-assessment">what gets sent</a>
@@ -1986,27 +2031,38 @@ practice grading and alter feedback. The original losses remain the same.
 <tbody>
 <tr>
 <td>Analyze the example or compare replies</td>
-<td><strong>NeonGammon</strong> comes with the app. No separate setup is needed.</td>
+<td><strong>NeonGammon</strong> and <strong>PureTD</strong> come with the app. Both can analyze positions without GNUbg.</td>
 </tr>
 <tr>
-<td>Play a live game, including Two Humans</td>
-<td><strong>GNU Backgammon</strong> (GNUbg) handles the rules and needs its embedded Python support. You can choose a different computer opponent.</td>
+<td>Play a live game</td>
+<td>Choose <strong>NeonGammon</strong>, <strong>PureTD</strong> or <strong>Two Humans</strong>. NeonDojo supplies the rules, dice and scoring.</td>
 </tr>
 <tr>
-<td>Import MAT, run GNUbg analysis or calculate a native match PR</td>
-<td>A working <strong>GNUbg</strong> installation with weights. For PR, analyze the entire eligible match.</td>
+<td>Import MAT or TXT</td>
+<td>Open the transcript directly in NeonDojo.</td>
+</tr>
+<tr>
+<td>Calculate a match PR</td>
+<td>Run a complete analysis of an eligible match with any supported engine.</td>
+</tr>
+<tr>
+<td>Use <strong>GNU Backgammon</strong> (GNUbg)</td>
+<td>Install GNUbg with weights for analysis. Playing against it also requires embedded Python.</td>
 </tr>
 <tr>
 <td>Get a second opinion</td>
-<td><strong>PureTD</strong> uses bundled files. <strong>TachiAI</strong> needs a separate BGBlitz installation.</td>
+<td>Try <strong>PureTD</strong> or, if you have BGBlitz installed, <strong>TachiAI</strong>.</td>
 </tr>
 </tbody>
 </table>
-<p>To check GNUbg, open <strong>Settings → Engines</strong>. Enter the path to the GNUbg
-executable if needed, click <strong>Check installation</strong> and apply a successful
-change. The check evaluates a real position. If the selected engine fails,
-NeonDojo shows the problem. You can select a different available engine for
-a new analysis yourself.</p>
+<p>If you want to use GNUbg and NeonDojo cannot find it, or if you move it, open
+<strong>Settings → Engines</strong>. Enter the path to the GNUbg executable if needed,
+then click <strong>Check installation</strong>. Once the check succeeds, click <strong>Apply</strong>
+to save any change to the path.</p>
+<p>The check verifies the GNUbg version and evaluates a real position.
+NeonDojo checks for embedded Python separately when you play against GNUbg.</p>
+<p>If the selected analysis engine fails, NeonDojo shows the problem. You can
+select a different available engine for a new analysis yourself.</p>
 <p>Leave <strong>Simultaneous analysis jobs</strong> at its default of one while learning.
 If you process folders regularly, try two and compare total time. The engines
 share the Mac’s processing capacity. <a href="../../reference/settings/#engine-capabilities-at-a-glance">Depths, CPU settings and installation details</a></p>

@@ -1,0 +1,2071 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+      
+      
+      
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/development/stage12-centered/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Centered Jacoby offers in Stage 12 - NeonDojo</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Centered Jacoby offers in Stage 12 – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/stage12-centered/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
+  <script>
+    (() => {
+      // The manuals share an origin. Keep Material's other preferences scoped to each site.
+      const paletteKey = "__palette";
+      const sharedScope = new URL("/neon-manuals/", location);
+      const get = window.__md_get;
+      const set = window.__md_set;
+
+      window.__md_get = (key, storage, scope) => {
+        if (key !== paletteKey) return get(key, storage, scope);
+
+        // Use the current manual's saved palette on the first visit after the change.
+        return get(key, storage, sharedScope) ?? get(key, storage, scope);
+      };
+
+      window.__md_set = (key, value, storage, scope) =>
+        set(key, value, storage, key === paletteKey ? sharedScope : scope);
+    })();
+  </script>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NeonDojo
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Centered Jacoby offers in Stage 12
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+      </ul>
+    
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    NeonDojo
+  </label>
+  
+    <div class="md-nav__source">
+      
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+      </ul>
+    
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Players (User Guide)
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Players (User Guide)
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview & Quick Start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  1. Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  2. Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  3. Study & Flashcards
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  4. Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/settings-and-extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  5. Extras, Profiles & Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reference-and-help/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Reading Numbers and Reports
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Feature Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Feature Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Match Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Study & Anki
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings, Engines & Profiles
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extras & Backup
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/hedgehog-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HedgeHog Comparison
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Testers & QA
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Testers & QA
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tester & QA Guide
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Automated Verification & Tests
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../import-corpus-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import Corpus Results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Developers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Developers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture & Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Backend Facade & API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../neongammon-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Engine
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engine-duel-cpu-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Engine Duel CPU Budget
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ui-navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  UI Navigation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../typography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Typography
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/action-icons-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Action Icons
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Manual
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#which-decision-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Which decision changes?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#independent-rollout-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Independent rollout results
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#replay-recorded-jacoby-sessions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Replay recorded Jacoby sessions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compare-bot-play-with-saved-analysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Compare bot play with saved analysis
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproduce-the-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#games-with-live-doubling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Games with live doubling
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Games with live doubling">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-counted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What counted
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#standalone-and-pinned-puretd" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Standalone and pinned PureTD
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#independent-cubeful-rollouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Independent cubeful rollouts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#regression-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Regression checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-the-rule-stays-experimental" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why the rule stays experimental
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-live-study" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the live study
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#whole-game-strength-and-deeper-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Whole-game strength and deeper search
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Whole-game strength and deeper search">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#independent-confirmation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Independent confirmation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#independent-rollouts-and-deeper-cube-decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Independent rollouts and deeper cube decisions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cross-family-and-deeper-opponents" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cross-family and deeper opponents
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#does-the-correction-cash-too-early" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Does the correction cash too early?
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rechecking-the-two-apparent-exceptions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rechecking the two apparent exceptions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-paired-games" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the paired games
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-opponent-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the opponent comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproduce-the-timing-study" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproduce the timing study
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="centered-jacoby-offers-in-stage-12">Centered Jacoby offers in Stage 12</h1>
+<p><strong>Keep the correction opt-in at 1 ply.</strong> A <a href="#independent-confirmation">whole-game confirmation</a> gained 4.21 points per 1,000 games against an equal mix of Stage 11R and original Stage 12. The estimate against original Stage 12 alone remains uncertain. <a href="#independent-rollouts-and-deeper-cube-decisions">Deeper checks</a> found identical actions and equities from 2 through 4 ply. Stage 11R remains the default. The <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md">suite register</a> tracks the evidence.</p>
+<h2 id="which-decision-changes">Which decision changes?</h2>
+<p>The <a href="../stage126/#independent-check-of-the-centered-offer-rule">Stage 12.6 experiment</a> froze a rule before generating 512 further games. On an ordinary contact root with a centered cube worth one, at full-strength 1-ply in uncapped Jacoby money play without beavers, double if the receiver is expected to pass. Change only a no-double. Retain the original take or pass and all raw equity estimates. At equal take and pass equities the receiver takes.</p>
+<p>The <code>stage12_cash</code> replay loads the same pinned 5L-Wide export through Stage 12 and PureTD's Rust search at native 0-ply. Each game contributes one pre-roll position with two <strong>hypothetical</strong> cube states, centered at one and owned by the player at two. Play is from the doubler's view in units of the current cube. The source games did not use the cube. The tool verifies all baseline actions against the archive before scheduling any rollouts.</p>
+<table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th style="text-align: right;">Centered offers</th>
+<th style="text-align: right;">Owned controls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Positions</td>
+<td style="text-align: right;">512</td>
+<td style="text-align: right;">512</td>
+</tr>
+<tr>
+<td>Original Stage 12 offers differing from native PureTD</td>
+<td style="text-align: right;">74</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Candidate offers differing from native PureTD</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Take or pass disagreements</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/stage12.rs">Stage 12 money evaluator</a> passes the scalar outputs to the <a href="https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/cube.rs">general cube decision</a>. It offers only if the smaller of double/take and double/pass exceeds no-double. The <a href="https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/puretd.rs">PureTD adapter</a> enables bounded leaf values. All 74 missed offers had no-double above +1 and a predicted pass. Another 28 values were below −1. Clamping centered no-double to [−1, +1] for comparison brought the largest difference below 0.00000036. Double/take differed by less than 0.000001 and double/pass was always one.</p>
+<p>At no-double = 1 and double/take &gt; 1, clamping alone still leaves Stage 12 playing on. <a href="https://github.com/HendrikReh/puretd/blob/1ee867cde9af5d30f75632e0949490af08ed47b3/rust/puretd-search/src/expectimax/types.rs">Native PureTD</a> doubles on a predicted pass. Keep the distinction between action and equity explicit. The <a href="https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/match_analysis.rs">analysis comparison</a> prefers no-double on equality. A play correction must also address that tie in recommendations without inventing extra equity or changing the receiver's choice.</p>
+<h2 id="independent-rollout-results">Independent rollout results</h2>
+<p>On December 16, 2026, <code>centered-cube-126-01</code> compared both choices on all 74 changes. The <code>stage12_cube_referee</code> example used TachiAI with the local BGBlitz <code>v6_192_nf</code> weights, 1-ply checker and cube decisions, and 1,296 pairs of full games per root. Each pair shares its dice after the root choice. Every ordered pair of first and second rolls occurs once. After a take, the opponent owns the two-cube. Later redoubles are allowed. A pass pays the current cube. An unturned Jacoby game pays a single even on a gammon or backgammon.</p>
+<p>The receiver minimizes the two <strong>mean</strong> double equities. Thus the change in PR at a changed offer is <code>500 × (mean no-double − min(mean double/take, 1))</code>. The 438 agreements each contribute zero. This estimates a difference between policies. Absolute PR requires grading additional choices.</p>
+<table>
+<thead>
+<tr>
+<th>Sample</th>
+<th style="text-align: right;">Cash minus original Stage 12 offer PR</th>
+<th style="text-align: right;">Paired 95% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All 512 offers</td>
+<td style="text-align: right;">−2.7496</td>
+<td style="text-align: right;">[−3.9711, −1.6856]</td>
+</tr>
+<tr>
+<td>Only the 74 changes</td>
+<td style="text-align: right;">−19.0242</td>
+<td style="text-align: right;">[−25.9846, −12.5748]</td>
+</tr>
+</tbody>
+</table>
+<p>All 74 mean double/take equities exceeded one. Cash improved 43 estimates, tied 28 and worsened three. The largest estimated cost was 6.17 mEq. The intervals use 10,000 paired game bootstrap draws with seed 122, conditional on the referee and observed branch means. The independent referee reuses the Stage 12.6 positions. It gives no estimate of the rule's frequency with live cube ownership or of superiority over Stage 11R.</p>
+<h2 id="replay-recorded-jacoby-sessions">Replay recorded Jacoby sessions</h2>
+<p>Use the recorded-session test in <code>backend/src/engines/replay/recorded_cube.rs</code> to check the same rule through NeonDojo's SGF importer and engine adapter. The test removes the dice from each eligible checker event to recover the decision before rolling. It counts an explicit double once, including a double followed by a drop. After a take the original doubler rolls with an opponent-owned cube. The test separates responses, resignations, races and specialist routes. It probes centered cubes worth one and owned cubes worth two. It counts higher owned cubes separately.</p>
+<p>The local <code>recorded-centered-cube-126</code> audit kept two sources separate.</p>
+<ul>
+<li>The archived play sessions reproduced their saved event IDs. No eligible recorded decision triggered the correction. Use these sessions for replay checks only. Keep unfinished games out of completed-game statistics.</li>
+<li>Replaying all 512 GNUbg histories from <code>centered-cube-126-02</code> through the same importer reproduced 6,689 centered decisions and 4,467 owned controls at two. All 40 changes occurred at played doubles. The correction matched pinned PureTD at every centered decision, with no change to any owned offer or response. This includes the overlapping roots removed for the separate paired PR analysis.</li>
+</ul>
+<p>Build <code>stage12_cash</code> as shown below. Provide one JSON object per line on standard input with <code>sgf</code> containing the session text, <code>beavers</code> set to false and <code>uncapped</code> set to true. Verify these rules from the original session settings before supplying them. Neither a zero match length nor a missing beaver flag establishes them. The test rejects non-Jacoby games, setup nodes and custom cube caps. The optional <code>catalog_sha256</code> checks the saved event stream. Hash one line per event with game number, move number, kind, player, Position ID and Match ID, separated by single spaces and terminated by LF.</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_STAGE12_CASH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$CARGO_TARGET_DIR</span><span class="s2">/release/examples/stage12_cash"</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>engines::replay::recorded_cube::recorded_stage12_offers<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--<span class="w"> </span>--exact<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$VERIFIED_SESSIONS_JSONL</span><span class="s2">"</span>
+</code></pre></div>
+<p>The test prints aggregate counts. Keep session data, catalogs and local audit scripts in ignored <code>local-data/</code>. Never use private records for training or pool these checks with independent strength measurements.</p>
+<h2 id="compare-bot-play-with-saved-analysis">Compare bot play with saved analysis</h2>
+<p>Select <a href="../../neongammon-native/#experimental-stage-12"><code>stage12-cash</code></a> for new profiles. The native adapter applies the rule only to a direct 1-ply offer. When the rule changes an action, it records the raw no-double and double/take values in <code>jacoby_cash</code> and bounds no-double at the +1 pass value. This lets play, review and practice recommend double/pass while charging zero loss for either choice. Older evaluations without the marker keep their usual preference for waiting on a tie. A pending double still uses the original take and pass equities.</p>
+<p>Use the pinned assets from the developer setup below. The first test compares the original and corrected profiles on an affected offer from generated game 444 at 1 through 4 ply. The second runs the bot on each pre-roll decision and response, serializes and reloads the game analysis, and compares the recommendations. Supply the verified sessions described above. For a single game, the optional <code>expected_cash_turns</code> array checks the exact zero-based checker turns where the offer changes.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>engines::neongammon::tests::cash_agrees_across_play_and_analysis_at_each_depth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--<span class="w"> </span>--exact<span class="w"> </span>--ignored
+<span class="nv">NEONDOJO_NEONGAMMON_MODEL</span><span class="o">=</span>stage12-cash<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>play::neongammon::cash_replay::cash_matches_saved_analysis<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--<span class="w"> </span>--exact<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$VERIFIED_SESSIONS_JSONL</span><span class="s2">"</span>
+</code></pre></div>
+<p>Run <code>centered-cube-126-04</code> found no disagreements in 13,919 offer decisions and 674 replies across the same 512 games. All 40 changes occurred at the expected turns. Ten separate test prefixes replaced the affected double/take with a roll and stopped after the checker move. Each recommended double/pass and scored waiting at zero loss. The archived sessions also agreed. On game 444, both paths matched original Stage 12 at depths 2 through 4. This verifies one deeper position. Keep the replays separate from strength measurements.</p>
+<h2 id="reproduce-the-comparison">Reproduce the comparison</h2>
+<p>Use the <a href="../../neongammon-native/#developer-setup">Stage 12 developer setup</a> and the <a href="https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision">pinned PureTD revision</a>. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> and <code>NEONDOJO_PURETD_HOME</code> to the verified assets. The referee uses <code>BGBLITZ_HOME</code> or <code>/Applications/BGBlitz</code>. Use Python with NumPy. Set <code>ARCHIVE</code> to the local Stage 12.6 archive and <code>OUT</code> to a new ignored experiment directory.</p>
+<p>From the NeonDojo checkout, run the focused tests and build both examples.</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">CARGO_TARGET_DIR</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/target"</span>
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage12_cash<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--example<span class="w"> </span>stage12_cube_referee
+cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage12_cash<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--example<span class="w"> </span>stage12_cube_referee
+python3<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tools/test_stage12_centered.py
+</code></pre></div>
+<p>To verify the saved run with Python and NumPy alone, point <code>OUT</code> at the archived <code>centered-cube-126-01/study</code> directory. This reads the original actions and paired rollout means, checks the hashes and recalculates both estimates and intervals.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/stage12_centered.py<span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVE</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OUT</span><span class="s2">"</span><span class="w"> </span>--audit
+</code></pre></div>
+<p>Check the <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac">shared Mac reservation</a> and reuse the completed run when inputs match. After reserving a new run, invoke the <code>stage12_centered.py</code> driver with a new output directory.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/stage12_centered.py<span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVE</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$CARGO_TARGET_DIR</span><span class="s2">/release/examples"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OUT</span><span class="s2">"</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">4</span>
+</code></pre></div>
+<p>The driver checks <code>cube-test/results.json</code>, <code>money-holdout/cases.json</code>, <code>money-holdout/decisions.jsonl</code> and the referee weights. It checks row identity and original picks, then sends only the board and seed to TachiAI. Seed each root with <code>127000001 + 10000 × game</code>. Fail the comparison on any missing trial or game exceeding 512 half-moves. Keep <code>actions.jsonl</code>, <code>rollouts.json</code> and <code>results.json</code> local. Finish the reservation with the report.</p>
+<h2 id="games-with-live-doubling">Games with live doubling</h2>
+<p>On December 16, 2026, <code>centered-cube-126-02</code> tested the frozen offer rule in 512 new GNUbg self-play games with the cube active from the opening. The players used native cubeful 1-ply for both checker and cube decisions. Money play used Jacoby without beavers, no cap and no automatic doubles. Neither Stage 12 nor the rollout referee selected the game moves.</p>
+<p>The replay checked the starting board, dice, legal moves, side on roll, cube value and owner on each of 21,162 turns. Opening rolls and the 6,731 turns on which the opponent owned the cube were ineligible. A take transferred ownership and doubled the value before the checker play. A pass ended the game before a roll. The games contained 364 first takes and 148 first passes, then 74 takes and 88 passes on redoubles. The histories are engine self-play. They give no evidence about the distribution of offers in human games.</p>
+<h3 id="what-counted">What counted</h3>
+<p>There were 6,689 centered offer opportunities in ordinary contact (Stage 11R slots 1–16). Before evaluating policies the study excluded 2,400 whose root or any legal successor overlapped an earlier board in either orientation. Since a cube decision precedes the roll, we checked all 21 possible rolls, including for passes. The exclusion set contained 14,473,134 board identities from the <a href="../stage126/#independent-checks">prior studies</a>. The complete history of parent training is unavailable.</p>
+<p>The primary sample retained <strong>4,289 opportunities from 474 games</strong>, including 3,865 holds, 301 takes and 123 passes. The denominator counts occurrences, including repeats, forced checker plays and agreements. It contains 4,106 distinct board identities after orientation normalization. The other 38 games had no retained decision. Keep the entire 512-game stream, including its successors, outside training and model selection.</p>
+<h3 id="standalone-and-pinned-puretd">Standalone and pinned PureTD</h3>
+<p>We used the standalone <code>puretd_rs.RustEngine</code> with its default leaf handling at native 0-ply and the same cubeful money export. On all 4,289 cases its three raw equities agreed with Stage 12 at NeonGammon 1-ply. The offer rule made the difference. Stage 12 played on with no-double above +1 and a predicted pass on 40 turns in 40 games. GNUbg doubled on every one of them, receiving 30 passes and ten takes. Stage 11R also doubled on all 40.</p>
+<ul>
+<li>The correction matched the standalone and pinned PureTD actions on all 4,289 decisions, and on all 6,689 before overlap filtering. The separate standalone replay also matched the pilot's 512 centered and 512 owned actions after correction.</li>
+<li>The rule preserved all 6,908 owned offers and all 674 actual responses. On the 4,933 owned ordinary contact controls, the unmodified Stage 12 actions also agreed with standalone PureTD. The pinned probe checks the 4,467 owned two-cubes in this group.</li>
+<li>The 2,297 decisions outside ordinary contact retained the original actions by construction. The sample contained no Snake slot. This does not certify the other contexts for deployment.</li>
+</ul>
+<h3 id="independent-cubeful-rollouts">Independent cubeful rollouts</h3>
+<p>TachiAI played 1,296 pairs of full games on each of the 134 disagreements across the four offer policies, with the <a href="#independent-rollout-results">pilot settings</a>. We compared the two branch means before selecting the receiver's best response. The remaining 4,155 agreements contribute zero. The primary result uses <strong>173,664 pairs</strong> and all 4,289 decisions.</p>
+<table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th style="text-align: right;">Signed difference in offer PR</th>
+<th style="text-align: right;">95% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Corrected minus original Stage 12</td>
+<td style="text-align: right;">−0.429</td>
+<td style="text-align: right;">[−0.607, −0.265]</td>
+</tr>
+<tr>
+<td>Corrected minus Stage 11R</td>
+<td style="text-align: right;">−0.292</td>
+<td style="text-align: right;">[−0.468, −0.124]</td>
+</tr>
+<tr>
+<td>Corrected minus standalone PureTD</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">All choices identical</td>
+</tr>
+</tbody>
+</table>
+<p>Negative favors the correction. The intervals resample games with replacement 10,000 times using seed 122, conditional on the rollout means. The headline comparison averages over this history distribution. It does not estimate overall player PR, game win rate or how the history distribution would change if the new policy played both sides.</p>
+<p>Of the 40 changes, 36 improved, one tied and three scored worse. The two rollout means that favored a take still favored doubling over playing on. The correction never changes the response. The three adverse estimates were +16.20, +20.83 and +23.92 mEq of current-cube equity loss.</p>
+<h3 id="regression-checks">Regression checks</h3>
+<p>The three earlier adverse pilot positions received ten additional blocks of 1,296 pairs each. In the original order by game index the new costs were −10.11, +0.93 and −1.85 mEq. The blocks stayed separate from the primary comparison.</p>
+<p>The follow-up <code>centered-cube-126-03</code> used 20 fresh blocks per adverse live case, or 25,920 paired games each. The 95% intervals below resample blocks 20,000 times with seed 12603. These cases were selected because the first estimates were unfavorable. The new results describe these roots only. They never replace scores in the primary estimate.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Initial cost in mEq</th>
+<th style="text-align: right;">Repeat cost in mEq</th>
+<th style="text-align: right;">Exploratory 95% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">+16.20</td>
+<td style="text-align: right;">−14.31</td>
+<td style="text-align: right;">[−22.80, −5.32]</td>
+</tr>
+<tr>
+<td style="text-align: right;">+20.83</td>
+<td style="text-align: right;">−3.97</td>
+<td style="text-align: right;">[−12.73, +3.90]</td>
+</tr>
+<tr>
+<td style="text-align: right;">+23.92</td>
+<td style="text-align: right;">+14.70</td>
+<td style="text-align: right;">[−7.25, +36.34]</td>
+</tr>
+</tbody>
+</table>
+<p>Retain the last position as an unresolved regression. Its mean no-double value was 1.0147, double/take 1.0366 and double/pass 1.0. A rollout includes later cube decisions. The static network's bound on the unturned leaf does not constrain the mean payoff of the whole game.</p>
+<h3 id="why-the-rule-stays-experimental">Why the rule stays experimental</h3>
+<p>On the 40 changed positions the unmodified Stage 12 bot offered on zero at 1-ply, 38 at 2-ply and 37 at 3-ply. Standalone PureTD offered on all 40 at native 0-, 1- and 2-ply. These deeper checks describe a sample selected at 1-ply. They cannot establish a benefit from changing deeper searches.</p>
+<p>The Stage 12 bot and the recommendation inferred from the three equities agreed before the correction. A bot-only change would leave <strong>40 inconsistent recommendations</strong> at 1-ply. Bounding no-double to +1 still produces 40 ties under the <a href="https://github.com/HendrikReh/neondojo/blob/cb8ff39d2c6f5d8c36d6bb2f219c7461477f8cee/backend/src/match_analysis.rs#L336-L358">original analysis comparison</a>. The opt-in profile resolves these ties for both play and analysis. The whole-game results below cover uncapped Jacoby money games without beavers. Keep other rules, Snake, races and bearoffs as separate controls before considering adoption.</p>
+<h3 id="reproduce-the-live-study">Reproduce the live study</h3>
+<p>Use Python 3.12 or later with NumPy and standalone <code>puretd_rs</code>, the pinned assets above and GNUbg with embedded Python. Set <code>ARCHIVES</code> to NeonDojo's ignored <code>local-data</code> directory, which holds the 12.5 and 12.6 archives and <code>centered-cube-126-01</code>. The two live-study archives are <code>centered-cube-126-02</code> and <code>centered-cube-126-03</code>. Keep them outside version control.</p>
+<p>To audit the primary result without running any engines, check the stored games, decision identities, hashes, seeds, trial counts and intervals.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/stage12_live_cube.py<span class="w"> </span>audit<span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">/centered-cube-126-02"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span>
+</code></pre></div>
+<p>For a new reproduction first reserve the Mac. Use a fresh ignored directory as <code>DATA</code>. Copy the frozen <code>examples</code> directory from the live study into it. This supplies the original 12.5 legal generator, 12.6 bot and both pilot binaries. The run used GNUbg 1.08.003 with seed 12620161216, 512 consecutive game indices from zero and the standard non-double opening. The generator logs no dice on a pass. The original source snapshots precede formatting and are retained with the game manifest.</p>
+<div class="highlight"><pre><span></span><code><span class="k">for</span><span class="w"> </span>step<span class="w"> </span><span class="k">in</span><span class="w"> </span>generate<span class="w"> </span>freeze<span class="w"> </span>policies<span class="w"> </span>review<span class="w"> </span>summarize<span class="w"> </span>audit<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>python3<span class="w"> </span>tools/neongammon/stage12_live_cube.py<span class="w"> </span><span class="s2">"</span><span class="nv">$step</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span>
+<span class="k">done</span>
+</code></pre></div>
+<p>The live referee seed starts at 260000001 and advances by 10,000 per disagreement in game and turn order. The earlier pilot repeats start at 900000001 with the same stride per block. The separate sensitivity run starts at 1200000001. The archived <code>depth_check.py</code> and <code>depth-probe/</code> in 02 contain the supplemental diagnostic. The separate repeat script, block means and checksums are in 03. Finish the reservation with the decision and the local report.</p>
+<h2 id="whole-game-strength-and-deeper-search">Whole-game strength and deeper search</h2>
+<p>Run <code>centered-cube-126-05</code> compared new games played from the opening under <code>stage12-cash</code> and <code>stage12</code>. Both sides used the versioned app adapter with full-strength checker and cube decisions. The cube was live under uncapped Jacoby rules without beavers. Each comparison kept the same opponent, seat and sequence of dice. Both profiles took each seat. Every checker move had to be legal. A game with no correction had to reproduce the complete action and board history.</p>
+<p>The measure is <strong>additional points per 1,000 money games</strong>. Positive favors the correction. The primary comparison gives equal weight to the two 1-ply opponents. The 95% intervals resample paired dice streams 10,000 times within each opponent group, keeping the seats together. A 2-ply opponent and a control with both sides at 2 ply are separate checks. These are fresh dice streams. Openings can recur, and the complete parent training corpus is unavailable.</p>
+<table>
+<thead>
+<tr>
+<th>Opponent</th>
+<th style="text-align: right;">Pairs</th>
+<th style="text-align: right;">Offers changed</th>
+<th style="text-align: right;">Points gained</th>
+<th style="text-align: right;">Gain per 1,000 games</th>
+<th style="text-align: right;">95% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stage 11R at 1 ply</td>
+<td style="text-align: right;">8,192</td>
+<td style="text-align: right;">437</td>
+<td style="text-align: right;">49</td>
+<td style="text-align: right;">+5.98</td>
+<td style="text-align: right;">−2.81 to +14.77</td>
+</tr>
+<tr>
+<td>Stage 12 at 1 ply</td>
+<td style="text-align: right;">8,192</td>
+<td style="text-align: right;">332</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">+3.66</td>
+<td style="text-align: right;">−1.59 to +9.40</td>
+</tr>
+<tr>
+<td>Both 1-ply opponents</td>
+<td style="text-align: right;">16,384</td>
+<td style="text-align: right;">769</td>
+<td style="text-align: right;">79</td>
+<td style="text-align: right;">+4.82</td>
+<td style="text-align: right;">−0.31 to +10.01</td>
+</tr>
+<tr>
+<td>Stage 12 at 2 ply</td>
+<td style="text-align: right;">512</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">+13.67</td>
+<td style="text-align: right;">−11.72 to +41.02</td>
+</tr>
+</tbody>
+</table>
+<p>The first result is inconclusive. The 2-ply control produced identical trajectories in all 32 pairs. The correction only runs at 1 ply.</p>
+<h3 id="independent-confirmation">Independent confirmation</h3>
+<p>After the first interval crossed zero, we fixed a single larger test, <code>centered-cube-126-06</code>. It used the same executable, opponents, rules and paired analysis with new streams of dice. The results below stand alone.</p>
+<table>
+<thead>
+<tr>
+<th>Opponent</th>
+<th style="text-align: right;">Pairs</th>
+<th style="text-align: right;">Offers changed</th>
+<th style="text-align: right;">Points gained</th>
+<th style="text-align: right;">Gain per 1,000 games</th>
+<th style="text-align: right;">95% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stage 11R at 1 ply</td>
+<td style="text-align: right;">32,768</td>
+<td style="text-align: right;">1,605</td>
+<td style="text-align: right;">218</td>
+<td style="text-align: right;">+6.65</td>
+<td style="text-align: right;">+2.38 to +10.96</td>
+</tr>
+<tr>
+<td>Stage 12 at 1 ply</td>
+<td style="text-align: right;">32,768</td>
+<td style="text-align: right;">1,288</td>
+<td style="text-align: right;">58</td>
+<td style="text-align: right;">+1.77</td>
+<td style="text-align: right;">−1.59 to +5.16</td>
+</tr>
+<tr>
+<td>Equally weighted</td>
+<td style="text-align: right;">65,536</td>
+<td style="text-align: right;">2,893</td>
+<td style="text-align: right;">276</td>
+<td style="text-align: right;"><strong>+4.21</strong></td>
+<td style="text-align: right;"><strong>+1.56 to +6.99</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The correction improved average points against this mix. The gain against original Stage 12 alone remains uncertain. Stage 11R took 286 of the newly offered doubles. Original Stage 12 passed every one. Scores improved in 406 pairs and worsened in 525. The other 64,605 tied. The size of the wins outweighed the more frequent losses.</p>
+<h3 id="independent-rollouts-and-deeper-cube-decisions">Independent rollouts and deeper cube decisions</h3>
+<p>The first half of each primary seed range supplied 64 ordinary centered offers sampled without regard to the 1-ply recommendation. The other half supplied 64 offers where the action changed. Each group includes 32 positions per opponent with at most one position per dice stream. We rejected overlaps with 19,872,424 prior position identities and earlier selections, including legal successors on all 21 rolls and both orientations.</p>
+<p>TachiAI v6_192_nf played 1,296 pairs of full games per position at 1 ply. The estimated value of offering is the smaller of mean double/take and one. On the 64 <strong>changed</strong> positions, doubling gained <strong>82.22 mEq</strong> per offer over waiting, with 95% interval +63.51 to +101.55. It improved 54 estimates, tied two and lost eight. The interval resamples roots within opponent groups and conditions on the rollout means. In the separate unselected group, just one of 64 offers changed, giving an estimated gain of 1.13 mEq per offer across that group. The selected estimate does not describe the average game.</p>
+<table>
+<thead>
+<tr>
+<th>Search</th>
+<th style="text-align: right;">Doubles on unselected offers</th>
+<th style="text-align: right;">Doubles on affected offers</th>
+<th style="text-align: right;">Differences between profiles on new offers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 ply</td>
+<td style="text-align: right;">10/64</td>
+<td style="text-align: right;">64/64</td>
+<td style="text-align: right;">65/128</td>
+</tr>
+<tr>
+<td>2 ply</td>
+<td style="text-align: right;">10/64</td>
+<td style="text-align: right;">58/64</td>
+<td style="text-align: right;">0/128</td>
+</tr>
+<tr>
+<td>3 ply</td>
+<td style="text-align: right;">11/64</td>
+<td style="text-align: right;">58/64</td>
+<td style="text-align: right;">0/128</td>
+</tr>
+<tr>
+<td>4 ply</td>
+<td style="text-align: right;">4/12</td>
+<td style="text-align: right;">12/12</td>
+<td style="text-align: right;">0/24</td>
+</tr>
+</tbody>
+</table>
+<p>The table shows <code>stage12-cash</code>. At 4 ply we used the first 12 interleaved positions in each frozen group. The three earlier regression positions were additional controls. The corrected profile offered on all three at every depth. Its bot and analysis recommendations agreed throughout. From 2 through 4 ply, both profiles returned identical actions and equities. The evidence supports keeping the correction confined to 1 ply. There is no measured gain from switching profiles at greater depth.</p>
+<h3 id="cross-family-and-deeper-opponents">Cross-family and deeper opponents</h3>
+<p>Run <code>centered-cube-126-07</code> used 39,040 fresh dice streams for <strong>78,080 pairs</strong> (156,160 games). The two profiles stayed at 1 ply on checker and cube decisions. Each opponent used the listed depth for both. TachiAI v6_192_nf had served as a rollout referee. Here it played full games using its normal money bot, including its own doubles, takes and passes. The score comes from the game payout.</p>
+<table>
+<thead>
+<tr>
+<th>Opponent</th>
+<th style="text-align: right;">Pairs</th>
+<th style="text-align: right;">New doubles</th>
+<th style="text-align: right;">Takes</th>
+<th style="text-align: right;">Points gained</th>
+<th style="text-align: right;">Gain per 1,000 games</th>
+<th style="text-align: right;">95% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TachiAI at 1 ply</td>
+<td style="text-align: right;">65,536</td>
+<td style="text-align: right;">3,762</td>
+<td style="text-align: right;">616</td>
+<td style="text-align: right;">+553</td>
+<td style="text-align: right;"><strong>+8.44</strong></td>
+<td style="text-align: right;"><strong>+5.51 to +11.38</strong></td>
+</tr>
+<tr>
+<td>TachiAI at 2 ply</td>
+<td style="text-align: right;">8,192</td>
+<td style="text-align: right;">422</td>
+<td style="text-align: right;">61</td>
+<td style="text-align: right;">+88</td>
+<td style="text-align: right;">+10.74</td>
+<td style="text-align: right;">+2.20 to +19.65</td>
+</tr>
+<tr>
+<td>Stage 12 at 2 ply</td>
+<td style="text-align: right;">4,096</td>
+<td style="text-align: right;">209</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">−19</td>
+<td style="text-align: right;">−4.64</td>
+<td style="text-align: right;">−16.11 to +6.84</td>
+</tr>
+<tr>
+<td>TachiAI at 3 ply</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">+6</td>
+<td style="text-align: right;">+23.44</td>
+<td style="text-align: right;">−11.72 to +78.12</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The 1-ply correction gained points against 1-ply TachiAI</strong>, the primary comparison. Its passes contributed 361 points and its takes 192. Intervals use 10,000 paired resamples of whole dice streams within each opponent group, with seed 12607. The secondary comparison weighted the two 2-ply opponents equally and gave <strong>+3.05 points per 1,000 games (−4.15 to +10.25)</strong>. At 3 ply, the final score changed in just four pairs. These deeper results remain inconclusive.</p>
+<p>Against 2-ply Stage 12 the corrected profile won 19 more games and earned 19 fewer points. Stage 12 passed 208 of the 209 extra doubles. Cashing recovered 72 points across 19 avoided losses and cost 91 points across 57 games where waiting earned more than one point. Another 132 passes earned the same point either way. The single take also tied. This sample is eight times larger than the earlier 512 pairs and uses separate dice. Keep the results separate.</p>
+<p>The runner reused an opponent decision only for identical inputs within one pair. Replaying 610 candidate games with a fresh cache reproduced every history. All 73,675 pairs without a correction matched. The updated runner also reproduced eight archived control pairs from 05, excluded from these totals. A second scoring script verified the seat signs, payouts and totals.</p>
+<p>Keep <code>stage12-cash</code> opt-in. The gain against TachiAI supports the existing rule in the tested money games. Preserve the 1-ply eligibility conditions, the deeper search policy and the Stage 11R default.</p>
+<h3 id="does-the-correction-cash-too-early">Does the correction cash too early?</h3>
+<p><strong>Cashing was better on average in this development sample.</strong> The earlier comparison measured points over whole games. A larger win after waiting in one game could reflect the dice. In <code>centered-cube-126-08</code> we returned to the moment of the offer and replayed the same decision on new dice.</p>
+<p>We played 2,048 new pairs against original Stage 12 at 2 ply. Of 90 additional doubles, the opponent passed 88. We selected 64 of these positions without consulting the game payouts, 32 per half of the seed range. Each came from a different stream. We screened each board and every legal successor across 21 rolls in both orientations against the earlier exclusion sets, 162,898 recorded boards and their successors, and the other selected positions. Twelve candidates overlapped the recorded boards or their successors. Some earlier game histories survive only as digests and samples. We cannot exclude every recurrence.</p>
+<p>The immediate double secured <strong>one point</strong> in every selected position. We forced a wait on this turn only, then resumed <code>stage12-cash</code> at 1 ply. A second continuation followed original Stage 12 at 1 ply on the same dice. Both faced the same 2-ply checker and cube opponent. Each position supplied two blocks of 36 equally likely first rolls including doubles, with independent dice afterward. The 95% intervals resample all 64 positions 10,000 times, preserving all rolls within each position.</p>
+<table>
+<thead>
+<tr>
+<th>Continuation</th>
+<th style="text-align: right;">Points per offer relative to cashing</th>
+<th style="text-align: right;">95% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Wait once, then resume the correction</td>
+<td style="text-align: right;">−0.0688</td>
+<td style="text-align: right;">−0.1155 to −0.0241</td>
+</tr>
+<tr>
+<td>Continue with original Stage 12</td>
+<td style="text-align: right;">−0.1172</td>
+<td style="text-align: right;">−0.1695 to −0.0640</td>
+</tr>
+</tbody>
+</table>
+<p>In the 4,608 single-turn delays, the roller gained 1,148 points in 724 plays, lost 1,465 in 399 and tied in 3,485. <strong>Waiting improved more scores than it reduced, but cost 317 points overall.</strong> Results by the first accepted double show where the losses came from. The players could not know these events at the decision.</p>
+<table>
+<thead>
+<tr>
+<th>After waiting</th>
+<th style="text-align: right;">Plays</th>
+<th style="text-align: right;">Extra points won</th>
+<th style="text-align: right;">Points given up</th>
+<th style="text-align: right;">Net</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No one accepted a double</td>
+<td style="text-align: right;">3,555</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">140</td>
+<td style="text-align: right;">−140</td>
+</tr>
+<tr>
+<td>The opponent accepted the roller’s later double</td>
+<td style="text-align: right;">980</td>
+<td style="text-align: right;">1,101</td>
+<td style="text-align: right;">1,141</td>
+<td style="text-align: right;">−40</td>
+</tr>
+<tr>
+<td>The roller accepted the opponent’s double</td>
+<td style="text-align: right;">73</td>
+<td style="text-align: right;">47</td>
+<td style="text-align: right;">184</td>
+<td style="text-align: right;">−137</td>
+</tr>
+</tbody>
+</table>
+<p>The two blocks lost 108 and 209 points. The correction acted again later in 2,122 plays. Resuming it after the forced wait gained 0.0484 points per offer (0.0200 to 0.0775) over continuing with original Stage 12. A proposed 2-ply check would have deferred only twice in 64 positions. Both averaged exactly one point after waiting. This is too little evidence to recommend the extra search.</p>
+<p>The separate TachiAI 1-ply referee played 1,296 pairs per position. Its offer value was the smaller of one and mean double/take. The referee preferred taking in five positions. Waiting averaged −0.0804 points relative to offering (−0.0983 to −0.0633). The interval reflects variation across positions conditional on the rollout means.</p>
+<p>Waiting led in 19 positions overall and in both blocks at ten. Just two of those ten also favored waiting in the TachiAI comparison. Each of the two tied the immediate cash in 70 of 72 plays. We kept both for fresh repeats and excluded the development sample from training and qualification.</p>
+<h3 id="rechecking-the-two-apparent-exceptions">Rechecking the two apparent exceptions</h3>
+<p>Run <code>centered-cube-126-09</code> kept the boards and policies fixed and used fresh dice. The two positions were chosen after seeing the first results. We excluded all earlier trials. Each position supplied 36 independent batches of 72 plays per policy. The 97.5% intervals resample complete batches 10,000 times with seed 12609, allowing for two comparisons at a combined 95% level.</p>
+<table>
+<thead>
+<tr>
+<th>Position in selection order</th>
+<th style="text-align: right;">Higher / tied / lower payout after waiting</th>
+<th style="text-align: right;">Wait once minus cash per offer</th>
+<th style="text-align: right;">97.5% interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>32</td>
+<td style="text-align: right;">62 / 2,504 / 26</td>
+<td style="text-align: right;">−0.0131</td>
+<td style="text-align: right;">−0.0316 to +0.0046</td>
+</tr>
+<tr>
+<td>57</td>
+<td style="text-align: right;">131 / 2,368 / 93</td>
+<td style="text-align: right;">−0.0359</td>
+<td style="text-align: right;">−0.0660 to −0.0062</td>
+</tr>
+</tbody>
+</table>
+<p>Neither apparent gain repeated. Position 32 remains uncertain. Position 57 favored cashing. TachiAI also favored cashing at both positions, by 0.0075 and 0.0370 points respectively in 46,656 fresh paired rollouts per position. Keep the 1-ply correction unchanged. These selected cases cannot establish its playing strength over complete games.</p>
+<h3 id="reproduce-the-paired-games">Reproduce the paired games</h3>
+<p>Use the pinned assets from the developer setup and Python 3.13 or later with NumPy. Set <code>ARCHIVES</code> as for the live study. Preserve the earlier split manifests, legal-move probe and TachiAI binary under <code>centered-cube-126-02</code>. Run from the checkout root with the verified NeonGammon and PureTD assets in the environment. Use a fresh ignored directory, write the plan and <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac">reserve the Mac</a> first.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>cash_strength<span class="w"> </span>--no-run
+</code></pre></div>
+<p>Set <code>RUNNER</code> to the test executable printed by Cargo. The ignored test accepts one job on standard input. The Python driver runs it in batches and verifies the executable digest before reusing completed games.</p>
+<div class="highlight"><pre><span></span><code><span class="k">for</span><span class="w"> </span>step<span class="w"> </span><span class="k">in</span><span class="w"> </span>games<span class="w"> </span>freeze<span class="w"> </span>review<span class="w"> </span>audit<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>python3<span class="w"> </span>tools/neongammon/stage12_strength.py<span class="w"> </span><span class="s2">"</span><span class="nv">$step</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER</span><span class="s2">"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span>
+<span class="k">done</span>
+</code></pre></div>
+<p>To audit the separate confirmation, use an absolute <code>ARCHIVES</code> path. Run the launcher from its own directory so it imports the frozen 05 driver first. It checks the original driver and executable hashes, then audits the frozen shards. The two confirmation groups use 16,384 streams each, starting at 1260600000 and 1260620000. The game generator uses the locked Rust <code>StdRng</code> and rerolls tied opening dice.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">SRC</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/tools/neongammon"</span>
+<span class="nv">OLD</span><span class="o">=</span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">/centered-cube-126-05/sources"</span>
+<span class="o">(</span>
+<span class="w">  </span><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">/centered-cube-126-06"</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span>
+<span class="w">  </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$OLD</span><span class="s2">:</span><span class="nv">$SRC</span><span class="s2">"</span><span class="w"> </span>python3<span class="w"> </span>confirm.py<span class="w"> </span><span class="s2">"</span><span class="nv">$OLD</span><span class="s2">/runner"</span>
+<span class="o">)</span>
+</code></pre></div>
+<p>The driver stores game scores, action and checker history digests, pre-roll samples and the first changed offer for each pair. The audit checks seed and seat coverage, terminal payouts, action changes, source digests, rollout seeds and depth coverage. Keep the data and all legal successors out of training. Finish the reservation with the decision and the local report.</p>
+<h3 id="reproduce-the-opponent-comparison">Reproduce the opponent comparison</h3>
+<p>For <code>centered-cube-126-07</code>, build the test executable as above. Use a separate <code>DATA</code> directory with a reserved plan. The runner needs the same licensed TachiAI weights and Bebop data as the referee in <code>$ARCHIVES/centered-cube-126-02/review.json</code>. Both home variables default to <code>/Applications/BGBlitz</code>. If you override the installation, set <code>BGBLITZ_HOME</code> and <code>NEONDOJO_BGBLITZ_HOME</code> to the same directory.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/stage12_opponents.py<span class="w"> </span>games<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER</span><span class="s2">"</span>
+python3<span class="w"> </span>tools/neongammon/stage12_opponents.py<span class="w"> </span>audit<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER</span><span class="s2">"</span>
+</code></pre></div>
+<p>The four stream ranges start at 1260700000, 1260740000, 1260750000 and 1260760000 in the order TachiAI 1 ply, TachiAI 2 ply, Stage 12 at 2 ply and TachiAI 3 ply. The driver locks the plan, study scripts, executable, TachiAI files, ranges and bootstrap seed in <code>inputs.json</code> before play. It hashes the completed game files in <code>shards.json</code> before scoring. For an existing archive, run only <code>audit</code> with its original runner and scripts. This rechecks the inputs, recomputes all scores and intervals from disk and compares them with <code>results.json</code>.</p>
+<h3 id="reproduce-the-timing-study">Reproduce the timing study</h3>
+<p>Use the test executable built above with the verified NeonGammon and PureTD assets. Keep the 12.5 and 12.6 exclusion manifests, the live histories and tools from 02, and the 05–07 game archives under <code>ARCHIVES</code>. The timing driver uses these archives to check for repeated positions. It also checks the TachiAI referee against the installation recorded in 02.</p>
+<p>For a new run, reserve the Mac with a separate plan in an ignored <code>DATA</code> directory. Run from the checkout root with NumPy and Python 3.13 or later.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/stage12_timing.py<span class="w"> </span>games<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER</span><span class="s2">"</span>
+python3<span class="w"> </span>tools/neongammon/stage12_timing.py<span class="w"> </span>audit<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER</span><span class="s2">"</span>
+</code></pre></div>
+<p>The driver locks the input digests before play. The 1,024 development streams start at 1260800000. Within each half of the seed range, it selects up to 32 eligible offers in order of the SHA-256 digest of <code>seed/seat</code>. It allows one position per stream. It stops if either half supplies fewer than 16 positions. <code>selection.json</code> records the positions and <code>roots.json</code> locks the file before the new rolls.</p>
+<p>For position index <code>i</code> starting at zero, the 72 continuations use seeds starting at <code>1260810000 + 100 × i</code>. The referee seed is <code>1700000001 + 10000 × i</code>. The driver locks the game and continuation file digests before scoring. To check a completed run, use only <code>audit</code> with its frozen driver and runner. It reconstructs the selection, checks every continuation and recalculates the intervals. Keep the development games, both board orientations and legal successors out of training and future qualification.</p>
+<p>For the separate case repeats, keep the 08 and 09 archives together. The 09 launcher uses the frozen 08 runner and drivers. It interleaves positions 32 and 57 in selection order with fresh continuation seeds starting at 1260900000 and referee seeds starting at 1750000001. From the checkout root, with an absolute <code>ARCHIVES</code> path, verify the recorded batches and results.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/tools/neongammon"</span><span class="w"> </span>python3<span class="w"> </span>-B<span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">/centered-cube-126-09/repeat.py"</span><span class="w"> </span>audit<span class="w"> </span><span class="s2">"</span><span class="nv">$ARCHIVES</span><span class="s2">"</span>
+</code></pre></div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

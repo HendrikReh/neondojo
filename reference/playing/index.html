@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/reference/playing/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Playing – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/playing/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1578,8 +1588,8 @@
 
 <h1 id="playing">Playing</h1>
 <p>For a first game, follow <a href="../../user-guide/playing/#starting-a-match">the Tutor walkthrough</a>.
-You need GNU Backgammon with embedded Python for live rules, even if a different
-engine plays against you. <a href="../../user-guide/settings-and-extras/#engines-on-this-computer">Check your installation</a>.</p>
+NeonDojo supplies live rules, dice and scoring for Two Humans, NeonGammon, PureTD and TachiAI.
+Only a GNUbg opponent needs GNU Backgammon with embedded Python. <a href="../../user-guide/settings-and-extras/#engines-on-this-computer">Check your installation</a> if you choose it.</p>
 <ul>
 <li>Set <strong>playing strength</strong> to change how well the <a href="#neongammon-difficulty-presets">opponent plays</a>.</li>
 <li>Pick a <a href="#playing-feedback-modes">feedback mode</a> to decide when you want advice.
@@ -1607,12 +1617,12 @@ engine plays against you. <a href="../../user-guide/settings-and-extras/#engines
 <tr>
 <td><strong>GNUbg</strong></td>
 <td>1–3 ply (default 1-ply)</td>
-<td>Also runs the rules, dice, scoring, and Crawford state for every match; requires its embedded Python module.</td>
+<td>Runs its own game loop and requires embedded Python.</td>
 </tr>
 <tr>
 <td><strong>PureTD</strong></td>
 <td>1–3 ply (native 0–2 ply; uses <code>play-2ply</code> at 3-ply)</td>
-<td>Embedded in process (0.1.5). Evaluates checker plays, cube actions, and resignations while GNUbg runs the game rules.</td>
+<td>Embedded in process (0.1.6). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules.</td>
 </tr>
 <tr>
 <td><strong>TachiAI</strong></td>
@@ -1672,7 +1682,7 @@ engine plays against you. <a href="../../user-guide/settings-and-extras/#engines
 <li><strong>Money games:</strong> Use the Jacoby rule and ordinary doubling, with beavers disabled and no target score. Each completed money game automatically saves a learning review under <a href="../study/#reports">Study → Reports</a>. <strong>Next game</strong> carries the score forward and clears the live move history panel; <strong>End session</strong> permanently closes the session while keeping its games and reports.</li>
 <li><strong>Pause &amp; resume:</strong> <strong>Pause match</strong> in the match bar saves the last confirmed checkpoint (score, dice, pending decision, engine settings) and moves the match to <strong>Match database → Paused Matches</strong>. If unconfirmed checker steps exist, NeonDojo asks whether to continue or discard them. Resuming restores the match to its previous database (falling back to <strong>Bot Matches</strong>, then <strong>Unsorted</strong>).</li>
 <li><strong>Archiving &amp; SGF:</strong> Bot matches archive automatically in <strong>Match database → Bot Matches</strong>. Playing restores the last active session on reopen (paused matches require explicit <strong>Resume match</strong>). <strong>Download SGF</strong> exports the match at any time. NeonDojo automatically declines bot resignation offers so games play out to a cube drop or bear-off.</li>
-<li><strong>Engine snapshots &amp; concurrency:</strong> Each session pins its <strong>Bot engine</strong>, <strong>Analysis engine</strong>, and <strong>Rules engine</strong> (GNUbg with embedded Python) versions, depths, and executable paths at creation. Starting a session while a benchmark holds or awaits exclusive engine access fails with a conflict. Playing and analysis use separate NeonGammon workers sharing the <a href="../settings/#settings-and-engines">host CPU budget</a>. Live NeonGammon and GNUbg turn actions enforce a 3-minute deadline; timeouts or engine errors preserve the last saved checkpoint for resumption.</li>
+<li><strong>Engine snapshots &amp; concurrency:</strong> Each session pins its <strong>Bot engine</strong>, <strong>Analysis engine</strong>, and <strong>Rules engine</strong> (NeonDojo or GNUbg) versions, depths, and executable paths at creation. Starting a session while a benchmark holds or awaits exclusive engine access fails with a conflict. Playing and analysis use separate NeonGammon workers sharing the <a href="../settings/#settings-and-engines">host CPU budget</a>. Live NeonGammon and GNUbg turn actions enforce a 3-minute deadline; timeouts or engine errors preserve the last saved checkpoint for resumption.</li>
 </ul>
 <h3 id="rolls-checker-moves-and-the-cube">Rolls, checker moves, and the cube</h3>
 <ul>
@@ -1704,16 +1714,16 @@ engine plays against you. <a href="../../user-guide/settings-and-extras/#engines
 </ul>
 <h3 id="resigning">Resigning</h3>
 <ul>
-<li><strong>Resign game:</strong> Available under <strong>More actions</strong> before rolling and while moving (disabled while the bot acts or a decision dialog is pending). Choose <strong>Single game</strong>, <strong>Gammon</strong>, or <strong>Backgammon</strong> to preview awarded points and projected score. The bot engine decides whether to accept; GNUbg applies accepted results. Refusal or cancellation preserves the checkpoint and unconfirmed steps.</li>
+<li><strong>Resign game:</strong> Available under <strong>More actions</strong> before rolling and while moving (disabled while the bot acts or a decision dialog is pending). Choose <strong>Single game</strong>, <strong>Gammon</strong>, or <strong>Backgammon</strong> to preview awarded points and projected score. The bot engine decides whether to accept. The game awards points for an accepted resignation. Refusal or cancellation preserves the checkpoint and unconfirmed steps.</li>
 <li><strong>Forfeit match:</strong> Available in the <strong>⋯</strong> menu, the resignation dialog, and the between-games dialog for unfinished point matches. Awards the bot the points needed to win the match, retains all completed games and moves, and records the conceding side in the <code>BTFORFEIT</code> SGF property.</li>
 </ul>
 <h3 id="animation-and-game-sounds">Animation and game sounds</h3>
 <ul>
 <li><strong>Animation:</strong> Opening rolls, bot turns, hits to the bar, bear-offs to the tray (stacks over five show a numeric count), and step undos animate smoothly with Core Video pacing on macOS. During a local checker flight, one click on a legal next source is queued. A queued step never confirms a turn. macOS Reduce Motion shortens playback. Use <strong>S</strong> or <strong>Skip playback</strong> to finish a bot animation or replay immediately.</li>
-<li><strong>Game sounds:</strong> Toggle immediately via <strong>Game sounds</strong> in the match bar or <strong>Settings → Playing → Game sounds</strong>. Plays bundled PCM WAV audio decoded from <code>sounds/</code> (<code>rollingDice.au</code>, <code>move.au</code>, <code>hit22.wav</code>, <code>double.au</code>). Loading checkpoints, hovering, undoing, and already-sounded confirmations stay silent; audio errors never interrupt play. To regenerate the bundled WAV files in <code>crates/neondojo-board/assets/play-sounds/</code>, run <code>python3 tools/prepare_play_sounds.py</code> with FFmpeg installed.</li>
+<li>Toggle <strong>Game sounds</strong> in the match bar for immediate control. In <a href="../settings/#sounds">Settings → Sounds</a>, turn game audio on or off, preview dice and checker sounds and choose a pair with <strong>Apply</strong>. <strong>Original</strong> uses <code>Roll 2d12.wav</code> and <code>checkerMove.wav</code>. Bear-offs use the checker sound. Hits and cube offers have separate sounds. Loading checkpoints, hovering, undoing, and already-sounded confirmations stay silent. Audio errors never interrupt play.</li>
 </ul>
 <h3 id="session-persistence-and-rules-engine">Session persistence and rules engine</h3>
-<p>Live play sessions run in process through <a href="../../development/api/"><code>BackendFacade</code></a> (<code>backend/src/play/</code>). For each bot action, NeonDojo restores the saved SGF in an isolated GNUbg rules process (with a 3-minute deadline), verifies the exact saved GNUbg ID, obtains GNUbg's complete 0-ply legal move list, asks the chosen bot engine (<code>neongammon</code>, <code>gnubg</code>, <code>puretd</code>, or <code>tachiai</code>) to decide, and commits the updated SGF and snapshot atomically under an optimistic revision check without holding any SQLite transaction open during engine execution. Complete legal checker paths with individual die steps are supplied directly to the interactive board.</p>
+<p>Live play sessions run in process through <a href="../../development/api/"><code>BackendFacade</code></a> (<code>backend/src/play/</code>). NeonDojo restores the board, dice, score, cube and Crawford state from the saved checkpoint. The Rust rules library generates legal turns and validates the chosen move. A GNUbg opponent uses its own rules process. The session saves the updated SGF and snapshot atomically under an optimistic revision check. Engine calls run outside SQLite transactions. Complete legal checker paths with individual die steps are supplied directly to the interactive board.</p>
 <hr />
 <h2 id="game-results-in-the-move-history">Game results in the move history</h2>
 <p>At the end of each completed game (in both Analysis and live Playing), the move history displays the winner, points won, calculation, and updated score — for example, <strong>Gammon (2) × Cube 2 = 4 points</strong>.</p>
@@ -1755,7 +1765,7 @@ engine plays against you. <a href="../../user-guide/settings-and-extras/#engines
 <li><strong>Live mode switching:</strong> The match bar preserves your position, dice order and unconfirmed steps when you change modes. Leaving unassisted Competition in a bot match requires confirmation. Once learning aids are used, switching back keeps that match out of ratings. In Tutor mode, editing <strong>Tutor warning threshold</strong> rechecks any pending warning immediately.</li>
 <li><strong>Coach interaction flow:</strong> When Coach intercepts a checker error or missed double, choose <strong>Continue</strong>, press <strong>Enter</strong>, or click your dice again to proceed — or use <strong>Try again</strong> (<strong>R</strong>) to change the decision. <strong>Explain</strong> (<strong>E</strong>) opens the alternatives. With the default <strong>All</strong> setting, each double, take and drop also shows Coach feedback (confirm with <strong>Continue</strong>, <strong>Enter</strong>, or clicking the cube). When a retry replaces an earlier choice, the move history records the first attempt and its loss underneath the played row.</li>
 <li><strong>Competition protections:</strong> Ongoing Competition matches reopen in Playing rather than Analysis, hide pip counts, and clear cached analysis if switched into Competition mid-match. They become available for review once the match or money game finishes. Until then <strong>Copy</strong> is unavailable for the match in <strong>Match database</strong>, so no copy can be analyzed or rated ahead of it.</li>
-<li><strong>Learning review &amp; first-attempt PR:</strong> Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is <code>500 × original normalized equity loss / native-relevant decisions</code> over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. Because this requires GNUbg's game statistics, reviews analyzed with NeonGammon, PureTD, or TachiAI omit first-attempt PR. The match database omits PR for any match that used learning aids.</li>
+<li><strong>Learning review &amp; first-attempt PR:</strong> Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is <code>500 × original normalized equity loss / native-relevant decisions</code> over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. NeonGammon, PureTD and TachiAI use NeonDojo PR v1. GNUbg supplies its own statistics. Incomplete coverage or no eligible choices leaves the rating blank. The match database omits PR for any match that used learning aids.</li>
 </ul>
 
 

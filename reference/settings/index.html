@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/reference/settings/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Settings, Engines &amp; Profiles – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/settings/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -790,6 +800,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#sounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sounds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ai-provider" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -823,6 +844,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#pr-calculation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PR calculation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#error-thresholds" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -849,6 +881,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         TachiAI
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tachiai-enhanced" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TachiAI Enhanced
       </span>
     </span>
   </a>
@@ -1459,6 +1502,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#sounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sounds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ai-provider" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1492,6 +1546,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#pr-calculation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PR calculation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#error-thresholds" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1518,6 +1583,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         TachiAI
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tachiai-enhanced" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TachiAI Enhanced
       </span>
     </span>
   </a>
@@ -1644,13 +1720,17 @@ whether a particular task needs extra software. The <a href="#ply-convention">pl
 explains why the same search can have different depth labels.</p>
 <hr />
 <h2 id="settings-and-engines">Settings and engines</h2>
-<p>Open <strong>Settings</strong> (<strong>⌘,</strong>) to access eight categories: <strong>General</strong>, <strong>Appearance</strong>, <strong>Analysis</strong>, <strong>Playing</strong>, <strong>Board</strong>, <strong>Engines</strong>, <strong>AI provider</strong>, and <strong>Profiles</strong>. Navigate categories with <strong>Up</strong>/<strong>Down</strong> and <strong>Home</strong>/<strong>End</strong>.</p>
+<p>Open <strong>Settings</strong> (<strong>⌘,</strong>) and choose from <strong>General</strong>, <strong>Appearance</strong>, <strong>Analysis</strong>, <strong>Playing</strong>, <strong>Sounds</strong>, <strong>Board</strong>, <strong>Engines</strong>, <strong>AI provider</strong>, and <strong>Profiles</strong>. Navigate categories with <strong>Up</strong>/<strong>Down</strong> and <strong>Home</strong>/<strong>End</strong>.</p>
 <ul>
 <li><strong>Apply</strong> saves the draft while keeping the current category open; <strong>Close</strong> or <strong>Escape</strong> returns to the workspace (prompting <strong>Apply</strong>, <strong>Discard draft</strong>, or <strong>Keep editing</strong> if changes remain unsaved).</li>
 <li><strong>General</strong> sets the interface language (English by default) and <strong>Player name</strong> for new games in the active configuration profile. <strong>My player profile</strong> selects the virtual player profile used for personal study and match history across all configuration profiles in the library. <a href="../library/#virtual-player-profiles">Virtual player profiles</a></li>
-<li><strong>Analysis</strong> configures the default <strong>Analysis engine</strong>, <strong>Default analysis profile</strong> (depth), default analysis scope, the four <strong>Error thresholds</strong>, opening books (<strong>Manage opening books</strong>), and a direct link to <strong>Benchmark</strong>.</li>
-<li><strong>Playing</strong> configures the default <strong>Engine for future games</strong>, playing strength, default match length (<strong>Money game</strong> or 3, 5, 7, 9, 11 points), checker color, default play mode (<strong>Competition</strong>, <strong>Training</strong>, <strong>Coach</strong>, <strong>Tutor</strong>), <strong>Open training analysis automatically</strong>, <strong>Game sounds</strong>, and <strong>Bear-off direction</strong> (<strong>Left</strong> or <strong>Right</strong>).</li>
+<li><strong>Analysis</strong> configures the default <strong>Analysis engine</strong>, <strong>Default analysis profile</strong> (depth), default analysis scope, <a href="#pr-calculation">PR calculation</a>, the four <strong>Error thresholds</strong>, opening books (<strong>Manage opening books</strong>), and a direct link to <strong>Benchmark</strong>.</li>
+<li><strong>Playing</strong> configures the default <strong>Engine for future games</strong>, playing strength, default match length (<strong>Money game</strong> or 3, 5, 7, 9, 11 points), checker color, default play mode (<strong>Competition</strong>, <strong>Training</strong>, <strong>Coach</strong>, <strong>Tutor</strong>), <strong>Open training analysis automatically</strong>, and <strong>Bear-off direction</strong> (<strong>Left</strong> or <strong>Right</strong>).</li>
+<li><a href="#sounds"><strong>Sounds</strong></a> controls game audio and the dice and checker recordings.</li>
 </ul>
+<h3 id="sounds">Sounds</h3>
+<p>Open <strong>Settings → Sounds</strong>, directly below <strong>Playing</strong>. <strong>Game sounds</strong> turns playback on or off for the current configuration. <strong>Preview</strong> plays one roll and two moves, even when game sounds are off. It leaves the selection unchanged. Another preview, switching categories or closing Settings stops the previous preview.</p>
+<p>Select <strong>Original</strong> or one of ten numbered pairs and click <strong>Apply</strong>. The pair is shared across profiles on this Mac and takes effect on the next roll or move, even in an open match. <strong>Discard draft</strong> keeps the saved pair. Bear-offs use the checker sound. Hits and cube offers keep their own sounds.</p>
 <h3 id="ai-provider">AI provider</h3>
 <p>Under <strong>Settings → AI provider → Connection</strong>, save your endpoint, model, reasoning effort and key. <strong>Assessment prompt</strong> manages your prompt library and the default shown first in <strong>Create AI assessment</strong>. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.</p>
 <ol>
@@ -1756,13 +1836,32 @@ explains why the same search can have different depth labels.</p>
 <td>Bit-exact BGBlitz</td>
 <td>4 / 2 (fixed)</td>
 </tr>
+<tr>
+<td><strong><a href="#tachiai-enhanced">TachiAI Enhanced</a></strong> <em>(optional)</em></td>
+<td><code>tachiai_enhanced</code></td>
+<td>1–4 ply</td>
+<td>1–4 ply</td>
+<td>1–4 ply</td>
+<td>2-ply</td>
+<td>—</td>
+<td>4 / 2 (fixed)</td>
+</tr>
 </tbody>
 </table>
 <ul>
 <li><strong>NeonGammon</strong> (<code>neongammon</code>) is NeonDojo's in-process Rust port of NeonGammon 5.0.0. Its networks and bearoff database ship inside <code>NeonDojo.app</code>, are SHA-256 verified before first use, and require no Python environment. Its 2–4 ply searches and game analyses run deterministically across the configured thread count. The former Python engine (<code>bgsage</code>) was retired on December 5, 2026 (<a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a>).</li>
-<li><strong>GNUbg</strong> (<code>gnubg</code>) is required for GNUbg analysis, MAT conversion, and play rules (playing also requires GNUbg's embedded Python module).</li>
+<li><strong>NeonGammon Stage 12</strong> is an <a href="../../neongammon-native/#experimental-stage-12">experimental evaluator</a> enabled at launch for new NeonGammon profiles. Stage 11R remains the default.</li>
+<li><strong>GNUbg</strong> (<code>gnubg</code>) is optional. Use <strong>Check installation</strong> to verify its executable and weights when selecting GNUbg. Playing against GNUbg also requires its embedded Python module.</li>
 <li><strong>2-ply + Top-2 (10 mEq)</strong> is available for NeonGammon at 2-ply (incompatible with difficulty presets): in contact positions where the two leading checker plays are within <code>0.010</code> equity at 2-ply, both are re-evaluated at 3-ply.</li>
 </ul>
+<h3 id="pr-calculation">PR calculation</h3>
+<p>Choose <strong>Settings → Analysis → PR calculation</strong> and select <strong>Apply</strong>. The choice belongs to the active configuration profile. It updates local match and game statistics, the match list and player ratings using saved evaluations. You can switch back without running the engine again. The engine, analysis depth, individual errors, manual PR overrides and live first-attempt feedback stay unchanged.</p>
+<ul>
+<li><strong>Classic</strong> is the default. It keeps GNUbg's exported statistics or NeonDojo's original calculation for a built-in engine.</li>
+<li><strong>XG-style</strong> divides the total normalized equity lost by the number of counted decisions and multiplies by 500. In a one-point match the multiplier is 750. The adjustment applies to the rating only, including its checker and cube components. A game in a longer match keeps the multiplier of 500 even at double match point.</li>
+</ul>
+<p>XG-style PR excludes forced moves and checker choices whose saved equities span less than 0.001. The range includes the played move. For cube decisions it counts takes and passes separately. It excludes optional cashes within 0.001 of passing equity when the opponent should pass. It also excludes waiting when waiting is at least 0.200 better than doubling or both waiting and taking are below −0.900. Other actual doubles count.</p>
+<p>This follows the <a href="https://www.extremegammon.com/support.aspx">XG performance rating rules</a> using the selected engine's data. XG can flag moves during its search using information absent from the saved candidate list. Two engines can count different decisions even when they agree on the best move. The <strong>XG-style PR v1</strong> label identifies these results separately in the player history. Missing evaluations, insufficient saved data or a zero denominator leave the corresponding PR blank. Imported analysis entries retain their original coverage rules.</p>
 <h3 id="error-thresholds">Error thresholds</h3>
 <p>The four inclusive lower bounds in <strong>Settings → Analysis</strong> (normalized equity loss) must be strictly increasing, greater than <code>0</code>, and at most <code>1</code>:</p>
 <table>
@@ -1811,11 +1910,16 @@ explains why the same search can have different depth labels.</p>
 <ul>
 <li><strong>Capabilities:</strong> 1–4 ply analysis (positions, dice equity, matches, practice answers, play feedback), 1–4 ply bot play and engine duels, benchmarks, and bit-exact <a href="../analysis/#tachiai-rollouts">BGBlitz rollouts</a>. No difficulty presets or Top-2 search. Fixed 4 analysis / 2 play threads within the host CPU budget.</li>
 <li><strong>Bit-exact parity:</strong> Network evaluations, multi-ply search, candidate filters, match equity table, cube model, analysis values, and rollouts match BGBlitz bit for bit (with BGBlitz's cache off and noise 0), verified by <a href="../../development/testing/#tachiai-checks-against-bgblitz">TachiAI checks against BGBlitz</a>.</li>
-<li><strong>Analysis &amp; play details:</strong> Match search ranks by MWC; checker analyses list kept plays valued cubefully as BGBlitz's analyser does (adding any dropped played move evaluated alone at that depth; play feedback grades dropped moves at up to 2-ply, capped at the weakest kept move). As a bot, TachiAI makes BGBlitz's checker, cube, and resignation decisions (respecting Jacoby on centered-cube gammon resignations) while GNUbg drives game rules.</li>
+<li><strong>Analysis &amp; play details:</strong> Match search ranks by MWC; checker analyses list kept plays valued cubefully as BGBlitz's analyser does (adding any dropped played move evaluated alone at that depth; play feedback grades dropped moves at up to 2-ply, capped at the weakest kept move). As a bot, TachiAI makes BGBlitz's checker, cube, and resignation decisions (respecting Jacoby on centered-cube gammon resignations) while NeonDojo handles game rules.</li>
 <li><strong>Integrity:</strong> Selecting TachiAI or starting a job hashes the weight and bearoff files and checks the opening position; each job records install path, BGBlitz version, weight set, SHA-256 fingerprint, and port version, failing closed if files change on disk. <strong>About NeonDojo</strong> reports the detected BGBlitz version and weight set.</li>
 </ul>
+<h3 id="tachiai-enhanced">TachiAI Enhanced</h3>
+<p>Choose <strong>TachiAI Enhanced</strong> (<code>tachiai_enhanced</code>) for analysis or play at <strong>3-ply</strong> or <strong>4-ply</strong> to search the next cube opportunity explicitly. Both TachiAI modes read the same local BGBlitz installation and use the same checker search. You can save analyses from both modes side by side and select each one in <strong>Compare moves</strong>.</p>
+<p>The extra search applies when the player on roll can double, the opponent needs at most the current cube value, and the roller needs more than that value but at most twice as much. For example, at 2-away, 1-away after Crawford, a take puts the match at stake. Waiting lets the roller offer the cube next turn or play on for a gammon.</p>
+<p>Enhanced searches each player's 21 possible rolls, weighted by frequency. It chooses checker plays separately for waiting and for double/take. At the next cube opportunity it estimates the value of playing on from TachiAI's winning and gammon chances, discounting the chance to cash later in short bearoffs. At 4-ply it searches another roll on the best lines. The extra search can take longer and can change cube errors and performance ratings.</p>
+<p>Other scores, money games and depths below 3-ply use the original evaluation. For BGBlitz parity and <a href="../analysis/#tachiai-rollouts">position rollouts</a>, select <strong>TachiAI</strong>.</p>
 <h3 id="puretd">PureTD</h3>
-<p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.5</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
+<p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.6</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
 <ul>
 <li><code>cubeful_money_768_768_512_256_256.bin</code> (BGNV v2 5L-Wide cubeful money network)</li>
 <li><code>cubeless_prob5_768_768_512_256_256.bin</code> (BGNV v2 5L-Wide 5-outcome cubeless network)</li>
@@ -1827,9 +1931,10 @@ explains why the same search can have different depth labels.</p>
 <p>A packaged app looks nowhere else. Debug builds and tests also use <code>local-data/puretd</code> in the repository checkout, then a sibling <code>puretd/local-exports</code> directory.</p>
 <p><code>tools/package_macos_app.sh</code> copies the three files and PureTD's <code>LICENSE</code> into the bundle. It takes them from <code>--puretd-assets DIR</code>, then <code>NEONDOJO_PURETD_HOME</code>, then <code>local-data/puretd</code> in this checkout or a parent checkout, then a sibling <code>puretd/local-exports</code>, whose <code>LICENSE</code> is the one of that PureTD checkout. An incomplete set fails the build. Without any directory it prints a note and builds a bundle in which PureTD is unavailable; <code>tools/verify_local.sh --release</code> refuses to archive such a bundle.</p>
 <ul>
-<li><strong>Capabilities:</strong> 1–4 ply analysis (PureTD's native 0–3 ply: at 4-ply, cube decisions run threshold-gated native 3-ply <code>Analysis3PlyCube</code> while checker plays cap at 3-ply / native 2-ply, recorded as 3-ply on each candidate), 1–3 ply bot play (<code>play-2ply</code> at 3-ply) and engine duels, practice grading (capped at 3-ply), play feedback, benchmarks, and all-core stratified variance-reduced <a href="../analysis/#puretd-rollouts">PureTD rollouts</a>.</li>
+<li><strong>Capabilities.</strong> PureTD supports 1–4 ply analysis (native 0–3 ply), 1–3 ply bot play and engine duels (<code>play-2ply</code> at 3-ply), practice grading up to 3-ply, play feedback, benchmarks, and all-core stratified variance-reduced <a href="../analysis/#puretd-rollouts">PureTD rollouts</a>. At 4-ply, cube decisions use the thresholds in <code>Analysis3PlyCube</code> and checker analysis stops at 3-ply.</li>
+<li><strong>Checker depth in match play.</strong> PureTD narrows the list of moves as it searches. Each candidate shows the depth it reached. Before grading the played move, NeonDojo searches it to the same depth as the best move, up to 3-ply. Live match feedback does this for every legal choice. To update a rating from an older analysis, run a new whole-match analysis with PureTD.</li>
 <li><strong>Money vs match evaluation:</strong> Cubeful money games use <code>cubeful_money</code> for equity and <code>cubeless_prob5</code> for the six outcome probabilities. Match play (up to 25-away) and cubeless games use <code>cubeless_prob5</code> with the Kazaross-XG2 match equity table and recursive match Janowski conversion.</li>
-<li><strong>Integrity:</strong> Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. <strong>About NeonDojo</strong> lists PureTD and its version when assets are available. Profiles saved with 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.</li>
+<li><strong>Integrity:</strong> Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. <strong>About NeonDojo</strong> lists PureTD and its version when assets are available. Profiles saved with 0.1.5, 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.</li>
 </ul>
 <h3 id="ply-convention">Ply convention</h3>
 <p>NeonDojo stores, displays, and compares every search depth using <strong>XG / NeonGammon ply numbering</strong>: <strong>1-ply is the raw neural-network evaluation</strong>, and each higher ply looks one roll further ahead.</p>
@@ -1843,9 +1948,9 @@ explains why the same search can have different depth labels.</p>
 <p>The header shows the active configuration profile and flags it <strong>modified</strong> whenever live settings diverge from its saved snapshot.</p>
 <ul>
 <li><strong>Switching &amp; reverting:</strong> Switching away from a modified profile prompts <strong>Save and switch</strong>, <strong>Manage profiles</strong>, or <strong>Discard and switch</strong>. <strong>Show changes</strong> lists each changed setting with its category, saved value, and current value, with a one-click revert arrow per field (paired fields like dice or numeric ranges revert together) and <strong>Reset all changes</strong>.</li>
-<li><strong>What a profile stores:</strong> Engines, default depths, error thresholds, playing/training defaults, default player name, language, sound, interface and board appearance, and opening-book references.</li>
+<li><strong>What a profile stores:</strong> Engines, default depths, error thresholds, playing/training defaults, default player name, language, the <strong>Game sounds</strong> switch, interface and board appearance, and opening-book references.</li>
 <li><strong>What stays outside profiles:</strong></li>
-<li><strong>Local to this Mac (<code>ui-state.json</code>):</strong> Window size limits and position, database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (<code>~/Library/Application Support/NeonDojo/ui-state.json</code>).</li>
+<li><strong>Local to this Mac (<code>ui-state.json</code>):</strong> The dice and checker sound pair, window size limits and position, database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (<code>~/Library/Application Support/NeonDojo/ui-state.json</code>).</li>
 <li><strong>Local to this Mac (engine installation):</strong> GNUbg executable path, thread overrides, and simultaneous job limit.</li>
 <li><strong>Shared across all profiles in the library:</strong> <strong>My player profile</strong>.</li>
 <li><strong>Managing profiles:</strong> In <strong>Settings → Profiles</strong>, compare any profile against current settings, update with <strong>Save in profile</strong>, create with <strong>Save as new profile</strong>, restore with <strong>Restore saved profile</strong>, or use <strong>Profile actions</strong> to <strong>Rename</strong> or <strong>Delete</strong> an inactive profile. Running analyses and live matches keep the settings snapshot captured when they started.</li>

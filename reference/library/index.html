@@ -12,6 +12,8 @@
       
       
       
+        <link rel="canonical" href="https://hendrikreh.github.io/neondojo/reference/library/">
+      
       
       
       
@@ -24,7 +26,7 @@
         
       
       
-      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <link rel="icon" href="../../assets/favicon.svg">
       <meta name="generator" content="zensical-0.1.4">
     
     
@@ -62,6 +64,14 @@
     
     
   
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Match Library, Positions &amp; Players – NeonDojo">
+  
+    <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/library/">
+  
+  <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
       // The manuals share an origin. Keep Material's other preferences scoped to each site.
@@ -198,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -249,7 +259,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.10.1</li>
+        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
       </ul>
     
   </div>
@@ -1862,7 +1872,7 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <li><strong>Match inspector:</strong> Toggle the resizable right-hand <strong>Match inspector</strong> from the toolbar or with <strong>I</strong> (persisted width, resettable via <strong>View → Reset Pane Widths</strong>) to view metadata, tags, full comment, PR profile, net luck, game-by-game score breakdown (<strong>Games</strong>), import warnings, and one-click actions without leaving the match list.</li>
 <li><strong>Analysis status.</strong> <strong>Completed</strong> uses the success color, <strong>Imported</strong> is blue, and <strong>Not analysed</strong> is orange. A failed batch job takes priority and displays in the error color.</li>
 <li><strong>Edit match details</strong> lets you change the match name, players, played date, event, round, location, result, scores, PR, comment, and tags. For <strong>Played on</strong>, enter a four-digit year such as <code>1998</code> or a full date in <code>YYYY-MM-DD</code> format. The tag editor uses the same searchable cloud as <strong>Edit position tags</strong>. Click tags to select or deselect them, type one tag per line, or use <strong>Clear tags</strong> to empty the field. <strong>Save</strong> checks the current versions of the match and its notes. Reopen the editor if either changed while you were editing. Finish live matches before editing their players or result. XG and BGF imports use the source event, played date, round, and location when supplied, and the score after the last completed game.</li>
-<li><strong>PR and Partial status.</strong> Match database calculates <strong>PR</strong> from a complete native GNUbg whole-match analysis (<code>500 × normalized equity loss / (unforced checker decisions + close or actual cube decisions)</code>). Game-only analyses, matches with skipped games or moves, and whole-match analyses with unevaluated decisions show <strong>Partial</strong> and have no calculated PR. For example, TachiAI and PureTD leave doubles with a dead cube unevaluated.</li>
+<li><strong>PR and Partial status.</strong> Match database calculates <strong>PR</strong> from a complete whole-match analysis (<code>500 × normalized equity loss / (unforced checker decisions + close or actual cube decisions)</code>). <strong>NeonDojo PR v1</strong> counts distinct legal end boards before search pruning to identify unforced plays for NeonGammon, PureTD and TachiAI. A no-double counts if the best equity minus the lesser of double/take equity and 1 is below 0.16. GNUbg supplies its own statistics. Compare ratings within the same engine, depth and method. Game-only analyses, matches with skipped games or moves, and whole-match analyses with unevaluated decisions show <strong>Partial</strong> and have no calculated PR. For example, TachiAI and PureTD leave doubles with a dead cube unevaluated.</li>
 <li><strong>White PR override</strong> and <strong>Black PR override</strong> set the displayed PR on eligible matches. An asterisk and tooltip identify an override. Import warnings appear in the analysis column. Clear it to display calculated PR again. Player statistics continue to use rated analysis.</li>
 </ul>
 <h3 id="bulk-actions-and-exports">Bulk actions and exports</h3>
@@ -1894,7 +1904,7 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <tbody>
 <tr>
 <td><code>.mat</code></td>
-<td>Converted to SGF via GNUbg; normalizes resignation lines and expands compound bear-off moves; replays and validates full history. Match date comes only from an <code>EventDate</code> header.</td>
+<td>NeonDojo converts the transcript to SGF, normalizes resignation lines and expands compound bear-off moves, then replays and validates full history. Match date comes only from an <code>EventDate</code> header.</td>
 </tr>
 <tr>
 <td><code>.txt</code></td>
@@ -1921,7 +1931,7 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <h3 id="recoverable-irregularities-import-notes">Recoverable irregularities (Import notes)</h3>
 <ul>
 <li><strong>XG:</strong> Recovers from XG-marked illegal played moves (continuing from XG's stored post-move board without storing that move as a decision), games starting mid-game from a recorded setup position, and unfinished games followed by a new game header.</li>
-<li><strong>MAT / <code>.txt</code>:</strong> Recovers from illegal/unreadable moves (ending that game before the bad move via prefix validation while keeping earlier moves and subsequent games), header score mismatches (adopting the header score), and unfinished games. Rejects files with no legal checker moves, unreadable headers, &gt; 20 errored games, or unlocatable errors within 400 GNUbg validations / 60 s.</li>
+<li><strong>MAT / <code>.txt</code>:</strong> Recovers from illegal/unreadable moves (ending that game before the bad move while keeping earlier moves and subsequent games), header score mismatches (adopting the header score), and unfinished games. Rejects files with no legal checker moves, unreadable headers, more than 20 errored games, or a recovery timeout of 60 seconds.</li>
 <li>All resolved issues save permanently as read-only <strong>Import notes</strong> on the match (visible in <strong>Analysis → Notes</strong>, counted in the header, and flagged beside PR in the Match database).</li>
 <li><strong>Strictly rejected:</strong> XG1, mid-game XG edits, automatic/unanswered doubles, beavers/raccoons/variants, OGXM v1 / <code>.ogxms</code> streams, and unsupported BGF variants or custom setups. <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md">Import fixtures and format references</a></li>
 </ul>
@@ -2012,8 +2022,12 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <li>Use <strong>Down</strong> or <strong>Enter</strong> in search to open the first result and move into the list. Up, Down, Home and End then change selection. The sidebar settings button switches to compact rows showing match count, manual PR when available and the last played date. Missing dates use the local import date.</li>
 <li><strong>Favorites and recent players</strong> searches pinned profiles and the last twelve profiles opened in this session. Use the bookmark beside a profile to pin or unpin it on this Mac. Pins store only IDs and resolve against the open library. The strip above the sidebar gives <strong>My profile</strong> priority. <strong>Find virtual profile</strong> searches the complete list when there are multiple groups.</li>
 <li><strong>Sticky detail header &amp; shortcuts:</strong> Pinned above scrolling content, row 1 holds <strong>Back</strong> / <strong>Forward</strong> selection history (<code>⌘[</code> / <code>⌘]</code>), the profile title and badges, match/game counts, and quick actions: <strong>Refresh</strong> (<code>R</code> / <code>⌘R</code>), <strong>Edit</strong>, <strong>Merge …</strong>, and (for unassigned real profiles when virtual profiles exist) <strong>Add to virtual profile …</strong>; virtual profiles show <strong>Set as my profile</strong>, <strong>Add member …</strong>, <strong>Rename …</strong>, and <strong>Delete …</strong>. Row 2 holds the <strong>Profile</strong>, <strong>Stats</strong>, and <strong>Insights</strong> tabs (<code>1</code> / <code>2</code> / <code>3</code>, or arrow keys, <strong>Home</strong>, and <strong>End</strong>).</li>
-<li><strong>Back</strong> and <strong>Forward</strong> restore each visit's tab, report filters, focused Insights group, Profile database, match page and scroll position when the content is available. If the page size changed, the page containing the previous first row opens. Clicking the selected player again preserves the current view.</li>
-<li><strong>Profile</strong> shows aliases or members and one row per analysis profile. Read the rated and eligible match counts beside the total, checker and cube PR. The total is weighted by unforced checker plays and close cube decisions. A dash means the split is unavailable. The manually entered PR appears with the profile details.</li>
+<li><strong>Back</strong> and <strong>Forward</strong> restore each visit's tab, report filters, focused Insights group, comparison group, Profile database, match page and scroll position when the content is available. If the page size changed, the page containing the previous first row opens. Clicking the selected player again preserves the current view.</li>
+<li><strong>Profile</strong> shows aliases or members and one row per analysis profile. Read the rated and eligible match counts beside the total, checker and cube PR. The total is weighted by the decisions counted under the selected <a href="../settings/#pr-calculation">PR calculation</a>. A simple average of individual match PRs can therefore differ from the profile total. A dash means the split is unavailable. The manually entered PR appears with the profile details.</li>
+<li><strong>Comparison group</strong> appears when the player has at least two analysis profiles. <strong>All rated matches</strong> shows each profile's own results. Choose <strong>Shared matches</strong> and check at least two profiles to compare them on the same matches. Every checked profile must have rated the same player side. The table shows the shared match count and each profile's own decision count. Total, checker and cube PR use unrounded losses and display two decimal places.</li>
+<li>To compare eXtreme Gammon with local engines, select <strong>XG-style PR</strong>, then choose <strong>Link XG folder…</strong> in <strong>Profile</strong>. Select the folder containing the completed XG 2.10 (v30) point matches saved with 3-ply analysis. NeonDojo reads the <code>.xg</code> files directly in that folder and matches the replay, match length and both player names, even when the sides are reversed. <strong>Unlink XG</strong> removes the local folder preference. Linking leaves your library and displayed analyses unchanged.</li>
+<li>The <strong>XG</strong> row uses XG’s saved losses and forced-move flags. The depth note counts this player’s cube decisions at 2-ply and 3-ply across all linked matches. NeonDojo reads the depth XG used to calculate the cube equities (<code>DoubleD.Level</code>) for both the double and the response. A 3-ply request can include genuine 2-ply results. Missing evaluations, unsupported files and conflicting copies are excluded. The comparison includes only sides with a complete local XG-style rating.</li>
+<li><strong>Shared matches</strong> also limits the Profile match list and CSV export. The database selector can narrow them further. Each match keeps its displayed analysis. Switching groups leaves Stats, Insights and bulk analysis unchanged.</li>
 <li><strong>Match details</strong> adds opponent PR, PR Δ, event and PR source to the match history. The first five columns remain sortable. The difference is the player's PR minus the opponent's. A negative value favors the selected player. It stays blank when either PR or the analysis profile is missing, a side has a manual override, or both sides belong to the selected profile.</li>
 <li><strong>Export CSV</strong> in the sticky header opens the macOS save panel. On Profile it exports all matching rows from one snapshot with the selected database and sorting, including match and database IDs, white and black scores, PR source and overrides. Stats and Insights export the loaded report as <code>role,metric,value</code> rows, including filters, coverage and any loaded Insights comparison. The Stats export includes the active PR chart profile, recent and career PR, change from the previous ten, spread and rated match count under <code>report.performance_rating</code>. Paths use zero-based indices for groups. Empty values represent missing data. Text starting with a spreadsheet formula marker receives a leading apostrophe.</li>
 <li>In <strong>Edit profile</strong>, choose a country by name or three-letter code. The directory and profile display its flag. You can also save a year of birth, a manually entered <strong>Profile PR</strong>, a comment, and tags (one per line). The same dialog edits display names and adds platform-scoped aliases.</li>
