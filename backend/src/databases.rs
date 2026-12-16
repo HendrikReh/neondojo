@@ -348,6 +348,9 @@ impl LibraryRefinements {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct LibraryQuery {
+    /// Restrict browsing and export to a player comparison. Empty means no matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison_match_ids: Option<Vec<Uuid>>,
     #[serde(default, skip_serializing_if = "LibraryRefinements::is_empty")]
     pub refinements: LibraryRefinements,
     pub database_id: Option<Uuid>,

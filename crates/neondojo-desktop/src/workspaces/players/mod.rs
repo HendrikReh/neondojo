@@ -18,6 +18,7 @@
 //!     8-category ranking, themes, coach's notes, score situations, cube quadrant + stages,
 //!     and sticky right-hand error inspector.
 
+mod comparison;
 pub mod dialogs;
 mod directory;
 mod export;
@@ -54,6 +55,7 @@ use crate::ui::table::{
 };
 use crate::ui::tags::tag_badge;
 use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
+use comparison::{ComparisonFilter, profile_pr};
 use dialogs::{
     is_revision_conflict, open_add_to_virtual_profile_dialog, open_add_virtual_member_dialog,
     open_bulk_analysis_dialog, open_create_virtual_profile_dialog,
@@ -78,11 +80,12 @@ use insight_common::{
 use insights::{CompareChoice, PlayerInsightsView};
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
 use neondojo::player_directory::{
-    Country, PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
-    VirtualPlayerDetails, VirtualPlayerProfile, country_for_code,
+    Country, PlayerDetails, PlayerQuery, PlayerRating, PlayerSearchHit, PlayerSort,
+    PlayerSortDirection, RatingComparison, VirtualPlayerDetails, VirtualPlayerProfile,
+    country_for_code,
 };
 use neondojo::player_insights::luck::LuckProgress;
-use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, format_pr};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int};
 use stats::PlayerStatsView;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, resolve_match_perspective,
@@ -130,6 +133,13 @@ enum SelectedDetails {
 }
 
 impl SelectedDetails {
+    fn ratings(&self) -> &[PlayerRating] {
+        match self {
+            Self::Real(details) => &details.ratings,
+            Self::Virtual(details) => &details.ratings,
+        }
+    }
+
     fn rating_history(&self) -> &[neondojo::player_directory::PlayerRatingPoint] {
         match self {
             Self::Real(details) => &details.rating_history,
@@ -268,6 +278,8 @@ pub struct PlayersWorkspace {
     details: Option<SelectedDetails>,
     details_loading: bool,
     rated_matches: usize,
+    comparison: ComparisonFilter,
+    shared_ratings: RatingComparison,
     detail_scroll: ScrollHandle,
     detail_tab: DetailTab,
     insight_filter: StatsFilter,
@@ -393,6 +405,8 @@ impl PlayersWorkspace {
             details: None,
             details_loading: false,
             rated_matches: 0,
+            comparison: ComparisonFilter::default(),
+            shared_ratings: RatingComparison::default(),
             detail_scroll: ScrollHandle::new(),
             detail_tab,
             insight_filter,
@@ -1241,6 +1255,10 @@ impl PlayersWorkspace {
     }
 
     fn update_rating_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
+        if self.comparison.shared {
+            self.shared_ratings = self.comparison.calculate(details);
+            self.load_selected_matches(cx);
+        }
         let history = details.rating_history();
         self.rated_matches = history
             .iter()
@@ -1288,6 +1306,10 @@ impl PlayersWorkspace {
         .copied()
         .unwrap_or("played_at");
         let mut query = LibraryQuery {
+            comparison_match_ids: self
+                .comparison
+                .shared
+                .then(|| self.shared_ratings.match_ids.clone()),
             database_id: self.selected_database_id,
             sort: Some(sort.to_owned()),
             direction: Some(if descending { "desc" } else { "asc" }.to_owned()),
@@ -1524,6 +1546,10 @@ impl PlayersWorkspace {
     pub(crate) fn on_player_updated(&mut self, details: PlayerDetails, cx: &mut Context<Self>) {
         let sel = PlayerSelection::Real(details.profile.id);
         self.push_visit(sel, cx);
+        if self.selection != Some(sel) {
+            self.comparison = ComparisonFilter::default();
+            self.shared_ratings = RatingComparison::default();
+        }
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Real(details);
         self.reset_tab_views();
@@ -1596,6 +1622,10 @@ impl PlayersWorkspace {
     ) {
         let sel = PlayerSelection::Virtual(details.profile.id);
         self.push_visit(sel, cx);
+        if self.selection != Some(sel) {
+            self.comparison = ComparisonFilter::default();
+            self.shared_ratings = RatingComparison::default();
+        }
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Virtual(details);
         self.reset_tab_views();
@@ -1959,7 +1989,7 @@ impl PlayersWorkspace {
                                             row.child(format!(
                                                 "{} {}",
                                                 I18n::t(locale, "player-directory", "manualRating"),
-                                                format_pr(locale, pr)
+                                                profile_pr(locale, pr)
                                             ))
                                         })
                                         .when_some(
@@ -2252,37 +2282,28 @@ impl PlayersWorkspace {
                 .into_any_element();
         };
 
-        let (
-            profile_id,
-            title,
-            match_count,
-            rateable_count,
-            game_count,
-            ratings,
-            is_virtual,
-            is_me,
-        ) = match details {
-            SelectedDetails::Real(d) => (
-                d.profile.id,
-                d.profile.display_name.clone(),
-                d.profile.match_count,
-                d.rateable_match_count,
-                d.profile.game_count,
-                &d.ratings,
-                false,
-                false,
-            ),
-            SelectedDetails::Virtual(v) => (
-                v.profile.id,
-                v.profile.name.clone(),
-                v.profile.match_count,
-                v.profile.rateable_match_count,
-                v.profile.game_count,
-                &v.ratings,
-                true,
-                v.profile.is_me,
-            ),
-        };
+        let ratings = details.ratings();
+        let (profile_id, title, match_count, rateable_count, game_count, is_virtual, is_me) =
+            match details {
+                SelectedDetails::Real(d) => (
+                    d.profile.id,
+                    d.profile.display_name.clone(),
+                    d.profile.match_count,
+                    d.rateable_match_count,
+                    d.profile.game_count,
+                    false,
+                    false,
+                ),
+                SelectedDetails::Virtual(v) => (
+                    v.profile.id,
+                    v.profile.name.clone(),
+                    v.profile.match_count,
+                    v.profile.rateable_match_count,
+                    v.profile.game_count,
+                    true,
+                    v.profile.is_me,
+                ),
+            };
 
         // Sticky Header Row 1 right-aligned actions
         let refresh_ent = entity.clone();
@@ -2894,56 +2915,11 @@ impl PlayersWorkspace {
                     .map_or(0, |ids| ids.len() as i64);
                 let analyze_ent = entity.clone();
 
-                let cell = |width: f32, label: String, color: Hsla| {
-                    div()
-                        .w(px(width))
-                        .flex_none()
-                        .text_right()
-                        .tabular_nums()
-                        .text_color(color)
-                        .child(label)
-                };
-                let row = || div().h_flex().gap(px(8.)).items_center().text_label();
-                let t = |key| I18n::t(locale, "player-directory", key).to_string();
-                let profile_header = row()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_color(p.muted)
-                            .child(t("analysisProfile")),
-                    )
-                    .child(cell(148., t("matchCoverage"), p.muted))
-                    .child(cell(65., t("prTrendTotal"), p.muted))
-                    .child(cell(90., t("prTrendChecker"), p.muted))
-                    .child(cell(60., t("prTrendCube"), p.muted));
                 let pr = |value: Option<f64>| {
                     value
-                        .map(|v| format_pr(locale, v))
+                        .map(|v| profile_pr(locale, v))
                         .unwrap_or_else(|| "—".to_string())
                 };
-                let profile_rows = ratings.iter().map(|rating| {
-                    row()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(p.text)
-                                .child(rating.profile.clone()),
-                        )
-                        .child(cell(
-                            148.,
-                            format!(
-                                "{} / {}",
-                                format_int(locale, rating.match_count),
-                                format_int(locale, rateable_count)
-                            ),
-                            p.muted,
-                        ))
-                        .child(cell(65., format_pr(locale, rating.value), p.accent))
-                        .child(cell(90., pr(rating.checker_value), checker_series_color(p)))
-                        .child(cell(60., pr(rating.cube_value), cube_series_color(p)))
-                });
-
                 let pr_section = div()
                     .v_flex()
                     .gap(px(10.0))
@@ -3019,8 +2995,9 @@ impl PlayersWorkspace {
                                 ],
                             )))
                     })
-                    .when(!ratings.is_empty(), |card| card.child(profile_header))
-                    .children(profile_rows);
+                    .when(!ratings.is_empty(), |card| {
+                        card.child(self.rating_table(ratings, rateable_count, locale, p, cx))
+                    });
 
                 // Database-filtered & paginated Match List
                 let matches_last_page = self.last_matches_page();
@@ -3282,11 +3259,7 @@ impl PlayersWorkspace {
                                         .text_right()
                                         .tabular_nums()
                                         .text_color(p.text)
-                                        .child(
-                                            view.player_pr
-                                                .map(|v| format_pr(locale, v))
-                                                .unwrap_or_else(|| "—".to_string()),
-                                        ),
+                                        .child(pr(view.player_pr)),
                                 )
                                 .when(expanded, |row| {
                                     row.child(
@@ -3477,7 +3450,7 @@ fn render_profile_metadata(
                                 row.child(fact("birthYear", year.to_string()))
                             })
                             .when_some(pr, |row, pr| {
-                                row.child(fact("manualRating", format_decimal(locale, pr, 0, 3)))
+                                row.child(fact("manualRating", profile_pr(locale, pr)))
                             }),
                     )
                 },
@@ -3722,6 +3695,65 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn comparison_group_controls_scope_the_match_list(cx: &mut gpui_kit::TestAppContext) {
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| PlayersWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let id = Uuid::new_v4();
+        let selection = PlayerSelection::Real(id);
+        let shared = Uuid::new_v4();
+        let mut details = make_real_details(id, "Alice");
+        for name in ["Profile A", "Profile B"] {
+            details.ratings.push(PlayerRating {
+                profile: name.to_owned(),
+                decisions: 10,
+                value: 0.,
+                checker_value: None,
+                cube_value: None,
+                match_count: 1,
+            });
+            details.rating_history.push(PlayerRatingPoint {
+                contribution: Default::default(),
+                match_id: shared,
+                date: NaiveDate::from_ymd_opt(2026, 2, 1).unwrap().into(),
+                profile: name.to_owned(),
+                value: 0.,
+                decisions: 10,
+                checker_value: None,
+                cube_value: None,
+            });
+        }
+        workspace.update(cx, |ws, cx| {
+            ws.on_player_updated(details, cx);
+            ws.matches_page = 3;
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let query = |cx: &App| workspace.read(cx).match_query(selection, cx);
+            assert!(query(cx).comparison_match_ids.is_none());
+            window.within("player-pr-group").click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(query(cx).comparison_match_ids, Some(vec![shared]));
+            assert_eq!(query(cx).page, Some(1));
+            window.click("player-pr-include-0", cx);
+            window.render_frame(cx);
+            assert_eq!(query(cx).comparison_match_ids, Some(vec![]));
+            window.click("player-pr-include-0", cx);
+            window.render_frame(cx);
+            assert_eq!(query(cx).comparison_match_ids, Some(vec![shared]));
+            window.within("player-pr-group").click(0usize, cx);
+            window.render_frame(cx);
+            assert!(query(cx).comparison_match_ids.is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn player_tables_remember_separate_page_sizes(cx: &mut gpui_kit::TestAppContext) {
         let (window, workspace) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -3839,6 +3871,7 @@ mod tests {
                 },
             ],
             ratings: vec![PlayerRating {
+                decisions: 20,
                 profile: "gnubg-2ply".into(),
                 value: 4.25,
                 checker_value: Some(3.7),
@@ -3847,6 +3880,7 @@ mod tests {
             }],
             rating_history: vec![
                 PlayerRatingPoint {
+                    contribution: Default::default(),
                     match_id: Uuid::new_v4(),
                     date: NaiveDate::from_ymd_opt(2026, 2, 1).unwrap().into(),
                     profile: "gnubg-2ply".into(),
@@ -3856,6 +3890,7 @@ mod tests {
                     cube_value: Some(6.2),
                 },
                 PlayerRatingPoint {
+                    contribution: Default::default(),
                     match_id: Uuid::new_v4(),
                     date: NaiveDate::from_ymd_opt(2026, 2, 10).unwrap().into(),
                     profile: "gnubg-2ply".into(),

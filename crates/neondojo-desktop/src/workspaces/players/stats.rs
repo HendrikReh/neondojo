@@ -2088,6 +2088,7 @@ mod tests {
         let mut pts = Vec::new();
         for i in 0..12u32 {
             pts.push(PlayerRatingPoint {
+                contribution: Default::default(),
                 match_id: Uuid::new_v4(),
                 date: NaiveDate::from_ymd_opt(2026, 1, 1 + i).unwrap().into(),
                 profile: "2-ply".into(),
@@ -2119,6 +2120,7 @@ mod tests {
             let rival = Uuid::new_v4();
             let id = Uuid::new_v4();
             let point = |name: &str, value| PlayerRatingPoint {
+                contribution: Default::default(),
                 match_id: id,
                 date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().into(),
                 profile: name.to_owned(),
@@ -2217,6 +2219,7 @@ mod tests {
                 for index in 0..4 {
                     let id = Uuid::new_v4();
                     points.push(PlayerRatingPoint {
+                        contribution: Default::default(),
                         match_id: id,
                         date: NaiveDate::from_ymd_opt(2026, 1, index + 1).unwrap().into(),
                         profile: "2-ply".into(),

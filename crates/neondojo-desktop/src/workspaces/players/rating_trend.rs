@@ -1194,6 +1194,7 @@ mod tests {
         cube: Option<f64>,
     ) -> PlayerRatingPoint {
         PlayerRatingPoint {
+            contribution: Default::default(),
             match_id: Uuid::new_v4(),
             date: NaiveDate::from_ymd_opt(2026, 3, day).unwrap().into(),
             profile: "gnubg-2ply".into(),

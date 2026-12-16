@@ -63,12 +63,16 @@ impl From<Id> for Uuid {
 /// PostgreSQL's `= ANY($1::uuid[])`.
 pub struct Ids<'a>(pub &'a [Uuid]);
 
+impl Ids<'_> {
+    pub(crate) fn json(&self) -> String {
+        let hex: Vec<String> = self.0.iter().map(|id| id.simple().to_string()).collect();
+        serde_json::to_string(&hex).expect("strings serialize")
+    }
+}
+
 impl ToSql for Ids<'_> {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        let hex: Vec<String> = self.0.iter().map(|id| id.simple().to_string()).collect();
-        Ok(ToSqlOutput::Owned(Value::Text(
-            serde_json::to_string(&hex).expect("strings serialize"),
-        )))
+        Ok(ToSqlOutput::Owned(Value::Text(self.json())))
     }
 }
 

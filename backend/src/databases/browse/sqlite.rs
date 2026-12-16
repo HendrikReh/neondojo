@@ -16,7 +16,7 @@ use crate::{
     play::{active_competition_sqlite, finished_session_sqlite},
     sqlite_store::{
         Store,
-        codec::{Flag, Id, Json, Micros},
+        codec::{Flag, Id, Ids, Json, Micros},
         sql::{Sql, uuid},
     },
 };
@@ -603,6 +603,12 @@ fn filters(
             q.push(&format!(" AND {expr} LIKE {pattern} ESCAPE '\\'"));
         }
     };
+    if let Some(ids) = &p.comparison_match_ids {
+        let ids = q.bind(Ids(ids).json());
+        q.push(&format!(
+            " AND m.id IN (SELECT unhex(value) FROM json_each({ids}))"
+        ));
+    }
     if let Some(id) = p.database_id {
         let id = q.bind(uuid(id));
         q.push(&format!(" AND m.database_id = {id}"));

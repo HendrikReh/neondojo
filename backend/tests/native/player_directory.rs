@@ -29,6 +29,30 @@ async fn match_export_preserves_sort_and_side_across_pages() -> anyhow::Result<(
         let copy = facade.copy_matches(vec![original], None, target).await?;
         ids.push(copy.results[0].created_id.unwrap());
     }
+    let mut group = LibraryQuery {
+        player_id: Some(a.profile.id),
+        comparison_match_ids: Some(vec![ids[0], ids[2]]),
+        sort: Some("match_no".into()),
+        direction: Some("asc".into()),
+        page: Some(2),
+        limit: Some(1),
+        ..Default::default()
+    };
+    let page = facade.search_matches(group.clone()).await?;
+    assert_eq!(page.total, Some(2));
+    assert_eq!(page.items[0].id, ids[2]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    facade
+        .visit_player_matches(group.clone(), move |row| {
+            tx.send(row.id).unwrap();
+            Ok(())
+        })
+        .await?;
+    assert_eq!(rx.into_iter().collect::<Vec<_>>(), [ids[0], ids[2]]);
+    group.comparison_match_ids = Some(vec![]);
+    group.page = Some(1);
+    assert_eq!(facade.search_matches(group).await?.total, Some(0));
+
     for direction in ["asc", "desc"] {
         let (tx, rx) = std::sync::mpsc::channel();
         facade

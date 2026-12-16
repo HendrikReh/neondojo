@@ -1398,6 +1398,7 @@ impl LibraryFilterState {
         };
 
         LibraryQuery {
+            comparison_match_ids: None,
             database_id,
             q: non_empty_trimmed(&self.q),
             player: non_empty_trimmed(&self.player),

@@ -5,8 +5,9 @@ use neondojo::player_directory::{MergeProfile, PlayerMergePreview};
 use neondojo::player_insights::{InsightFocus, InsightPlayer};
 use std::time::Duration;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Visit {
+    comparison: ComparisonFilter,
     pub selection: PlayerSelection,
     tab: DetailTab,
     filter: StatsFilter,
@@ -240,6 +241,7 @@ impl PlayersWorkspace {
 
     fn visit(&self, selection: PlayerSelection, cx: &App) -> Visit {
         Visit {
+            comparison: self.comparison.clone(),
             selection,
             tab: self.detail_tab,
             filter: self.insight_filter,
@@ -273,7 +275,7 @@ impl PlayersWorkspace {
 
     pub(super) fn revisit(&mut self, index: usize, cx: &mut Context<Self>) {
         self.remember_visit(cx);
-        let visit = self.history[index];
+        let visit = self.history[index].clone();
         self.history_index = Some(index);
         self.switch_to(visit.selection, Some(visit), false, cx);
         self.persist_players_prefs(cx);
@@ -327,6 +329,9 @@ impl PlayersWorkspace {
         self.matches_total = 0;
         self.matches_loading = false;
         self.rated_matches = 0;
+        self.shared_ratings = RatingComparison::default();
+        let visit = visit.as_ref();
+        self.comparison = visit.map(|v| v.comparison.clone()).unwrap_or_default();
         self.cancel_luck_task(cx);
         self.reset_tab_views();
         // Reset clears the previous player's opponent and follow-up filters.
@@ -360,7 +365,10 @@ impl PlayersWorkspace {
 
     fn load_visit(&mut self, cx: &mut Context<Self>) {
         self.load_selected_details(cx);
-        self.load_selected_matches(cx);
+        // A restored comparison needs the new player's rated sides first.
+        if !self.comparison.shared {
+            self.load_selected_matches(cx);
+        }
         self.sync_tab_views(cx);
         cx.notify();
     }

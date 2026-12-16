@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod comparison;
+pub use comparison::{RatingComparison, compare_ratings};
 mod countries;
 pub(crate) mod sqlite;
 pub use countries::{Country, countries, country_for_code};
@@ -71,11 +73,24 @@ pub struct PlayerRating {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cube_value: Option<f64>,
     pub match_count: i64,
+    pub decisions: i64,
+}
+
+/// Unrounded losses in rating units, including any one-point multiplier.
+/// Kept in process so comparisons use exactly the same inputs as the full profile.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RatingContribution {
+    side: i16,
+    loss: f64,
+    checker_loss: Option<f64>,
+    checker_decisions: i64,
 }
 
 /// One fully analyzed match of the player, for a rating trend.
 #[derive(Debug, Clone, Serialize)]
 pub struct PlayerRatingPoint {
+    #[serde(skip)]
+    pub contribution: RatingContribution,
     pub match_id: Uuid,
     /// Date or year played, or the import date when the match records neither.
     pub date: crate::databases::MatchDate,
@@ -314,13 +329,40 @@ impl RatingLoss {
     }
 }
 
+impl RatingTotals {
+    // Both the history builder and the comparison feed sides grouped by match.
+    fn include(&mut self, point: &PlayerRatingPoint) {
+        let c = point.contribution;
+        self.overall.include(c.loss, point.decisions);
+        if self.last_match != Some(point.match_id) {
+            self.matches += 1;
+            self.last_match = Some(point.match_id);
+        }
+        if let Some(checker) = c.checker_loss {
+            self.checker.include(checker, c.checker_decisions);
+            self.cube
+                .include(c.loss - checker, point.decisions - c.checker_decisions);
+        }
+    }
+
+    fn rating(self, profile: String) -> Option<PlayerRating> {
+        Some(PlayerRating {
+            profile,
+            value: self.overall.value()?,
+            match_count: self.matches,
+            decisions: self.overall.decisions,
+            checker_value: self.checker.value(),
+            cube_value: self.cube.value(),
+        })
+    }
+}
+
 /// The ratings of one player scope, built from its rated sides of the
 /// candidate analyses. Both stores feed it the rows of each match together.
 #[derive(Default)]
 pub(super) struct RatingHistory {
     totals: BTreeMap<String, RatingTotals>,
-    /// Points with the side they rate, which orders the points of one match.
-    history: Vec<(i16, PlayerRatingPoint)>,
+    history: Vec<PlayerRatingPoint>,
 }
 
 impl RatingHistory {
@@ -345,65 +387,50 @@ impl RatingHistory {
         let checker_count = i64::from(player.unforced_checker_moves);
         let cube_count = i64::from(player.close_cube_decisions);
         let decisions = checker_count + cube_count;
-        let total = self.totals.entry(rating.profile.clone()).or_default();
-        total
-            .overall
-            .include(player.normalized_equity_loss * rating.multiplier, decisions);
-        if total.last_match != Some(match_id) {
-            total.matches += 1;
-            total.last_match = Some(match_id);
-        }
-        let (checker_value, cube_value) = match checker_loss {
-            Some(saved_loss) => {
-                let checker = saved_loss.min(player.normalized_equity_loss) * rating.multiplier;
-                let cube = player.normalized_equity_loss * rating.multiplier - checker;
-                total.checker.include(checker, checker_count);
-                total.cube.include(cube, cube_count);
-                (
-                    performance_rating_value(checker, checker_count),
-                    performance_rating_value(cube, cube_count),
-                )
-            }
-            None => (None, None),
-        };
-        self.history.push((
-            side,
-            PlayerRatingPoint {
-                match_id,
-                date,
-                profile: rating.profile,
-                value,
-                decisions,
-                checker_value,
-                cube_value,
+        let loss = player.normalized_equity_loss * rating.multiplier;
+        let checker_loss =
+            checker_loss.map(|saved| saved.min(player.normalized_equity_loss) * rating.multiplier);
+        let point = PlayerRatingPoint {
+            match_id,
+            date,
+            profile: rating.profile,
+            value,
+            decisions,
+            checker_value: checker_loss
+                .and_then(|checker| performance_rating_value(checker, checker_count)),
+            cube_value: checker_loss
+                .and_then(|checker| performance_rating_value(loss - checker, cube_count)),
+            contribution: RatingContribution {
+                side,
+                loss,
+                checker_loss,
+                checker_decisions: checker_count,
             },
-        ));
+        };
+        self.totals
+            .entry(point.profile.clone())
+            .or_default()
+            .include(&point);
+        self.history.push(point);
     }
 
     /// The ratings by profile and the points, oldest first. Points of one
     /// match follow by profile and side.
-    pub(super) fn finish(self) -> (Vec<PlayerRating>, Vec<PlayerRatingPoint>) {
-        let mut history = self.history;
-        history.sort_by(|(a_side, a), (b_side, b)| {
-            (a.date, a.match_id, &a.profile, a_side).cmp(&(b.date, b.match_id, &b.profile, b_side))
+    pub(super) fn finish(mut self) -> (Vec<PlayerRating>, Vec<PlayerRatingPoint>) {
+        self.history.sort_by(|a, b| {
+            (a.date, a.match_id, &a.profile, a.contribution.side).cmp(&(
+                b.date,
+                b.match_id,
+                &b.profile,
+                b.contribution.side,
+            ))
         });
         let ratings = self
             .totals
             .into_iter()
-            .filter_map(|(profile, total)| {
-                total.overall.value().map(|value| PlayerRating {
-                    profile,
-                    value,
-                    match_count: total.matches,
-                    checker_value: total.checker.value(),
-                    cube_value: total.cube.value(),
-                })
-            })
+            .filter_map(|(profile, total)| total.rating(profile))
             .collect();
-        (
-            ratings,
-            history.into_iter().map(|(_, point)| point).collect(),
-        )
+        (ratings, self.history)
     }
 }
 
