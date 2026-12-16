@@ -11,7 +11,10 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 mod comparison;
+mod xg;
 pub use comparison::{RatingComparison, compare_ratings};
+pub use xg::XgReference;
+pub(crate) use xg::xg_reference;
 mod countries;
 pub(crate) mod sqlite;
 pub use countries::{Country, countries, country_for_code};

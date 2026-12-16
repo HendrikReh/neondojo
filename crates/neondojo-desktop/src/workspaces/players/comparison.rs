@@ -3,7 +3,7 @@
 use super::*;
 use gpui_kit::component::{checkbox::Checkbox, radio::RadioGroup};
 use neondojo::player_directory::compare_ratings;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::PathBuf};
 
 pub(super) fn profile_pr(locale: Locale, value: f64) -> String {
     format_decimal(locale, value, 2, 2)
@@ -16,8 +16,16 @@ pub(super) struct ComparisonFilter {
 }
 
 impl ComparisonFilter {
-    pub(super) fn calculate(&mut self, details: &SelectedDetails) -> RatingComparison {
-        let ratings = details.ratings();
+    pub(super) fn calculate(
+        &mut self,
+        details: &SelectedDetails,
+        xg: &XgReference,
+    ) -> RatingComparison {
+        let ratings = details
+            .ratings()
+            .iter()
+            .chain(&xg.rating)
+            .collect::<Vec<_>>();
         if ratings.len() < 2 {
             *self = Self::default();
         }
@@ -31,14 +39,99 @@ impl ComparisonFilter {
             .filter(|r| !self.excluded.contains(&r.profile))
             .map(|r| r.profile.clone())
             .collect();
-        compare_ratings(details.rating_history(), &included)
+        compare_ratings(details.rating_history().iter().chain(&xg.points), &included)
     }
 }
 
 impl PlayersWorkspace {
+    pub(super) fn xg_folder(cx: &App) -> Option<PathBuf> {
+        cx.try_global::<LocalUiState>()?.players.xg_folder.clone()
+    }
+
+    fn set_xg_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        cx.update_global::<LocalUiState, _>(|state, _| {
+            state.players.xg_folder = folder;
+            #[cfg(not(test))]
+            state.save_debounced(LocalUiState::default_path());
+        });
+        self.matches_page = 1;
+        self.load_selected_details(cx);
+    }
+
+    pub(super) fn xg_control(
+        &self,
+        locale: Locale,
+        p: NeonPalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let folder = Self::xg_folder(cx);
+        let linked = folder.is_some();
+        let t = |key| I18n::t(locale, "player-directory", key);
+        let entity = cx.entity();
+        ActionButton::new("player-xg-folder")
+            .label(t(if linked { "xgUnlink" } else { "xgLink" }))
+            .tooltip(
+                folder
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| t("xgHint").to_owned()),
+            )
+            .palette(p)
+            .on_click(move |_, _, cx| {
+                entity.update(cx, |ws, cx| {
+                    if linked {
+                        ws.set_xg_folder(None, cx);
+                        return;
+                    }
+                    let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                        directories: true,
+                        files: false,
+                        multiple: false,
+                        prompt: Some(I18n::t(locale, "player-directory", "xgLink").into()),
+                    });
+                    cx.spawn(async move |this, cx| {
+                        if let Ok(Ok(Some(paths))) = rx.await
+                            && let Some(path) = paths.into_iter().next()
+                        {
+                            let _ = this.update(cx, |ws, cx| ws.set_xg_folder(Some(path), cx));
+                        }
+                    })
+                    .detach();
+                });
+            })
+    }
+
+    pub(super) fn xg_status(&self, locale: Locale) -> String {
+        let xg = &self.xg_reference;
+        let [two, three] = xg.cube_depths;
+        let mut status = if let Some(rating) = &xg.rating {
+            I18n::format(
+                locale,
+                "player-directory",
+                "xgDepth",
+                &[
+                    ("count", Param::from(rating.match_count)),
+                    ("two", Param::from(two)),
+                    ("three", Param::from(three)),
+                ],
+            )
+        } else {
+            I18n::t(locale, "player-directory", "xgNoMatches").to_owned()
+        };
+        if xg.skipped > 0 {
+            status.push_str(" · ");
+            status.push_str(&I18n::format(
+                locale,
+                "player-directory",
+                "xgSkipped",
+                &[("count", Param::from(xg.skipped as i64))],
+            ));
+        }
+        status
+    }
+
     fn comparison_changed(&mut self, cx: &mut Context<Self>) {
         let Some(details) = &self.details else { return };
-        self.shared_ratings = self.comparison.calculate(details);
+        self.shared_ratings = self.comparison.calculate(details, &self.xg_reference);
         self.matches_page = 1;
         self.matches.clear();
         self.matches_total = 0;
@@ -92,7 +185,11 @@ impl PlayersWorkspace {
             .child(cell(90., t("prTrendChecker").to_owned(), p.muted))
             .child(cell(60., t("prTrendCube").to_owned(), p.muted));
 
-        let rows = ratings.iter().enumerate().map(|(index, full)| {
+        let ratings = ratings
+            .iter()
+            .chain(&self.xg_reference.rating)
+            .collect::<Vec<_>>();
+        let rows = ratings.iter().copied().enumerate().map(|(index, full)| {
             let name = full.profile.clone();
             let entity = cx.entity();
             let rating = if shared {

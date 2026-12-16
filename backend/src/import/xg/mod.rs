@@ -3,6 +3,8 @@
 mod analysis;
 mod container;
 mod convert;
+mod rating;
+pub(crate) use rating::{XgMatchRating, read_rating};
 mod rollout;
 #[cfg(test)]
 mod tests;

@@ -10,8 +10,8 @@ pub struct RatingComparison {
 
 /// Intersect fully rated sides, not just match IDs. A virtual player may
 /// represent both opponents. Each profile keeps its own decision counts.
-pub fn compare_ratings(
-    history: &[PlayerRatingPoint],
+pub fn compare_ratings<'a>(
+    history: impl IntoIterator<Item = &'a PlayerRatingPoint>,
     profiles: &BTreeSet<String>,
 ) -> RatingComparison {
     if profiles.len() < 2 {

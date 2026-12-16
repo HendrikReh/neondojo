@@ -15,6 +15,7 @@ pub use format::ConvertedMatch;
 pub(crate) use format::{BeaverRule, MatchFormat, supported_extensions};
 pub use ogxm::ogxm_to_sgf;
 pub use sgf::parse_sgf;
+pub(crate) use xg::{XgMatchRating, read_rating as read_xg_rating};
 pub use xg::{XgRolloutDetail, convert_xg, xg_to_sgf};
 pub(crate) use xg::{decode_xg_rollout, rollout_rules as xg_rollout_rules, xg_rollout_stream};
 pub use xg_export::{XgExportMetadata, sgf_to_xg};

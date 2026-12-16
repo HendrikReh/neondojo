@@ -12,6 +12,18 @@ use crate::player_insights::{
 use uuid::Uuid;
 
 impl BackendFacade {
+    /// Match saved external XG analyses to this player's eligible history.
+    pub fn xg_reference<'a>(
+        &'a self,
+        folder: std::path::PathBuf,
+        history: &'a [player_directory::PlayerRatingPoint],
+    ) -> FacadeFuture<'a, player_directory::XgReference> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            player_directory::xg_reference(&self.state, folder, history).await
+        })
+    }
+
     pub fn list_players(&self, query: PlayerQuery) -> FacadeFuture<'_, PlayerPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;

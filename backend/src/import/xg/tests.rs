@@ -227,6 +227,71 @@ fn wrap(records: &[u8], declared_size: Option<u32>) -> Vec<u8> {
 }
 
 #[test]
+fn xg_reference_requires_complete_3_ply_and_keeps_native_losses() {
+    use super::rating::decode_rating;
+    use crate::import::{XgExportMetadata, sgf_to_xg};
+    let input = sgf_to_xg(
+        "(;FF[4]GM[6]PW[A]PB[B]MI[length:3][game:0][ws:2][bs:0]RE[W+1];W[42hdfd];B[32lnqt];W[double];B[drop])",
+        &XgExportMetadata {match_id: uuid::Uuid::nil(), played_on: None, event: None, round: None, place: None},
+    ).unwrap();
+    // Exported games have a legal replay but no evaluation.
+    assert!(decode_rating(&input).is_err());
+    let mut records = main_records(&input).unwrap();
+    for row in records.as_chunks_mut::<RECORD_BYTES>().0 {
+        match row[8] {
+            2 if i32_at(row, 16).unwrap() >= 0 => {
+                let doubled = i32_at(row, 16).unwrap() == 1;
+                set_u32(row, 256, 2);
+                set_u32(row, 232, if doubled { 2 } else { 1 });
+                // No double, double/take, double/pass from the offerer's side.
+                // A zero-filled record would look like an optional cash.
+                let equities = if doubled {
+                    [0.985_f32, 0.973, 1.0]
+                } else {
+                    [0.2, -0.3, 1.0]
+                };
+                for (offset, equity) in [152, 156, 160].into_iter().zip(equities) {
+                    row[offset..offset + 4].copy_from_slice(&equity.to_le_bytes());
+                }
+                let loss = if doubled { 0.012_f64 } else { 0.0 };
+                row[200..208].copy_from_slice(&loss.to_le_bytes());
+                if doubled {
+                    row[216..224].copy_from_slice(&(-0.027_f64).to_le_bytes());
+                }
+            }
+            3 => {
+                set_u32(row, 120, 1);
+                set_u32(row, 160, 2);
+                set_u32(row, 2472, 2);
+                let forced = i32_at(row, 64).unwrap() == -1;
+                row[2304] = u8::from(forced);
+                row[2312..2320]
+                    .copy_from_slice(&(if forced { 0. } else { -0.035_f64 }).to_le_bytes());
+            }
+            _ => {}
+        }
+    }
+    let rating = decode_rating(&wrap(&records, None)).unwrap();
+    let [white, black] = rating.sides;
+    // The obvious 2-ply no-double adds no decision.
+    assert_eq!(white.cube_depths, [0, 1]);
+    assert_eq!(black.cube_depths, [0, 1]);
+    assert_eq!((white.checker, black.checker), (1, 0));
+    assert_eq!(white.checker_loss, 0.035);
+    assert_eq!(white.cube_loss, 0.012);
+    assert_eq!(black.cube_loss, 0.027);
+    // One decision at a different requested depth invalidates the whole file.
+    let first = records
+        .as_chunks_mut::<RECORD_BYTES>()
+        .0
+        .iter_mut()
+        .find(|r| r[8] == 3)
+        .unwrap();
+    set_u32(first, 2472, 1);
+    assert!(decode_rating(&wrap(&records, None)).is_err());
+}
+
+#[test]
 fn invalid_played_dice_report_the_location_and_values() {
     let source = include_bytes!("../../../tests/fixtures/WC2014.xg");
     let mut records = main_records(source).unwrap();

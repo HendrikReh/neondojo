@@ -230,6 +230,8 @@ pub struct TrainingView {
 /// Local Players workspace preferences (detail sub-tab, filters, chart modes, sidebar width).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayersUiPrefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xg_folder: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub training_views: Vec<TrainingView>,
     #[serde(default = "default_players_detail_tab")]
@@ -261,6 +263,7 @@ pub struct PlayersUiPrefs {
 impl Default for PlayersUiPrefs {
     fn default() -> Self {
         Self {
+            xg_folder: None,
             training_views: vec![],
             detail_tab: default_players_detail_tab(),
             period: default_players_all(),
@@ -1280,6 +1283,7 @@ mod tests {
         // Full round-trip + sanitization of invalid / out-of-range fields.
         let state = LocalUiState {
             players: PlayersUiPrefs {
+                xg_folder: Some(PathBuf::from("/tmp/XG test")),
                 training_views: vec![],
                 detail_tab: "stats".into(),
                 period: "quarter".into(),
@@ -1298,6 +1302,10 @@ mod tests {
         };
         state.save_atomic(&path).expect("save players prefs");
         let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(
+            loaded.players.xg_folder.as_deref(),
+            Some(Path::new("/tmp/XG test"))
+        );
         assert_eq!(loaded.players.detail_tab, "stats");
         assert_eq!(loaded.players.period, "quarter");
         assert!(loaded.players.independent_only);
@@ -1312,6 +1320,7 @@ mod tests {
 
         // Invalid enum values, blank database_id, zero last_n_matches, and NaN width sanitize cleanly.
         let mut invalid = PlayersUiPrefs {
+            xg_folder: None,
             training_views: vec![],
             detail_tab: "bogus".into(),
             period: "forever".into(),

@@ -14,7 +14,7 @@ pub(in crate::import) const REGISTRY_ENTRY_BYTES: usize = 532;
 pub(in crate::import) const ARCHIVE_FOOTER_BYTES: usize = 36;
 /// TSaveRec match header magic (`MagicNumber`, the bytes `DMLI`).
 pub(in crate::import) const MATCH_MAGIC: u32 = 0x494c4d44;
-const MAX_FILE: usize = 32 * 1024 * 1024;
+pub(super) const MAX_FILE: usize = 32 * 1024 * 1024;
 pub(super) const MAX_UNCOMPRESSED: usize = 64 * 1024 * 1024;
 
 pub(super) fn u32_at(b: &[u8], p: usize) -> Result<u32> {

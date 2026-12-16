@@ -6,7 +6,7 @@ use super::{
     },
 };
 use crate::import::{
-    ConvertedMatch,
+    ConvertedMatch, ImportedMatch,
     match_context::MatchContext,
     parse_sgf,
     sgf::{coord::encode_point, escape_value},
@@ -482,7 +482,7 @@ impl XgConverter {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<ConvertedMatch> {
+    fn finish(mut self) -> Result<(ConvertedMatch, ImportedMatch)> {
         // XG can save between games, or during a game whose header explicitly
         // carries InProgress. Close only that declared unfinished game; a game
         // marked complete without its footer remains an incomplete record stream.
@@ -498,11 +498,14 @@ impl XgConverter {
             "XG: incomplete match record stream"
         );
         // Replay validates bars, hits, legal die distances, bearing off, and turns.
-        parse_sgf(&self.out).context("XG checker-play validation failed")?;
-        Ok(ConvertedMatch {
-            sgf: self.out,
-            warnings: self.warnings,
-        })
+        let replay = parse_sgf(&self.out).context("XG checker-play validation failed")?;
+        Ok((
+            ConvertedMatch {
+                sgf: self.out,
+                warnings: self.warnings,
+            },
+            replay,
+        ))
     }
 }
 
@@ -538,7 +541,10 @@ pub fn xg_to_sgf(input: &[u8]) -> Result<String> {
 /// These become explicit SGF setups and import warnings. Every other recorded
 /// position must match the replay of the preceding legal plays.
 pub fn convert_xg(input: &[u8]) -> Result<ConvertedMatch> {
-    let bytes = main_records(input)?;
+    Ok(convert_records(&main_records(input)?)?.0)
+}
+
+pub(super) fn convert_records(bytes: &[u8]) -> Result<(ConvertedMatch, ImportedMatch)> {
     ensure!(
         bytes.len() >= RECORD_BYTES * 2 && bytes.len().is_multiple_of(RECORD_BYTES),
         "XG: invalid 2560-byte record layout"
@@ -551,7 +557,7 @@ pub fn convert_xg(input: &[u8]) -> Result<ConvertedMatch> {
         .enumerate()
         .skip(1)
     {
-        converter.handle_record(&bytes, index, record)?;
+        converter.handle_record(bytes, index, record)?;
     }
     converter.finish()
 }

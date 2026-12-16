@@ -9,7 +9,7 @@ pub(crate) mod sqlite;
 mod tests;
 
 pub(super) const METHOD: &str = "neondojo_xg_v1";
-pub(super) const PROFILE_PREFIX: &str = "XG-style PR v1 · ";
+pub(crate) const PROFILE_PREFIX: &str = "XG-style PR v1 · ";
 
 /// All observed rows as well as counted decisions. This keeps incomplete
 /// legacy data distinguishable from a game with no relevant decisions.
@@ -105,6 +105,10 @@ pub(crate) fn counts_offer(wait: f64, take: f64, pass: f64, doubled: bool) -> bo
     doubled || (wait - take.min(pass) < 0.200 - 1e-12 && wait.max(take) >= -0.900)
 }
 
+pub(crate) fn multiplier(length: i32) -> f64 {
+    if length == 1 { 1.5 } else { 1.0 }
+}
+
 pub(crate) fn project(
     summary: &MatchAnalysisSummary,
     length: i32,
@@ -117,7 +121,7 @@ pub(crate) fn project(
     let counts = counts?;
     rating.method = METHOD.to_owned();
     rating.profile.insert_str(0, PROFILE_PREFIX);
-    rating.multiplier = if length == 1 { 1.5 } else { 1.0 };
+    rating.multiplier = multiplier(length);
     for (i, p) in rating.players.iter_mut().enumerate() {
         let raw = &summary.players[i];
         if raw.player != i as i32

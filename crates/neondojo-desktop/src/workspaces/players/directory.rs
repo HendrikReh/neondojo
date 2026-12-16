@@ -330,6 +330,7 @@ impl PlayersWorkspace {
         self.matches_loading = false;
         self.rated_matches = 0;
         self.shared_ratings = RatingComparison::default();
+        self.xg_reference = XgReference::default();
         let visit = visit.as_ref();
         self.comparison = visit.map(|v| v.comparison.clone()).unwrap_or_default();
         self.cancel_luck_task(cx);

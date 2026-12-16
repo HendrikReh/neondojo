@@ -81,7 +81,7 @@ use insights::{CompareChoice, PlayerInsightsView};
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
 use neondojo::player_directory::{
     Country, PlayerDetails, PlayerQuery, PlayerRating, PlayerSearchHit, PlayerSort,
-    PlayerSortDirection, RatingComparison, VirtualPlayerDetails, VirtualPlayerProfile,
+    PlayerSortDirection, RatingComparison, VirtualPlayerDetails, VirtualPlayerProfile, XgReference,
     country_for_code,
 };
 use neondojo::player_insights::luck::LuckProgress;
@@ -280,6 +280,7 @@ pub struct PlayersWorkspace {
     rated_matches: usize,
     comparison: ComparisonFilter,
     shared_ratings: RatingComparison,
+    xg_reference: XgReference,
     detail_scroll: ScrollHandle,
     detail_tab: DetailTab,
     insight_filter: StatsFilter,
@@ -407,6 +408,7 @@ impl PlayersWorkspace {
             rated_matches: 0,
             comparison: ComparisonFilter::default(),
             shared_ratings: RatingComparison::default(),
+            xg_reference: XgReference::default(),
             detail_scroll: ScrollHandle::new(),
             detail_tab,
             insight_filter,
@@ -1216,8 +1218,9 @@ impl PlayersWorkspace {
             return;
         };
         let locale = current_locale(cx);
+        let folder = Self::xg_folder(cx);
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
-            match selection {
+            let details = match selection {
                 PlayerSelection::Real(id) => facade
                     .get_player_summary(id)
                     .await
@@ -1226,7 +1229,12 @@ impl PlayersWorkspace {
                     .get_virtual_profile(id)
                     .await
                     .map(SelectedDetails::Virtual),
-            }
+            }?;
+            let reference = match folder {
+                Some(folder) => facade.xg_reference(folder, details.rating_history()).await,
+                None => Ok(XgReference::default()),
+            };
+            Ok((details, reference))
         }) else {
             return;
         };
@@ -1241,7 +1249,11 @@ impl PlayersWorkspace {
             let _ = this.update(cx, |ws, cx| {
                 ws.details_loading = false;
                 match res {
-                    Ok(det) => {
+                    Ok((det, reference)) => {
+                        ws.xg_reference = reference.unwrap_or_else(|err| {
+                            ws.error_message = Some(format_domain_error(locale, &err).into());
+                            XgReference::default()
+                        });
                         ws.update_rating_views(&det, cx);
                         ws.details = Some(det);
                     }
@@ -1256,7 +1268,7 @@ impl PlayersWorkspace {
 
     fn update_rating_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
         if self.comparison.shared {
-            self.shared_ratings = self.comparison.calculate(details);
+            self.shared_ratings = self.comparison.calculate(details, &self.xg_reference);
             self.load_selected_matches(cx);
         }
         let history = details.rating_history();
@@ -1553,9 +1565,13 @@ impl PlayersWorkspace {
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Real(details);
         self.reset_tab_views();
+        self.xg_reference = XgReference::default();
         self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
         self.sync_tab_views(cx);
+        if Self::xg_folder(cx).is_some() {
+            self.load_selected_details(cx);
+        }
         self.load_players(cx);
         self.load_virtuals_and_databases(cx);
         cx.notify();
@@ -1629,9 +1645,13 @@ impl PlayersWorkspace {
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Virtual(details);
         self.reset_tab_views();
+        self.xg_reference = XgReference::default();
         self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
         self.sync_tab_views(cx);
+        if Self::xg_folder(cx).is_some() {
+            self.load_selected_details(cx);
+        }
         self.load_virtuals_and_databases(cx);
         self.load_players(cx);
         self.load_selected_matches(cx);
@@ -2954,6 +2974,7 @@ impl PlayersWorkspace {
                                     ),
                                 ))
                             })
+                            .child(self.xg_control(locale, p, cx))
                             .when(unrated_remaining > 0, |this| {
                                 this.child(
                                     ActionButton::new("player-analyze-unrated-btn")
@@ -2978,6 +2999,14 @@ impl PlayersWorkspace {
                                 )
                             }),
                     )
+                    .when(Self::xg_folder(cx).is_some(), |section| {
+                        section.child(
+                            div()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(self.xg_status(locale)),
+                        )
+                    })
                     .when(ratings.is_empty(), |section| {
                         section
                             .child(div().text_body().text_color(p.muted).child(I18n::t(
