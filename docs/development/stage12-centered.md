@@ -233,7 +233,45 @@ Against 2-ply Stage 12 the corrected profile won 19 more games and earned 19 few
 
 The runner reused an opponent decision only for identical inputs within one pair. Replaying 610 candidate games with a fresh cache reproduced every history. All 73,675 pairs without a correction matched. The updated runner also reproduced eight archived control pairs from 05, excluded from these totals. A second scoring script verified the seat signs, payouts and totals.
 
-Keep `stage12-cash` opt-in. The gain against TachiAI supports the existing rule in the tested money games. Before expanding its use, study the cost of passing up larger wins on separate development games. Preserve the 1-ply eligibility conditions, the deeper search policy and the Stage 11R default.
+Keep `stage12-cash` opt-in. The gain against TachiAI supports the existing rule in the tested money games. Preserve the 1-ply eligibility conditions, the deeper search policy and the Stage 11R default.
+
+### Does the correction cash too early?
+
+**Cashing was better on average in this development sample.** The earlier comparison measured points over whole games. A larger win after waiting in one game could reflect the dice. In `centered-cube-126-08` we returned to the moment of the offer and replayed the same decision on new dice.
+
+We played 2,048 new pairs against original Stage 12 at 2 ply. Of 90 additional doubles, the opponent passed 88. We selected 64 of these positions without consulting the game payouts, 32 per half of the seed range. Each came from a different stream. We screened each board and every legal successor across 21 rolls in both orientations against the earlier exclusion sets, 162,898 recorded boards and their successors, and the other selected positions. Twelve candidates overlapped the recorded boards or their successors. Some earlier game histories survive only as digests and samples. We cannot exclude every recurrence.
+
+The immediate double secured **one point** in every selected position. We forced a wait on this turn only, then resumed `stage12-cash` at 1 ply. A second continuation followed original Stage 12 at 1 ply on the same dice. Both faced the same 2-ply checker and cube opponent. Each position supplied two blocks of 36 equally likely first rolls including doubles, with independent dice afterward. The 95% intervals resample all 64 positions 10,000 times, preserving all rolls within each position.
+
+| Continuation | Points per offer relative to cashing | 95% interval |
+| --- | ---: | ---: |
+| Wait once, then resume the correction | −0.0688 | −0.1155 to −0.0241 |
+| Continue with original Stage 12 | −0.1172 | −0.1695 to −0.0640 |
+
+In the 4,608 single-turn delays, the roller gained 1,148 points in 724 plays, lost 1,465 in 399 and tied in 3,485. **Waiting improved more scores than it reduced, but cost 317 points overall.** Results by the first accepted double show where the losses came from. The players could not know these events at the decision.
+
+| After waiting | Plays | Extra points won | Points given up | Net |
+| --- | ---: | ---: | ---: | ---: |
+| No one accepted a double | 3,555 | 0 | 140 | −140 |
+| The opponent accepted the roller’s later double | 980 | 1,101 | 1,141 | −40 |
+| The roller accepted the opponent’s double | 73 | 47 | 184 | −137 |
+
+The two blocks lost 108 and 209 points. The correction acted again later in 2,122 plays. Resuming it after the forced wait gained 0.0484 points per offer (0.0200 to 0.0775) over continuing with original Stage 12. A proposed 2-ply check would have deferred only twice in 64 positions. Both averaged exactly one point after waiting. This is too little evidence to recommend the extra search.
+
+The separate TachiAI 1-ply referee played 1,296 pairs per position. Its offer value was the smaller of one and mean double/take. The referee preferred taking in five positions. Waiting averaged −0.0804 points relative to offering (−0.0983 to −0.0633). The interval reflects variation across positions conditional on the rollout means.
+
+Waiting led in 19 positions overall and in both blocks at ten. Just two of those ten also favored waiting in the TachiAI comparison. Each of the two tied the immediate cash in 70 of 72 plays. We kept both for fresh repeats and excluded the development sample from training and qualification.
+
+### Rechecking the two apparent exceptions
+
+Run `centered-cube-126-09` kept the boards and policies fixed and used fresh dice. The two positions were chosen after seeing the first results. We excluded all earlier trials. Each position supplied 36 independent batches of 72 plays per policy. The 97.5% intervals resample complete batches 10,000 times with seed 12609, allowing for two comparisons at a combined 95% level.
+
+| Position in selection order | Higher / tied / lower payout after waiting | Wait once minus cash per offer | 97.5% interval |
+| --- | ---: | ---: | ---: |
+| 32 | 62 / 2,504 / 26 | −0.0131 | −0.0316 to +0.0046 |
+| 57 | 131 / 2,368 / 93 | −0.0359 | −0.0660 to −0.0062 |
+
+Neither apparent gain repeated. Position 32 remains uncertain. Position 57 favored cashing. TachiAI also favored cashing at both positions, by 0.0075 and 0.0370 points respectively in 46,656 fresh paired rollouts per position. Keep the 1-ply correction unchanged. These selected cases cannot establish its playing strength over complete games.
 
 ### Reproduce the paired games
 
@@ -274,3 +312,24 @@ python3 tools/neongammon/stage12_opponents.py audit "$DATA" "$ARCHIVES" "$RUNNER
 ```
 
 The four stream ranges start at 1260700000, 1260740000, 1260750000 and 1260760000 in the order TachiAI 1 ply, TachiAI 2 ply, Stage 12 at 2 ply and TachiAI 3 ply. The driver locks the plan, study scripts, executable, TachiAI files, ranges and bootstrap seed in `inputs.json` before play. It hashes the completed game files in `shards.json` before scoring. For an existing archive, run only `audit` with its original runner and scripts. This rechecks the inputs, recomputes all scores and intervals from disk and compares them with `results.json`.
+
+### Reproduce the timing study
+
+Use the test executable built above with the verified NeonGammon and PureTD assets. Keep the 12.5 and 12.6 exclusion manifests, the live histories and tools from 02, and the 05–07 game archives under `ARCHIVES`. The timing driver uses these archives to check for repeated positions. It also checks the TachiAI referee against the installation recorded in 02.
+
+For a new run, reserve the Mac with a separate plan in an ignored `DATA` directory. Run from the checkout root with NumPy and Python 3.13 or later.
+
+```sh
+python3 tools/neongammon/stage12_timing.py games "$DATA" "$ARCHIVES" "$RUNNER"
+python3 tools/neongammon/stage12_timing.py audit "$DATA" "$ARCHIVES" "$RUNNER"
+```
+
+The driver locks the input digests before play. The 1,024 development streams start at 1260800000. Within each half of the seed range, it selects up to 32 eligible offers in order of the SHA-256 digest of `seed/seat`. It allows one position per stream. It stops if either half supplies fewer than 16 positions. `selection.json` records the positions and `roots.json` locks the file before the new rolls.
+
+For position index `i` starting at zero, the 72 continuations use seeds starting at `1260810000 + 100 × i`. The referee seed is `1700000001 + 10000 × i`. The driver locks the game and continuation file digests before scoring. To check a completed run, use only `audit` with its frozen driver and runner. It reconstructs the selection, checks every continuation and recalculates the intervals. Keep the development games, both board orientations and legal successors out of training and future qualification.
+
+For the separate case repeats, keep the 08 and 09 archives together. The 09 launcher uses the frozen 08 runner and drivers. It interleaves positions 32 and 57 in selection order with fresh continuation seeds starting at 1260900000 and referee seeds starting at 1750000001. From the checkout root, with an absolute `ARCHIVES` path, verify the recorded batches and results.
+
+```sh
+PYTHONPATH="$PWD/tools/neongammon" python3 -B "$ARCHIVES/centered-cube-126-09/repeat.py" audit "$ARCHIVES"
+```

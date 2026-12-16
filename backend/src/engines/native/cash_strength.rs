@@ -1,6 +1,7 @@
 //! Offline paired money games. Exercise the versioned app adapter for every offer
 //! and reply. Use the same stream of dice in both seats and in both policies.
 mod opponent;
+mod timing;
 
 use super::*;
 use neongammon_engine::board::{check_game_over, flip};
@@ -85,6 +86,8 @@ struct Game {
     dropped: bool,
     correction: Option<(usize, Board, bool)>,
     sample: Option<(usize, Board)>,
+    #[serde(skip)]
+    first_take: Option<usize>,
     trace: String,
 }
 
@@ -104,9 +107,22 @@ fn checker(bot: &Runtime, board: Board, cube: CubeContext, dice: [i32; 2]) -> Re
 }
 
 fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result<Game> {
+    play_from(bot, other, seed, tested, STARTING_BOARD, dice(seed))
+}
+
+// Turn zero has no offer. It is either the opening roll or a forced wait
+// before the first roll of a continuation.
+fn play_from(
+    bot: &Runtime,
+    other: &mut Pair<'_>,
+    seed: u64,
+    tested: usize,
+    mut board: Board,
+    rolls: impl Iterator<Item = [i32; 2]>,
+) -> Result<Game> {
     use sha2::{Digest, Sha256};
     let mut trace = Sha256::new();
-    let mut board = STARTING_BOARD;
+    let mut first_take = None;
     let mut cube = CubeContext {
         beaver: false,
         ..Default::default()
@@ -117,7 +133,7 @@ fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result
     let mut sample = None;
     let mut eligible = 0u32;
     let routes = neongammon_engine::routing::RoutingManifest::stage11_phased();
-    for (turn, [a, b]) in dice(seed).enumerate() {
+    for (turn, [a, b]) in rolls.take(512).enumerate() {
         let side = turn % 2;
         let sign = if side == 0 { 1 } else { -1 };
         if turn > 0 && cube.owner != CubeOwner::Opponent {
@@ -164,9 +180,11 @@ fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result
                         dropped: true,
                         correction,
                         sample,
+                        first_take,
                         trace: format!("{:x}", trace.finalize()),
                     });
                 }
+                first_take.get_or_insert(turn);
                 cube.cube_value = cube.cube_value.checked_mul(2).context("Cube overflow")?;
                 cube.owner = CubeOwner::Opponent;
             }
@@ -192,6 +210,7 @@ fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result
                 dropped: false,
                 correction,
                 sample,
+                first_take,
                 trace: format!("{:x}", trace.finalize()),
             });
         }
@@ -235,6 +254,14 @@ fn strength(opponent: &str, depth: i32, tested_depth: i32, seeds: Vec<u64>) -> R
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum Job {
+    Overlap {
+        roots: Vec<Board>,
+        previous: Vec<Board>,
+    },
+    Timing {
+        board: Board,
+        seed: u64,
+    },
     Games {
         opponent: String,
         depth: i32,
@@ -251,6 +278,14 @@ enum Job {
 #[ignore = "requires pinned assets and a frozen paired-game or depth job on stdin"]
 fn cash_strength() -> Result<()> {
     match serde_json::from_reader(std::io::stdin().lock())? {
+        Job::Overlap { roots, previous } => {
+            println!(
+                "{}",
+                json!({"blocked": timing::overlap(&roots, &previous)?})
+            );
+            Ok(())
+        }
+        Job::Timing { board, seed } => timing::compare(board, seed),
         Job::Games {
             opponent,
             depth,
