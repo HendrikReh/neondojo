@@ -1,6 +1,6 @@
 # Centered Jacoby offers in Stage 12
 
-**Continue offline.** The offer correction matched pinned PureTD on the Stage 12.6 sample and improved the average result under a second referee. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) tracks the next validation. Keep Stage 11R as the default. This study changes no app profile, engine weights, search or scoring code.
+**Continue offline.** In [512 games with live doubling](#games-with-live-doubling), the correction matched standalone PureTD and improved offer PR against original Stage 12 by 0.429. Bot and analysis recommendations still need a shared rule. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) tracks the next validation. Stage 11R stays the default. This study changes no app profile, engine weights, search or scoring code.
 
 ## Which decision changes?
 
@@ -62,6 +62,76 @@ python3 tools/neongammon/stage12_centered.py "$ARCHIVE" \
 
 The driver checks `cube-test/results.json`, `money-holdout/cases.json`, `money-holdout/decisions.jsonl` and the referee weights. It checks row identity and original picks, then sends only the board and seed to TachiAI. Seed each root with `127000001 + 10000 × game`. Fail the comparison on any missing trial or game exceeding 512 half-moves. Keep `actions.jsonl`, `rollouts.json` and `results.json` local. Finish the reservation with the report.
 
-## Next check
+## Games with live doubling
 
-Use independent games with the cube active from the opening. Replay actual cube ownership, scores, rules, eligibility and pre-roll context. Separate responses and owned redoubles. Recheck the three adverse estimates and compare against Stage 11R and original Stage 12. Verify deeper search, bot actions, saved analysis, match play, caps, beavers, non-Jacoby games, races, Snake and bearoffs before considering adoption.
+On December 16, 2026, `centered-cube-126-02` tested the frozen offer rule in 512 new GNUbg self-play games with the cube active from the opening. The players used native cubeful 1-ply for both checker and cube decisions. Money play used Jacoby without beavers, no cap and no automatic doubles. Neither Stage 12 nor the rollout referee selected the game moves.
+
+The replay checked the starting board, dice, legal moves, side on roll, cube value and owner on each of 21,162 turns. Opening rolls and the 6,731 turns on which the opponent owned the cube were ineligible. A take transferred ownership and doubled the value before the checker play. A pass ended the game before a roll. The games contained 364 first takes and 148 first passes, then 74 takes and 88 passes on redoubles. The histories are engine self-play. They give no evidence about the distribution of offers in human games.
+
+### What counted
+
+There were 6,689 centered offer opportunities in ordinary contact (Stage 11R slots 1–16). Before evaluating policies the study excluded 2,400 whose root or any legal successor overlapped an earlier board in either orientation. Since a cube decision precedes the roll, we checked all 21 possible rolls, including for passes. The exclusion set contained 14,473,134 board identities from the [prior studies](stage126.md#independent-checks). The complete history of parent training is unavailable.
+
+The primary sample retained **4,289 opportunities from 474 games**, including 3,865 holds, 301 takes and 123 passes. The denominator counts occurrences, including repeats, forced checker plays and agreements. It contains 4,106 distinct board identities after orientation normalization. The other 38 games had no retained decision. Keep the entire 512-game stream, including its successors, outside training and model selection.
+
+### Standalone and pinned PureTD
+
+We used the standalone `puretd_rs.RustEngine` with its default leaf handling at native 0-ply and the same cubeful money export. On all 4,289 cases its three raw equities agreed with Stage 12 at NeonGammon 1-ply. The offer rule made the difference. Stage 12 played on with no-double above +1 and a predicted pass on 40 turns in 40 games. GNUbg doubled on every one of them, receiving 30 passes and ten takes. Stage 11R also doubled on all 40.
+
+- The correction matched the standalone and pinned PureTD actions on all 4,289 decisions, and on all 6,689 before overlap filtering. The separate standalone replay also matched the pilot's 512 centered and 512 owned actions after correction.
+- The rule preserved all 6,908 owned offers and all 674 actual responses. On the 4,933 owned ordinary contact controls, the unmodified Stage 12 actions also agreed with standalone PureTD. The pinned probe checks the 4,467 owned two-cubes in this group.
+- The 2,297 decisions outside ordinary contact retained the original actions by construction. The sample contained no Snake slot. This does not certify the other contexts for deployment.
+
+### Independent cubeful rollouts
+
+TachiAI played 1,296 pairs of full games on each of the 134 disagreements across the four offer policies, with the [pilot settings](#independent-rollout-results). We compared the two branch means before selecting the receiver's best response. The remaining 4,155 agreements contribute zero. The primary result uses **173,664 pairs** and all 4,289 decisions.
+
+| Comparison | Signed difference in offer PR | 95% interval |
+| --- | ---: | ---: |
+| Corrected minus original Stage 12 | −0.429 | [−0.607, −0.265] |
+| Corrected minus Stage 11R | −0.292 | [−0.468, −0.124] |
+| Corrected minus standalone PureTD | 0 | All choices identical |
+
+Negative favors the correction. The intervals resample games with replacement 10,000 times using seed 122, conditional on the rollout means. The headline comparison averages over this history distribution. It does not estimate overall player PR, game win rate or how the history distribution would change if the new policy played both sides.
+
+Of the 40 changes, 36 improved, one tied and three scored worse. The two rollout means that favored a take still favored doubling over playing on. The correction never changes the response. The three adverse estimates were +16.20, +20.83 and +23.92 mEq of current-cube equity loss.
+
+### Regression checks
+
+The three earlier adverse pilot positions received ten additional blocks of 1,296 pairs each. In the original order by game index the new costs were −10.11, +0.93 and −1.85 mEq. The blocks stayed separate from the primary comparison.
+
+The follow-up `centered-cube-126-03` used 20 fresh blocks per adverse live case, or 25,920 paired games each. The 95% intervals below resample blocks 20,000 times with seed 12603. These cases were selected because the first estimates were unfavorable. The new results describe these roots only. They never replace scores in the primary estimate.
+
+| Initial cost in mEq | Repeat cost in mEq | Exploratory 95% interval |
+| ---: | ---: | ---: |
+| +16.20 | −14.31 | [−22.80, −5.32] |
+| +20.83 | −3.97 | [−12.73, +3.90] |
+| +23.92 | +14.70 | [−7.25, +36.34] |
+
+Retain the last position as an unresolved regression. Its mean no-double value was 1.0147, double/take 1.0366 and double/pass 1.0. A rollout includes later cube decisions. The static network's bound on the unturned leaf does not constrain the mean payoff of the whole game.
+
+### Why the rule stays experimental
+
+On the 40 changed positions the unmodified Stage 12 bot offered on zero at 1-ply, 38 at 2-ply and 37 at 3-ply. Standalone PureTD offered on all 40 at native 0-, 1- and 2-ply. These deeper checks describe a sample selected at 1-ply. They cannot establish a benefit from changing deeper searches.
+
+The Stage 12 bot and the recommendation inferred from the three equities agreed before the correction. A bot-only change would leave **40 inconsistent recommendations** at 1-ply. Bounding no-double to +1 still produces 40 ties under the [current analysis comparison](https://github.com/HendrikReh/neondojo/blob/cb8ff39d2c6f5d8c36d6bb2f219c7461477f8cee/backend/src/match_analysis.rs#L336-L358). The next experiment should test an explicit shared action rule for play and analysis on disposable data, preserving raw equities and historical scoring. Verify match play, caps, beavers, non-Jacoby play, Snake, races and bearoffs separately before considering adoption.
+
+### Reproduce the live study
+
+Use Python 3.12 or later with NumPy and standalone `puretd_rs`, the pinned assets above and GNUbg with embedded Python. Set `ARCHIVES` to NeonDojo's ignored `local-data` directory, which holds the 12.5 and 12.6 archives and `centered-cube-126-01`. The two live-study archives are `centered-cube-126-02` and `centered-cube-126-03`. Keep them outside version control.
+
+To audit the primary result without running any engines, check the stored games, decision identities, hashes, seeds, trial counts and intervals.
+
+```sh
+python3 tools/neongammon/stage12_live_cube.py audit "$ARCHIVES/centered-cube-126-02" "$ARCHIVES"
+```
+
+For a new reproduction first reserve the Mac. Use a fresh ignored directory as `DATA`. Copy the frozen `examples` directory from the live study into it. This supplies the original 12.5 legal generator, 12.6 bot and both pilot binaries. The run used GNUbg 1.08.003 with seed 12620161216, 512 consecutive game indices from zero and the standard non-double opening. The generator logs no dice on a pass. The original source snapshots precede formatting and are retained with the game manifest.
+
+```sh
+for step in generate freeze policies review summarize audit; do
+  python3 tools/neongammon/stage12_live_cube.py "$step" "$DATA" "$ARCHIVES" || exit 1
+done
+```
+
+The live referee seed starts at 260000001 and advances by 10,000 per disagreement in game and turn order. The earlier pilot repeats start at 900000001 with the same stride per block. The separate sensitivity run starts at 1200000001. The archived `depth_check.py` and `depth-probe/` in 02 contain the supplemental diagnostic. The separate repeat script, block means and checksums are in 03. Finish the reservation with the decision and the local report.
