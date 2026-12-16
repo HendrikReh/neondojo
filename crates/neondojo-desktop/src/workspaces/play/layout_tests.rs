@@ -1286,6 +1286,7 @@ async fn training_feedback_keeps_continue_visible_with_many_alternatives(cx: &mu
         let mut decision = super::tests::make_pending_decision("move", false, "bad");
         decision.alternatives = (0..24)
             .map(|index| neondojo::play::PlayAlternative {
+                jacoby_cash: None,
                 action: "move".into(),
                 notation: "8/5 6/5".into(),
                 move_index: Some(index),

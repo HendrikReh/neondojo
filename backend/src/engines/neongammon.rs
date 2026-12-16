@@ -201,6 +201,8 @@ pub struct NeonGammonCheckerCandidate {
 /// Take/drop response decisions negate take/pass; never reevaluate a flipped board.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NeonGammonCubeEvaluation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jacoby_cash: Option<crate::match_analysis::JacobyCash>,
     pub no_double: f64,
     pub take: f64,
     pub pass: f64,
@@ -211,12 +213,34 @@ pub struct NeonGammonCubeEvaluation {
 /// offer review can replace the fixed-depth equities for that action.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NeonGammonCubeDecision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jacoby_cash: Option<crate::match_analysis::JacobyCash>,
     pub no_double: f64,
     pub take: f64,
     pub pass: f64,
 }
 
+impl NeonGammonCubeEvaluation {
+    pub fn should_double(&self) -> bool {
+        crate::match_analysis::recommend_double(
+            self.no_double,
+            self.take,
+            self.pass,
+            self.jacoby_cash,
+        )
+    }
+}
+
 impl NeonGammonCubeDecision {
+    pub fn should_double(&self) -> bool {
+        crate::match_analysis::recommend_double(
+            self.no_double,
+            self.take,
+            self.pass,
+            self.jacoby_cash,
+        )
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             [self.no_double, self.take, self.pass]
@@ -565,7 +589,7 @@ impl NeonGammonEngine {
         difficulty: NeonGammonDifficulty,
         seed: u64,
     ) -> Result<NeonGammonOpponentCube> {
-        let context = context::Context::decode(match_id)?;
+        let context = self.cube_context(match_id)?;
         let board = context.board(position_id, match_id)?;
         let (response, _) = self
             .request_costed(Request::OpponentCube(OpponentCubeRequest {
@@ -719,14 +743,19 @@ impl NeonGammonEngine {
         Ok(res.accept)
     }
 
+    pub(super) fn cube_context(&self, match_id: &str) -> Result<context::Context> {
+        let mut context = context::Context::decode(match_id)?;
+        context.beaver = self.beaver;
+        context.max_cube_value = self.max_cube_value;
+        Ok(context)
+    }
+
     pub async fn cube(
         &self,
         position_id: &str,
         match_id: &str,
     ) -> Result<NeonGammonCubeEvaluation> {
-        let mut context = context::Context::decode(match_id)?;
-        context.beaver = self.beaver;
-        context.max_cube_value = self.max_cube_value;
+        let context = self.cube_context(match_id)?;
         let board = context.board(position_id, match_id)?;
         let (response, _) = self
             .request_costed(Request::Cube(CubeRequest {
@@ -759,7 +788,7 @@ impl NeonGammonEngine {
         match_id: &str,
         batch: Option<&mut VerifiedBatch<'_>>,
     ) -> Result<(NeonGammonCubeDecision, Option<EngineCost>)> {
-        let context = context::Context::decode(match_id)?;
+        let context = self.cube_context(match_id)?;
         let board = context.board(position_id, match_id)?;
         let (response, cost) = self
             .scoped_request(
@@ -900,6 +929,62 @@ mod tests {
         };
         assert!(!mixed.supports_rollouts());
         assert!(NeonGammonSnapshot::for_model(1, 2, Some("stage13")).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires pinned Stage 12 assets and searches through 4-ply"]
+    async fn cash_agrees_across_play_and_analysis_at_each_depth() -> Result<()> {
+        // Generated live-cube game 444, turn 5. The original 1-ply model plays on.
+        let (_, _, events) = crate::import::sgf::parse_sgf_events(concat!(
+            "(;GM[6]FF[4]MI[length:0][game:0][ws:0][bs:0]RU[Jacoby]",
+            ";W[64xttn];B[11qrqrstst];W[51xwni];B[66agaglrqw];W[66];B[double];W[take];B[32rttw])"
+        ))?;
+        let offer = events.iter().find(|e| e.notation == "Double").unwrap();
+        let (pid, mid) = (&offer.position_id, &offer.match_id);
+        for depth in 1..=4 {
+            let original =
+                NeonGammonEngine::new(NeonGammonSnapshot::for_model(depth, 2, Some("stage12"))?)?;
+            let profile = NeonGammonSnapshot::for_model(depth, 2, Some("stage12-cash"))?;
+            let bot = NeonGammonEngine::for_play(profile.clone())?;
+            let analysis = NeonGammonEngine::new(profile)?;
+            let baseline = original.cube_decision_costed(pid, mid).await?.0;
+            let decision = bot.cube_decision_costed(pid, mid).await?.0;
+            let review = analysis.cube(pid, mid).await?;
+            assert_eq!(decision.should_double(), review.should_double());
+            assert_eq!(decision.no_double, review.no_double);
+            assert_eq!((decision.take, decision.pass), (review.take, review.pass));
+            assert_eq!(
+                (decision.take, decision.pass),
+                (baseline.take, baseline.pass)
+            );
+            assert_eq!(decision.jacoby_cash.is_some(), depth == 1);
+            assert_eq!(review.jacoby_cash.is_some(), depth == 1);
+            if depth == 1 {
+                assert!(!baseline.should_double() && decision.should_double());
+                assert_eq!(
+                    review.jacoby_cash.unwrap().raw_no_double,
+                    baseline.no_double
+                );
+            } else {
+                assert_eq!(decision.no_double, baseline.no_double);
+                assert_eq!(decision.should_double(), baseline.should_double());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cash_profile_preserves_the_original_version_and_weights() {
+        let baseline = NeonGammonSnapshot::for_model(1, 2, Some("stage12")).unwrap();
+        let cash = NeonGammonSnapshot::for_model(1, 2, Some("stage12-cash")).unwrap();
+        assert_eq!(cash.artifact_fingerprint, baseline.artifact_fingerprint);
+        assert_eq!(baseline.package_version, "5.0.0+stage12.1");
+        assert_ne!(cash.package_version, baseline.package_version);
+        let saved = serde_json::to_value(&cash).unwrap();
+        let restored: NeonGammonSnapshot = serde_json::from_value(saved).unwrap();
+        assert_eq!(cash, restored);
+        assert!(restored.has_verified_release_fingerprint());
+        assert_eq!(NeonGammonSnapshot::native(1, 2).package_version, "5.0.0");
     }
 
     #[test]

@@ -1286,6 +1286,7 @@ fn render_attempt_feedback(
         )
         .match_id(q.position.gnubg_match_id.clone())
         .evaluation(Some(CubeEvaluationData {
+            jacoby_cash: cube_eval.jacoby_cash.is_some(),
             no_double: cube_eval.no_double,
             double_take: cube_eval.double_take,
             double_pass: cube_eval.double_pass,

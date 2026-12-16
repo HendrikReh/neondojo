@@ -289,6 +289,7 @@ pub fn to_cube_evaluation_data(
 ) -> Option<CubeEvaluationData> {
     let ev = decision.decision.cube_evaluation.as_ref()?;
     Some(CubeEvaluationData {
+        jacoby_cash: ev.jacoby_cash.is_some(),
         no_double: ev.no_double,
         double_take: ev.double_take,
         double_pass: ev.double_pass,

@@ -930,6 +930,7 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
     );
     super::validate_evaluation(no_double, &probs).context("Invalid PureTD cube evaluation")?;
     Ok(CubeEquities {
+        jacoby_cash: None,
         no_double,
         take,
         pass,

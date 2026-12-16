@@ -5,7 +5,7 @@ use super::{
     replay::{PreparedGame, PreparedMatch},
 };
 use crate::match_analysis::{
-    AnalyzedGame, decision, evaluated_cube_decision, requires_cube_analysis,
+    AnalyzedGame, decision, evaluated_cube_decision_with_cash, requires_cube_analysis,
 };
 use anyhow::{Context, Result, ensure};
 use std::time::Duration;
@@ -96,7 +96,6 @@ impl NeonGammonEngine {
         game: &PreparedGame,
         mut batch: Option<&mut super::process::VerifiedBatch<'_>>,
     ) -> Result<AnalyzedGame> {
-        use super::context;
         let cube_enabled = game.cube_rule.native_cube_enabled()?;
         // Record the SGF decision order while collecting independent engine rows.
         let mut order = Vec::new();
@@ -115,7 +114,7 @@ impl NeonGammonEngine {
                 true
             };
             if needs_cube {
-                let ctx = context::Context::decode(&event.match_id)?;
+                let ctx = self.cube_context(&event.match_id)?;
                 let board = ctx.board(&event.position_id, &event.match_id)?;
                 cubes.push(CubeRequest {
                     board,
@@ -184,12 +183,13 @@ impl NeonGammonEngine {
                 };
                 let response = matches!(played.as_str(), "take" | "drop");
                 let sign = if response { -1.0 } else { 1.0 };
-                let mut result = evaluated_cube_decision(
+                let mut result = evaluated_cube_decision_with_cash(
                     event.player,
                     &played,
                     sign * cube.no_double,
                     sign * cube.take,
                     sign * cube.pass,
+                    if response { None } else { cube.jacoby_cash },
                 )?;
                 if let Some(evaluation) = &mut result.cube_evaluation {
                     let probabilities: Option<[f64; 6]> =
@@ -215,6 +215,7 @@ mod tests {
     use super::*;
     #[test]
     fn response_uses_negated_original_offer_units() {
+        use crate::match_analysis::evaluated_cube_decision;
         let take = evaluated_cube_decision(1, "take", -1.0, -2.0, -1.0).unwrap();
         assert_eq!(take.best, "drop");
         assert_eq!(take.played_equity, Some(-2.0));

@@ -192,6 +192,7 @@ impl AnalysisEngine {
                     name.to_owned(),
                     plies,
                     crate::engine::CubeEquities {
+                        jacoby_cash: cube.jacoby_cash,
                         no_double: cube.no_double,
                         take: cube.take,
                         pass: cube.pass,

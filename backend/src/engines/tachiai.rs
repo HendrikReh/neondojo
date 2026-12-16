@@ -439,6 +439,7 @@ fn cube_equities(
     super::validate_evaluation(cube.evaluation.equity.equity, &probabilities)
         .context("Invalid TachiAI cube evaluation")?;
     Ok(CubeEquities {
+        jacoby_cash: None,
         no_double,
         take,
         pass,

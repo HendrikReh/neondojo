@@ -218,6 +218,7 @@ pub(crate) fn project(
                 }
                 let sign = if response { -1.0 } else { 1.0 };
                 let evaluation = CubeEvaluation {
+                    jacoby_cash: None,
                     unit: CubeEquityUnit::Cubeful,
                     no_double: sign * nd,
                     double_take: sign * dt,
@@ -328,6 +329,7 @@ fn bgblitz_cube(record: &ImportedAnalysisData, played: &str) -> Option<ImportedC
     let (best, pe, be) = cube_options(played, nd, dt, dp)?;
     let option_loss = loss(be, pe)?;
     let evaluation = CubeEvaluation {
+        jacoby_cash: None,
         unit: if mwc {
             CubeEquityUnit::Mwc
         } else {

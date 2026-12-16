@@ -1297,6 +1297,7 @@ mod tests {
                     )
                     .match_id("MAAAAAAAAAAA")
                     .evaluation(Some(CubeEvaluationData {
+                        jacoby_cash: false,
                         no_double: 1.12,
                         double_take: 1.24,
                         double_pass: 1.0,
