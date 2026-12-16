@@ -1,0 +1,35 @@
+---
+okf_version: "0.3"
+title: "NeonGammonSuite knowledge base"
+description: "Use this bundle to trace NeonDojo, NeonGammon and PureTD behavior from a recorded decision to the engine, model and evidence behind it."
+license: "/LICENSE"
+---
+
+# NeonGammonSuite knowledge base
+
+Start with the [project map](suite/projects.md) or go straight to a question.
+
+| Question | Follow the evidence |
+| --- | --- |
+| Why is my match missing a rating? | [Analysis coverage](neondojo/analysis.md) → [Eligible sides](neondojo/play.md) → [PR denominator](metrics/performance-rating.md) |
+| Why do two engines disagree on a move? | [Decision context](neondojo/positions.md) → [Ply conversion](suite/depth.md) → [Investigation steps](playbooks/disagreement.md) |
+| Which player does this board represent? | [NeonGammon board](neongammon/boards.md) → [PureTD successor](puretd/boards.md) → [Prob5 output](puretd/models.md) |
+| Which evaluator is running? | [Stage 11R routing](neongammon/routing.md) → [Stage 12](suite/stage-12.md) → [Python hybrid](neongammon/puretd-policy.md) |
+| What happened to my review date? | [Native cards](neondojo/study.md) → [Anki review exchange](neondojo/anki.md) |
+| Did Stage 12.6 change the app? | [Snake selection](suite/snake-study.md) → [Centered offers](metrics/centered-offers.md) → [Desktop profile](suite/stage-12.md) |
+| Does a result support adoption? | [Checker evidence](metrics/checker-benchmark.md) → [Strength gates](metrics/playing-strength.md) → [Suite protocol](playbooks/experiments.md) |
+
+## Browse by topic
+
+* [Across the suite](suite/index.md) - Find the responsible project, translate depth labels and trace Stage 12.
+* [NeonDojo](neondojo/index.md) - Follow a match from import through analysis, play and spaced review in the native Mac app.
+* [NeonGammon](neongammon/index.md) - Use the standalone API and trace board conversion, routing, search, rollouts and simulation.
+* [PureTD](puretd/index.md) - Connect self-play training and model exports to the C, Rust and Python interfaces.
+* [Metrics and evidence](metrics/index.md) - Check units, denominators, uncertainty and the limits of historical measurements.
+* [Playbooks](playbooks/index.md) - Set up the engines, investigate a disagreement, verify changes or coordinate an experiment.
+
+## Sources and review
+
+The [history](log.md) identifies the three source snapshots. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
+
+The concepts are generated and have no recorded verification. OKF validation checks the bundle structure. Historical measurements are sourced reports, with no executable attestations.

@@ -137,6 +137,8 @@ The native app reads `~/Library/Application Support/NeonDojo/bootstrap.json` and
 
 ## Documentation
 
+Use the [NeonGammonSuite knowledge base](knowledge/index.md) to trace decisions across NeonDojo, NeonGammon and PureTD. The OKF bundle links each topic to the documentation and code at the source revisions.
+
 Browse the [Documentation Home](docs/index.md) or jump straight to the track for your role:
 
 ### For Players & Learners
