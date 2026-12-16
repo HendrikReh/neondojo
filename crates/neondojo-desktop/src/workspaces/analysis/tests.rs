@@ -844,14 +844,14 @@ fn imported_and_native_comparison_retains_equities_depths_rank_paths_and_source_
     let cubeless = extract_candidates(&result, 0, Some(Gnubg));
     assert_eq!(cubeless[0].unit, "cubeless");
     assert!(
-        build_candidate_compare_rows(&pos, [&xg, &cubeless, &[], &[], &[]], None)[0]
+        build_candidate_compare_rows(&pos, [&xg, &cubeless, &[], &[], &[], &[]], None)[0]
             .delta(1)
             .is_none()
     );
     result.native_checker_equity_kind = Some(NativeCheckerEquityKind::Cubeful);
     let gnu = extract_candidates(&result, 0, Some(Gnubg));
     assert_eq!(extract_candidates(&result, 0, None)[0].unit, "cubeful");
-    let rows = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], None);
+    let rows = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[], &[]], None);
     assert_eq!(rows.len(), 3);
     assert!(rows[0].played);
     assert_eq!(rows[0].slots[1].unwrap().preview(), "13/11 24/18");
@@ -866,10 +866,10 @@ fn imported_and_native_comparison_retains_equities_depths_rank_paths_and_source_
         "+0.019616"
     );
     assert!(rows[2].delta(1).is_none());
-    let mut reversed = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], None);
+    let mut reversed = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[], &[]], None);
     reversed[0].reference = 1;
     assert_eq!(reversed[0].delta(0), rows[0].delta(1).map(|d| -d));
-    let sorted = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[]], Some(Gnubg));
+    let sorted = build_candidate_compare_rows(&pos, [&xg, &gnu, &[], &[], &[], &[]], Some(Gnubg));
     assert_eq!(sorted[0].display_notation, "24/16");
     assert_eq!(sorted[2].display_notation, "24/18 6/4");
 }
@@ -917,7 +917,7 @@ fn candidate_comparison_preserves_missing_values_and_incompatible_units() {
         "normalized_cubeful",
     );
     let local = [native];
-    let rows = build_candidate_compare_rows(&pos, [&xg, &local, &[], &[], &[]], None);
+    let rows = build_candidate_compare_rows(&pos, [&xg, &local, &[], &[], &[], &[]], None);
     assert_eq!(rows[0].delta(1), None);
 }
 
@@ -968,7 +968,7 @@ fn compare_matrix_monotonic_eta_cube_auto_select_and_responsive_stats_work() {
     let gnubg_cands = gnubg_cands.map(|c| CheckerCandidate::native(&c, "normalized_cubeful"));
     let rows = build_candidate_compare_rows(
         &pos,
-        [&xg_cands, &gnubg_cands, &[], &[], &[]],
+        [&xg_cands, &gnubg_cands, &[], &[], &[], &[]],
         Some(CompareEngineSlot::Gnubg),
     );
     assert_eq!(
@@ -2331,14 +2331,14 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             });
             window.render_frame(cx);
             assert_eq!(window.within(engines).find(0usize).disabled(), Some(true));
-            // GNUbg, NeonGammon, TachiAI and PureTD; NeonGammon
+            // Five engine options remain visible. NeonGammon
             // reports no depths.
             assert_eq!(
                 window
                     .within("recalc-dialog-body")
                     .find_all_by_role(Role::RadioButton)
                     .len(),
-                4
+                5
             );
             window.click("recalc-submit", cx);
             window.render_frame(cx);
@@ -3173,6 +3173,7 @@ async fn returning_to_the_same_match_compares_newly_saved_engines(cx: &mut TestA
             for (id, engine, equity) in [
                 (gnu_id, "gnubg", 0.1),
                 (Uuid::new_v4(), "tachiai", 0.2),
+                (Uuid::new_v4(), "tachiai_enhanced", 0.25),
                 (Uuid::new_v4(), "puretd", 0.3),
             ] {
                 let mut snapshot = neondojo::settings::EngineSnapshot::gnubg("gnubg");
@@ -3264,7 +3265,7 @@ async fn returning_to_the_same_match_compares_newly_saved_engines(cx: &mut TestA
             ws.compare_slots
                 .each_ref()
                 .map(|list| list.first().and_then(|c| c.equity)),
-            [None, Some(0.1), None, Some(0.2), Some(0.3)]
+            [None, Some(0.1), None, Some(0.2), Some(0.25), Some(0.3)]
         );
     });
     cx.simulate_window_resize(
@@ -3377,6 +3378,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                     },
                     "cubeful",
                 )],
+                vec![],
                 vec![],
                 vec![],
                 vec![],
@@ -5618,7 +5620,7 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
 }
 
 #[test]
-fn five_engine_compare_includes_tachiai_and_puretd_options_and_alignment() {
+fn compare_keeps_both_tachiai_modes_and_puretd_separate() {
     use super::candidate_data::{
         CheckerCandidate, build_candidate_compare_rows, comparison_options,
     };
@@ -5647,6 +5649,7 @@ fn five_engine_compare_includes_tachiai_and_puretd_options_and_alignment() {
         make_entry("gnubg-1", "native", "GNU Backgammon 1.08"),
         make_entry("ng-1", "native", "NeonGammon 5.0.0"),
         make_entry("tachiai-1", "native", "TachiAI 0.2.0"),
+        make_entry("enhanced-1", "native", "TachiAI Enhanced (BGBlitz)"),
         make_entry("puretd-1", "native", "PureTD 0.1.4"),
     ];
     for (slot, expected_id) in [
@@ -5654,6 +5657,7 @@ fn five_engine_compare_includes_tachiai_and_puretd_options_and_alignment() {
         (CompareEngineSlot::Gnubg, "gnubg-1"),
         (CompareEngineSlot::NeonGammon, "ng-1"),
         (CompareEngineSlot::Tachiai, "tachiai-1"),
+        (CompareEngineSlot::TachiaiEnhanced, "enhanced-1"),
         (CompareEngineSlot::Puretd, "puretd-1"),
     ] {
         let opts = comparison_options(&catalog, None, &pos, slot);
@@ -5679,7 +5683,7 @@ fn five_engine_compare_includes_tachiai_and_puretd_options_and_alignment() {
     let ng = mk(0.202);
     let tachi = mk(0.210);
     let ptd = mk(0.180);
-    let rows = build_candidate_compare_rows(&pos, [&xg, &gnu, &ng, &tachi, &ptd], None);
+    let rows = build_candidate_compare_rows(&pos, [&xg, &gnu, &ng, &tachi, &tachi, &ptd], None);
     assert_eq!(rows.len(), 1);
     assert!((rows[0].delta(CompareEngineSlot::Tachiai as usize).unwrap() - 0.010).abs() < 1e-6);
     assert!((rows[0].delta(CompareEngineSlot::Puretd as usize).unwrap() + 0.020).abs() < 1e-6);

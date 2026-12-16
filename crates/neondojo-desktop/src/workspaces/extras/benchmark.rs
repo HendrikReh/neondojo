@@ -49,7 +49,13 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// The engines offered for benchmarking before the installed engines are known.
-const BENCHMARK_ENGINES: [&str; 4] = ["gnubg", "neongammon", "tachiai", "puretd"];
+const BENCHMARK_ENGINES: [&str; 5] = [
+    "gnubg",
+    "neongammon",
+    "tachiai",
+    "tachiai_enhanced",
+    "puretd",
+];
 
 /// Every depth some engine has for `purpose` (`analysis` or `play`), for
 /// a depth bar that keeps its layout from engine to engine.
@@ -336,7 +342,7 @@ pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRo
 /// Extracts recorded thread count from a benchmark run snapshot.
 pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
     let engine = run.engine_snapshot.as_ref().map(|s| &s.engine);
-    if run.engine_id == "tachiai" {
+    if matches!(run.engine_id.as_str(), "tachiai" | "tachiai_enhanced") {
         return engine
             .and_then(|e| e.tachiai.as_ref())
             .and_then(|s| i32::try_from(s.threads).ok());

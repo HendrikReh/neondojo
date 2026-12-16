@@ -467,6 +467,18 @@ cargo test --release -p neondojo-tachiai --test analysis
 
 The release run compares 14,441 plays of 3,060 lists (half in money play, half in match play) and 218 played moves the list leaves out, bit for bit: the plays, their order, their cubeless evaluation and their value, at 1–3 ply, with and without the cube, with centred and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. The search hands BGBlitz its plays ordered by cubeless value already, so these lists do not show how plays of equal cubeful value are ordered. `cmds_order.txt` covers that: BGBlitz's list comparator sorts 400 lists of made-up values, 277 of them decided by the cubeless value, and the port must return the same order. Without the reference files the tests report that they were skipped.
 
+### TachiAI Enhanced cube regression
+
+Keep the private 53-position JSON fixture in ignored `local-data/`. Set `TACHIAI_ENHANCED_CASES` to its absolute path and use the same local BGBlitz weights as the original analyses.
+
+```sh
+cargo test --locked --release -p neondojo-tachiai --test enhanced enhanced_against_rollouts -- --ignored --nocapture
+```
+
+Each row in the JSON array contains a unique `key` (match, game and decision numbers), the absolute 26-count board `b`, player on roll `p` (0 or 1), away scores `ax` and `ay` from that player's perspective, cube `val`, owner `own` (`"0"` for centered or `"x"` for the roller) and `craw` (0). Both `gnu` and `sage` hold a pair of full-game rollout equities in EMG, with no double first and double/take second.
+
+Average GNUbg and Open Sage for each branch before computing the cost of waiting as `max(0, min(double_take, 1) - no_double)`. The 3-ply test checks mean loss, mean absolute errors in loss and no-double equity, and the number of loss errors above 0.020. These positions helped develop Enhanced, so they measure regression on this set. Use fresh positions to assess generalization.
+
 ### TachiAI rollout checks
 
 TachiAI's rollouts are checked against BGBlitz itself. The oracle drives the rollout job of the installed BGBlitz by reflection, with its evaluator cache off, and writes one JSON line per rollout into the git-ignored `local-data/tachiai-oracle/rollout/`. It needs a JDK and BGBlitz in `/Applications/BGBlitz`; the weights and BGBlitz's results stay out of the repository.

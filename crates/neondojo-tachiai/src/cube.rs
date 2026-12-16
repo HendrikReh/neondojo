@@ -1114,7 +1114,7 @@ impl crate::Evaluator {
 
     /// `JCube.a(Board)`: 1, or less when both sides are bearing off and one
     /// needs fewer than 4 rolls. Without Bebop, 1.
-    fn race_factor(&self, board: &Board) -> f64 {
+    pub(crate) fn race_factor(&self, board: &Board) -> f64 {
         let Some(bebop) = &self.bebop else {
             return 1.0;
         };

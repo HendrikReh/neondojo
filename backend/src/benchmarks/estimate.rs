@@ -218,8 +218,8 @@ pub(crate) async fn estimate_match_analysis(
         return Ok(result.unavailable(EstimateUnavailableReason::NoCheckerMoves));
     }
     let identity = match provider {
-        EngineId::TachiAi => {
-            let Some(identity) = crate::engines::TachiSnapshot::installed().await else {
+        EngineId::TachiAi | EngineId::TachiAiEnhanced => {
+            let Some(identity) = crate::engines::TachiSnapshot::installed(provider).await else {
                 return Ok(result.unavailable(EstimateUnavailableReason::EngineUnavailable));
             };
             // Benchmarks measure TachiAI with its configured analysis threads;

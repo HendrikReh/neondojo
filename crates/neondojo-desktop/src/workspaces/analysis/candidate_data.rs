@@ -340,6 +340,9 @@ pub fn comparison_options<'a>(
                     CompareEngineSlot::Gnubg => job.engine_snapshot.engine_id == "gnubg",
                     CompareEngineSlot::NeonGammon => job.engine_snapshot.engine_id == "neongammon",
                     CompareEngineSlot::Tachiai => job.engine_snapshot.engine_id == "tachiai",
+                    CompareEngineSlot::TachiaiEnhanced => {
+                        job.engine_snapshot.engine_id == "tachiai_enhanced"
+                    }
                     CompareEngineSlot::Puretd => job.engine_snapshot.engine_id == "puretd",
                 };
             }
@@ -348,7 +351,9 @@ pub fn comparison_options<'a>(
                 CompareEngineSlot::Xg => &[],
                 CompareEngineSlot::Gnubg => &["gnu backgammon", "gnubg"],
                 CompareEngineSlot::NeonGammon => &["neongammon"],
+                CompareEngineSlot::Tachiai if engine.starts_with("tachiai enhanced") => &[],
                 CompareEngineSlot::Tachiai => &["tachiai", "bgblitz"],
+                CompareEngineSlot::TachiaiEnhanced => &["tachiai enhanced", "tachiai_enhanced"],
                 CompareEngineSlot::Puretd => &["puretd"],
             };
             names.iter().any(|name| {

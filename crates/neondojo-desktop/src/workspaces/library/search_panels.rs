@@ -631,6 +631,7 @@ impl LibraryWorkspace {
                     ("neongammon", "engineNeonGammon"),
                     ("puretd", "enginePureTD"),
                     ("tachiai", "engineTachiai"),
+                    ("tachiai_enhanced", "engineTachiaiEnhanced"),
                 ],
                 r.engine.as_deref().unwrap_or(""),
                 |f, v| f.refinements.engine = (!v.is_empty()).then_some(v),

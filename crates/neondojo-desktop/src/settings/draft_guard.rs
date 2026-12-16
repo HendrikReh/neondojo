@@ -522,6 +522,7 @@ impl SettingsDraft {
             ConfigurationEngine::Gnubg => "gnubg".into(),
             ConfigurationEngine::NeonGammonNative => "neongammon".into(),
             ConfigurationEngine::TachiAi => "tachiai".into(),
+            ConfigurationEngine::TachiAiEnhanced => "tachiai_enhanced".into(),
             ConfigurationEngine::PureTd => "puretd".into(),
         };
         s.analysis_plies = self.draft_config.analysis.plies;
@@ -529,6 +530,7 @@ impl SettingsDraft {
             ConfigurationEngine::Gnubg => "gnubg".into(),
             ConfigurationEngine::NeonGammonNative => "neongammon".into(),
             ConfigurationEngine::TachiAi => "tachiai".into(),
+            ConfigurationEngine::TachiAiEnhanced => "tachiai_enhanced".into(),
             ConfigurationEngine::PureTd => "puretd".into(),
         };
         s.play_plies = self.draft_config.play.plies;

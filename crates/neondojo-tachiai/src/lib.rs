@@ -33,6 +33,7 @@ mod bebop;
 mod board;
 mod cube;
 mod encode;
+mod enhanced;
 mod fdlibm;
 mod java_sin;
 mod met;

@@ -2088,3 +2088,56 @@ fn prompt_file_distinguishes_first_run_empty_and_invalid_libraries() {
     std::fs::write(&path, b"broken").unwrap();
     assert!(provider::load_prompts(&path).is_err());
 }
+
+#[gpui_kit::test]
+fn enhanced_can_be_saved_independently_for_analysis_and_play(cx: &mut TestAppContext) {
+    for (category, group, depths, play) in [
+        (
+            SettingsCategory::Analysis,
+            "settings-analysis-engine-group",
+            "settings-analysis-depth-group",
+            false,
+        ),
+        (
+            SettingsCategory::Play,
+            "settings-play-engine-group",
+            "settings-play-strength-group",
+            true,
+        ),
+    ] {
+        let (window, settings) = open_settings(cx, category);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let choices = window.within(group).find_all_by_role(Role::RadioButton);
+            let index = choices
+                .iter()
+                .position(|choice| choice.label() == Some("TachiAI Enhanced"))
+                .unwrap();
+            assert!(choices[index].visible());
+            window.within(group).click(index, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label("TachiAI").checked(),
+                Some(false)
+            );
+            assert_eq!(
+                window
+                    .within(group)
+                    .find_by_label("TachiAI Enhanced")
+                    .checked(),
+                Some(true)
+            );
+            window.within(depths).click(2usize, cx);
+            window.render_frame(cx);
+            window.click("settings-modal-apply", cx);
+            let config = &settings.read(cx).draft.saved_config;
+            let (engine, depth) = if play {
+                (&config.play.engine, config.play.plies)
+            } else {
+                (&config.analysis.engine, config.analysis.plies)
+            };
+            assert_eq!((engine, depth), (&ConfigurationEngine::TachiAiEnhanced, 3));
+        })
+        .unwrap();
+    }
+}

@@ -1277,26 +1277,28 @@ impl MonotonicRemainingTimer {
     }
 }
 
-// ── 5-Engine Candidate Comparison Model ──────────────────────────────────────
+// ── Candidate Comparison Model ──────────────────────────────────────
 
-/// Slot index in the 5-engine comparison matrix: XG (imported), GNUbg,
-/// NeonGammon, TachiAI, and PureTD.
+/// Slot index in the comparison matrix: XG (imported), GNUbg,
+/// NeonGammon, TachiAI, TachiAI Enhanced, and PureTD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompareEngineSlot {
     Xg,
     Gnubg,
     NeonGammon,
     Tachiai,
+    TachiaiEnhanced,
     Puretd,
 }
 
 impl CompareEngineSlot {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Xg,
         Self::Gnubg,
         Self::NeonGammon,
         Self::Tachiai,
+        Self::TachiaiEnhanced,
         Self::Puretd,
     ];
 
@@ -1306,6 +1308,7 @@ impl CompareEngineSlot {
             Self::Gnubg => "GNUbg",
             Self::NeonGammon => "NeonGammon",
             Self::Tachiai => "TachiAI",
+            Self::TachiaiEnhanced => "TachiAI Enhanced",
             Self::Puretd => "PureTD",
         }
     }
@@ -1316,6 +1319,7 @@ impl CompareEngineSlot {
             Self::Gnubg => "delta:gnubg",
             Self::NeonGammon => "delta:neongammon",
             Self::Tachiai => "delta:tachiai",
+            Self::TachiaiEnhanced => "delta:tachiai_enhanced",
             Self::Puretd => "delta:puretd",
         }
     }
@@ -1326,6 +1330,7 @@ impl CompareEngineSlot {
             "delta:gnubg" => Some(Self::Gnubg),
             "delta:neongammon" => Some(Self::NeonGammon),
             "delta:tachiai" => Some(Self::Tachiai),
+            "delta:tachiai_enhanced" => Some(Self::TachiaiEnhanced),
             "delta:puretd" => Some(Self::Puretd),
             _ => None,
         }

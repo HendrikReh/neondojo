@@ -1513,6 +1513,7 @@ fn render_compare_subtab(
         "compare-slot-pick-2",
         "compare-slot-pick-3",
         "compare-slot-pick-4",
+        "compare-slot-pick-5",
     ];
     let digits = if props.compare_full_precision { 6 } else { 3 };
     let on_precision = props.callbacks.on_toggle_compare_precision.clone();
@@ -2137,6 +2138,7 @@ fn render_dice_subtab(
         MatchAnalysisEngine::Gnubg => "GNUbg",
         MatchAnalysisEngine::NeonGammonNative => "NeonGammon",
         MatchAnalysisEngine::Tachiai => "TachiAI",
+        MatchAnalysisEngine::TachiaiEnhanced => "TachiAI Enhanced",
         MatchAnalysisEngine::Puretd => "PureTD",
     };
 

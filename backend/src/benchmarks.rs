@@ -84,8 +84,8 @@ fn reference_for(
                 value.move_filter = format!("gnubg-{native}ply-top14");
             }
         }
-        Some(EngineId::TachiAi) => {
-            value.id = format!("tachiai-match-v1-{plies}ply-4threads");
+        Some(EngineId::TachiAi | EngineId::TachiAiEnhanced) => {
+            value.id = format!("{engine}-match-v1-{plies}ply-4threads");
             value.process_strategy = "in-process-evaluator-weights-loaded-before-timing".into();
             value.timing_scope = "sum-of-game-analyses".into();
             value.move_filter =
@@ -478,6 +478,7 @@ mod tests {
             EngineId::Gnubg.id(),
             EngineId::NeonGammonNative.id(),
             EngineId::TachiAi.id(),
+            EngineId::TachiAiEnhanced.id(),
             EngineId::PureTd.id(),
         ] {
             let depths = crate::configuration::engine_depths(engine, "analysis");

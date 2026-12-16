@@ -202,11 +202,14 @@ impl EngineSnapshot {
                 );
                 Ok(AnalysisEngine::NeonGammon(NeonGammonEngine::new(snapshot)?))
             }
-            Some(EngineId::TachiAi) => {
+            Some(provider @ (EngineId::TachiAi | EngineId::TachiAiEnhanced)) => {
                 Ok(AnalysisEngine::TachiAi(crate::engines::TachiEngine::new(
                     self.tachiai
                         .clone()
-                        .ok_or_else(|| anyhow::anyhow!("Missing saved TachiAI installation"))?,
+                        .filter(|snapshot| snapshot.provider() == provider)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Missing or mismatched saved TachiAI installation")
+                        })?,
                 )))
             }
             Some(EngineId::PureTd) => {
@@ -357,8 +360,11 @@ pub(crate) async fn snapshot_for(
     } else {
         None
     };
-    let tachiai = if provider == EngineId::TachiAi {
-        Some(crate::engines::TachiSnapshot::probe(tachiai_threads("analysis").await).await?)
+    let tachiai = if provider.is_tachiai() {
+        let mut snapshot =
+            crate::engines::TachiSnapshot::probe(tachiai_threads("analysis").await).await?;
+        snapshot.enhanced = provider == EngineId::TachiAiEnhanced;
+        Some(snapshot)
     } else {
         None
     };
@@ -621,7 +627,7 @@ pub(crate) async fn save_settings(
         .await
         .map_err(|e| DomainError::invalid(format!("{e:#}")))?;
     let selects_tachiai = |engine: &str, before: &str| {
-        engine != before && EngineId::parse(engine) == Some(EngineId::TachiAi)
+        engine != before && EngineId::parse(engine).is_some_and(EngineId::is_tachiai)
     };
     if selects_tachiai(&settings.analysis_engine, &current.analysis_engine)
         || selects_tachiai(&settings.play_engine, &current.play_engine)
@@ -703,9 +709,9 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
         .and_then(|snapshot| NeonGammonEngine::new(snapshot).ok())
         .and_then(|engine| engine.saved_version().map(str::to_owned));
     // Loading is cached; the probe hashes the weights and evaluates a position.
-    let tachiai_version =
+    let tachiai_installation =
         match crate::engines::TachiSnapshot::probe(tachiai_threads("analysis").await).await {
-            Ok(snapshot) => Some(snapshot.name()),
+            Ok(snapshot) => Some(snapshot),
             Err(error) => {
                 tracing::debug!(%error, "TachiAI is not available");
                 None
@@ -753,10 +759,24 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
         EngineInfo {
             id: EngineId::TachiAi.id().into(),
             name: EngineId::TachiAi.display_name().into(),
-            available: tachiai_version.is_some(),
-            version: tachiai_version,
+            available: tachiai_installation.is_some(),
+            version: tachiai_installation
+                .as_ref()
+                .map(crate::engines::TachiSnapshot::name),
             fork: None,
             plies: EngineId::TachiAi.depths("analysis"),
+            max_parallel_threads: None,
+        },
+        EngineInfo {
+            id: EngineId::TachiAiEnhanced.id().into(),
+            name: EngineId::TachiAiEnhanced.display_name().into(),
+            available: tachiai_installation.is_some(),
+            version: tachiai_installation.map(|mut snapshot| {
+                snapshot.enhanced = true;
+                snapshot.name()
+            }),
+            fork: None,
+            plies: EngineId::TachiAiEnhanced.depths("analysis"),
             max_parallel_threads: None,
         },
         EngineInfo {

@@ -40,7 +40,10 @@ impl RatingMethod {
         use crate::engines::EngineId;
         match engine {
             EngineId::Gnubg => Self::Gnubg,
-            EngineId::NeonGammonNative | EngineId::TachiAi | EngineId::PureTd => Self::NeonDojo,
+            EngineId::NeonGammonNative
+            | EngineId::TachiAi
+            | EngineId::TachiAiEnhanced
+            | EngineId::PureTd => Self::NeonDojo,
         }
     }
 

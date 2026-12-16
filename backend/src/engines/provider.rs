@@ -2,7 +2,7 @@
 //! capabilities of every supported engine.
 //!
 //! Stored data, settings and HTTP contracts keep the engine ID strings
-//! (`gnubg`, `neongammon`, `tachiai`, `puretd`). Code parses them into
+//! (`gnubg`, `neongammon`, `tachiai`, `tachiai_enhanced`, `puretd`). Code parses them into
 //! [`EngineId`] and asks a capability instead of comparing strings, so each
 //! rule that differs between engines is decided once here and a new engine is a
 //! compile error at every decision it has to make. Unknown IDs parse to `None`
@@ -21,6 +21,7 @@ pub(crate) enum EngineId {
     /// The native port of BGBlitz's evaluator, reading the weights of a
     /// local BGBlitz install.
     TachiAi,
+    TachiAiEnhanced,
     /// PureTD: self-play RL engine embedded in process via `puretd-search`.
     PureTd,
 }
@@ -31,12 +32,17 @@ impl EngineId {
         matches!(self, Self::NeonGammonNative)
     }
 
+    pub(crate) const fn is_tachiai(self) -> bool {
+        matches!(self, Self::TachiAi | Self::TachiAiEnhanced)
+    }
+
     /// Stored engine ID.
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Gnubg => "gnubg",
             Self::NeonGammonNative => "neongammon",
             Self::TachiAi => "tachiai",
+            Self::TachiAiEnhanced => "tachiai_enhanced",
             Self::PureTd => "puretd",
         }
     }
@@ -46,6 +52,7 @@ impl EngineId {
             "gnubg" => Some(Self::Gnubg),
             "neongammon" => Some(Self::NeonGammonNative),
             "tachiai" => Some(Self::TachiAi),
+            "tachiai_enhanced" => Some(Self::TachiAiEnhanced),
             "puretd" => Some(Self::PureTd),
             _ => None,
         }
@@ -62,6 +69,7 @@ impl EngineId {
             Self::Gnubg => "GNUbg",
             Self::NeonGammonNative => "NeonGammon",
             Self::TachiAi => "TachiAI",
+            Self::TachiAiEnhanced => "TachiAI Enhanced",
             Self::PureTd => "PureTD",
         }
     }
@@ -72,6 +80,7 @@ impl EngineId {
             Self::Gnubg => "GNU Backgammon",
             Self::NeonGammonNative => "NeonGammon",
             Self::TachiAi => "TachiAI",
+            Self::TachiAiEnhanced => "TachiAI Enhanced",
             Self::PureTd => "PureTD",
         }
     }
@@ -94,14 +103,18 @@ impl EngineId {
     pub(crate) const fn is_rules_engine(self) -> bool {
         match self {
             Self::Gnubg => true,
-            Self::NeonGammonNative | Self::TachiAi | Self::PureTd => false,
+            Self::NeonGammonNative | Self::TachiAi | Self::TachiAiEnhanced | Self::PureTd => false,
         }
     }
 
     /// Whether the engine plays: bot play and engine duels.
     pub(crate) const fn plays(self) -> bool {
         match self {
-            Self::Gnubg | Self::NeonGammonNative | Self::TachiAi | Self::PureTd => true,
+            Self::Gnubg
+            | Self::NeonGammonNative
+            | Self::TachiAi
+            | Self::TachiAiEnhanced
+            | Self::PureTd => true,
         }
     }
 
@@ -115,7 +128,7 @@ impl EngineId {
     /// for the requested depth and thread count: the bundled assets checked.
     pub(crate) const fn requires_verified_profile(self) -> bool {
         match self {
-            Self::Gnubg | Self::TachiAi | Self::PureTd => false,
+            Self::Gnubg | Self::TachiAi | Self::TachiAiEnhanced | Self::PureTd => false,
             Self::NeonGammonNative => true,
         }
     }
@@ -123,7 +136,7 @@ impl EngineId {
     /// Whether the engine offers named opponent presets.
     pub(crate) const fn has_difficulty_presets(self) -> bool {
         match self {
-            Self::Gnubg | Self::TachiAi | Self::PureTd => false,
+            Self::Gnubg | Self::TachiAi | Self::TachiAiEnhanced | Self::PureTd => false,
             Self::NeonGammonNative => true,
         }
     }
@@ -131,7 +144,7 @@ impl EngineId {
     /// Whether the selective top-2 bot search is available at this depth.
     pub(crate) const fn supports_top_two(self, plies: i32) -> bool {
         match self {
-            Self::Gnubg | Self::TachiAi | Self::PureTd => false,
+            Self::Gnubg | Self::TachiAi | Self::TachiAiEnhanced | Self::PureTd => false,
             Self::NeonGammonNative => plies == 2,
         }
     }
@@ -141,7 +154,7 @@ impl EngineId {
     pub(crate) const fn practice_max_plies(self) -> i32 {
         match self {
             Self::Gnubg | Self::PureTd => 3,
-            Self::NeonGammonNative | Self::TachiAi => 2,
+            Self::NeonGammonNative | Self::TachiAi | Self::TachiAiEnhanced => 2,
         }
     }
 
@@ -150,7 +163,7 @@ impl EngineId {
     /// depth if this engine verifies it, else the shallowest verified depth.
     pub(crate) const fn play_plies_for_override(self) -> Option<i32> {
         match self {
-            Self::Gnubg | Self::TachiAi | Self::PureTd => None,
+            Self::Gnubg | Self::TachiAi | Self::TachiAiEnhanced | Self::PureTd => None,
             Self::NeonGammonNative => Some(2),
         }
     }
@@ -165,12 +178,23 @@ pub(crate) fn display_name(engine_id: &str) -> Option<&'static str> {
 mod tests {
     use super::EngineId;
 
-    const ALL: [EngineId; 4] = [
+    const ALL: [EngineId; 5] = [
         EngineId::Gnubg,
         EngineId::NeonGammonNative,
         EngineId::TachiAi,
+        EngineId::TachiAiEnhanced,
         EngineId::PureTd,
     ];
+
+    #[test]
+    fn enhanced_has_an_independent_analysis_identity() {
+        let enhanced = EngineId::require("tachiai_enhanced").expect("enhanced engine");
+        assert_ne!(enhanced, EngineId::TachiAi);
+        assert_eq!(enhanced.id(), "tachiai_enhanced");
+        assert_eq!(enhanced.display_name(), "TachiAI Enhanced");
+        assert!(enhanced.depths("analysis").contains(&3));
+        assert!(enhanced.plays());
+    }
 
     #[test]
     fn stored_ids_round_trip() {
