@@ -1,6 +1,6 @@
-<img src="assets/neondojo-logo.svg" alt="A torii gate formed by backgammon points, with a checker as the rising sun" width="128" height="128">
-
-# NeonDojo
+<h1 id="neondojo">
+  <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study &amp; play" width="100%">
+</h1>
 
 <!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
 [![NeonDojo 2.11.0 release notes](https://img.shields.io/badge/release-2.11.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.11.0)
