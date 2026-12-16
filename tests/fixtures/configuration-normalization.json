@@ -10,6 +10,7 @@
       "engine": "gnubg",
       "plies": 3,
       "scope": "game",
+      "pr_method": "classic",
       "search_filter": "engine_default",
       "error_thresholds": {
         "questionable": 0.005,

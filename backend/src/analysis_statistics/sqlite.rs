@@ -8,6 +8,7 @@ use crate::{
     api::{ApiError, ApiResult, AppState},
     configuration::ErrorThresholds,
     jobs::sqlite::get_job,
+    match_analysis::xg::sqlite::Selection,
     model::Job,
     sqlite_store::{
         Store,
@@ -24,7 +25,13 @@ type Source = (String, Vec<(i32, Value)>);
 
 /// What a job's statistics read: the job, its game rows (or, for a match
 /// without a game catalog, its source and checkpoints) and its totals.
-type Read = (Job, Vec<GameRow>, Option<Source>, Vec<DecisionTotals>);
+type Read = (
+    Job,
+    Vec<GameRow>,
+    Option<Source>,
+    Vec<DecisionTotals>,
+    Option<Selection>,
+);
 
 /// [`load_statistics`](super::load_statistics) on a library.
 pub(super) async fn statistics(
@@ -37,7 +44,7 @@ pub(super) async fn statistics(
         .await?
         .ok_or_else(ApiError::missing)?;
     crate::play::require_job_review_available_in(state, &visibility_job).await?;
-    let (job, rows, source, totals) = library
+    let (job, rows, source, totals, selection) = library
         .read(move |db| -> ApiResult<Read> {
             let job = verified_match_job(db, id)?;
             let rows = game_rows(db, id, &job)?;
@@ -48,14 +55,35 @@ pub(super) async fn statistics(
             };
             let thresholds = crate::configuration::sqlite::error_thresholds(db)?;
             let totals = decision_totals(db, id, job.game_no, thresholds)?;
-            Ok((job, rows, source, totals))
+            let missing = |v: &Value| v.get("xg_counts_v1").is_none_or(Value::is_null);
+            let needs_legacy = job.result.as_ref().is_some_and(missing)
+                || rows
+                    .iter()
+                    .filter_map(|row| row.summary.as_ref())
+                    .any(missing)
+                || source
+                    .as_ref()
+                    .is_some_and(|(_, games)| games.iter().any(|(_, v)| missing(v)));
+            let selection = Selection::load(db, id, needs_legacy)?;
+            Ok((job, rows, source, totals, selection))
         })
         .await?;
     let rows = match source {
         Some((sgf, checkpoints)) => source_game_rows(sgf, checkpoints, job.game_no).await?,
         None => rows,
     };
-    assemble(id, job, rows, totals)
+    let mut stats = assemble(id, job, rows, totals)?;
+    if let Some(selection) = selection {
+        if let Some(summary) = &mut stats.summary {
+            selection.apply(summary, None);
+        }
+        for game in &mut stats.games {
+            if let Some(summary) = &mut game.summary {
+                selection.apply(summary, Some(game.game_no));
+            }
+        }
+    }
+    Ok(stats)
 }
 
 /// `load_verified_match_job` on a library.

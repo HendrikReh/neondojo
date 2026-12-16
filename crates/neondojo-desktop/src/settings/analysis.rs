@@ -22,7 +22,9 @@ use gpui_kit::{
     px,
 };
 use neondojo::api::MatchAnalysisEngine;
-use neondojo::configuration::{ConfigurationBook, ConfigurationBookProvider, ConfigurationScope};
+use neondojo::configuration::{
+    ConfigurationBook, ConfigurationBookProvider, ConfigurationScope, PrMethod,
+};
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
 use neondojo::opening_book::{BookConfigWrite, BookStatus};
@@ -35,6 +37,7 @@ pub type SelectAnalysisEngineHandler =
     Rc<dyn Fn(MatchAnalysisEngine, &mut Window, &mut App) + 'static>;
 pub type SelectPlyHandler = Rc<dyn Fn(i32, &mut Window, &mut App) + 'static>;
 pub type SelectScopeHandler = Rc<dyn Fn(ConfigurationScope, &mut Window, &mut App) + 'static>;
+pub type SelectPrHandler = Rc<dyn Fn(PrMethod, &mut Window, &mut App)>;
 pub type OpenBooksHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
 /// Handles to the 4 `DecimalInput` entities in Settings → Analysis.
@@ -58,6 +61,7 @@ pub fn render_analysis_section(
     on_engine: SelectAnalysisEngineHandler,
     on_ply: SelectPlyHandler,
     on_scope: SelectScopeHandler,
+    on_method: SelectPrHandler,
     on_manage_books: OpenBooksHandler,
     cx: &App,
 ) -> impl IntoElement {
@@ -96,6 +100,22 @@ pub fn render_analysis_section(
         .children(scopes.iter().map(|(_, key)| I18n::t(locale, "app", key)))
         .disabled(disabled)
         .on_change(move |&index, window, cx| on_scope(scopes[index].0.clone(), window, cx));
+
+    let methods = [(PrMethod::Classic, "prClassic"), (PrMethod::Xg, "prXg")];
+    let method_row = RadioGroup::horizontal("settings-analysis-pr-method")
+        .flex_none()
+        .selected_index(
+            methods
+                .iter()
+                .position(|(method, _)| *method == defaults.pr_method),
+        )
+        .children(
+            methods
+                .iter()
+                .map(|(_, key)| I18n::t(locale, "settings", key)),
+        )
+        .disabled(disabled)
+        .on_change(move |&index, window, cx| on_method(methods[index].0.clone(), window, cx));
 
     let threshold_grid = div()
         .flex()
@@ -172,6 +192,23 @@ pub fn render_analysis_section(
                         .child(I18n::t(locale, "profile", "scope")),
                 )
                 .child(scope_row),
+        )
+        .child(
+            div()
+                .v_flex()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_panel()
+                        .text_color(palette.text)
+                        .child(I18n::t(locale, "settings", "prMethod")),
+                )
+                .child(method_row)
+                .child(div().text_meta().text_color(palette.muted).child(I18n::t(
+                    locale,
+                    "settings",
+                    "prMethodHelp",
+                ))),
         )
         .child(
             div()

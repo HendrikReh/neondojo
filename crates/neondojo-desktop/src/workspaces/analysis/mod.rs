@@ -451,6 +451,18 @@ impl AnalysisWorkspace {
             },
         )
         .detach();
+        cx.observe_global::<crate::app_context::RatingPreference>(|ws: &mut Self, cx| {
+            if let Some(mid) = ws.match_id {
+                ws.statistics = None;
+                ws.load_statistics(mid, cx);
+                for i in 0..2 {
+                    if let Some(id) = ws.compare_stats[i].analysis_id.clone() {
+                        ws.load_compare_statistics(i == 0, id, cx);
+                    }
+                }
+            }
+        })
+        .detach();
         cx.observe_global::<OpeningBookSettingsRevision>(Self::refresh_opening_book)
             .detach();
 

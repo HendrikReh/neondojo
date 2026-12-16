@@ -578,6 +578,21 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             window.within(depths).find_by_label("3-ply").checked(),
             Some(true)
         );
+        let method = "settings-analysis-pr-method";
+        assert_eq!(
+            window.within(method).find_by_label("Classic").checked(),
+            Some(true)
+        );
+        window.within(method).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(method).find_by_label("XG-style").checked(),
+            Some(true)
+        );
+        assert_eq!(
+            settings.read(cx).draft.saved_config.analysis.pr_method,
+            neondojo::configuration::PrMethod::Classic
+        );
         let scope = "settings-analysis-scope-group";
         assert_eq!(
             window
@@ -635,6 +650,10 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         );
         assert_eq!(draft.saved_config.analysis.plies, 4);
         assert_eq!(draft.saved_config.analysis.scope, ConfigurationScope::Match);
+        assert_eq!(
+            draft.saved_config.analysis.pr_method,
+            neondojo::configuration::PrMethod::Xg
+        );
         assert!(!draft.is_dirty());
 
         settings.update(cx, |view, cx| {

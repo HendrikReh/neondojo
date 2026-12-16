@@ -32,7 +32,7 @@ const SELECTED_JOB_ID: &str = "CASE WHEN s.analysis_id LIKE 'job:%'
 /// The selected job's result when it is a complete, rated whole-match
 /// analysis of the current source; `rated_match_pr_where_sql!` on a library.
 /// Reads `m`, `ps` and the selected job `j`.
-const PR_RESULT: &str = concat!(
+const PR_GUARD: &str = concat!(
     "CASE WHEN j.match_uuid = m.id AND j.source_revision = m.source_revision",
     " AND j.kind = 'match' AND j.game_no IS NULL AND j.status = 'completed'",
     " AND NOT m.collection_only",
@@ -51,15 +51,26 @@ const PR_RESULT: &str = concat!(
     " j.result->>'$.performance_rating.profile', j.result->>'engine', j.result->>'plies')",
     " AND CAST(j.result->>'$.performance_rating.players[0].player' AS TEXT) = '0'",
     " AND CAST(j.result->>'$.performance_rating.players[1].player' AS TEXT) = '1'",
-    " THEN j.result END"
+    " THEN "
 );
+
+fn pr_result() -> String {
+    format!(
+        "{PR_GUARD}{} END",
+        crate::match_analysis::xg::sqlite::rated_result()
+    )
+}
 
 /// Use the same complete, selected PR result as the match table. Only
 /// the fixed-width hex ID enters the query text, never an engine label.
 pub(crate) fn rating_profile_clause(id: Uuid) -> String {
-    format!("AND EXISTS (SELECT 1 FROM effective_analysis_selections s
+    format!(
+        "AND EXISTS (SELECT 1 FROM effective_analysis_selections s
         JOIN jobs j ON j.id=s.job_id LEFT JOIN play_sessions ps ON ps.library_match_id=s.match_id
-        WHERE s.match_id=m.id AND nd_rating_profile(({PR_RESULT})->>'$.performance_rating.profile')=x'{}')",id.simple())
+        WHERE s.match_id=m.id AND nd_rating_profile(({})->>'$.performance_rating.profile')=x'{}')",
+        pr_result(),
+        id.simple()
+    )
 }
 
 // A missing coverage field carries no evidence of an incomplete result.
@@ -124,11 +135,12 @@ const ANALYSIS_STATUS: &str = concat!(
 /// CTEs that add `analysis_id`, `pr_result` and `analysis_status` to the rows
 /// of the CTE `input`, which have an `id` column, as the CTE `output`.
 fn analysis_ctes(input: &str, output: &str) -> String {
+    let pr_result = pr_result();
     format!(
         "{output}_selected AS MATERIALIZED (SELECT i.*, (SELECT e.analysis_id
              FROM effective_analysis_selections e WHERE e.match_id = i.id) AS analysis_id
              FROM {input} i),
-         {output} AS MATERIALIZED (SELECT s.*, j.id AS selected_job, {PR_RESULT} AS pr_result,
+         {output} AS MATERIALIZED (SELECT s.*, j.id AS selected_job, {pr_result} AS pr_result,
              {ANALYSIS_STATUS} AS analysis_status
              FROM {output}_selected s JOIN matches m ON m.id = s.id
              LEFT JOIN play_sessions ps ON ps.library_match_id = m.id

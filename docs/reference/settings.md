@@ -20,7 +20,7 @@ Open **Settings** (**⌘,**) and choose from **General**, **Appearance**, **Anal
 
 - **Apply** saves the draft while keeping the current category open; **Close** or **Escape** returns to the workspace (prompting **Apply**, **Discard draft**, or **Keep editing** if changes remain unsaved).
 - **General** sets the interface language (English by default) and **Player name** for new games in the active configuration profile. **My player profile** selects the virtual player profile used for personal study and match history across all configuration profiles in the library. [Virtual player profiles](library.md#virtual-player-profiles)
-- **Analysis** configures the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, the four **Error thresholds**, opening books (**Manage opening books**), and a direct link to **Benchmark**.
+- **Analysis** configures the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, [PR calculation](#pr-calculation), the four **Error thresholds**, opening books (**Manage opening books**), and a direct link to **Benchmark**.
 - **Playing** configures the default **Engine for future games**, playing strength, default match length (**Money game** or 3, 5, 7, 9, 11 points), checker color, default play mode (**Competition**, **Training**, **Coach**, **Tutor**), **Open training analysis automatically**, and **Bear-off direction** (**Left** or **Right**).
 - [**Sounds**](#sounds) controls game audio and the dice and checker recordings.
 
@@ -78,6 +78,17 @@ New installations default to **NeonGammon** for both analysis and playing. Analy
 - **NeonGammon Stage 12** is an [experimental evaluator](../neongammon-native.md#experimental-stage-12) enabled at launch for new NeonGammon profiles. Stage 11R remains the default.
 - **GNUbg** (`gnubg`) is optional. Use **Check installation** to verify its executable and weights when selecting GNUbg. Playing against GNUbg also requires its embedded Python module.
 - **2-ply + Top-2 (10 mEq)** is available for NeonGammon at 2-ply (incompatible with difficulty presets): in contact positions where the two leading checker plays are within `0.010` equity at 2-ply, both are re-evaluated at 3-ply.
+
+### PR calculation
+
+Choose **Settings → Analysis → PR calculation** and select **Apply**. The choice belongs to the active configuration profile. It updates local match and game statistics, the match list and player ratings using saved evaluations. You can switch back without running the engine again. The engine, analysis depth, individual errors, manual PR overrides and live first-attempt feedback stay unchanged.
+
+- **Classic** is the default. It keeps GNUbg's exported statistics or NeonDojo's original calculation for a built-in engine.
+- **XG-style** divides the total normalized equity lost by the number of counted decisions and multiplies by 500. In a one-point match the multiplier is 750. The adjustment applies to the rating only, including its checker and cube components. A game in a longer match keeps the multiplier of 500 even at double match point.
+
+XG-style PR excludes forced moves and checker choices whose saved equities span less than 0.001. The range includes the played move. For cube decisions it counts takes and passes separately. It excludes optional cashes within 0.001 of passing equity when the opponent should pass. It also excludes waiting when waiting is at least 0.200 better than doubling or both waiting and taking are below −0.900. Other actual doubles count.
+
+This follows the [XG performance rating rules](https://www.extremegammon.com/support.aspx) using the selected engine's data. XG can flag moves during its search using information absent from the saved candidate list. Two engines can count different decisions even when they agree on the best move. The **XG-style PR v1** label identifies these results separately in the player history. Missing evaluations, insufficient saved data or a zero denominator leave the corresponding PR blank. Imported analysis entries retain their original coverage rules.
 
 ### Error thresholds
 

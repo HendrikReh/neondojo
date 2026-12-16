@@ -43,6 +43,7 @@ pub(crate) async fn execute(
             total_moves,
             analyzed_moves: 0,
             performance_rating: None,
+            xg_counts_v1: None,
             players: [
                 PlayerAnalysisSummary::default(),
                 PlayerAnalysisSummary {
@@ -189,6 +190,15 @@ pub(crate) async fn checkpoint(
     } else {
         &game.engine
     };
+    let counts = crate::match_analysis::xg::Counts::from_decisions(&game.decisions);
+    next.xg_counts_v1 = if summary.completed_games == 0 {
+        counts
+    } else {
+        summary
+            .xg_counts_v1
+            .zip(counts)
+            .and_then(|(prior, current)| prior.merge(current))
+    };
     accumulate_performance_rating(&mut next, game, method, previous_engine);
     next.completed_games += 1;
     next.analyzed_moves += positions.len() as i32;
@@ -207,8 +217,10 @@ pub(crate) async fn checkpoint(
             },
         ],
         performance_rating: None,
+        xg_counts_v1: None,
     };
     accumulate_performance_rating(&mut game_summary, game, method, &game.engine);
+    game_summary.xg_counts_v1 = counts;
     game_summary.completed_games = 1;
     // Validate and encode the game before locking the lease row. Heartbeats
     // only have to wait for the transaction that publishes the checkpoint.
@@ -287,6 +299,7 @@ fn accumulate_performance_rating(
     };
     if summary.completed_games == 0 {
         summary.performance_rating = Some(PerformanceRatingSummary {
+            multiplier: 1.0,
             method: method.id().into(),
             profile: method.profile(previous_engine, summary.plies, true),
             games: 0,

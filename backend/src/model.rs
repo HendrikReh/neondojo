@@ -297,10 +297,19 @@ pub struct MatchAnalysisSummary {
     /// Missing for legacy results or if any analyzed game lacks native statistics.
     #[serde(default)]
     pub performance_rating: Option<PerformanceRatingSummary>,
+    /// Optional derived counts for fast projection, absent from older jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xg_counts_v1: Option<crate::match_analysis::xg::Counts>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerformanceRatingSummary {
+    /// One-point adjustment applies to PR only, never to the saved equity.
+    #[serde(
+        default = "unit_multiplier",
+        skip_serializing_if = "is_unit_multiplier"
+    )]
+    pub multiplier: f64,
     /// 500 × normalized loss / (unforced checker + close/actual cube).
     /// Distinguish GNUbg's exported totals from NeonDojo's replay-based calculation.
     pub method: String,
@@ -308,6 +317,13 @@ pub struct PerformanceRatingSummary {
     /// Number of games contributing complete native statistics.
     pub games: i32,
     pub players: [PlayerPerformanceRating; 2],
+}
+
+fn unit_multiplier() -> f64 {
+    1.0
+}
+fn is_unit_multiplier(value: &f64) -> bool {
+    *value == 1.0
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

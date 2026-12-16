@@ -1158,6 +1158,10 @@ impl SettingsDialogView {
     }
 
     fn commit_live_ui_effects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::app_context::RatingPreference::publish(
+            &self.draft.saved_config.analysis.pr_method,
+            cx,
+        );
         crate::app_context::AnalysisThresholds::publish(
             self.draft.saved_config.analysis.error_thresholds,
             cx,
@@ -1790,6 +1794,15 @@ impl Render for SettingsDialogView {
                     move |scope, _, cx| {
                         ent.update(cx, |v, cx| {
                             v.draft.draft_config.analysis.scope = scope;
+                            cx.notify();
+                        });
+                    }
+                }),
+                Rc::new({
+                    let ent = entity.clone();
+                    move |method, _, cx| {
+                        ent.update(cx, |v, cx| {
+                            v.draft.draft_config.analysis.pr_method = method;
                             cx.notify();
                         });
                     }

@@ -48,6 +48,52 @@ async fn standalone_rating_reaches_match_library_and_player_history_without_gnub
                 row.pr_profile.as_ref(),
                 Some(&white.rating_history[0].profile)
             );
+            // Switching reporting methods must propagate through all three
+            // surfaces without invoking an engine or replacing its result.
+            use crate::configuration::{PrMethod, UpdateConfiguration};
+            let before = facade.get_job(job.id).await?.result;
+            for (method, label) in [
+                (PrMethod::Xg, "neondojo_xg_v1"),
+                (PrMethod::Classic, "neondojo_emg_500_v1"),
+            ] {
+                let state = facade.get_configuration().await?;
+                let mut configuration = state.current_configuration;
+                configuration.analysis.pr_method = method;
+                facade
+                    .save_configuration(UpdateConfiguration {
+                        expected_revision: state.revision,
+                        configuration,
+                    })
+                    .await?;
+                let item = facade
+                    .search_matches(Default::default())
+                    .await?
+                    .items
+                    .pop()
+                    .unwrap();
+                assert_eq!(item.pr_method.as_deref(), Some(label));
+                let player = facade
+                    .get_player_summary(item.white_player_id.unwrap())
+                    .await?;
+                let stats = facade.get_match_statistics(id, Default::default()).await?;
+                let rating = stats.summary.unwrap().performance_rating.unwrap();
+                assert_eq!(rating.method, label);
+                assert_eq!(rating.players[0].value, item.white_pr);
+                assert_eq!(player.rating_history[0].profile, rating.profile);
+                assert_eq!(Some(player.rating_history[0].value), item.white_pr);
+                assert_eq!(
+                    stats.games[0]
+                        .summary
+                        .as_ref()
+                        .unwrap()
+                        .performance_rating
+                        .as_ref()
+                        .unwrap()
+                        .method,
+                    label
+                );
+                assert_eq!(facade.get_job(job.id).await?.result, before);
+            }
         }
     }
     app.close().await;
@@ -75,6 +121,7 @@ fn rating_summary() -> MatchAnalysisSummary {
             },
         ],
         performance_rating: None,
+        xg_counts_v1: None,
     }
 }
 

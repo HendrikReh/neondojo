@@ -276,6 +276,9 @@ impl LibraryWorkspace {
             cx.new(|cx| match_grid::MatchTableHost::new(match_table.clone(), cx));
         let mut subscriptions = vec![
             cx.subscribe(&match_table, Self::on_match_table_event),
+            cx.observe_global::<crate::app_context::RatingPreference>(
+                Self::refresh_on_library_mutated,
+            ),
             cx.observe_global::<crate::i18n::LocaleGlobal>(|this, cx| {
                 this.sync_match_table(current_locale(cx), cx);
             }),
