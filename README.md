@@ -77,7 +77,7 @@ On 5,109 raw 1-ply checker decisions scored against an XG 4-ply export, Stage 12
 
 The [Stage 12.6 study](docs/development/stage126.md) reports the returned XG scores and tests a narrower Snake rule. It also found that Stage 12 misses doubles with a centered cube in Jacoby money games without beavers. On [512 new games with live doubling](docs/development/stage12-centered.md#games-with-live-doubling), an offline correction matched standalone PureTD and improved offer PR by 0.429 against Stage 12 under independent cubeful rollouts.
 
-The opt-in `stage12-cash` profile addresses these offers at 1 ply. In [65,536 paired comparisons](docs/development/stage12-centered.md#independent-confirmation) it gained 4.21 points per 1,000 games against an equal mix of Stage 11R and original Stage 12. The effect against original Stage 12 alone remains uncertain. Stage 11R is still the default.
+The opt-in `stage12-cash` profile addresses these offers at 1 ply. In [65,536 paired comparisons](docs/development/stage12-centered.md#independent-confirmation) it gained 4.21 points per 1,000 games against an equal mix of Stage 11R and original Stage 12. A [separate opponent study](docs/development/stage12-centered.md#cross-family-and-deeper-opponents) measured a gain of 8.44 points per 1,000 games against 1-ply TachiAI. The combined result against 2-ply opponents remains uncertain. Stage 11R is still the default.
 
 ---
 

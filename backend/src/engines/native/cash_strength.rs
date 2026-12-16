@@ -1,7 +1,10 @@
 //! Offline paired money games. Exercise the versioned app adapter for every offer
 //! and reply. Use the same stream of dice in both seats and in both policies.
+mod opponent;
+
 use super::*;
 use neongammon_engine::board::{check_game_over, flip};
+use opponent::{Opponent, Pair, Turn};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::Deserialize;
 use serde_json::json;
@@ -85,7 +88,22 @@ struct Game {
     trace: String,
 }
 
-fn game(bots: [&Runtime; 2], seed: u64, tested: usize) -> Result<Game> {
+fn checker(bot: &Runtime, board: Board, cube: CubeContext, dice: [i32; 2]) -> Result<Board> {
+    let moves = bot.checker_moves(&CheckerInput {
+        board,
+        dice,
+        cube,
+        forced: None,
+        all_legal: false,
+        top_two: false,
+    })?;
+    Ok(moves
+        .first()
+        .context("Missing play, including forced pass")?
+        .board)
+}
+
+fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result<Game> {
     use sha2::{Digest, Sha256};
     let mut trace = Sha256::new();
     let mut board = STARTING_BOARD;
@@ -102,7 +120,6 @@ fn game(bots: [&Runtime; 2], seed: u64, tested: usize) -> Result<Game> {
     for (turn, [a, b]) in dice(seed).enumerate() {
         let side = turn % 2;
         let sign = if side == 0 { 1 } else { -1 };
-        let mover = bots[side];
         if turn > 0 && cube.owner != CubeOwner::Opponent {
             if side == tested
                 && cube.owner == CubeOwner::Centered
@@ -113,11 +130,22 @@ fn game(bots: [&Runtime; 2], seed: u64, tested: usize) -> Result<Game> {
                     sample = Some((turn, board));
                 }
             }
-            let d = offer(mover, board, cube, false)?;
-            if d.should_double() {
-                let other = offer(bots[1 - side], board, cube, true)?;
-                let take = other.take <= other.pass;
-                if d.jacoby_cash.is_some() {
+            let state = Turn { board, cube, side };
+            let decision = (side == tested)
+                .then(|| offer(bot, board, cube, false))
+                .transpose()?;
+            let double = match &decision {
+                Some(d) => d.should_double(),
+                None => other.decide(state, false)?,
+            };
+            if double {
+                let take = if side == tested {
+                    other.decide(state, true)?
+                } else {
+                    let response = offer(bot, board, cube, true)?;
+                    response.take <= response.pass
+                };
+                if let Some(d) = decision.filter(|d| d.jacoby_cash.is_some()) {
                     ensure!(
                         correction.is_none()
                             && cube.cube_value == 1
@@ -143,18 +171,11 @@ fn game(bots: [&Runtime; 2], seed: u64, tested: usize) -> Result<Game> {
                 cube.owner = CubeOwner::Opponent;
             }
         }
-        let moves = mover.checker_moves(&CheckerInput {
-            board,
-            dice: [a, b],
-            cube,
-            forced: None,
-            all_legal: false,
-            top_two: false,
-        })?;
-        let after = moves
-            .first()
-            .context("Missing play, including forced pass")?
-            .board;
+        let after = if side == tested {
+            checker(bot, board, cube, [a, b])?
+        } else {
+            other.play(Turn { board, cube, side }, [a, b])?
+        };
         ensure!(
             possible_boards(&board, a, b)?.contains(&after),
             "Illegal move"
@@ -183,27 +204,16 @@ fn game(bots: [&Runtime; 2], seed: u64, tested: usize) -> Result<Game> {
 fn strength(opponent: &str, depth: i32, tested_depth: i32, seeds: Vec<u64>) -> Result<()> {
     let old = player("stage12", tested_depth)?;
     let new = player("stage12-cash", tested_depth)?;
-    let other = player(opponent, depth)?;
+    let other = Opponent::new(opponent, depth)?;
     for seed in seeds {
         for seat in 0..=1 {
-            let baseline = game(
-                if seat == 0 {
-                    [&old, &other]
-                } else {
-                    [&other, &old]
-                },
-                seed,
-                seat,
-            )?;
-            let candidate = game(
-                if seat == 0 {
-                    [&new, &other]
-                } else {
-                    [&other, &new]
-                },
-                seed,
-                seat,
-            )?;
+            let mut pair = Pair::new(&other);
+            let baseline = game(&old, &mut pair, seed, seat)?;
+            let candidate = game(&new, &mut pair, seed, seat)?;
+            if seed.is_multiple_of(128) {
+                let replay = game(&new, &mut Pair::new(&other), seed, seat)?;
+                ensure!(candidate == replay, "Opponent replay drift");
+            }
             ensure!(baseline.correction.is_none(), "Control received correction");
             if let Some((turn, _, _)) = candidate.correction {
                 ensure!(

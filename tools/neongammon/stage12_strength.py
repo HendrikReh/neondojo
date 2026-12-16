@@ -76,8 +76,8 @@ def validate(row, seed, seat):
             raise ValueError("Wrong offer settlement")
 
 
-def games(data, binary, name, workers):
-    opponent, depth, tested, start, n = ARMS[name]
+def games(data, binary, name, workers, *, arms=ARMS):
+    opponent, depth, tested, start, n = arms[name]
     out = data / name
     out.mkdir(exist_ok=True)
     spec = {
@@ -113,8 +113,8 @@ def games(data, binary, name, workers):
         raise ValueError("Missing dice streams")
 
 
-def records(data, name):
-    *_, start, n = ARMS[name]
+def records(data, name, *, arms=ARMS):
+    *_, start, n = arms[name]
     paths = sorted((data / name).glob("*.jsonl"))
     stream = (row for path in paths for row in read(path))
     order = ((s, k) for s in range(start, start + n) for k in range(2))
@@ -133,11 +133,11 @@ def endpoints(draws):
     return np.quantile(draws, [0.025, 0.975]).tolist()
 
 
-def summarize(data):
+def summarize(data, *, arms=ARMS, combined=("stage11r", "stage12"), seed=12605):
     result, samples = {}, []
-    rng = np.random.default_rng(12605)
-    for name in ARMS:
-        rows = list(records(data, name))
+    rng = np.random.default_rng(seed)
+    for name in arms:
+        rows = list(records(data, name, arms=arms))
         scores = np.array(
             [
                 [(1 - 2 * r["seat"]) * r[k]["points"] for k in ["old", "new"]]
@@ -148,7 +148,7 @@ def summarize(data):
         if name in ("stage12", "control") and scores[:, 0].sum() != 0:
             raise ValueError("Mirror baseline must cancel exactly")
         draws = intervals(diffs.reshape(-1, 2).mean(axis=1), rng)
-        if name in ("stage11r", "stage12"):
+        if name in combined:
             samples.append(draws)
         changed = [r["new"]["correction"] for r in rows if r["new"]["correction"]]
         result[name] = {
@@ -165,7 +165,7 @@ def summarize(data):
             "max_cube": max(r[k]["cube"] for k in ["old", "new"] for r in rows),
         }
     result["primary"] = {
-        "delta": (result["stage11r"]["delta"] + result["stage12"]["delta"]) / 2,
+        "delta": sum(result[name]["delta"] for name in combined) / len(combined),
         "ci": endpoints(np.mean(samples, axis=0)),
     }
     return result

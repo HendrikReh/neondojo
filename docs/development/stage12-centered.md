@@ -199,7 +199,7 @@ After the first interval crossed zero, we fixed a single larger test, `centered-
 | Stage 12 at 1 ply | 32,768 | 1,288 | 58 | +1.77 | −1.59 to +5.16 |
 | Equally weighted | 65,536 | 2,893 | 276 | **+4.21** | **+1.56 to +6.99** |
 
-The correction improved average points against this mix. The gain against original Stage 12 alone remains uncertain. Stage 11R took 286 of the newly offered doubles. Original Stage 12 passed every one. Scores improved in 406 pairs and worsened in 525. The other 64,605 tied. The size of the wins outweighed the more frequent losses. Keep the profile opt-in and test a different opponent family before generalizing the result.
+The correction improved average points against this mix. The gain against original Stage 12 alone remains uncertain. Stage 11R took 286 of the newly offered doubles. Original Stage 12 passed every one. Scores improved in 406 pairs and worsened in 525. The other 64,605 tied. The size of the wins outweighed the more frequent losses.
 
 ### Independent rollouts and deeper cube decisions
 
@@ -215,6 +215,25 @@ TachiAI v6_192_nf played 1,296 pairs of full games per position at 1 ply. The es
 | 4 ply | 4/12 | 12/12 | 0/24 |
 
 The table shows `stage12-cash`. At 4 ply we used the first 12 interleaved positions in each frozen group. The three earlier regression positions were additional controls. The corrected profile offered on all three at every depth. Its bot and analysis recommendations agreed throughout. From 2 through 4 ply, both profiles returned identical actions and equities. The evidence supports keeping the correction confined to 1 ply. There is no measured gain from switching profiles at greater depth.
+
+### Cross-family and deeper opponents
+
+Run `centered-cube-126-07` used 39,040 fresh dice streams for **78,080 pairs** (156,160 games). The two profiles stayed at 1 ply on checker and cube decisions. Each opponent used the listed depth for both. TachiAI v6_192_nf had served as a rollout referee. Here it played full games using its normal money bot, including its own doubles, takes and passes. The score comes from the game payout.
+
+| Opponent | Pairs | New doubles | Takes | Points gained | Gain per 1,000 games | 95% interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TachiAI at 1 ply | 65,536 | 3,762 | 616 | +553 | **+8.44** | **+5.51 to +11.38** |
+| TachiAI at 2 ply | 8,192 | 422 | 61 | +88 | +10.74 | +2.20 to +19.65 |
+| Stage 12 at 2 ply | 4,096 | 209 | 1 | −19 | −4.64 | −16.11 to +6.84 |
+| TachiAI at 3 ply | 256 | 12 | 0 | +6 | +23.44 | −11.72 to +78.12 |
+
+**The 1-ply correction gained points against 1-ply TachiAI**, the primary comparison. Its passes contributed 361 points and its takes 192. Intervals use 10,000 paired resamples of whole dice streams within each opponent group, with seed 12607. The secondary comparison weighted the two 2-ply opponents equally and gave **+3.05 points per 1,000 games (−4.15 to +10.25)**. At 3 ply, the final score changed in just four pairs. These deeper results remain inconclusive.
+
+Against 2-ply Stage 12 the corrected profile won 19 more games and earned 19 fewer points. Stage 12 passed 208 of the 209 extra doubles. Cashing recovered 72 points across 19 avoided losses and cost 91 points across 57 games where waiting earned more than one point. Another 132 passes earned the same point either way. The single take also tied. This sample is eight times larger than the earlier 512 pairs and uses separate dice. Keep the results separate.
+
+The runner reused an opponent decision only for identical inputs within one pair. Replaying 610 candidate games with a fresh cache reproduced every history. All 73,675 pairs without a correction matched. The updated runner also reproduced eight archived control pairs from 05, excluded from these totals. A second scoring script verified the seat signs, payouts and totals.
+
+Keep `stage12-cash` opt-in. The gain against TachiAI supports the existing rule in the tested money games. Before expanding its use, study the cost of passing up larger wins on separate development games. Preserve the 1-ply eligibility conditions, the deeper search policy and the Stage 11R default.
 
 ### Reproduce the paired games
 
@@ -232,6 +251,26 @@ for step in games freeze review audit; do
 done
 ```
 
-For the separate confirmation, use the archived `centered-cube-126-06/confirm.py` with the archived `centered-cube-126-05/sources/runner` as its sole argument. It checks the original driver and executable hashes, then audits the frozen shards. The two confirmation strata use 16,384 seeds each, starting at 1260600000 and 1260620000. The game generator uses the locked Rust `StdRng` and rerolls tied opening dice.
+To audit the separate confirmation, use an absolute `ARCHIVES` path. Run the launcher from its own directory so it imports the frozen 05 driver first. It checks the original driver and executable hashes, then audits the frozen shards. The two confirmation groups use 16,384 streams each, starting at 1260600000 and 1260620000. The game generator uses the locked Rust `StdRng` and rerolls tied opening dice.
+
+```sh
+SRC="$PWD/tools/neongammon"
+OLD="$ARCHIVES/centered-cube-126-05/sources"
+(
+  cd "$ARCHIVES/centered-cube-126-06" || exit 1
+  PYTHONPATH="$OLD:$SRC" python3 confirm.py "$OLD/runner"
+)
+```
 
 The driver stores game scores, action and checker history digests, pre-roll samples and the first changed offer for each pair. The audit checks seed and seat coverage, terminal payouts, action changes, source digests, rollout seeds and depth coverage. Keep the data and all legal successors out of training. Finish the reservation with the decision and the local report.
+
+### Reproduce the opponent comparison
+
+For `centered-cube-126-07`, build the test executable as above. Use a separate `DATA` directory with a reserved plan. The runner needs the same licensed TachiAI weights and Bebop data as the referee in `$ARCHIVES/centered-cube-126-02/review.json`. Both home variables default to `/Applications/BGBlitz`. If you override the installation, set `BGBLITZ_HOME` and `NEONDOJO_BGBLITZ_HOME` to the same directory.
+
+```sh
+python3 tools/neongammon/stage12_opponents.py games "$DATA" "$ARCHIVES" "$RUNNER"
+python3 tools/neongammon/stage12_opponents.py audit "$DATA" "$ARCHIVES" "$RUNNER"
+```
+
+The four stream ranges start at 1260700000, 1260740000, 1260750000 and 1260760000 in the order TachiAI 1 ply, TachiAI 2 ply, Stage 12 at 2 ply and TachiAI 3 ply. The driver locks the plan, study scripts, executable, TachiAI files, ranges and bootstrap seed in `inputs.json` before play. It hashes the completed game files in `shards.json` before scoring. For an existing archive, run only `audit` with its original runner and scripts. This rechecks the inputs, recomputes all scores and intervals from disk and compares them with `results.json`.
