@@ -227,6 +227,21 @@ fn wrap(records: &[u8], declared_size: Option<u32>) -> Vec<u8> {
 }
 
 #[test]
+fn cube_analysis_uses_the_performed_level_and_preserves_the_record_level() {
+    let mut row = [0; RECORD_BYTES];
+    set_u32(&mut row, 16, 1); // Double
+    set_u32(&mut row, 232, 1); // AnalyzeC still says 2-ply
+    set_u32(&mut row, 256, 2); // AnalyzeCR requests 3-ply
+    set_u32(&mut row, 92, 2); // DoubleD.Level performed 3-ply
+    let analysis = cube_analysis(&row, 1).unwrap().unwrap();
+    assert_eq!(analysis["depth"], "3-ply");
+    assert_eq!(analysis["depth_plies"], 3);
+    assert_eq!(analysis["raw"]["analyze_level"], 1);
+    assert_eq!(analysis["raw"]["performed_level"], 2);
+    assert_eq!(analysis["raw"]["requested_level"], 2);
+}
+
+#[test]
 fn xg_reference_requires_complete_3_ply_and_keeps_native_losses() {
     use super::rating::decode_rating;
     use crate::import::{XgExportMetadata, sgf_to_xg};
@@ -242,7 +257,8 @@ fn xg_reference_requires_complete_3_ply_and_keeps_native_losses() {
             2 if i32_at(row, 16).unwrap() >= 0 => {
                 let doubled = i32_at(row, 16).unwrap() == 1;
                 set_u32(row, 256, 2);
-                set_u32(row, 232, if doubled { 2 } else { 1 });
+                set_u32(row, 232, 1);
+                set_u32(row, 92, if doubled { 2 } else { 1 });
                 // No double, double/take, double/pass from the offerer's side.
                 // A zero-filled record would look like an optional cash.
                 let equities = if doubled {
@@ -280,6 +296,23 @@ fn xg_reference_requires_complete_3_ply_and_keeps_native_losses() {
     assert_eq!(white.checker_loss, 0.035);
     assert_eq!(white.cube_loss, 0.012);
     assert_eq!(black.cube_loss, 0.027);
+    // Both sides use the performed depth even when the request was deeper.
+    let double = records
+        .as_chunks::<RECORD_BYTES>()
+        .0
+        .iter()
+        .position(|r| r[8] == 2 && i32_at(r, 16).unwrap() == 1)
+        .unwrap()
+        * RECORD_BYTES;
+    set_u32(&mut records, double + 92, 1);
+    let shallow = decode_rating(&wrap(&records, None)).unwrap();
+    assert_eq!(shallow.sides.map(|s| s.cube_depths), [[1, 0], [1, 0]]);
+    set_u32(&mut records, double + 92, u32::MAX);
+    assert!(decode_rating(&wrap(&records, None)).is_err());
+    set_u32(&mut records, double + 92, 2);
+    set_u32(&mut records, double + 232, u32::MAX);
+    assert!(decode_rating(&wrap(&records, None)).is_err());
+    set_u32(&mut records, double + 232, 1);
     // One decision at a different requested depth invalidates the whole file.
     let first = records
         .as_chunks_mut::<RECORD_BYTES>()

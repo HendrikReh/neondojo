@@ -97,12 +97,28 @@ pub(super) fn checker_analysis(record: &[u8], index: usize) -> Result<Option<Val
     })))
 }
 
+pub(super) struct CubeLevels {
+    pub(super) recorded: i32,
+    pub(super) performed: i32,
+    pub(super) requested: i32,
+}
+
+// XG 2.10 can leave AnalyzeC at 2-ply after evaluating a played double
+// at 3-ply. DoubleD.Level belongs to the equities for both sides.
+pub(super) fn cube_levels(record: &[u8]) -> Result<CubeLevels> {
+    Ok(CubeLevels {
+        recorded: i32_at(record, 232)?,  // AnalyzeC, negative if unanalysed
+        performed: i32_at(record, 92)?,  // DoubleD.Level
+        requested: i32_at(record, 256)?, // AnalyzeCR
+    })
+}
+
 pub(super) fn cube_analysis(record: &[u8], index: usize) -> Result<Option<Value>> {
-    let code = i32_at(record, 232)?;
-    if code < 0 {
+    let levels = cube_levels(record)?;
+    if levels.recorded < 0 || levels.performed < 0 {
         return Ok(None);
     }
-    let (depth, plies, method) = level(code);
+    let (depth, plies, method) = level(levels.performed);
     let no_double: Vec<_> = (0..7)
         .map(|j| f32_at(record, 124 + j * 4))
         .collect::<Result<_>>()?;
@@ -126,8 +142,9 @@ pub(super) fn cube_analysis(record: &[u8], index: usize) -> Result<Option<Value>
         "raw": {
             "record_index": index,
             "action": i32_at(record, 16)?,
-            "analyze_level": code,
-            "requested_level": i32_at(record, 256)?,
+            "analyze_level": levels.recorded,
+            "performed_level": levels.performed,
+            "requested_level": levels.requested,
             "equity_loss": f64_at(record, 200)?,
             "take_equity_loss": f64_at(record, 216)?,
             "rollout_index": i32_at(record, 224)?,

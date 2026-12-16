@@ -1,6 +1,7 @@
 //! A read-only reference from a completed XG2 v30 match. Use XG's
 //! search-time forced flag, which is absent from the SGF projections.
 use super::{
+    analysis::cube_levels,
     container::{RECORD_BYTES, bool_at, f32_at, f64_at, i32_at, main_records},
     convert::convert_records,
 };
@@ -53,12 +54,15 @@ fn cube(row: &[u8], sides: &mut [Side; 2]) -> Result<()> {
         );
         return Ok(());
     }
-    let level = i32_at(row, 232)?;
+    let levels = cube_levels(row)?;
     ensure!(
-        matches!(action, 0 | 1) && i32_at(row, 256)? == 2 && matches!(level, 1 | 2),
+        matches!(action, 0 | 1)
+            && levels.requested == 2
+            && matches!(levels.recorded, 1 | 2)
+            && matches!(levels.performed, 1 | 2),
         "Incomplete XG cube analysis or different depth"
     );
-    let depth = (level - 1) as usize;
+    let depth = (levels.performed - 1) as usize;
     let actor = side(i32_at(row, 12)?)?;
     let loss = f64_at(row, 200)?;
     ensure!((0.0..1000.0).contains(&loss), "Missing XG offer loss");
