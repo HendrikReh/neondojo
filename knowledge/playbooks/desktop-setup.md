@@ -3,7 +3,7 @@ type: Playbook
 title: "Set up the two embedded engines"
 description: "Check the build pin, wheel data and PureTD exports when a desktop engine cannot initialize."
 tags: [neondojo, neongammon, puretd, setup, assets]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T16:43:13Z" }
 sources:
   - id: dojo
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/README.md"
@@ -35,6 +35,9 @@ sources:
   - id: settings
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/settings.md#puretd"
     title: "Engine settings, profiles and conventions"
+  - id: bundle-check
+    resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/check_release_bundle.sh"
+    title: "Packaged engine file checks"
   - id: launch12
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/Stage12.command"
     title: "Disposable Stage 12 launcher"
@@ -43,13 +46,13 @@ sources:
     title: "NeonGammon snapshots and fingerprint checks"
 ---
 
-Use this checklist for a source build on Apple Silicon macOS. A packaged NeonDojo app carries its engine assets. A source build also needs Rust, Xcode with Metal and the sibling PureTD crates.[^dojo][^native]
+Use this checklist for a source build on Apple Silicon macOS. The build needs Rust, Xcode with Metal and the sibling PureTD crates. Local packaging can finish even when it cannot find one or both sets of engine assets.[^dojo][^native][^bundle-check]
 
 # Steps
 
 1. From the NeonDojo root compare `git -C ../puretd rev-parse HEAD` with `tools/puretd/revision`. The backend and engine resolve `../puretd/rust` from that root. The recorded build revision is `1ee867cde9af5d30f75632e0949490af08ed47b3`. Keep the current [research checkout](experiments.md) available separately.[^build][^engine-build][^pin][^register]
 2. Follow the verified wheel extraction instructions for NeonGammon 5.0.0. The expected layout under `NEONDOJO_NEONGAMMON_ASSETS` contains `models/` and `data/bearoff_1sided.db`. The runtime checks the override first, then bundled resources. The checkout fallback is for debug builds and tests. Compare the wheel against its own manifest.[^wheel][^native][^ngassets]
-3. Point `NEONDOJO_PURETD_HOME` at the [two BGNV files and table](../puretd/exports.md). Check the package license and file digests. Build with `tools/build_local_desktop.sh --locked` and inspect **About NeonDojo**.[^digests][^settings][^dojo]
+3. Point `NEONDOJO_PURETD_HOME` at the [two BGNV files and table](../puretd/exports.md). Check the package license and file digests. Build with `tools/build_local_desktop.sh --locked`, then run `tools/check_release_bundle.sh target/local-desktop/NeonDojo.app` to check both sets of files before launching Stage 12. Inspect the active version in **About NeonDojo**.[^digests][^settings][^dojo][^bundle-check]
 4. For [Stage 12](../suite/stage-12.md), `tools/neongammon/Stage12.command` uses a disposable preview under `target/stage12/preview`. The launcher clears both asset overrides and uses the built app’s resources. Launch normally to return to Stage 11R. Check a failing profile’s version and fingerprint before retrying.[^launch12][^native][^profile]
 
 [Playbooks](index.md) · [All topics](../index.md)
@@ -64,5 +67,6 @@ Use this checklist for a source build on Apple Silicon macOS. A packaged NeonDoj
 [^ngassets]: NeonDojo · [NeonGammon asset resolution](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/native.rs#L145) · `backend/src/engines/native.rs`
 [^digests]: NeonDojo · [PureTD asset manifest](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/assets.sha256) · `tools/puretd/assets.sha256`
 [^settings]: NeonDojo · [Engine settings, profiles and conventions](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/settings.md#puretd) · `docs/reference/settings.md`
+[^bundle-check]: NeonDojo · [Packaged engine file checks](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/check_release_bundle.sh) · `tools/check_release_bundle.sh`
 [^launch12]: NeonDojo · [Disposable Stage 12 launcher](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/Stage12.command) · `tools/neongammon/Stage12.command`
 [^profile]: NeonDojo · [NeonGammon snapshots and fingerprint checks](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/neongammon.rs) · `backend/src/engines/neongammon.rs`

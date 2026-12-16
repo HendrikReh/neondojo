@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* Clarified the [centered offer sample sizes](metrics/centered-offers.md) and added the [local app bundle check](playbooks/desktop-setup.md).
 * Created the [NeonGammonSuite knowledge base](index.md) in OKF 0.3 with 40 concepts from the three local repositories.
 * Recorded source revisions for the handbooks, implementation, tests and experiment register. The bundle contains no engine weights, private match files or raw experiment banks.
 
