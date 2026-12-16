@@ -23,6 +23,7 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 | --- | --- |
 | **Player / Learner** | [Analyze your first match](#analyze-your-first-match) · [Illustrated User Guide](docs/user-guide/README.md) · [Feature Reference](docs/index.md#feature-reference) |
 | **Tester / QA** | [Tester & QA Guide](docs/testing/README.md) · [Automated Verification & Test Suites](docs/development/testing.md) |
+| **Engine researcher** | [NeonGammonSuite training](#neongammonsuite-training) · [Shared experiment register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) |
 | **Developer / Contributor** | [Building from source](#native-macos-desktop-app-gpui) · [Architecture & Storage](docs/development/architecture.md) · [Backend Facade & API](docs/development/api.md) · [Repository guidance](AGENTS.md) |
 
 ---
@@ -59,6 +60,12 @@ After launching:
 
 1. **NeonGammon** is ready immediately as the default engine; check status dots in the workspace footer and full engine details in **NeonDojo → About NeonDojo**.
 2. Play and analyze with the bundled engines. If you choose GNUbg and need to verify its path or weights, use [**Settings → Engines → Check installation**](docs/user-guide/settings-and-extras.md#engines-on-this-computer).
+
+### NeonGammonSuite training
+
+PureTD trains the shared Prob5 and cubeful money networks. NeonGammon supplies the Stage 11R reference and specialists. NeonDojo tests them together, including checker search, cube decisions, PR calculations and difficulty presets. GNUbg is optional for standalone play and can serve as an offline referee.
+
+Use the [shared roadmap and experiment register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) to choose work and [reserve the shared Mac](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac) before a heavy run. Check centered Jacoby cube offers without beavers independently of raw checker strength. Keep ordinary games, targeted Snake tests and private scoring regressions separate. A default change requires [independent validation](docs/neongammon-native.md#reproduce-the-stage-12-comparison).
 
 ### Try NeonGammon Stage 12 from source
 
