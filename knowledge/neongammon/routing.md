@@ -1,9 +1,9 @@
 ---
 type: Reference
 title: "Stage 11R network selection"
-description: "Resolve the 24 model slots to their weight files and follow the specialist and race routes."
+description: "Trace the 24 model slots and check whether either player holds a Snake prime, even with both bars empty."
 tags: [neongammon, stage11r, snake, routing]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T19:19:59Z" }
 sources:
   - id: weights
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/weights.py#L22"
@@ -17,6 +17,21 @@ sources:
   - id: engine
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/docs/engine.md#how-stage-11-evaluates-board-positions"
     title: "Standalone evaluator behavior and filters"
+  - id: shape
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L175"
+    title: "Snake prime, straggler and home-board counts"
+  - id: selector
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L310"
+    title: "Race check, both orientations and root selection"
+  - id: example
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/tests/stage12.rs#L20"
+    title: "Empty-bar Snake board and Stage 12 routing test"
+  - id: slots
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/stage12.rs#L118"
+    title: "Stage 12 generalist and Snake slots"
+  - id: pinning
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/tree.rs#L339"
+    title: "Contact search, race routing and exact bearoff priority"
 ---
 
 The production registry names `stage11r`, also called S11R2. Its 24 logical slots use 21 distinct weights. Slot 0 covers pure races. The 16 ordered contact pair slots share 13 files through `canonical_map`. Seven specialist slots complete the model. This explains the 21 weight files in the desktop asset set.[^weights][^native]
@@ -25,7 +40,17 @@ The production registry names `stage11r`, also called S11R2. Its 24 logical slot
 
 The classifier checks Snake, containment and massive backgames before deep, middle and double-anchor backgames. Early containment precedes ordinary game-plan pairs. The ordinary pair records each player’s plan in order, drawn from racing, attacking, priming and anchoring.[^routing][^engine]
 
-A Snake root can pin slot 22 across contact nodes in [deeper search](search.md). Race and [bearoff](bearoff.md) routes stay separate. NeonDojo’s [experimental Stage 12](../suite/stage-12.md) retains the Snake specialist while changing the general evaluator. Identify the root route before attributing a changed move to a specialist.[^weights][^engine][^native]
+# Does this position qualify for Snake?
+
+After ruling out a pure race, the classifier checks both orientations. Number the [board](boards.md) from the potential prime holder’s perspective. All three conditions must hold in the same orientation.[^routing][^selector][^shape]
+
+1. Within points 13–24, find the longest run of consecutive points with at least two of the holder’s checkers on each. It must span at least four points.
+2. The opponent has at least ten checkers on points 19–24, their home board.
+3. At least one opposing checker is on the bar or on a point numbered below the start of the run.
+
+For example, the Stage 12 test board has a prime on 20–23. The opponent has eight checkers on 19, five on 24 and stragglers on 6 and 17. **Both bars are empty.** The board and its mirror select slot 22, and Stage 12 gives the same candidate probabilities as Stage 11R for a 6–4 roll.[^example]
+
+NeonDojo’s [Stage 12](../suite/stage-12.md) keeps this specialist. When the root selects Snake, [deeper search](search.md) keeps slot 22 for contact positions. Races and exact [bearoff](bearoff.md) lookups bypass the pin.[^slots][^pinning]
 
 [NeonGammon](index.md) · [All topics](../index.md)
 
@@ -33,3 +58,8 @@ A Snake root can pin slot 22 across contact nodes in [deeper search](search.md).
 [^native]: NeonDojo · [Native NeonGammon integration and experiments](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#bundled-assets) · `docs/neongammon-native.md`
 [^routing]: NeonGammon · [C++ network selection and classifiers](https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/cpp/src/neural_net_routing.cpp#L224) · `cpp/src/neural_net_routing.cpp`
 [^engine]: NeonGammon · [Standalone evaluator behavior and filters](https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/docs/engine.md#how-stage-11-evaluates-board-positions) · `docs/engine.md`
+[^shape]: NeonDojo · [Snake prime, straggler and home-board counts](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L175) · `crates/neongammon-engine/src/routing.rs`
+[^selector]: NeonDojo · [Race check, both orientations and root selection](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L310) · `crates/neongammon-engine/src/routing.rs`
+[^example]: NeonDojo · [Empty-bar Snake board and Stage 12 routing test](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/tests/stage12.rs#L20) · `crates/neongammon-engine/tests/stage12.rs`
+[^slots]: NeonDojo · [Stage 12 generalist and Snake slots](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/stage12.rs#L118) · `crates/neongammon-engine/src/stage12.rs`
+[^pinning]: NeonDojo · [Contact search, race routing and exact bearoff priority](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/tree.rs#L339) · `crates/neongammon-engine/src/tree.rs`

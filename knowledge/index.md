@@ -16,6 +16,7 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | Why do two engines disagree on a move? | [Decision context](neondojo/positions.md) → [Ply conversion](suite/depth.md) → [Investigation steps](playbooks/disagreement.md) |
 | Which player does this board represent? | [NeonGammon board](neongammon/boards.md) → [PureTD successor](puretd/boards.md) → [Prob5 output](puretd/models.md) |
 | Which evaluator is running? | [Stage 11R routing](neongammon/routing.md) → [Stage 12](suite/stage-12.md) → [Python hybrid](neongammon/puretd-policy.md) |
+| When does Stage 12 use Snake? | [Board conditions](neongammon/routing.md) → [Contact search](suite/stage-12.md) → [Stage 12.6 experiment](suite/snake-study.md) |
 | What happened to my review date? | [Native cards](neondojo/study.md) → [Anki review exchange](neondojo/anki.md) |
 | Did Stage 12.6 change the app? | [Snake selection](suite/snake-study.md) → [Centered offers](metrics/centered-offers.md) → [Desktop profile](suite/stage-12.md) |
 | Does a result support adoption? | [Checker evidence](metrics/checker-benchmark.md) → [Strength gates](metrics/playing-strength.md) → [Suite protocol](playbooks/experiments.md) |

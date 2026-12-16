@@ -1,9 +1,9 @@
 ---
 type: Reference
 title: "Stage 12 in NeonDojo"
-description: "Identify the opt-in evaluator, the network selected for each position and the rules for money equity."
+description: "See when NeonGammon keeps its Snake specialist, when Stage 12 uses PureTD’s Prob5 and how money equity works."
 tags: [suite, stage12, neondojo, neongammon, puretd, snake]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T19:19:59Z" }
 sources:
   - id: native
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#experimental-stage-12"
@@ -20,15 +20,40 @@ sources:
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md"
     title: "NeonGammonSuite experiment register"
+  - id: slots
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/stage12.rs#L118"
+    title: "Stage 12 generalist and Snake slots"
+  - id: shape
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L175"
+    title: "Snake prime, straggler and home-board counts"
+  - id: selector
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L310"
+    title: "Race check, both orientations and root selection"
+  - id: pinning
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/tree.rs#L339"
+    title: "Contact search, race routing and exact bearoff priority"
+  - id: control
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#what-changed"
+    title: "Offline Stage 12.6 bar condition"
 ---
 
 Stage 11R is the default. With [both asset sets](../playbooks/desktop-setup.md), `NEONDOJO_NEONGAMMON_MODEL=stage12` selects a new NeonGammon profile for that process. **About NeonDojo** shows `5.0.0+stage12.1`. Saved jobs, duels and sessions keep their own version and fingerprint. Historical [dice luck](../metrics/dice-equity.md) stays on Stage 11R.[^native][^profile]
 
-# Follow a position
+NeonGammon still generates moves, searches, runs rollouts and applies difficulty settings. **Stage 12 uses PureTD’s [Prob5](../puretd/models.md) for general evaluation and NeonGammon’s Stage 11R Snake network (slot 22) for Snake positions.** Selecting [PureTD directly](projects.md) runs a separate engine.[^native][^slots]
 
-1. NeonGammon owns move generation, search, rollouts and difficulty. When the root selects the [Snake specialist](../neongammon/routing.md), contact nodes retain it. Races and eligible bearoffs keep their own routes.[^native][^tree]
-2. Elsewhere, `afterstates` flips each board for the next roller, clamps [Prob5](../puretd/models.md) and flips the probabilities back to the mover. Covered endings can use PureTD’s two-sided table before the one-sided lookup.[^stage][^native]
-3. The scalar money path requires a non-Snake route, uncapped Jacoby money play without beavers, no cube-efficiency override and a cube value at most `2^27`. Its leaf value uses current cube units. The tree scales the doubled branch once. Other rule contexts use probability-based cube handling.[^stage][^native]
+# When does Snake take over?
+
+Either player can hold the prime. The [Snake detector](../neongammon/routing.md) looks for at least four consecutive made points on the far side, at least ten opposing checkers in their home board and an opposing checker behind the prime or on the bar. Both bars can be empty.[^shape][^selector]
+
+If the starting position (the root) selects Snake, the search keeps slot 22 for subsequent contact positions **even if the prime breaks**. Without that pin, the search classifies each position normally. Pure races ignore the pin, and an available exact bearoff lookup takes priority.[^slots][^tree][^pinning]
+
+The narrower bar condition belongs to an [offline Stage 12.6 experiment](snake-study.md) that tried Prob5 on a subset of Snake positions. It leaves the desktop profile unchanged.[^control]
+
+# Probabilities and money equity
+
+For a Prob5 evaluation, `afterstates` flips the board for the next roller, clamps the five probabilities and flips them back to the mover. Covered endings can use PureTD’s two-sided table before the one-sided lookup.[^stage][^native]
+
+The scalar money path requires a non-Snake route, uncapped Jacoby money play without beavers, no cube-efficiency override and a cube value at most `2^27`. Its leaf value uses current cube units. The tree scales the doubled branch once. Other rule contexts use probability-based cube handling.[^stage][^native]
 
 [Raw checker results](../metrics/checker-benchmark.md) leave [centered offers](../metrics/centered-offers.md) and [specialist behavior](snake-study.md) as separate evaluation questions.[^register]
 
@@ -39,3 +64,8 @@ Stage 11R is the default. With [both asset sets](../playbooks/desktop-setup.md),
 [^tree]: NeonDojo · [Native search and root routing](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/tree.rs#L277) · `crates/neongammon-engine/src/tree.rs`
 [^stage]: NeonDojo · [Stage 12 afterstates and money eligibility](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/stage12.rs#L191) · `crates/neongammon-engine/src/stage12.rs`
 [^register]: PureTD · [NeonGammonSuite experiment register](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md) · `experiments/suite/README.md`
+[^slots]: NeonDojo · [Stage 12 generalist and Snake slots](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/stage12.rs#L118) · `crates/neongammon-engine/src/stage12.rs`
+[^shape]: NeonDojo · [Snake prime, straggler and home-board counts](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L175) · `crates/neongammon-engine/src/routing.rs`
+[^selector]: NeonDojo · [Race check, both orientations and root selection](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/routing.rs#L310) · `crates/neongammon-engine/src/routing.rs`
+[^pinning]: NeonDojo · [Contact search, race routing and exact bearoff priority](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/tree.rs#L339) · `crates/neongammon-engine/src/tree.rs`
+[^control]: NeonDojo · [Offline Stage 12.6 bar condition](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#what-changed) · `docs/development/stage126.md`
