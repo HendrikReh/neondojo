@@ -32,6 +32,26 @@ The receiver minimizes the two **mean** double equities. Thus the change in PR a
 
 All 74 mean double/take equities exceeded one. Cash improved 43 estimates, tied 28 and worsened three. The largest estimated cost was 6.17 mEq. The intervals use 10,000 paired game bootstrap draws with seed 122, conditional on the referee and observed branch means. The independent referee reuses the Stage 12.6 positions. It gives no estimate of the rule's frequency with live cube ownership or of superiority over Stage 11R.
 
+## Replay recorded Jacoby sessions
+
+Use the recorded-session test in `backend/src/engines/replay/recorded_cube.rs` to check the same rule through NeonDojo's SGF importer and engine adapter. The test removes the dice from each eligible checker event to recover the decision before rolling. It counts an explicit double once, including a double followed by a drop. After a take the original doubler rolls with an opponent-owned cube. The test separates responses, resignations, races and specialist routes. It probes centered cubes worth one and owned cubes worth two. It counts higher owned cubes separately.
+
+The local `recorded-centered-cube-126` audit kept two sources separate.
+
+- The archived play sessions reproduced their saved event IDs. No eligible recorded decision triggered the correction. Use these sessions for replay checks only. Keep unfinished games out of completed-game statistics.
+- Replaying all 512 GNUbg histories from `centered-cube-126-02` through the same importer reproduced 6,689 centered decisions and 4,467 owned controls at two. All 40 changes occurred at played doubles. The correction matched pinned PureTD at every centered decision, with no change to any owned offer or response. This includes the overlapping roots removed for the separate paired PR analysis.
+
+Build `stage12_cash` as shown below. Provide one JSON object per line on standard input with `sgf` containing the session text, `beavers` set to false and `uncapped` set to true. Verify these rules from the original session settings before supplying them. Neither a zero match length nor a missing beaver flag establishes them. The test rejects non-Jacoby games, setup nodes and custom cube caps. The optional `catalog_sha256` checks the saved event stream. Hash one line per event with game number, move number, kind, player, Position ID and Match ID, separated by single spaces and terminated by LF.
+
+```sh
+export NEONDOJO_STAGE12_CASH="$CARGO_TARGET_DIR/release/examples/stage12_cash"
+cargo test --locked --release -p neondojo --lib \
+  engines::replay::recorded_cube::recorded_stage12_offers \
+  -- --exact --ignored --nocapture < "$VERIFIED_SESSIONS_JSONL"
+```
+
+The test prints aggregate counts. Keep session data, catalogs and local audit scripts in ignored `local-data/`. Never use private records for training or pool these checks with independent strength measurements.
+
 ## Reproduce the comparison
 
 Use the [Stage 12 developer setup](../neongammon-native.md#developer-setup) and the [pinned PureTD revision](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision). Set `NEONDOJO_NEONGAMMON_ASSETS` and `NEONDOJO_PURETD_HOME` to the verified assets. The referee uses `BGBLITZ_HOME` or `/Applications/BGBlitz`. Use Python with NumPy. Set `ARCHIVE` to the local Stage 12.6 archive and `OUT` to a new ignored experiment directory.
