@@ -1,6 +1,6 @@
 # Centered Jacoby offers in Stage 12
 
-**Continue testing with an opt-in profile.** In [512 games with live doubling](#games-with-live-doubling), the correction matched standalone PureTD and improved offer PR against original Stage 12 by 0.429. The [play and analysis replay](#compare-bot-play-with-saved-analysis) verified the shared recommendation. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) tracks the next validation. Stage 11R remains the default. The original Stage 12 profile and weights are unchanged.
+**Keep the correction opt-in at 1 ply.** A [whole-game confirmation](#independent-confirmation) gained 4.21 points per 1,000 games against an equal mix of Stage 11R and original Stage 12. The estimate against original Stage 12 alone remains uncertain. [Deeper checks](#independent-rollouts-and-deeper-cube-decisions) found identical actions and equities from 2 through 4 ply. Stage 11R remains the default. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) tracks the evidence.
 
 ## Which decision changes?
 
@@ -152,7 +152,7 @@ Retain the last position as an unresolved regression. Its mean no-double value w
 
 On the 40 changed positions the unmodified Stage 12 bot offered on zero at 1-ply, 38 at 2-ply and 37 at 3-ply. Standalone PureTD offered on all 40 at native 0-, 1- and 2-ply. These deeper checks describe a sample selected at 1-ply. They cannot establish a benefit from changing deeper searches.
 
-The Stage 12 bot and the recommendation inferred from the three equities agreed before the correction. A bot-only change would leave **40 inconsistent recommendations** at 1-ply. Bounding no-double to +1 still produces 40 ties under the [original analysis comparison](https://github.com/HendrikReh/neondojo/blob/cb8ff39d2c6f5d8c36d6bb2f219c7461477f8cee/backend/src/match_analysis.rs#L336-L358). The opt-in profile resolves these ties for both play and analysis. Check whole-game outcomes on independent games and verify deeper search before considering adoption. Keep match play, caps, beavers, non-Jacoby play, Snake, races and bearoffs as separate controls.
+The Stage 12 bot and the recommendation inferred from the three equities agreed before the correction. A bot-only change would leave **40 inconsistent recommendations** at 1-ply. Bounding no-double to +1 still produces 40 ties under the [original analysis comparison](https://github.com/HendrikReh/neondojo/blob/cb8ff39d2c6f5d8c36d6bb2f219c7461477f8cee/backend/src/match_analysis.rs#L336-L358). The opt-in profile resolves these ties for both play and analysis. The whole-game results below cover uncapped Jacoby money games without beavers. Keep other rules, Snake, races and bearoffs as separate controls before considering adoption.
 
 ### Reproduce the live study
 
@@ -173,3 +173,65 @@ done
 ```
 
 The live referee seed starts at 260000001 and advances by 10,000 per disagreement in game and turn order. The earlier pilot repeats start at 900000001 with the same stride per block. The separate sensitivity run starts at 1200000001. The archived `depth_check.py` and `depth-probe/` in 02 contain the supplemental diagnostic. The separate repeat script, block means and checksums are in 03. Finish the reservation with the decision and the local report.
+
+## Whole-game strength and deeper search
+
+Run `centered-cube-126-05` compared new games played from the opening under `stage12-cash` and `stage12`. Both sides used the versioned app adapter with full-strength checker and cube decisions. The cube was live under uncapped Jacoby rules without beavers. Each comparison kept the same opponent, seat and sequence of dice. Both profiles took each seat. Every checker move had to be legal. A game with no correction had to reproduce the complete action and board history.
+
+The measure is **additional points per 1,000 money games**. Positive favors the correction. The primary comparison gives equal weight to the two 1-ply opponents. The 95% intervals resample paired dice streams 10,000 times within each opponent group, keeping the seats together. A 2-ply opponent and a control with both sides at 2 ply are separate checks. These are fresh dice streams. Openings can recur, and the complete parent training corpus is unavailable.
+
+| Opponent | Pairs | Offers changed | Points gained | Gain per 1,000 games | 95% interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stage 11R at 1 ply | 8,192 | 437 | 49 | +5.98 | −2.81 to +14.77 |
+| Stage 12 at 1 ply | 8,192 | 332 | 30 | +3.66 | −1.59 to +9.40 |
+| Both 1-ply opponents | 16,384 | 769 | 79 | +4.82 | −0.31 to +10.01 |
+| Stage 12 at 2 ply | 512 | 18 | 7 | +13.67 | −11.72 to +41.02 |
+
+The first result is inconclusive. The 2-ply control produced identical trajectories in all 32 pairs. The correction only runs at 1 ply.
+
+### Independent confirmation
+
+After the first interval crossed zero, we fixed a single larger test, `centered-cube-126-06`. It used the same executable, opponents, rules and paired analysis with new streams of dice. The results below stand alone.
+
+| Opponent | Pairs | Offers changed | Points gained | Gain per 1,000 games | 95% interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stage 11R at 1 ply | 32,768 | 1,605 | 218 | +6.65 | +2.38 to +10.96 |
+| Stage 12 at 1 ply | 32,768 | 1,288 | 58 | +1.77 | −1.59 to +5.16 |
+| Equally weighted | 65,536 | 2,893 | 276 | **+4.21** | **+1.56 to +6.99** |
+
+The correction improved average points against this mix. The gain against original Stage 12 alone remains uncertain. Stage 11R took 286 of the newly offered doubles. Original Stage 12 passed every one. Scores improved in 406 pairs and worsened in 525. The other 64,605 tied. The size of the wins outweighed the more frequent losses. Keep the profile opt-in and test a different opponent family before generalizing the result.
+
+### Independent rollouts and deeper cube decisions
+
+The first half of each primary seed range supplied 64 ordinary centered offers sampled without regard to the 1-ply recommendation. The other half supplied 64 offers where the action changed. Each group includes 32 positions per opponent with at most one position per dice stream. We rejected overlaps with 19,872,424 prior position identities and earlier selections, including legal successors on all 21 rolls and both orientations.
+
+TachiAI v6_192_nf played 1,296 pairs of full games per position at 1 ply. The estimated value of offering is the smaller of mean double/take and one. On the 64 **changed** positions, doubling gained **82.22 mEq** per offer over waiting, with 95% interval +63.51 to +101.55. It improved 54 estimates, tied two and lost eight. The interval resamples roots within opponent groups and conditions on the rollout means. In the separate unselected group, just one of 64 offers changed, giving an estimated gain of 1.13 mEq per offer across that group. The selected estimate does not describe the average game.
+
+| Search | Doubles on unselected offers | Doubles on affected offers | Differences between profiles on new offers |
+| --- | ---: | ---: | ---: |
+| 1 ply | 10/64 | 64/64 | 65/128 |
+| 2 ply | 10/64 | 58/64 | 0/128 |
+| 3 ply | 11/64 | 58/64 | 0/128 |
+| 4 ply | 4/12 | 12/12 | 0/24 |
+
+The table shows `stage12-cash`. At 4 ply we used the first 12 interleaved positions in each frozen group. The three earlier regression positions were additional controls. The corrected profile offered on all three at every depth. Its bot and analysis recommendations agreed throughout. From 2 through 4 ply, both profiles returned identical actions and equities. The evidence supports keeping the correction confined to 1 ply. There is no measured gain from switching profiles at greater depth.
+
+### Reproduce the paired games
+
+Use the pinned assets from the developer setup and Python 3.13 or later with NumPy. Set `ARCHIVES` as for the live study. Preserve the earlier split manifests, legal-move probe and TachiAI binary under `centered-cube-126-02`. Run from the checkout root with the verified NeonGammon and PureTD assets in the environment. Use a fresh ignored directory, write the plan and [reserve the Mac](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac) first.
+
+```sh
+cargo test --locked --release -p neondojo --lib cash_strength --no-run
+```
+
+Set `RUNNER` to the test executable printed by Cargo. The ignored test accepts one job on standard input. The Python driver runs it in batches and verifies the executable digest before reusing completed games.
+
+```sh
+for step in games freeze review audit; do
+  python3 tools/neongammon/stage12_strength.py "$step" "$DATA" "$ARCHIVES" "$RUNNER" || exit 1
+done
+```
+
+For the separate confirmation, use the archived `centered-cube-126-06/confirm.py` with the archived `centered-cube-126-05/sources/runner` as its sole argument. It checks the original driver and executable hashes, then audits the frozen shards. The two confirmation strata use 16,384 seeds each, starting at 1260600000 and 1260620000. The game generator uses the locked Rust `StdRng` and rerolls tied opening dice.
+
+The driver stores game scores, action and checker history digests, pre-roll samples and the first changed offer for each pair. The audit checks seed and seat coverage, terminal payouts, action changes, source digests, rollout seeds and depth coverage. Keep the data and all legal successors out of training. Finish the reservation with the decision and the local report.

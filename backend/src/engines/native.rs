@@ -348,6 +348,8 @@ fn centered_cash(
 }
 
 #[cfg(test)]
+mod cash_strength;
+#[cfg(test)]
 mod cash_tests;
 
 fn engine_difficulty(difficulty: NeonGammonDifficulty) -> Difficulty {
