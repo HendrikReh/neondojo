@@ -95,6 +95,8 @@ The follow-up froze that single rule before generating 512 further games. After 
 
 Both depths found the same 46 improvements, 28 ties and zero losses among the 74 changed offers. At 3-ply the paired difference from Stage 11R was −0.3230 [−0.8234, +0.0316]. These data support improving Stage 12's centered offers. They do not establish superiority over Stage 11R. Both checks use the same positions and referee family. Independent cubeful rollouts and tests on real cube histories should precede an application change. The follow-up manifest had SHA-256 `0e5c1b77a05512413fe5dbe0f41d7c20ea539b29569b71ba0069d5c9d10becda`.
 
+The [centered-cube follow-up](stage12-centered.md) matched the frozen choices against native PureTD and played out all 74 changes under TachiAI. The paired improvement persisted on these hypothetical roots. Validation on actual cube histories remains open.
+
 ### Isolated latency
 
 These are elapsed times on the M4 Pro with four search threads. The 4-ply checker and cube probes use the original Stage 12 engine. The offline rule only operates on raw 1-ply choices. Each sampled position was timed once, with model loading excluded.
