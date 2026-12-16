@@ -144,7 +144,10 @@ impl Engine {
         validate_board(board)?;
         cube.validate()?;
         let opponent = cube.cube_info(plies).flip();
-        let tree = self.checker_tree(board);
+        let mut tree = self.checker_tree(board);
+        if plies == MAX_PLIES && self.model.uses_money(board, &opponent) {
+            tree.batch_money_rolls = true;
+        }
 
         if !CUBEFUL_FILTERED_PLIES.contains(&plies) {
             let mut moves: Vec<ScoredMove> = possible_boards(board, die1, die2)?
