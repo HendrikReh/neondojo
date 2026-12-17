@@ -45,6 +45,16 @@ tools/merge_local_pr.sh <number>
 
 The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, required engine parity, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
 
+#### Required GitHub status
+
+The [GitHub ruleset for main](https://github.com/HendrikReh/neondojo/rules/29790726) requires the `neondojo/knowledge` commit status for both pushes and web merges. It requires an up-to-date branch, blocks force pushes and deletion, and has no bypass actors. The [ruleset definition](https://github.com/HendrikReh/neondojo/blob/main/tools/github/knowledge-ruleset.json) records the settings. Editing that file alone does not change GitHub.
+
+Use the local merge command above for every PR, including those that leave `knowledge/` unchanged. The Mac publishes the status through the authenticated GitHub CLI. GitHub Actions stays disabled. A missing status means the commit still needs verification. The standalone audit below cannot authorize a merge.
+
+The merge command posts **pending** to the PR head, runs verification and rechecks both branches. It posts **success** only for that commit immediately before the fast-forward. If verification or the push fails, it reports **failure**. Check the local output, address the cause and rerun the merge command. If GitHub cannot receive the status, check the latest status on the PR before retrying.
+
+[GitHub accepts commit statuses](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging) from accounts and integrations with status write access. Limit that permission to trusted publishers. The rule has no dedicated GitHub App as its expected source.
+
 #### Knowledge changes
 
 When a PR changes `knowledge/`, the merge script runs BundleWalker’s read-only audit on the PR commit before the build and again before the final branch checks. The second audit catches reviews that expire during verification. Other PRs do not require BundleWalker.
