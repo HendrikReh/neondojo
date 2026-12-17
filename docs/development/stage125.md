@@ -14,7 +14,7 @@ Choose the lowest pooled validation PR among 18 checkpoints. Break ties by the s
 - `all_targets` also applies the new contact weights to both target categories.
 - `candidate` applies only the categories chosen on validation.
 
-Each model chooses on raw 1-ply without search, cube or bearoff lookup. The primary referee is GNUbg at native 2-ply. TachiAI grades all legal alternatives on 4,096 randomly selected decisions. The paired 95% intervals use 10,000 shared bootstrap samples of games or synthetic roots within each group. They describe the sampled positions at fixed weights and reference settings.
+Each model chooses on raw 1-ply without search, cube or bearoff lookup. The primary referee is GNUbg at native 2-ply. The [second referee](stage124.md#frozen-protocol) grades all legal alternatives on 4,096 randomly selected decisions. The paired 95% intervals use 10,000 shared bootstrap samples of games or synthetic roots within each group. They describe the sampled positions at fixed weights and reference settings.
 
 ## Reproduction
 
@@ -40,7 +40,7 @@ done
 "$PTPY" tools/neongammon/stage125_review.py "$DATA" "$OLD" "$FIT" "$PRIOR" "$V3" --workers 7
 ```
 
-The separate review checks disagreements with native GNUbg 3-ply and TachiAI rollouts using shared dice, 144 trials, six half-moves and 1-ply play without the cube. Agreement contributes zero to paired differences. Review scores cover only the selected plays. Keep the two follow-up samples separate from the primary benchmark. The priming review reuses the same test boards across 21 possible rolls, counting non-doubles twice and grouping them by source game. The second Snake sample uses 250 new positions in each of four strata.
+The separate review checks disagreements with native GNUbg 3-ply and independent rollouts using shared dice, 144 trials, six half-moves and 1-ply play without the cube. Agreement contributes zero to paired differences. Review scores cover only the selected plays. Keep the two follow-up samples separate from the primary benchmark. The priming review reuses the same test boards across 21 possible rolls, counting non-doubles twice and grouping them by source game. The second Snake sample uses 250 new positions in each of four strata.
 
 ## XG comparison
 
@@ -62,7 +62,7 @@ Report the archive in `archived/results.json` and the fresh results in `xg/resul
 
 The training set held 6,560 decisions and 25,512 alternatives, including 1,271 rechecked alternatives. On 1,376 validation decisions the best new checkpoint scored 1.1609 against 1.1341 for 12.4. Racing against racing with contact worsened from 1.1770 to 1.2289. Priming against priming improved from 0.9499 to 0.8688 on a single changed move in 260 decisions. The locked selection therefore activated only priming against priming.
 
-| Raw checker policy | GNUbg, 19,125 decisions | GNUbg, paired 4,096 | TachiAI, paired 4,096 |
+| Raw checker policy | GNUbg, 19,125 decisions | GNUbg, paired 4,096 | Second referee, paired 4,096 |
 | --- | ---: | ---: | ---: |
 | Stage 11R | 1.5892 | 1.5892 | 2.0896 |
 | Stage 12 parent | 0.6477 | 0.6326 | 1.4229 |
@@ -73,9 +73,9 @@ The training set held 6,560 decisions and 25,512 alternatives, including 1,271 r
 | Stage 12.5 both target groups | 0.6514 | 0.6461 | 1.4373 |
 | Stage 12.5 selected | 0.6502 | 0.6398 | 1.4382 |
 
-The selected policy and Stage 12.4 picked the same moves throughout the 512 new games. No natural Snake decisions survived filtering. The selected policy scored 0.6502 [0.6020, 0.7009] with GNUbg and 1.4382 [1.2832, 1.5952] with TachiAI. Both paired intervals against the original Stage 12 and against 12.2 included zero. On 200 synthetic Snake roots PR fell from 25.4573 to 22.1576. The other 600 specialist decisions retained the original moves.
+The selected policy and Stage 12.4 picked the same moves throughout the 512 new games. No natural Snake decisions survived filtering. The selected policy scored 0.6502 [0.6020, 0.7009] with GNUbg and 1.4382 [1.2832, 1.5952] with the second referee. Both paired intervals against the original Stage 12 and against 12.2 included zero. On 200 synthetic Snake roots PR fell from 25.4573 to 22.1576. The other 600 specialist decisions retained the original moves.
 
-The archival XG check retained 880 of 1,000 decisions from 210 games. GNUbg and TachiAI chose different plays 143 times. Among 127 pairs with a shared depth XG favored GNUbg 86 times and TachiAI 35 times, with six ties. Across 864 comparable decisions including agreements, the signed GNUbg minus TachiAI difference was −0.5940 [−0.8135, −0.3888]. This result depends on the archived settings and coverage. Against the original Stage 12, 12.5 had 866 agreements, 13 comparable differences and one missing pair. Its signed change was +0.0514 [0.0072, 0.1054] over 879 decisions. All 880 picks agreed with Stage 12.4.
+The archival XG check retained 880 of 1,000 decisions from 210 games. GNUbg and the second referee chose different plays 143 times. Among 127 pairs with a shared depth XG favored GNUbg 86 times and the second referee 35 times, with six ties. Across 864 comparable decisions including agreements, GNUbg’s loss minus the second referee’s loss was −0.5940 [−0.8135, −0.3888]. This result depends on the archived settings and coverage. Against the original Stage 12, 12.5 had 866 agreements, 13 comparable differences and one missing pair. Its signed change was +0.0514 [0.0072, 0.1054] over 879 decisions. All 880 picks agreed with Stage 12.4.
 
 The [fresh XG analysis](stage126.md#why-keep-the-original-contact-network) covered 1,280 decisions and 1,829 played moves across 15 files. XG Roller++ scored all 241 differences against the parent. The signed difference over all 19,125 decisions was +0.0201 PR [+0.0064, +0.0351], favoring the parent.
 
@@ -85,7 +85,7 @@ Across the 19,125 independent decisions there were 273 disagreements among the o
 
 A separate follow-up used 1,000 fresh synthetic Snake positions. GNUbg PR fell from 28.8203 to 22.1558. Negative differences favor 12.5. The final two columns compare selected plays only. They are signed differences in PR units.
 
-| Snake group | Changes | GNUbg native 2-ply | GNUbg native 3-ply | TachiAI rollouts |
+| Snake group | Changes | GNUbg native 2-ply | GNUbg native 3-ply | Independent rollouts |
 | --- | ---: | ---: | ---: | ---: |
 | Prime holder | 133 of 250 | +0.25 | −3.43 | +11.91 |
 | Runner | 78 of 250 | −3.62 | −0.23 | −0.59 |

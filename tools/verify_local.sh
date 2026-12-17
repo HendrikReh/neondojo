@@ -194,7 +194,7 @@ check_tachiai() {
   local oracle="${TACHIAI_ORACLE_DIR:-$main_checkout/local-data/tachiai-oracle}"
   if [ ! -d "$oracle" ]; then
     echo "No BGBlitz results in $oracle." >&2
-    echo "Make them as described in docs/development/testing.md#tachiai-checks-against-bgblitz, or set TACHIAI_ORACLE_DIR." >&2
+    echo "Make them as described in docs/development/testing.md#engine-parity-checks, or set TACHIAI_ORACLE_DIR." >&2
     return 1
   fi
   env TACHIAI_ORACLE_DIR="$oracle" TACHIAI_ORACLE_REQUIRED=1 \

@@ -281,7 +281,7 @@ can **Win rate 100%**, **Recent PR 8.1** and **Loss rate 4.8** all be true?
 | **Checker play** and **Cube** | Rates within each kind of decision | Compare each with its counterpart. Adding the rates will not give the overall rate. |
 
 For a match PR, analyze an entire eligible match. **NeonDojo PR v1** uses
-evaluations from NeonGammon, PureTD or TachiAI. GNUbg supplies its own
+evaluations from NeonGammon or PureTD. GNUbg supplies its own
 statistics. Both methods exclude forced checker plays and count actual cube
 actions and close decisions to hold the cube. Assisted and unfinished bot
 matches do not contribute. Compare results with the same rating method,

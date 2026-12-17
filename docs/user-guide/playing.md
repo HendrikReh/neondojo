@@ -20,7 +20,7 @@ NeonDojo handles legal moves, dice and scoring. No extra installation is needed.
 4. Click **Start match** or press **⌘Enter**. Wait for the opening dice.
    The player with the higher die uses both numbers. The bot may move first.
 
-[![New match with Alex playing White against NeonGammon Beginner, automatic dice, three points and Tutor](images/playing-setup.webp)](images/playing-setup.webp)
+[![New match settings for White with three points, automatic dice and Tutor selected](images/playing-setup.webp)](images/playing-setup.webp)
 
 These choices apply to this match. Change [Playing defaults](settings-and-extras.md#playing)
 to reuse them. A paused game keeps its original engines and playing strength.

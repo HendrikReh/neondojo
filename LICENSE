@@ -1,4 +1,4 @@
-NeonDojo Noncommercial License 1.0
+NeonDojo Noncommercial License 1.1
 
 Copyright © 2026 Hendrik Reh
 
@@ -8,8 +8,10 @@ This license covers the original NeonDojo software and documentation in this
 repository (the "Software"). Each copyright holder grants the permissions
 below for the portions of the Software they have the right to license.
 Third-party materials and separately licensed files are governed by their
-own terms. For example, the Open Sage classifier in backend/src/game_plan.rs
-is licensed under MPL-2.0, reproduced in backend/licenses/MPL-2.0.txt.
+own terms. This includes the MPL-2.0 code in backend/src/game_plan.rs
+and crates/neongammon-engine. See backend/licenses/MPL-2.0.txt.
+This license does not revoke permissions previously granted under other
+terms.
 
 Noncommercial permission
 
@@ -26,13 +28,24 @@ You may not use, copy, modify, or distribute the Software for commercial
 purposes, including selling copies, charging for access, or using it to
 provide a paid service.
 
-You may not use the Software to prepare or deliver paid courses, lessons,
-workshops, or coaching, whether live or recorded, individual or group.
+You may not use the Software to generate, select, analyze, edit or verify
+material intended for sale, paid licensing or paid access. This includes
+training materials, position analyses, diagrams, exercises, flashcard
+decks, handouts, lecture slides and recordings. This applies even when
+someone else sells the material, you receive no payment, or you rework
+the results in another tool.
+
+You may not use the Software to prepare, conduct or record paid courses,
+lectures, lessons, workshops, coaching or training sessions. This applies
+to live and recorded instruction, for individuals and groups.
 Instruction is paid if participants are charged for it or an instructor
 or provider receives compensation for it from another party. This includes
 payment through tuition, subscriptions, or membership fees. The restriction
 applies to individuals, clubs, nonprofits, and educational institutions,
 even when the Software itself is free or is used only during preparation.
+
+These conditions govern use of the Software. They do not transfer rights
+in your games, data or independently created material to the authors.
 
 Other rights
 

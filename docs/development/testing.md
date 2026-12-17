@@ -21,7 +21,7 @@ Run verification on the Apple Silicon Mac used to build and run NeonDojo.
 
 ```sh
 tools/verify_local.sh
-tools/verify_local.sh --docs --neongammon --tachiai
+tools/verify_local.sh --docs --neongammon
 tools/verify_local.sh --in-place
 ```
 
@@ -33,7 +33,7 @@ The default checks cover formatting, workspace Clippy, Rust tests with the SQLit
 
 `--neongammon` runs the Rust port’s 5.0.0 fixture tests up to 4-ply, including the network, bearoff, search and rollout comparisons. The backend uses the same files for live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 5.0.0 wheel](../neongammon-native.md#parity-with-the-500-wheel)
 
-`--tachiai` runs the [TachiAI checks against BGBlitz](#tachiai-checks-against-bgblitz) in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from `local-data/tachiai-oracle` of the main checkout; set `TACHIAI_ORACLE_DIR` to use another directory. It needs BGBlitz in `/Applications/BGBlitz` (`BGBLITZ_HOME` selects another install).
+For the full pre-merge run, include the required [engine parity checks](#engine-parity-checks) as well. Run `tools/verify_local.sh --help` for the additional oracle flag and the location of the reference files. A clean checkout has no local fixtures. The normal workspace tests can skip missing fixtures, but the merge and release checks must run every required comparison.
 
 ### Pull requests and merges
 
@@ -43,7 +43,7 @@ Push the PR branch after bringing it up to date with `main`. After reviewing the
 tools/merge_local_pr.sh <number>
 ```
 
-The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, TachiAI, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
+The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, required engine parity, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
 
 ### Release packaging and publication
 
@@ -55,7 +55,7 @@ git pull --ff-only
 tools/verify_local.sh --release
 ```
 
-A successful run includes the `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, `tools/check_release_bundle.sh` requires 21 NeonGammon networks, both engines’ bearoff tables and the [PureTD](../reference/settings.md#puretd) networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against `tools/puretd/assets.sha256`. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, `engine_installation::bundled_engines_report_release_versions` probes both bundled engines through the same facade as **About NeonDojo**. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed `target/local-release/` directory and verify the checksums in it.
+Release verification includes `--docs`, `--neongammon` and the full [engine parity checks](#engine-parity-checks). Prepare the licensed reference installation and local results before running it. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, `tools/check_release_bundle.sh` requires 21 NeonGammon networks, both engines’ bearoff tables and the [PureTD](../reference/settings.md#puretd) networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against `tools/puretd/assets.sha256`. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, `engine_installation::bundled_engines_report_release_versions` probes both bundled engines through the same facade as **About NeonDojo**. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed `target/local-release/` directory and verify the checksums in it.
 
 ```sh
 cd "/path/to/printed-release-directory"
@@ -404,7 +404,7 @@ cargo test --locked -p neondojo --lib phase5_rollout_benchmark -- --ignored --no
 NEONDOJO_DIAGNOSTICS_BENCH=1 cargo test --locked -p neondojo-desktop --lib diagnostics -- --nocapture --test-threads=1
 ```
 
-The rollout benchmark decodes a job's saved JSON and applies two prepared TachiAI lines for either a checker comparison or a cube response. PureTD uses the same conversion. The diagnostics benchmark formats an English report with four engines, a failed library connection, one tracked job, a play session, a recorded error and a source URL containing credentials. Neither benchmark includes engine simulation, SQLite I/O, UI rendering or clipboard access.
+The rollout benchmark decodes a job's saved JSON and applies two prepared rollout lines for either a checker comparison or a cube response. PureTD uses the same conversion. The diagnostics benchmark formats an English report with engine statuses, a failed library connection, one tracked job, a play session, a recorded error and a source URL containing credentials. Neither benchmark includes engine simulation, SQLite I/O, UI rendering or clipboard access.
 
 The Phase 5 comparison used Apple Silicon debug binaries. The baseline at `1ec3e026` included the timing fixtures and extracted the original clone-and-decode expression into the same helper. Each run warmed up once and measured seven batches of 5,000 operations. The table shows the median of seven run medians per operation. The builds alternated first position across pairs. All three timings improved in every pair.
 
@@ -427,73 +427,52 @@ The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests
 | `bar/16` − `bar/22 13/7` | +0.34016 [+0.29218, +0.38814] | +0.35741 [+0.34572, +0.36910] |
 | `bar/22 13/7` − `bar/22 8/2` | −0.01953 [−0.07450, +0.03543] | +0.01558 [+0.00247, +0.02869] |
 
-### TachiAI checks against BGBlitz
+### Engine parity checks
 
-Every layer of the TachiAI port is compared with the installed BGBlitz, bit for bit. Java oracles in [`tools/tachiai-oracle/`](https://github.com/HendrikReh/neondojo/tree/main/tools/tachiai-oracle) drive BGBlitz by reflection with its evaluator cache off, noise 0, the plain forward pass, and Bebop with its tie-break on. Each oracle reads commands from stdin and writes JSON lines, which the tests of `neondojo-tachiai` read from the git-ignored `local-data/tachiai-oracle/` (`TACHIAI_ORACLE_DIR` selects another directory). The oracles need a JDK 21 or later and BGBlitz in `/Applications/BGBlitz` (`BGBLITZ_HOME` selects another install). BGBlitz's weights and results stay out of the repository.
+The merge and release scripts require bit-for-bit agreement with the licensed reference installation. Keep the installation, weights and generated results outside Git and release bundles. Use JDK 21 or later to compile the Java oracles. The reference run disables the evaluator cache, sets noise to zero and uses the plain forward pass with bearoff tie-breaking enabled.
 
-| Test | Oracle | What must agree with BGBlitz |
+From the checkout root, find the oracle runner and the integration tests. The runner lists its installation and build directory overrides. The test headers give the exact commands for generating each fixture from the installed reference. Each oracle reads commands from standard input and writes JSON lines.
+
+```sh
+tools/verify_local.sh --help
+git ls-files 'tools/*-oracle/run.sh' 'crates/*/tests/oracle.rs'
+```
+
+| Test | Oracle | What must agree with the reference |
 | --- | --- | --- |
-| `tests/oracle.rs` | `TachiOracle` | Network selection, input encoding, forward pass, output post-processing and the Bebop bearoff database at 1-ply |
-| `tests/moves.rs` | `TachiOracle` (`moves`) | The legal plays of `neondojo-rules`, as sets of resulting positions |
+| `tests/oracle.rs` | Default runner | Network selection, input encoding, forward pass, output post-processing and the bearoff database at 1-ply |
+| `tests/moves.rs` | Default runner (`moves`) | The legal plays of `neondojo-rules`, as sets of resulting positions |
 | `tests/search.rs` | `SearchOracle` | The multi-ply evaluation and `chooseMove` with its candidate filters in money play |
 | `tests/matchplay.rs` | `MatchOracle` | The match equity tables and the match-play search |
 | `tests/cube.rs` | `CubeOracle` | Cube decisions in money and match play, for both cube models |
-| `tests/analysis.rs` | `AnalysisOracle` | The value and order of the checker plays an analysis lists ([details](#tachiai-analysis-checks)) |
-| `tests/rollout.rs` | `RolloutOracle` | Rollouts ([details](#tachiai-rollout-checks)) |
+| `tests/analysis.rs` | `AnalysisOracle` | The value and order of the checker plays an analysis lists ([details](#checker-analysis-checks)) |
+| `tests/rollout.rs` | `RolloutOracle` | Rollouts ([details](#rollout-parity-checks)) |
 
-The header of each test file gives the commands that make its reference files. Run all of them in a release build; a debug build skips the rows above 2-ply, and a test without its reference files or without BGBlitz reports that it was skipped.
+Keep generated files in the main checkout’s ignored `local-data/` directory, where they outlive worktrees. When generating them in a worktree, point the runner’s build output and the tests’ reference directory at the same location. Use the oracle flag shown by `tools/verify_local.sh --help` to run the full release suite. The flag makes a missing installation, missing fixture or skipped comparison a failure. A debug run omits rows above 2-ply.
 
-Keep the reference files in `local-data/tachiai-oracle/` of the main checkout, where they outlive worktrees. `tools/verify_local.sh --tachiai` reads them there and fails on a check that cannot run, and `tools/merge_local_pr.sh` includes it. In a worktree, set `TACHIAI_ORACLE_DIR` for the tests and `TACHIAI_ORACLE_BUILD` for `run.sh` to that directory; setting `TACHIAI_ORACLE_REQUIRED` turns a skipped check into a failure.
+### Checker analysis checks
 
-```sh
-cargo test --release -p neondojo-tachiai -- --nocapture
-```
+Use the commands at the top of `tests/analysis.rs` to generate the money, match and order fixtures with `analysis_cmds.py` and `AnalysisOracle`. Run the oracle with the reference cache off. It calls `getBestMoves` and writes one JSON line per list to the local `analysis/` directory. Run the release suite with all three sets.
 
-### TachiAI analysis checks
+The release run compares 14,441 plays across 3,060 lists (half money play, half match play) and 218 played moves omitted from the lists. The plays, their order, their cubeless evaluation and their value must match bit for bit. Cases cover 1–3 ply, play with and without the cube, centered and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. The search passes plays to the reference in cubeless value order, so these lists do not show how plays of equal cubeful value are ordered. To check tie-breaking, the reference comparator sorts 400 synthetic lists in `cmds_order.txt`. Cubeless values decide the order in 277 of them. The port must reproduce every ordering. Without the reference files the tests report that they were skipped.
 
-The values TachiAI shows for checker plays are checked against BGBlitz's own analyser. The oracle calls `getBestMoves` of the installed BGBlitz by reflection, with its evaluator cache off, and writes one JSON line per list into the git-ignored `local-data/tachiai-oracle/analysis/`. It needs a JDK and BGBlitz in `/Applications/BGBlitz`.
+### Cube regression against rollouts
 
-```sh
-python3 tools/tachiai-oracle/analysis_cmds.py \
-  local-data/tachiai-oracle/search/positions.txt \
-  local-data/tachiai-oracle/positions-large.txt local-data/tachiai-oracle/analysis
-for set in money match order; do
-  TACHIAI_ORACLE_MAIN=AnalysisOracle tools/tachiai-oracle/run.sh \
-    < local-data/tachiai-oracle/analysis/cmds_$set.txt | grep '^{' \
-    > local-data/tachiai-oracle/analysis/ref_$set.jsonl
-done
-cargo test --release -p neondojo-tachiai --test analysis
-```
-
-The release run compares 14,441 plays of 3,060 lists (half in money play, half in match play) and 218 played moves the list leaves out, bit for bit: the plays, their order, their cubeless evaluation and their value, at 1–3 ply, with and without the cube, with centred and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. The search hands BGBlitz its plays ordered by cubeless value already, so these lists do not show how plays of equal cubeful value are ordered. `cmds_order.txt` covers that: BGBlitz's list comparator sorts 400 lists of made-up values, 277 of them decided by the cubeless value, and the port must return the same order. Without the reference files the tests report that they were skipped.
-
-### TachiAI Enhanced cube regression
-
-Keep the private 53-position JSON fixture in ignored `local-data/`. Set `TACHIAI_ENHANCED_CASES` to its absolute path and use the same local BGBlitz weights as the original analyses.
+Keep the private 53-position JSON fixture in ignored `local-data/` and use the same local weights as the original analyses. Set the fixture variable read by `enhanced_against_rollouts` in `tests/enhanced.rs` to the file’s absolute path. Run this separate regression explicitly.
 
 ```sh
-cargo test --locked --release -p neondojo-tachiai --test enhanced enhanced_against_rollouts -- --ignored --nocapture
+cargo test --locked --release --test enhanced enhanced_against_rollouts -- --ignored --nocapture
 ```
 
 Each row in the JSON array contains a unique `key` (match, game and decision numbers), the absolute 26-count board `b`, player on roll `p` (0 or 1), away scores `ax` and `ay` from that player's perspective, cube `val`, owner `own` (`"0"` for centered or `"x"` for the roller) and `craw` (0). Both `gnu` and `sage` hold a pair of full-game rollout equities in EMG, with no double first and double/take second.
 
-Average GNUbg and Open Sage for each branch before computing the cost of waiting as `max(0, min(double_take, 1) - no_double)`. The 3-ply test checks mean loss, mean absolute errors in loss and no-double equity, and the number of loss errors above 0.020. These positions helped develop Enhanced, so they measure regression on this set. Use fresh positions to assess generalization.
+Average GNUbg and Open Sage for each branch before computing the cost of waiting as `max(0, min(double_take, 1) - no_double)`. The 3-ply test checks mean loss, mean absolute errors in loss and no-double equity, and the number of loss errors above 0.020. These positions helped develop the cube search, so they measure regression on this set. Use fresh positions to assess generalization.
 
-### TachiAI rollout checks
+### Rollout parity checks
 
-TachiAI's rollouts are checked against BGBlitz itself. The oracle drives the rollout job of the installed BGBlitz by reflection, with its evaluator cache off, and writes one JSON line per rollout into the git-ignored `local-data/tachiai-oracle/rollout/`. It needs a JDK and BGBlitz in `/Applications/BGBlitz`; the weights and BGBlitz's results stay out of the repository.
+Follow the commands at the top of `tests/rollout.rs`. Generate the dice, money and match command files with `rollout_cmds.py`. Run `RolloutOracle` against the installed reference with its cache off. Keep the resulting JSON lines in the ignored `rollout/` directory and run the release suite with all three sets.
 
-```sh
-python3 tools/tachiai-oracle/rollout_cmds.py \
-  local-data/tachiai-oracle/search/positions.txt local-data/tachiai-oracle/rollout
-for set in dice money match; do
-  TACHIAI_ORACLE_MAIN=RolloutOracle tools/tachiai-oracle/run.sh \
-    < local-data/tachiai-oracle/rollout/cmds_$set.txt > local-data/tachiai-oracle/rollout/ref_$set.jsonl
-done
-cargo test --release -p neondojo-tachiai --test rollout
-```
-
-The release run compares all 726 rollouts (275 in money play, 451 in match play) and the dice of seven jobs bit for bit: every candidate, count, mean, match winning chance and variance, at 1–3 ply, with and without truncation, variance reduction and the cube, cube decisions, Jacoby, Crawford and 1,296-trial stratification. A debug run checks a sample. Without the reference files the tests report that they were skipped.
+The release run compares all 726 rollouts (275 in money play, 451 in match play) and the dice of seven jobs. Every candidate, count, mean, match winning chance and variance must agree bit for bit. The 1–3 ply cases cover play with and without truncation, variance reduction and the cube, as well as cube decisions, Jacoby, Crawford and 1,296-trial stratification. A debug run checks a sample. Without the reference files the tests report that they were skipped.
 
 ### GNUbg executable verification
 
@@ -567,7 +546,7 @@ The full snapshot additionally records note GUIDs and field hashes, note types w
 
 ### User guide screenshots
 
-The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app. Set **Settings → General → Language** to **English** before capturing any workspace. Use the **Ocean** interface theme in **Dark** mode and the built-in **Pelagic** board, with the checker set, cube and dice on **Match board**. Use a disposable SQLite library. Import [first-game.sgf](../user-guide/first-game.sgf) and follow [the opening lesson](../user-guide/README.md#your-first-decision) to reproduce the candidate, [Pin A and Pin B](../user-guide/analysis.md#trying-two-lines), bookmark and card examples. Use **NeonGammon** at 2-ply for the saved match and 3-ply for the reply comparison. For longer examples use the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures): `WC2014.xg`, `WC1988-final.txt`, `tutorial.mat`, `game-results-match.sgf` and `hedgehog-cdf-analyzed.ogxm`.
+The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app. Set **Settings → General → Language** to **English** before capturing any workspace. Use the **Ocean** interface theme in **Dark** mode and the built-in **Pelagic** board, with the checker set, cube and dice on **Match board**. Use a disposable SQLite library with **NeonGammon** selected for analysis and play. Leave optional evaluators unconfigured and frame each example around the controls used in the lesson. Import [first-game.sgf](../user-guide/first-game.sgf) and follow [the opening lesson](../user-guide/README.md#your-first-decision) to reproduce the candidate, [Pin A and Pin B](../user-guide/analysis.md#trying-two-lines), bookmark and card examples. Use **NeonGammon** at 2-ply for the saved match and 3-ply for the reply comparison. For longer examples use the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures): `WC2014.xg`, `WC1988-final.txt`, `tutorial.mat`, `game-results-match.sgf` and `hedgehog-cdf-analyzed.ogxm`.
 
 Capture the native window at 1800 × 1140 points on a display at 1× scale, for example with `screencapture -o -l <window id>`. Crop to the relevant controls, convert the captures to WebP and update the linked full-size views, image descriptions and nearby instructions when the controls move. Use the existing filenames so guide links stay valid, and change `SCREENSHOT_COUNT` in `tools/check_docs_site.py` when you add or remove an image. Run the [documentation site checks](#documentation-site) after replacing images.
 

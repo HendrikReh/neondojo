@@ -49,7 +49,8 @@ The [favicon](assets/favicon.svg) keeps the dark tile and omits the glow
 so the gate stays distinct at tab size.
 
 The handbook uses the [GitHub social preview](assets/github-social-preview.png)
-for shared links. To regenerate it on macOS with Avenir Next installed, run
+for shared links. The 1280 × 640 preview uses the README banner’s outlined
+lettering and the transparent logo. To regenerate the PNG, run
 `resvg assets/github-social-preview.svg assets/github-social-preview.png`
-from the repository root. GitHub manages the repository preview separately
-under **Settings → Social preview**.
+from the repository root. To update the repository preview on GitHub, upload
+the PNG under **Settings → Social preview → Edit → Upload an image…**.

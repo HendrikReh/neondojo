@@ -68,7 +68,7 @@ On 512 further games the rule changed 74 offers. GNUbg at native 2-ply and 3-ply
 
 The offline correction matched native PureTD at 0-ply on all 512 hypothetical centered offers. The owned controls and receiver decisions also agreed. At a no-double equity of +1 and a double/take equity above +1, Stage 12’s strict comparison still waits. PureTD doubles on the predicted pass. Clamping the no-double value to +1 alone therefore leaves Stage 12 waiting.[^pilot][^parity]
 
-The pilot tested the 74 changed offers under TachiAI with 1-ply checker and cube play, using 1,296 pairs of full games with common dice per position. Doubling improved 43 mean results, tied 28 and worsened three. Counting the 438 unchanged offers at zero gives a paired difference of **−2.7496 PR** across all 512 offers (95% interval −3.9711 to −1.6856). The baseline here is original Stage 12. This measures a policy difference on the same positions and cannot establish absolute PR.[^rollout][^paired][^pilot]
+An independent referee tested the 74 changed offers at 1-ply for both checker and cube decisions, using 1,296 pairs of full games with common dice per position. Doubling improved 43 mean results, tied 28 and worsened three. Counting the 438 unchanged offers at zero gives a paired difference of **−2.7496 PR** across all 512 offers (95% interval −3.9711 to −1.6856). The baseline here is original Stage 12. This measures a policy difference on the same positions and cannot establish absolute PR.[^rollout][^paired][^pilot]
 
 # Which games count once?
 

@@ -17,7 +17,7 @@ Open **NeonDojo → About NeonDojo** in the macOS menu bar to inspect:
 
 - The running NeonDojo release version and build commit (for example, `2.0.1 (f30295c)`)
 - Copyright and noncommercial license summary
-- Availability and versions of **NeonGammon**, **PureTD**, **GNU Backgammon**, and **TachiAI** (naming the detected BGBlitz version and weight set, such as `BGBlitz 3.4.2, v6_192_nf`)
+- Availability and versions of **NeonGammon**, **PureTD**, and **GNU Backgammon**
 - **Technical details:** Full commit hash, engine version output, and (when bundled NeonGammon assets match the pinned 5.0.0 fingerprint) a **NeonGammon source** link to the upstream commit
 - **Copy version information:** Copies the full diagnostic report for bug reports (**Try again** reloads any section that failed to load)
 
@@ -34,7 +34,6 @@ In **Extras → Benchmark**, measure application execution speed on the bundled 
 | **NeonGammon** | 1–4 ply | 1–2 ply | 4 / 2 |
 | **GNUbg** | 1–5 ply | 1–3 ply | 1 / 1 |
 | **PureTD** | 1–4 ply | 1–3 ply | 4 / 2 |
-| **TachiAI** | 1–4 ply | 1–4 ply | 4 / 2 |
 
 Reference benchmarks always use the fixed thread counts above regardless of thread overrides in Settings, so runs stay comparable across machines and releases.
 
@@ -45,13 +44,12 @@ Reference benchmarks always use the fixed thread counts above regardless of thre
 - **Protocols:**
   - **GNUbg:** `gnubg-match-v4-2ply-top14` (3-ply), `gnubg-match-v4-4ply-top14` (5-ply), `gnubg-match-v4-unlimited` (other depths). GNUbg protocol IDs name GNUbg's native level ([ply convention](settings.md#ply-convention)). Earlier v1–v3 runs remain in history without pooling with v4 or calibrating time estimates.
   - **NeonGammon:** `neongammon-match-v1-{depth}ply-4threads` (starts one fresh worker per run and also reports initialization time separately).
-  - **TachiAI:** `tachiai-match-v1-{depth}ply-4threads` (weights loaded and verified before timing starts).
   - **PureTD:** Runs through its in-process `puretd-search` engine at the selected depth (4-ply uses 3-ply checker / 4-ply cube).
 
 ### Play-turn latency benchmark
 
 - Plays 11 fixed checker turns sampled from opening, contact, race, and bear-off positions in WC2014 (with dice already rolled) and reports the arithmetic mean in milliseconds.
-- Each sample restores its SGF checkpoint through the Playing adapter, executes one bot turn (NeonDojo handles the rules for NeonGammon, TachiAI and PureTD), and reads the resulting snapshot. Queue wait, installation checks, database writes, and UI animation are outside the timer.
+- Each sample restores its SGF checkpoint through the Playing adapter, executes one bot turn (NeonDojo handles the rules for NeonGammon and PureTD), and reads the resulting snapshot. Queue wait, installation checks, database writes, and UI animation are outside the timer.
 - Play-turn measurements are independent of analysis time estimates and do not add matches to the library.
 
 ### Execution, comparison, and history
@@ -65,7 +63,7 @@ Reference benchmarks always use the fixed thread counts above regardless of thre
 
 ## Engine duels
 
-In **Extras → Engine duels**, run multi-match or cubeless money-game series between any two supported engine configurations (**NeonGammon** 1–4 ply, **GNUbg** 1–5 ply, **PureTD** 1–3 ply, **TachiAI** 1–4 ply). NeonDojo handles the rules, scoring and Crawford state unless one side plays as GNUbg.
+In **Extras → Engine duels**, run multi-match or cubeless money-game series between any two supported engine configurations (**NeonGammon** 1–4 ply, **GNUbg** 1–5 ply, or **PureTD** 1–3 ply). NeonDojo handles the rules, scoring and Crawford state unless one side plays as GNUbg.
 
 ### Series formats and dice pairing
 
@@ -79,7 +77,7 @@ In **Extras → Engine duels**, run multi-match or cubeless money-game series be
 
 - **Live progress & resumption:** Shows current match/block, game number, provisional A–B score, and remaining-time estimate (after the first completed match or money game). NeonDojo checkpoints after every verified game, so cancelled or interrupted series resume cleanly at the next game via **Resume series** (interrupted games restart with their original dice). **Delete series** removes a stopped series while keeping all archived and saved partial games in **Match database → Engine Duels**.
 - **Archiving & retained evaluations:** Completed matches auto-archive under **Match database → Engine Duels** with an event label like `Duel GNUbg 3-ply vs. NeonGammon 3-ply`. Click **Analysis** on any result row to open that match directly (re-archiving it under Engine Duels if it was deleted from the library). NeonGammon duel games retain up to five playing candidates in the custom `BGTSC` SGF property alongside GNUbg's evaluations (these are each side's playing evaluations, not a full common-engine analysis).
-- **CPU time per move:** Reports each side's cumulative multi-thread CPU time (primary comparability metric) and wall-clock elapsed time per checker move (including forced moves, passes, and cube decisions, excluding process startup, SGF replay, and integrity checks). GNUbg times its `nextturn` calls (which include ~12 ms idle/move-execution overhead); NeonGammon times worker evaluations; TachiAI does not yet report engine cost. [CPU budget concept](../engine-duel-cpu-budget.md)
+- **CPU time per move:** Shows cumulative CPU time across threads when the engine reports it, along with wall-clock time per checker move (including forced moves, passes, and cube decisions, excluding process startup, SGF replay, and integrity checks). GNUbg times its `nextturn` calls (which include ~12 ms idle/move-execution overhead). NeonGammon times worker evaluations. [CPU budget concept](../engine-duel-cpu-budget.md)
 
 ---
 

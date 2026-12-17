@@ -232,7 +232,7 @@ equity and show the original depth on every row. Older game and match results ma
 only show the played and best moves. Recalculate the game or match to save its
 candidates.
 Open **Compare moves** beside **Candidate moves** to see **eXtreme Gammon**, **GNU Backgammon**,
-**NeonGammon**, **TachiAI**, and **PureTD** for the current position across
+**NeonGammon** and **PureTD** for the current position across
 dynamic engine columns. The table aligns moves by their ending
 boards and shows rank, equity (default **3 dec** with a **3 dec** / **6 dec**
 toggle and 6-decimal tooltip), and actual depth per candidate. The XG column
@@ -618,7 +618,7 @@ minus sign, and zero uses the regular text color.
 After **Replace database**, the backend checks the archive again and validates
 the rows during the restore transaction. Reload NeonDojo after success.
 
-**NeonDojo → About NeonDojo** shows the build, copyright and license, and the four engines: GNU Backgammon, NeonGammon, TachiAI and PureTD. **Technical details** gives access
+**NeonDojo → About NeonDojo** shows the build, copyright, license and engine availability. **Technical details** gives access
 to the full commit, the engine version output, and the source commit of the
 bundled NeonGammon release. **Copy version information** copies the report.
 

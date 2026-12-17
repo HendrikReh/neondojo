@@ -65,7 +65,7 @@ on the same sample every time. Try this before analyzing a large folder.
    You can analyze at the quicker depth and revisit a close choice later.
    Matching runs also help NeonDojo [estimate analysis time](../reference/analysis.md#analysis-time-estimates).
 
-[![Benchmark with the measurement and depth controls above a completed run in History](images/extras-benchmark.webp)](images/extras-benchmark.webp)
+[![The 2-ply benchmark for WC2014 with total time and average time per move in History](images/extras-benchmark.webp)](images/extras-benchmark.webp)
 
 For the delay between your move and the bot’s response, choose **Play-turn
 latency** and **Measure play-turn latency**. This times eleven sample turns.
@@ -109,7 +109,7 @@ the top and the availability of the engine you chose. Expand **Technical
 details** for more information. Use **Copy version information** when
 reporting a problem. Review the copied text for personal paths before sharing it.
 
-[![About NeonDojo lists the app version and availability of GNU Backgammon, NeonGammon, TachiAI and PureTD](images/extras-versions.webp)](images/extras-versions.webp)
+[![About NeonDojo shows the app version and build identifier beside the app icon](images/extras-versions.webp)](images/extras-versions.webp)
 
 ## Profiles and Settings
 
@@ -271,7 +271,7 @@ practice grading and alter feedback. The original losses remain the same.
 | Import MAT or TXT | Open the transcript directly in NeonDojo. |
 | Calculate a match PR | Run a complete analysis of an eligible match with any supported engine. |
 | Use **GNU Backgammon** (GNUbg) | Install GNUbg with weights for analysis. Playing against it also requires embedded Python. |
-| Get a second opinion | Try **PureTD** or, if you have BGBlitz installed, **TachiAI**. |
+| Get a second opinion | Try **PureTD**. |
 
 If you want to use GNUbg and NeonDojo cannot find it, or if you move it, open
 **Settings → Engines**. Enter the path to the GNUbg executable if needed,
