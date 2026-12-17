@@ -119,7 +119,8 @@ Thresholds belong to the active configuration profile. Applying new thresholds i
 - `cubeless_prob5_768_768_512_256_256.bin` (BGNV v2 5L-Wide 5-outcome cubeless network)
 - `bg_bearoff_c.bin` (BGBO v1 one-sided and two-sided bearoff tables)
 
-NeonDojo looks for these files in order:
+NeonDojo checks these locations in order.
+
 1. `NEONDOJO_PURETD_HOME`
 2. `NeonDojo.app/Contents/Resources/puretd`, which the app bundle carries
 
