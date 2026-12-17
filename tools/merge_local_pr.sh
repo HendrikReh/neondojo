@@ -46,6 +46,21 @@ check_knowledge() {
   fi
 }
 
+# GitHub requires this context on every update of main. Report success only
+# for the exact PR head after local verification and the final branch checks.
+publish_status() {
+  gh api "repos/$repo/statuses/$head" --method POST --silent \
+    -f context=neondojo/knowledge -f "state=$1" -f "description=$2"
+}
+
+# A failed or interrupted run must not leave a reusable success on the PR head.
+report_failure() {
+  publish_status failure "Verification or push failed for PR #$pr. Rerun the local merge check." ||
+    echo "Could not report failure to GitHub. Check neondojo/knowledge on $head." >&2
+}
+
+trap report_failure EXIT
+publish_status pending "Verifying PR #$pr against main at ${base:0:12} on the verification Mac"
 printf 'Verifying PR #%s at %s against main at %s.\n' "$pr" "$head" "$base"
 check_knowledge
 ./tools/verify_local.sh --commit "$head" --docs --neongammon --tachiai "$@"
@@ -61,8 +76,11 @@ if [ "$current_base" != "$base" ]; then
   exit 1
 fi
 
+# Keep the time between GitHub accepting the status and the fast-forward short.
 # A non-fast-forward push fails if main has advanced outside the verified head.
+publish_status success "Knowledge and local merge checks passed against main at ${base:0:12}"
 git push "$origin" "$head:refs/heads/main"
+trap - EXIT
 for attempt in {1..10}; do
   if [[ "$(pr_state)" == MERGED* ]]; then
     gh pr view "$pr" --repo "$repo" --json state,mergeCommit,url
