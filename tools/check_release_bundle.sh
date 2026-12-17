@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refuse to release an app bundle that lacks an engine's files or carries
+# Refuse to release an app bundle that lacks a license or an engine's files or carries
 # BGBlitz's.
 #
 #   tools/check_release_bundle.sh path/to/NeonDojo.app
@@ -33,6 +33,8 @@ if [ "${#neongammon_models[@]}" -ne 21 ]; then
     printf 'Error: expected 21 stage11r networks in Contents/Resources/neongammon/models, found %s\n' "${#neongammon_models[@]}" >&2
     failed=1
 fi
+require "LICENSE"
+require "MPL-2.0.txt"
 require "neongammon/data/bearoff_1sided.db"
 require "puretd/cubeful_money_768_768_512_256_256.bin"
 require "puretd/cubeless_prob5_768_768_512_256_256.bin"

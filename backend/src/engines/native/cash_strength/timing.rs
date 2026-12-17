@@ -84,8 +84,8 @@ pub(super) fn compare(board: Board, seed: u64) -> Result<()> {
         // sampled normally, with the same stream for both continuation policies.
         let rolls = || std::iter::once(first).chain(dice(trial).skip(1));
         let mut pair = Pair::new(&other);
-        let wait = play_from(&cash, &mut pair, trial, 0, board, rolls())?;
-        let baseline = play_from(&old, &mut pair, trial, 0, board, rolls())?;
+        let wait = play_from(&cash, &mut pair, trial, 0, board, rolls(), false)?;
+        let baseline = play_from(&old, &mut pair, trial, 0, board, rolls(), false)?;
         ensure!(baseline.correction.is_none(), "Unexpected baseline cash");
         if wait.correction.is_none() {
             ensure!(
