@@ -315,6 +315,8 @@ mkdir -p "$macos_dir" "$resources_dir"
 cp "$binary" "$macos_dir/neondojo-desktop"
 chmod 755 "$macos_dir/neondojo-desktop"
 cp "$logo_svg" "$resources_dir/neondojo-logo.svg"
+cp "$root/LICENSE" "$resources_dir/LICENSE"
+cp "$root/backend/licenses/MPL-2.0.txt" "$resources_dir/MPL-2.0.txt"
 if [ -n "$neongammon_assets" ]; then
     mkdir -p "$resources_dir/neongammon/models" "$resources_dir/neongammon/data"
     cp "${neongammon_models[@]}" "$resources_dir/neongammon/models/"

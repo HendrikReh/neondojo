@@ -85,7 +85,7 @@ use std::sync::Arc;
 /// Copyright line displayed in NeonDojo's About dialog and macOS app metadata.
 pub const APP_COPYRIGHT: &str = "Hendrik Reh (c)2026";
 /// License identifier displayed in NeonDojo's About dialog (see `LICENSE`).
-pub const APP_LICENSE: &str = "NeonDojo Noncommercial License 1.0";
+pub const APP_LICENSE: &str = "NeonDojo Noncommercial License 1.1";
 
 pub(crate) fn format_about_version(version: &VersionInfo) -> String {
     let commit = version.commit.trim();
