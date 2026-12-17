@@ -21,6 +21,7 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | Did Stage 12.6 change the app? | [Snake selection](suite/snake-study.md) → [Centered offers](metrics/centered-offers.md) → [Desktop profile](suite/stage-12.md) |
 | Why can four-ply analysis still be slow? | [Search depth](suite/depth.md) → [Checker latency](metrics/checker-latency.md) |
 | Which games can train the contact model? | [Contact study](suite/contact-study.md) → [Experiment protocol](playbooks/experiments.md) |
+| Why did both contact candidates stop? | [Held-out results](suite/contact-study.md#why-did-both-candidates-stop) → [Playing strength](metrics/playing-strength.md) |
 | Does a result support adoption? | [Checker evidence](metrics/checker-benchmark.md) → [Strength gates](metrics/playing-strength.md) → [Suite protocol](playbooks/experiments.md) |
 
 ## Browse by topic
@@ -34,6 +35,6 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 
 ## Sources and review
 
-The [verification guide](playbooks/verification.md) explains how to check a committed bundle. The [history](log.md) records all three source revisions for each update. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
+The [verification guide](playbooks/verification.md) covers the read-only bundle audit and the [required GitHub status](playbooks/verification.md#which-check-allows-a-merge). The [history](log.md) records all three source revisions for each update. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
 
 Check each concept’s `generated`, `verified`, `status` and `stale_after` fields. A review covers the current text only if it is at least as recent as the generation time. The recorded Codex reviews are automated source checks. OKF validation checks the bundle structure. Historical measurements are sourced reports, with no executable attestations.

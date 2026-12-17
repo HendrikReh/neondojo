@@ -1,14 +1,15 @@
 ---
 type: Playbook
 title: "Choose local verification by project"
-description: "Choose local tests for each project and check a committed knowledge revision before merging."
+description: "Choose local tests for each project and distinguish the read-only knowledge audit from NeonDojo’s required GitHub status."
 tags: [suite, testing, neondojo, neongammon, puretd]
-generated: { by: "codex/gpt-6", at: "2026-12-17T08:45:04Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T11:26:42Z" }
 status: stable
-stale_after: "2027-01-16T09:34:09Z"
+stale_after: "2027-01-16T12:42:02Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T12:42:02Z" }
 sources:
   - id: methods
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/testing.md#local-verification"
@@ -71,10 +72,20 @@ sources:
     author: "human:HendrikReh"
     last_modified: "2026-12-17T08:23:54Z"
   - id: merge
-    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/tools/merge_local_pr.sh#L43-L53"
-    title: "Repeat the knowledge check around local verification"
+    resource: "https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/tools/merge_local_pr.sh#L31-L83"
+    title: "Branch checks, conditional audits and GitHub status updates"
     author: "human:HendrikReh"
-    last_modified: "2026-12-17T08:23:54Z"
+    last_modified: "2026-12-17T09:36:09Z"
+  - id: status
+    resource: "https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/docs/development/testing.md#required-github-status"
+    title: "Required GitHub status for every update to main"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T09:36:09Z"
+  - id: rules
+    resource: "https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/tools/github/knowledge-ruleset.json"
+    title: "Required status and up-to-date branch policy for main"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T09:36:09Z"
 ---
 
 Run each command from its own repository root on the target Mac. Identify the revision, local changes and [assets](desktop-setup.md) first. A clean checkout of committed code can omit the change under investigation.[^methods][^release][^tdtests]
@@ -95,6 +106,12 @@ From NeonDojo, run `tools/check_knowledge.sh HEAD` after committing. Pass anothe
 
 The local merge script runs the audit before the build and again before its final branch checks when a PR changes the bundle. If a review is missing or expired, check the page against each pinned source, preserve previous verification events and record the findings for the exact revision. Rerun the audit after any correction.[^merge][^knowledge]
 
+# Which check allows a merge?
+
+Every PR into NeonDojo’s `main` must be up to date and pass the `neondojo/knowledge` commit status, even when it leaves `knowledge/` untouched. The standalone audit cannot publish that status. GitHub Actions is disabled for this workflow.[^status][^rules][^audit]
+
+For an authorized merge, run `tools/merge_local_pr.sh <number>` on the verification Mac. It posts `pending` on the PR head, runs local verification and checks that both branches still point to the tested commits. It posts `success` just before pushing the fast-forward to `main`. If verification or the push fails, the script attempts to post `failure`. Check the status on that commit and fix the cause before retrying.[^merge][^status]
+
 [Playbooks](index.md) · [All topics](../index.md)
 
 [^methods]: NeonDojo · [Local verification and asset-dependent tests](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/testing.md#local-verification) · `docs/development/testing.md`
@@ -109,4 +126,6 @@ The local merge script runs the audit before the build and again before its fina
 [^register]: PureTD · [NeonGammonSuite experiment register](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md#evaluation-and-release) · `experiments/suite/README.md`
 [^knowledge]: NeonDojo · [Required reviews for knowledge changes](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/testing.md#knowledge-changes) · `docs/development/testing.md`
 [^audit]: NeonDojo · [Resolve a commit and check its knowledge tree](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/tools/check_knowledge.sh#L1-L28) · `tools/check_knowledge.sh`
-[^merge]: NeonDojo · [Repeat the knowledge check around local verification](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/tools/merge_local_pr.sh#L43-L53) · `tools/merge_local_pr.sh`
+[^merge]: NeonDojo · [Branch checks, conditional audits and GitHub status updates](https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/tools/merge_local_pr.sh#L31-L83) · `tools/merge_local_pr.sh`
+[^status]: NeonDojo · [Required GitHub status for every update to main](https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/docs/development/testing.md#required-github-status) · `docs/development/testing.md`
+[^rules]: NeonDojo · [Required status and up-to-date branch policy for main](https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/tools/github/knowledge-ruleset.json) · `tools/github/knowledge-ruleset.json`

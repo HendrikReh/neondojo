@@ -1,13 +1,14 @@
 ---
 type: Reference
 title: "Shared contact games and training weights"
-description: "Trace the frozen contact games, training weights and safeguards for comparing two Prob5 training runs."
+description: "Trace the training splits and see why neither Prob5 candidate passed the first playing-strength test."
 tags: [suite, puretd, neondojo, neongammon, contact]
-generated: { by: "codex/gpt-6", at: "2026-12-17T08:45:04Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T11:27:25Z" }
 status: stable
-stale_after: "2027-01-16T09:34:09Z"
+stale_after: "2027-01-16T12:42:02Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T12:42:02Z" }
 sources:
   - id: audit
     resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/suite-contact-games.md"
@@ -40,18 +41,33 @@ sources:
     author: "human:HendrikReh"
     last_modified: "2026-12-17T07:49:24Z"
   - id: register
-    resource: "https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#L14-L15"
-    title: "Shared contact study and label run status"
+    resource: "https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/README.md#L14-L15"
+    title: "Contact study decision and restrictions on reusing test games"
     author: "human:HendrikReh"
-    last_modified: "2026-12-17T07:49:24Z"
+    last_modified: "2026-12-17T11:08:19Z"
   - id: development
     resource: "https://github.com/HendrikReh/puretd/blob/a7d86421b72f76f419de16957a492f9874b31010/experiments/suite/README.md#L22-L32"
-    title: "Completed labels and both development fits pending independent evaluation"
+    title: "Training labels and checkpoint selection on validation games"
     author: "human:HendrikReh"
     last_modified: "2026-12-17T09:29:12Z"
+  - id: evaluation
+    resource: "https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/suite-contact-evaluation-01.md"
+    title: "Held-out checker results and direct games against the parent"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T11:08:19Z"
+  - id: screen
+    resource: "https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/tools/suite_eval_stats.py#L102-L146"
+    title: "Paired game intervals and the Tier 1 decision"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T11:08:19Z"
+  - id: exclusions
+    resource: "https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/README.md#L131"
+    title: "Exclusion of comparison positions and paired dice streams"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T11:08:19Z"
 ---
 
-PureTD’s `suite-contact-01` study asks whether giving confirmed mistakes more weight improves raw [Prob5](../puretd/models.md) checker play. Both arms start from the same parent and use the same examples. The parent stays as a control. The register records the start of labeling. The data audit alone gives no [playing strength](../metrics/playing-strength.md) estimate.[^plan][^register][^audit]
+PureTD’s `suite-contact-01` study tested whether giving confirmed mistakes more weight improves raw [Prob5](../puretd/models.md) checker play. Both candidates started from the same parent and trained on the same examples. Neither showed enough improvement in direct games to advance past Tier 1. PureTD kept the original 5L-Wide parent. Routing and the Stage 11R default stayed unchanged.[^plan][^evaluation]
 
 # Which games can each stage use?
 
@@ -61,7 +77,7 @@ NeonDojo generated 7,808 complete Stage 11R self-play games at raw 1-ply without
 | --- | ---: | ---: | --- |
 | Training | 4,096 | 79,505 | Fit both arms |
 | Validation | 640 | 12,888 | Select checkpoints |
-| Test | 3,072 | 59,105 | Keep sealed until policy and exports are frozen |
+| Test | 3,072 | 59,105 | Opened after PureTD froze the evaluation settings and exports[^evaluation] |
 
 The split counts include two training decisions with only terminal plays. Excluding them from optimization leaves **79,503** training decisions. The validation denominator stays at 12,888.[^splits][^plan][^development]
 
@@ -71,6 +87,19 @@ GNUbg at native 2-ply grades nonterminal alternatives. In slots 8, 13 and 1, rev
 
 The broad arm weights every decision equally. The targeted arm doubles the relative ranking weight of confirmed errors, then rescales the total to 79,503. Before either fit, check the [queue decision](../playbooks/experiments.md), report and manifest digests, and at least one confirmation per target slot. A stopped label run supplies no fit input.[^weights][^labels][^plan][^development]
 
+# Why did both candidates stop?
+
+GNUbg, the training teacher, graded all 59,105 test decisions at native 2-ply. The two candidates chose different moves only 72 times. The [checker PR](../metrics/checker-benchmark.md) difference (targeted minus broad) was +0.00024 (95% interval −0.00237 to +0.00290). The independent TachiAI check at BGBlitz 2-ply on 8,192 of those decisions gave +0.00637 PR (95% interval −0.00294 to +0.01709). Both intervals include zero, so neither referee established an advantage for targeted weighting.[^evaluation]
+
+Each candidate played the same parent over 5,000 dice pairs (10,000 cubeless games per candidate). Positive values favor the candidate. Both luck-adjusted estimates fell short of the [playing-strength screen](../metrics/playing-strength.md) of +1.5 mEq/game, even at the upper end of their 95% intervals.[^evaluation][^screen]
+
+| Candidate | Adjusted mEq/game | 95% interval |
+| --- | ---: | ---: |
+| Broad | −0.372 | −1.234 to +0.490 |
+| Targeted | −0.202 | −1.067 to +0.663 |
+
+Exclude the opened test games, positions and successors from training and model selection. Keep the paired dice streams on the exclusion list too. A new experiment needs a new hypothesis and a fresh independent test.[^register][^evaluation][^exclusions]
+
 [Across the suite](index.md) · [All topics](../index.md)
 
 [^audit]: NeonDojo · [Audited positions, exclusions and roles](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/suite-contact-games.md) · `docs/development/suite-contact-games.md`
@@ -79,5 +108,8 @@ The broad arm weights every decision equally. The targeted arm doubles the relat
 [^plan]: PureTD · [Broad and targeted contact protocol](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/suite-contact-01.md) · `experiments/suite/suite-contact-01.md`
 [^weights]: PureTD · [Error confirmation and ranking weights](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/tools/suite_contact.py#L73-L137) · `tools/suite_contact.py`
 [^labels]: PureTD · [Development labels and completion record](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/tools/suite_labels.py#L298-L391) · `tools/suite_labels.py`
-[^register]: PureTD · [Shared contact study and label run status](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#L14-L15) · `experiments/suite/README.md`
-[^development]: PureTD · [Completed labels and both development fits pending independent evaluation](https://github.com/HendrikReh/puretd/blob/a7d86421b72f76f419de16957a492f9874b31010/experiments/suite/README.md#L22-L32) · `experiments/suite/README.md`
+[^register]: PureTD · [Contact study decision and restrictions on reusing test games](https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/README.md#L14-L15) · `experiments/suite/README.md`
+[^development]: PureTD · [Training labels and checkpoint selection on validation games](https://github.com/HendrikReh/puretd/blob/a7d86421b72f76f419de16957a492f9874b31010/experiments/suite/README.md#L22-L32) · `experiments/suite/README.md`
+[^evaluation]: PureTD · [Held-out checker results and direct games against the parent](https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/suite-contact-evaluation-01.md) · `experiments/suite/suite-contact-evaluation-01.md`
+[^screen]: PureTD · [Paired game intervals and the Tier 1 decision](https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/tools/suite_eval_stats.py#L102-L146) · `tools/suite_eval_stats.py`
+[^exclusions]: PureTD · [Exclusion of comparison positions and paired dice streams](https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/README.md#L131) · `experiments/suite/README.md`

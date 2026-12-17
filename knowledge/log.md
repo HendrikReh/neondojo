@@ -2,6 +2,19 @@
 
 ## 2026-12-17
 
+### Contact evaluation and merge checks
+
+* Recorded the [completed contact comparison](suite/contact-study.md#why-did-both-candidates-stop). Neither candidate passed Tier 1. Keep the opened games and paired dice streams out of future tests.
+* Distinguished the [required GitHub status](playbooks/verification.md#which-check-allows-a-merge) for every NeonDojo PR from the extra audits for changes to this bundle.
+
+### Source snapshots
+
+* [NeonDojo at `3d2c7df7d374`](https://github.com/HendrikReh/neondojo/tree/3d2c7df7d374414dbc0aa4d923ff4ecd9fdd4c1f)
+* [NeonGammon at `035d21271484`](https://github.com/HendrikReh/neongammon/tree/035d21271484aad9671b963e66f719da7d104229)
+* [PureTD at `05cd428d4d99`](https://github.com/HendrikReh/puretd/tree/05cd428d4d990c77c8a12b5491a8971deacb568d)
+
+### Earlier development results and verification
+
 * Explained [common decisions and linked XG depth](metrics/performance-rating.md) and separated [one-ply cash recommendations](metrics/centered-offers.md) from whole-game scores.
 * Added the [four-ply checker timings](metrics/checker-latency.md) and [shared contact study](suite/contact-study.md). Stage 11R remains the default.
 * Documented the [knowledge check before merging](playbooks/verification.md). The [routing](neongammon/routing.md) and [Stage 12](suite/stage-12.md) examples received a new automated source review.
