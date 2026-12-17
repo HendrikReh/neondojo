@@ -1,0 +1,91 @@
+<div class="front" id="home">
+<div class="mast">
+  <div class="frame rail">
+    <a class="mark" href="#home"><img src="assets/neondojo-logo.svg" width="42" height="42" alt="">NeonDojo</a>
+    <nav class="menu" aria-label="Main">
+      <a href="#how-it-works">How it works</a>
+      <a href="#quickstart">Quickstart</a>
+      <a href="#docs">Documentation</a>
+    </nav>
+    <a class="repo" href="https://github.com/HendrikReh/neondojo"><svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.1.79-.25.79-.56v-2.16c-3.22.7-3.9-1.37-3.9-1.37-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.97.1-.75.4-1.26.74-1.55-2.57-.29-5.28-1.29-5.28-5.73 0-1.26.45-2.3 1.19-3.11-.12-.29-.52-1.47.11-3.07 0 0 .98-.31 3.19 1.19a11 11 0 0 1 5.8 0c2.21-1.5 3.18-1.19 3.18-1.19.64 1.6.24 2.78.12 3.07.74.81 1.19 1.85 1.19 3.11 0 4.45-2.71 5.43-5.3 5.72.42.36.79 1.06.79 2.14v3.18c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></svg> GitHub <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+  </div>
+</div>
+<section class="frame intro-grid" aria-labelledby="headline">
+  <div class="pitch">
+    <a class="tag" href="https://github.com/HendrikReh/neondojo/releases/tag/{{ config.extra.release_version }}">{{ config.extra.release_version }}<span>Apple Silicon</span></a>
+    <h1 id="headline">Study the moves<br> <span>you missed<svg viewBox="0 0 310 20" preserveAspectRatio="none" aria-hidden="true">
+      <path fill="currentColor" d="M1 14Q122-5 271 4q26 2 38 7l-6 2 4 3C212 4 81 10 8 19l-7-2 5-2Z"/>
+      <path fill="none" stroke="currentColor" stroke-width="2" d="M25 19Q147 2 277 11"/>
+    </svg></span>.</h1>
+    <p>Play backgammon on your Mac, replay a match and compare the moves you considered. Turn a tricky position into a flashcard to try again tomorrow.</p>
+    <div class="buttons">
+      <a class="cta main-action" href="#quickstart">Get started <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a class="cta" href="#handbook"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14"/></svg> Read the docs</a>
+    </div>
+    <div class="hint"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM1 20h22M8 17l-1 3m9-3 1 3"/></svg> macOS 14+ · Apple Silicon</div>
+  </div>
+  <div class="art"><img src="assets/cover/neondojo.webp" width="1536" height="1024" fetchpriority="high" alt=""></div>
+</section>
+<section class="walk" id="how-it-works" aria-labelledby="walk-title">
+  <div class="frame">
+    <h2 id="walk-title">How it works</h2>
+    <ol>
+      <li>
+        <img src="assets/cover/dice.svg" width="100" height="84" alt="">
+        <h3>Play a match</h3>
+        <p>Roll against the built-in engine or open a match you’ve already played.</p>
+      </li>
+      <li>
+        <img src="assets/cover/search.svg" width="100" height="84" alt="">
+        <h3>Compare two plays</h3>
+        <p>Pin two moves and explore the replies. Which checkers can your opponent hit?</p>
+      </li>
+      <li>
+        <img src="assets/cover/cards.svg" width="100" height="84" alt="">
+        <h3>Practice the position</h3>
+        <p>Save a study card. When it comes up again, choose your move before you reveal the answer.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+<section class="frame split" id="quickstart">
+  <div>
+    <h2>Try an opening 3–1</h2>
+    <p>On an Apple Silicon Mac with macOS 14 or later, <a href="https://github.com/HendrikReh/neondojo/releases/tag/{{ config.extra.release_version }}">download the app ZIP</a>. Unpack it and open NeonDojo. Choose the Standard profile.</p>
+    <p>Save the <a href="user-guide/first-game.sgf" download>practice game</a> and press <kbd>⌘O</kbd> in NeonDojo to open it. Select White’s first roll.</p>
+  </div>
+  <div class="demo">
+    <h3>Can you make the five-point?</h3>
+    <p>White played <code>13/10 6/5</code>. One checker landed on point 5. Where could you start the three so that both checkers land there?</p>
+    <details>
+      <summary>Show the move</summary>
+      <p>Play <code>8/5 6/5</code>. The three brings a checker from point 8 and the one brings another from point 6. Now Black cannot land on point 5.</p>
+    </details>
+  </div>
+  <p class="note"><a href="user-guide/#your-first-decision">Follow the illustrated lesson</a> to compare the played move with the engine’s choice.</p>
+</section>
+<section class="frame split resources" id="docs">
+  <div>
+    <h2>Documentation</h2>
+    <p>Explore the player’s guide, look up a setting or follow a position from analysis to practice.</p>
+  </div>
+  <div class="shelf">
+    <a href="user-guide/">Player’s guide</a>
+    <a href="user-guide/playing/#starting-a-match">Tutor matches</a>
+    <a href="user-guide/analysis/">Match analysis</a>
+    <a href="user-guide/study/">Study cards</a>
+    <a href="user-guide/settings-and-extras/#database-backup">Library backups</a>
+    <a href="https://github.com/HendrikReh/neondojo/blob/main/knowledge/index.md">Knowledge base</a>
+  </div>
+</section>
+<div class="base">
+  <div class="frame foot">
+    <span>© 2026 Hendrik Reh</span>
+    <a href="https://github.com/HendrikReh/neondojo/releases">Releases</a>
+    <a href="https://github.com/HendrikReh/neondojo/blob/main/LICENSE">Noncommercial license</a>
+    <a href="#home">Back to top ↑</a>
+  </div>
+</div>
+<a class="handbook-link" href="#handbook">Continue to the NeonDojo manual ↓</a>
+</div>
+<div id="handbook"></div>
