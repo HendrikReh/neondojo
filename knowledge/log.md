@@ -2,6 +2,16 @@
 
 ## 2026-12-17
 
+### Contact 01 replay and proposed follow-up
+
+* Separated the [retrospective estimates](suite/contact-study.md#what-did-the-replay-explain) from the original strength test and outlined the [Contact 02 proposal](suite/contact-study.md#what-would-contact-02-test). Both Contact 01 candidates remain stopped.
+
+### Source snapshots
+
+* [NeonDojo at `061a8bdc52cb`](https://github.com/HendrikReh/neondojo/tree/061a8bdc52cbf154bd165ff0ecdab87995d96d0a)
+* [NeonGammon at `7ffeac9c980c`](https://github.com/HendrikReh/neongammon/tree/7ffeac9c980c6970dabaf26dc79e05a0ef14a18c)
+* [PureTD at `158157dfb637`](https://github.com/HendrikReh/puretd/tree/158157dfb637cc7973896cdf093ec061312f0761)
+
 ### Contact evaluation and merge checks
 
 * Recorded the [completed contact comparison](suite/contact-study.md#why-did-both-candidates-stop). Neither candidate passed Tier 1. Keep the opened games and paired dice streams out of future tests.

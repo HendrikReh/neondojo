@@ -3,12 +3,13 @@ type: Reference
 title: "Shared contact games and training weights"
 description: "Trace the training splits and see why neither Prob5 candidate passed the first playing-strength test."
 tags: [suite, puretd, neondojo, neongammon, contact]
-generated: { by: "codex/gpt-6", at: "2026-12-17T11:27:25Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T12:46:20Z" }
 status: stable
-stale_after: "2027-01-16T12:42:02Z"
+stale_after: "2027-01-16T12:52:43Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T12:42:02Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T12:52:43Z" }
 sources:
   - id: audit
     resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/suite-contact-games.md"
@@ -65,6 +66,21 @@ sources:
     title: "Exclusion of comparison positions and paired dice streams"
     author: "human:HendrikReh"
     last_modified: "2026-12-17T11:08:19Z"
+  - id: diagnosis
+    resource: "https://github.com/HendrikReh/puretd/blob/158157dfb637cc7973896cdf093ec061312f0761/experiments/suite/suite-contact-diagnosis-01.md"
+    title: "Replay of Contact 01 and paired continuations with the parent"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T12:42:04Z"
+  - id: catalogue
+    resource: "https://github.com/HendrikReh/puretd/blob/158157dfb637cc7973896cdf093ec061312f0761/experiments/suite/README.md#L183-L184"
+    title: "Contact games and streams reserved for exclusion checks"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T12:42:04Z"
+  - id: pilot
+    resource: "https://github.com/HendrikReh/puretd/blob/158157dfb637cc7973896cdf093ec061312f0761/experiments/suite/suite-contact-02.md"
+    title: "Proposed weighting and strength screens for Contact 02"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T12:42:04Z"
 ---
 
 PureTD’s `suite-contact-01` study tested whether giving confirmed mistakes more weight improves raw [Prob5](../puretd/models.md) checker play. Both candidates started from the same parent and trained on the same examples. Neither showed enough improvement in direct games to advance past Tier 1. PureTD kept the original 5L-Wide parent. Routing and the Stage 11R default stayed unchanged.[^plan][^evaluation]
@@ -100,6 +116,16 @@ Each candidate played the same parent over 5,000 dice pairs (10,000 cubeless gam
 
 Exclude the opened test games, positions and successors from training and model selection. Keep the paired dice streams on the exclusion list too. A new experiment needs a new hypothesis and a fresh independent test.[^register][^evaluation][^exclusions]
 
+# What did the replay explain?
+
+PureTD revisited the original games. At each move where a candidate disagreed with the parent, the parent played both sides from each resulting position. Eight additional paired dice streams per change yielded 35,296 paired continuations across 4,412 distinct comparisons. The estimates still used the original 5,000 pairs as their denominator.[^diagnosis]
+
+Gains on some moves largely canceled losses on others. The adjusted contribution was −0.038 mEq/game for broad (95% interval −0.407 to +0.331) and −0.055 for targeted (−0.425 to +0.314). These retrospective estimates leave both Tier 1 decisions unchanged. Reserve all 7,808 source games and their successors, along with the original and repeated dice streams, for exclusion checks. Check both board orientations and every legal successor.[^diagnosis][^catalogue]
+
+# What would Contact 02 test?
+
+PureTD proposed a fresh comparison of uniform weights against a scheme that assigns 15% of the total ranking weight to training decisions confirmed by paired play with the parent. Both arms would use the same examples and finish at epoch four. If neither clears the development screen of 5,000 new dice pairs per arm against the parent, the fresh checker test stays sealed. A passing arm would still need a separate qualification run.[^pilot]
+
 [Across the suite](index.md) · [All topics](../index.md)
 
 [^audit]: NeonDojo · [Audited positions, exclusions and roles](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/suite-contact-games.md) · `docs/development/suite-contact-games.md`
@@ -113,3 +139,6 @@ Exclude the opened test games, positions and successors from training and model 
 [^evaluation]: PureTD · [Held-out checker results and direct games against the parent](https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/suite-contact-evaluation-01.md) · `experiments/suite/suite-contact-evaluation-01.md`
 [^screen]: PureTD · [Paired game intervals and the Tier 1 decision](https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/tools/suite_eval_stats.py#L102-L146) · `tools/suite_eval_stats.py`
 [^exclusions]: PureTD · [Exclusion of comparison positions and paired dice streams](https://github.com/HendrikReh/puretd/blob/05cd428d4d990c77c8a12b5491a8971deacb568d/experiments/suite/README.md#L131) · `experiments/suite/README.md`
+[^diagnosis]: PureTD · [Replay of Contact 01 and paired continuations with the parent](https://github.com/HendrikReh/puretd/blob/158157dfb637cc7973896cdf093ec061312f0761/experiments/suite/suite-contact-diagnosis-01.md) · `experiments/suite/suite-contact-diagnosis-01.md`
+[^catalogue]: PureTD · [Contact games and streams reserved for exclusion checks](https://github.com/HendrikReh/puretd/blob/158157dfb637cc7973896cdf093ec061312f0761/experiments/suite/README.md#L183-L184) · `experiments/suite/README.md`
+[^pilot]: PureTD · [Proposed weighting and strength screens for Contact 02](https://github.com/HendrikReh/puretd/blob/158157dfb637cc7973896cdf093ec061312f0761/experiments/suite/suite-contact-02.md) · `experiments/suite/suite-contact-02.md`
