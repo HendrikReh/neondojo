@@ -45,6 +45,20 @@ tools/merge_local_pr.sh <number>
 
 The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, required engine parity, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
 
+#### Knowledge changes
+
+When a PR changes `knowledge/`, the merge script runs BundleWalker’s read-only audit on the PR commit before the build and again before the final branch checks. The second audit catches reviews that expire during verification. Other PRs do not require BundleWalker.
+
+To check a committed revision independently, run the following command from the checkout root. It defaults to `HEAD`.
+
+```sh
+tools/check_knowledge.sh HEAD
+```
+
+The check uses the Python interpreter in `../BundleWalker/.venv/bin/python` relative to the main checkout and the local helper at `~/Library/Application Support/NeonGammonSuite/okf-sync/sync.py`. Both must be available on the verification Mac. The helper runs `--check` on the committed Git tree without syncing the preview or recording reviews.
+
+If a page changes, preserve earlier verification events, update `generated.at` for changed prose, and check each citation against its pinned source. Append a fresh `verified` event and set `stale_after` using the page’s review interval. Commit the corrections, then record the source findings for the exact page hashes through the knowledge review workflow. Rerun the check before merging. Missing reviews, invalid metadata and expired deadlines block the merge.
+
 ### Release packaging and publication
 
 Prepare the approved version, changelog, and notes in a PR. After merging, update the local `main` checkout and verify the release commit.

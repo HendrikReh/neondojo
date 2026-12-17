@@ -35,13 +35,22 @@ if ! git merge-base --is-ancestor "$base" "$head"; then
   exit 1
 fi
 
-if ! git diff --quiet "$head" -- tools/verify_local.sh tools/merge_local_pr.sh; then
+if ! git diff --quiet "$head" -- tools/verify_local.sh tools/merge_local_pr.sh tools/check_knowledge.sh; then
   echo "Use the verification and merge scripts from the PR head." >&2
   exit 1
 fi
 
+check_knowledge() {
+  if ! git diff --quiet "$base" "$head" -- knowledge; then
+    ./tools/check_knowledge.sh "$head"
+  fi
+}
+
 printf 'Verifying PR #%s at %s against main at %s.\n' "$pr" "$head" "$base"
+check_knowledge
 ./tools/verify_local.sh --commit "$head" --docs --neongammon --tachiai "$@"
+# Reviews can expire during the build. Recheck before the final branch checks.
+check_knowledge
 if [ "$(pr_state)" != "$row" ]; then
   echo "The PR changed during verification. Verify its current head before merging." >&2
   exit 1
