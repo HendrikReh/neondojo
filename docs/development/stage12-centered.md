@@ -21,7 +21,7 @@ At no-double = 1 and double/take > 1, clamping alone still leaves Stage 12 playi
 
 ## Independent rollout results
 
-On December 16, 2026, `centered-cube-126-01` compared both choices on all 74 changes. The `stage12_cube_referee` example used TachiAI with the local BGBlitz `v6_192_nf` weights, 1-ply checker and cube decisions, and 1,296 pairs of full games per root. Each pair shares its dice after the root choice. Every ordered pair of first and second rolls occurs once. After a take, the opponent owns the two-cube. Later redoubles are allowed. A pass pays the current cube. An unturned Jacoby game pays a single even on a gammon or backgammon.
+On December 16, 2026, `centered-cube-126-01` compared both choices on all 74 changes. The `stage12_cube_referee` example used an independent evaluator with locally licensed weights, 1-ply checker and cube decisions, and 1,296 pairs of full games per root. Each pair shares its dice after the root choice. Every ordered pair of first and second rolls occurs once. After a take, the opponent owns the two-cube. Later redoubles are allowed. A pass pays the current cube. An unturned Jacoby game pays a single even on a gammon or backgammon.
 
 The receiver minimizes the two **mean** double equities. Thus the change in PR at a changed offer is `500 × (mean no-double − min(mean double/take, 1))`. The 438 agreements each contribute zero. This estimates a difference between policies. Absolute PR requires grading additional choices.
 
@@ -72,16 +72,14 @@ Run `centered-cube-126-04` found no disagreements in 13,919 offer decisions and 
 
 ## Reproduce the comparison
 
-Use the [Stage 12 developer setup](../neongammon-native.md#developer-setup) and the [pinned PureTD revision](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision). Set `NEONDOJO_NEONGAMMON_ASSETS` and `NEONDOJO_PURETD_HOME` to the verified assets. The referee uses `BGBLITZ_HOME` or `/Applications/BGBlitz`. Use Python with NumPy. Set `ARCHIVE` to the local Stage 12.6 archive and `OUT` to a new ignored experiment directory.
+Use the [Stage 12 developer setup](../neongammon-native.md#developer-setup) and the [pinned PureTD revision](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision). Set `NEONDOJO_NEONGAMMON_ASSETS` and `NEONDOJO_PURETD_HOME` to the verified assets. Use the same licensed referee assets as the archived run. Use Python with NumPy. Set `ARCHIVE` to the local Stage 12.6 archive and `OUT` to a new ignored experiment directory.
 
 From the NeonDojo checkout, run the focused tests and build both examples.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target"
-cargo test --locked --release -p neongammon-engine --example stage12_cash \
-  -p neondojo-tachiai --example stage12_cube_referee
-cargo build --locked --release -p neongammon-engine --example stage12_cash \
-  -p neondojo-tachiai --example stage12_cube_referee
+cargo test --locked --release --example stage12_cash --example stage12_cube_referee
+cargo build --locked --release --example stage12_cash --example stage12_cube_referee
 python3 -m unittest tools/test_stage12_centered.py
 ```
 
@@ -98,7 +96,7 @@ python3 tools/neongammon/stage12_centered.py "$ARCHIVE" \
   "$CARGO_TARGET_DIR/release/examples" "$OUT" --workers 4
 ```
 
-The driver checks `cube-test/results.json`, `money-holdout/cases.json`, `money-holdout/decisions.jsonl` and the referee weights. It checks row identity and original picks, then sends only the board and seed to TachiAI. Seed each root with `127000001 + 10000 × game`. Fail the comparison on any missing trial or game exceeding 512 half-moves. Keep `actions.jsonl`, `rollouts.json` and `results.json` local. Finish the reservation with the report.
+The driver checks `cube-test/results.json`, `money-holdout/cases.json`, `money-holdout/decisions.jsonl` and the referee weights. It checks row identity and original picks, then sends only the board and seed to the referee. Seed each root with `127000001 + 10000 × game`. Fail the comparison on any missing trial or game exceeding 512 half-moves. Keep `actions.jsonl`, `rollouts.json` and `results.json` local. Finish the reservation with the report.
 
 ## Games with live doubling
 
@@ -122,7 +120,7 @@ We used the standalone `puretd_rs.RustEngine` with its default leaf handling at 
 
 ### Independent cubeful rollouts
 
-TachiAI played 1,296 pairs of full games on each of the 134 disagreements across the four offer policies, with the [pilot settings](#independent-rollout-results). We compared the two branch means before selecting the receiver's best response. The remaining 4,155 agreements contribute zero. The primary result uses **173,664 pairs** and all 4,289 decisions.
+The independent referee played 1,296 pairs of full games on each of the 134 disagreements across the four offer policies, with the [pilot settings](#independent-rollout-results). We compared the two branch means before selecting the receiver's best response. The remaining 4,155 agreements contribute zero. The primary result uses **173,664 pairs** and all 4,289 decisions.
 
 | Comparison | Signed difference in offer PR | 95% interval |
 | --- | ---: | ---: |
@@ -205,7 +203,7 @@ The correction improved average points against this mix. The gain against origin
 
 The first half of each primary seed range supplied 64 ordinary centered offers sampled without regard to the 1-ply recommendation. The other half supplied 64 offers where the action changed. Each group includes 32 positions per opponent with at most one position per dice stream. We rejected overlaps with 19,872,424 prior position identities and earlier selections, including legal successors on all 21 rolls and both orientations.
 
-TachiAI v6_192_nf played 1,296 pairs of full games per position at 1 ply. The estimated value of offering is the smaller of mean double/take and one. On the 64 **changed** positions, doubling gained **82.22 mEq** per offer over waiting, with 95% interval +63.51 to +101.55. It improved 54 estimates, tied two and lost eight. The interval resamples roots within opponent groups and conditions on the rollout means. In the separate unselected group, just one of 64 offers changed, giving an estimated gain of 1.13 mEq per offer across that group. The selected estimate does not describe the average game.
+The independent referee played 1,296 pairs of full games per position at 1 ply. The estimated value of offering is the smaller of mean double/take and one. On the 64 **changed** positions, doubling gained **82.22 mEq** per offer over waiting, with 95% interval +63.51 to +101.55. It improved 54 estimates, tied two and lost eight. The interval resamples roots within opponent groups and conditions on the rollout means. In the separate unselected group, just one of 64 offers changed, giving an estimated gain of 1.13 mEq per offer across that group. The selected estimate does not describe the average game.
 
 | Search | Doubles on unselected offers | Doubles on affected offers | Differences between profiles on new offers |
 | --- | ---: | ---: | ---: |
@@ -218,22 +216,22 @@ The table shows `stage12-cash`. At 4 ply we used the first 12 interleaved positi
 
 ### Cross-family and deeper opponents
 
-Run `centered-cube-126-07` used 39,040 fresh dice streams for **78,080 pairs** (156,160 games). The two profiles stayed at 1 ply on checker and cube decisions. Each opponent used the listed depth for both. TachiAI v6_192_nf had served as a rollout referee. Here it played full games using its normal money bot, including its own doubles, takes and passes. The score comes from the game payout.
+Run `centered-cube-126-07` used 39,040 fresh dice streams for **78,080 pairs** (156,160 games). The two profiles stayed at 1 ply on checker and cube decisions. Each opponent used the listed depth for both. The independent opponent was the same evaluator used for the earlier rollouts. Here it played full money games, making its own doubles, takes and passes. The score comes from the game payout.
 
 | Opponent | Pairs | New doubles | Takes | Points gained | Gain per 1,000 games | 95% interval |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| TachiAI at 1 ply | 65,536 | 3,762 | 616 | +553 | **+8.44** | **+5.51 to +11.38** |
-| TachiAI at 2 ply | 8,192 | 422 | 61 | +88 | +10.74 | +2.20 to +19.65 |
+| Independent opponent at 1 ply | 65,536 | 3,762 | 616 | +553 | **+8.44** | **+5.51 to +11.38** |
+| Independent opponent at 2 ply | 8,192 | 422 | 61 | +88 | +10.74 | +2.20 to +19.65 |
 | Stage 12 at 2 ply | 4,096 | 209 | 1 | −19 | −4.64 | −16.11 to +6.84 |
-| TachiAI at 3 ply | 256 | 12 | 0 | +6 | +23.44 | −11.72 to +78.12 |
+| Independent opponent at 3 ply | 256 | 12 | 0 | +6 | +23.44 | −11.72 to +78.12 |
 
-**The 1-ply correction gained points against 1-ply TachiAI**, the primary comparison. Its passes contributed 361 points and its takes 192. Intervals use 10,000 paired resamples of whole dice streams within each opponent group, with seed 12607. The secondary comparison weighted the two 2-ply opponents equally and gave **+3.05 points per 1,000 games (−4.15 to +10.25)**. At 3 ply, the final score changed in just four pairs. These deeper results remain inconclusive.
+**The 1-ply correction gained points against the independent 1-ply opponent**, the primary comparison. Its passes contributed 361 points and its takes 192. Intervals use 10,000 paired resamples of whole dice streams within each opponent group, with seed 12607. The secondary comparison weighted the two 2-ply opponents equally and gave **+3.05 points per 1,000 games (−4.15 to +10.25)**. At 3 ply, the final score changed in just four pairs. These deeper results remain inconclusive.
 
 Against 2-ply Stage 12 the corrected profile won 19 more games and earned 19 fewer points. Stage 12 passed 208 of the 209 extra doubles. Cashing recovered 72 points across 19 avoided losses and cost 91 points across 57 games where waiting earned more than one point. Another 132 passes earned the same point either way. The single take also tied. This sample is eight times larger than the earlier 512 pairs and uses separate dice. Keep the results separate.
 
 The runner reused an opponent decision only for identical inputs within one pair. Replaying 610 candidate games with a fresh cache reproduced every history. All 73,675 pairs without a correction matched. The updated runner also reproduced eight archived control pairs from 05, excluded from these totals. A second scoring script verified the seat signs, payouts and totals.
 
-Keep `stage12-cash` opt-in. The gain against TachiAI supports the existing rule in the tested money games. Preserve the 1-ply eligibility conditions, the deeper search policy and the Stage 11R default.
+Keep `stage12-cash` opt-in. The gain against the independent opponent supports the existing rule in the tested money games. Preserve the 1-ply eligibility conditions, the deeper search policy and the Stage 11R default.
 
 ### Does the correction cash too early?
 
@@ -258,9 +256,9 @@ In the 4,608 single-turn delays, the roller gained 1,148 points in 724 plays, lo
 
 The two blocks lost 108 and 209 points. The correction acted again later in 2,122 plays. Resuming it after the forced wait gained 0.0484 points per offer (0.0200 to 0.0775) over continuing with original Stage 12. A proposed 2-ply check would have deferred only twice in 64 positions. Both averaged exactly one point after waiting. This is too little evidence to recommend the extra search.
 
-The separate TachiAI 1-ply referee played 1,296 pairs per position. Its offer value was the smaller of one and mean double/take. The referee preferred taking in five positions. Waiting averaged −0.0804 points relative to offering (−0.0983 to −0.0633). The interval reflects variation across positions conditional on the rollout means.
+The independent 1-ply referee played 1,296 pairs per position. Its offer value was the smaller of one and mean double/take. The referee preferred taking in five positions. Waiting averaged −0.0804 points relative to offering (−0.0983 to −0.0633). The interval reflects variation across positions conditional on the rollout means.
 
-Waiting led in 19 positions overall and in both blocks at ten. Just two of those ten also favored waiting in the TachiAI comparison. Each of the two tied the immediate cash in 70 of 72 plays. We kept both for fresh repeats and excluded the development sample from training and qualification.
+Waiting led in 19 positions overall and in both blocks at ten. Just two of those ten also favored waiting in the independent rollouts. Each of the two tied the immediate cash in 70 of 72 plays. We kept both for fresh repeats and excluded the development sample from training and qualification.
 
 ### Rechecking the two apparent exceptions
 
@@ -271,11 +269,11 @@ Run `centered-cube-126-09` kept the boards and policies fixed and used fresh dic
 | 32 | 62 / 2,504 / 26 | −0.0131 | −0.0316 to +0.0046 |
 | 57 | 131 / 2,368 / 93 | −0.0359 | −0.0660 to −0.0062 |
 
-Neither apparent gain repeated. Position 32 remains uncertain. Position 57 favored cashing. TachiAI also favored cashing at both positions, by 0.0075 and 0.0370 points respectively in 46,656 fresh paired rollouts per position. Keep the 1-ply correction unchanged. These selected cases cannot establish its playing strength over complete games.
+Neither apparent gain repeated. Position 32 remains uncertain. Position 57 favored cashing. The independent referee also favored cashing at both positions, by 0.0075 and 0.0370 points respectively in 46,656 fresh paired rollouts per position. Keep the 1-ply correction unchanged. These selected cases cannot establish its playing strength over complete games.
 
 ### Reproduce the paired games
 
-Use the pinned assets from the developer setup and Python 3.13 or later with NumPy. Set `ARCHIVES` as for the live study. Preserve the earlier split manifests, legal-move probe and TachiAI binary under `centered-cube-126-02`. Run from the checkout root with the verified NeonGammon and PureTD assets in the environment. Use a fresh ignored directory, write the plan and [reserve the Mac](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac) first.
+Use the pinned assets from the developer setup and Python 3.13 or later with NumPy. Set `ARCHIVES` as for the live study. Preserve the earlier split manifests, legal-move probe and referee binary under `centered-cube-126-02`. Run from the checkout root with the verified NeonGammon and PureTD assets in the environment. Use a fresh ignored directory, write the plan and [reserve the Mac](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac) first.
 
 ```sh
 cargo test --locked --release -p neondojo --lib cash_strength --no-run
@@ -304,18 +302,18 @@ The driver stores game scores, action and checker history digests, pre-roll samp
 
 ### Reproduce the opponent comparison
 
-For `centered-cube-126-07`, build the test executable as above. Use a separate `DATA` directory with a reserved plan. The runner needs the same licensed TachiAI weights and Bebop data as the referee in `$ARCHIVES/centered-cube-126-02/review.json`. Both home variables default to `/Applications/BGBlitz`. If you override the installation, set `BGBLITZ_HOME` and `NEONDOJO_BGBLITZ_HOME` to the same directory.
+For `centered-cube-126-07`, build the test executable as above. Use a separate `DATA` directory with a reserved plan. The runner needs the same licensed weights and bearoff data as the referee in `$ARCHIVES/centered-cube-126-02/review.json`. The runner and the referee must use the same installation.
 
 ```sh
 python3 tools/neongammon/stage12_opponents.py games "$DATA" "$ARCHIVES" "$RUNNER"
 python3 tools/neongammon/stage12_opponents.py audit "$DATA" "$ARCHIVES" "$RUNNER"
 ```
 
-The four stream ranges start at 1260700000, 1260740000, 1260750000 and 1260760000 in the order TachiAI 1 ply, TachiAI 2 ply, Stage 12 at 2 ply and TachiAI 3 ply. The driver locks the plan, study scripts, executable, TachiAI files, ranges and bootstrap seed in `inputs.json` before play. It hashes the completed game files in `shards.json` before scoring. For an existing archive, run only `audit` with its original runner and scripts. This rechecks the inputs, recomputes all scores and intervals from disk and compares them with `results.json`.
+The four stream ranges start at 1260700000, 1260740000, 1260750000 and 1260760000 in the order shown in the [opponent table](#cross-family-and-deeper-opponents). The independent opponent plays at 1 ply and 2 ply, followed by Stage 12 at 2 ply and the independent opponent at 3 ply. The driver locks the plan, study scripts, executable, opponent files, ranges and bootstrap seed in `inputs.json` before play. It hashes the completed game files in `shards.json` before scoring. For an existing archive, run only `audit` with its original runner and scripts. This rechecks the inputs, recomputes all scores and intervals from disk and compares them with `results.json`.
 
 ### Reproduce the timing study
 
-Use the test executable built above with the verified NeonGammon and PureTD assets. Keep the 12.5 and 12.6 exclusion manifests, the live histories and tools from 02, and the 05–07 game archives under `ARCHIVES`. The timing driver uses these archives to check for repeated positions. It also checks the TachiAI referee against the installation recorded in 02.
+Use the test executable built above with the verified NeonGammon and PureTD assets. Keep the 12.5 and 12.6 exclusion manifests, the live histories and tools from 02, and the 05–07 game archives under `ARCHIVES`. The timing driver uses these archives to check for repeated positions. It also checks the independent referee against the installation recorded in 02.
 
 For a new run, reserve the Mac with a separate plan in an ignored `DATA` directory. Run from the checkout root with NumPy and Python 3.13 or later.
 

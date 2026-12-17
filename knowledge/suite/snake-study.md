@@ -56,7 +56,7 @@ In the generated specialist sample, 214 of 3,200 positions met the rule and 177 
 
 # Does the gain extend to prime holders?
 
-TachiAI compared selected moves with 432 cubeless trials per disagreement, using common dice, 1-ply checker play and a cutoff of 14 half-moves. Both group estimates include agreements.[^rollouts]
+An independent referee compared selected moves with 432 cubeless trials per disagreement, using common dice, 1-ply checker play and a cutoff of 14 half-moves. Both group estimates include agreements.[^rollouts]
 
 On 200 synthetic bar positions the narrow rule scored −21.56 PR relative to original Stage 12 (95% interval −25.32 to −17.88). On 200 prime holders the change was +0.65 PR (95% interval −0.75 to +2.30). Only 14 prime holders had an opposing checker on the bar, and ten of those changed moves. The prime-holder result leaves the risk on those boards unresolved. Keep these cases separate when evaluating [specialist training](../neongammon/training.md).[^synthetic][^decision]
 

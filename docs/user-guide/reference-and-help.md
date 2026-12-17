@@ -133,7 +133,6 @@ indicator at the bottom of the main window to open **Settings → Engines**.
 | GNU Backgammon (GNUbg) | Optional. If you choose GNUbg, click [**Check installation**](settings-and-extras.md#engines-on-this-computer). If the check passes but a game against GNUbg fails to start, verify that GNUbg includes embedded Python. |
 | NeonGammon | Open a complete copy of **NeonDojo.app** with its bundled engine files. For a source build see [bundled assets](../neongammon-native.md#bundled-assets). |
 | PureTD | Check the [three required files and their location](../reference/settings.md#puretd). |
-| TachiAI | Check the [BGBlitz installation](../reference/settings.md#tachiai). |
 | All engine work is waiting | Finish or cancel the current [benchmark](settings-and-extras.md#benchmark). For a long analysis, check progress and scope before starting another job. |
 
 If the problem persists, record the steps, the exact message and the version

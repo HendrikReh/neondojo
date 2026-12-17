@@ -60,7 +60,7 @@ You can [read those moves now](#candidate-moves). If the right side says
 4. Click **Start**. Keep using the app while it works. When the job finishes,
    check the engine and depth shown in **Displayed analysis**.
 
-[![The options row below Analyze with NeonGammon, 2-ply, Entire match and Start on the far right](images/analysis-options.webp)](images/analysis-options.webp)
+[![Analysis options with 2-ply and Entire match selected, the time estimate and Start](images/analysis-options.webp)](images/analysis-options.webp)
 
 For just one roll, use **Checker → Candidate moves → Recalculate position**.
 For a folder of games, use [bulk analysis](library.md#bulk-actions).
@@ -280,7 +280,7 @@ two moves look close and you want to test how often each succeeds.
 1. In **Candidate moves** or **Compare moves**, click **Roll out selected moves**.
    Choose two different legal plays. For a cube question, start with
    **Roll out cube decision** on the **Cube** tab.
-2. Select **NeonGammon**, **TachiAI** or **PureTD**. For a first run leave
+2. Select **NeonGammon** or **PureTD**. For a first run leave
    the proposed settings alone. Checker trials normally play to the end.
    A truncated trial stops early and evaluates the remaining position.
 3. Click **Start rollout**. You can close the panel and return via the

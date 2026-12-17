@@ -45,8 +45,8 @@ sources:
     author: "human:HendrikReh"
     last_modified: "2026-12-16T15:38:48Z"
   - id: referee
-    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neondojo-tachiai/examples/stage124_referee.rs#L64"
-    title: "TachiAI depth for grading all legal plays"
+    resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage124.md#frozen-protocol"
+    title: "Independent referee depth for grading all legal plays"
     author: "human:HendrikReh"
     last_modified: "2026-12-16T15:38:48Z"
 ---
@@ -68,7 +68,7 @@ Neither sample exercised [Snake](../suite/snake-study.md). The GNUbg result meet
 
 In a separate 1,024-game study, Stage 12.6 and original Stage 12 chose the same moves on all 38,343 retained decisions. GNUbg at native 2-ply gave 0.6621 PR (95% interval 0.6313 to 0.6933). No natural Snake decisions survived the filters.[^matched][^controls]
 
-On the same 2,048 sampled decisions, GNUbg at native 2-ply gave **0.7142 PR** and TachiAI at 2-ply gave **1.3051 PR** (TachiAI 95% interval 1.1294 to 1.4981). The target depends on who grades the moves. Keep [local verification](../playbooks/verification.md) separate from the evidence for adopting a route.[^matched][^sample][^referee]
+On the same 2,048 sampled decisions, GNUbg at native 2-ply gave **0.7142 PR** and a second 2-ply referee gave **1.3051 PR** (95% interval 1.1294 to 1.4981). The target depends on who grades the moves. Keep [local verification](../playbooks/verification.md) separate from the evidence for adopting a route.[^matched][^sample][^referee]
 
 [Metrics and evidence](index.md) · [All topics](../index.md)
 
@@ -79,4 +79,4 @@ On the same 2,048 sampled decisions, GNUbg at native 2-ply gave **0.7142 PR** an
 [^matched]: NeonDojo · [Matched referee scores for Stage 12 and 12.6](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#december-16-2026-results) · `docs/development/stage126.md`
 [^controls]: PureTD · [Raw checker sample and referee dependence](https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#decisions-already-made) · `experiments/suite/README.md`
 [^sample]: NeonDojo · [Selecting the matched checker sample](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/tools/neongammon/stage126.py#L331) · `tools/neongammon/stage126.py`
-[^referee]: NeonDojo · [TachiAI depth for grading all legal plays](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neondojo-tachiai/examples/stage124_referee.rs#L64) · `crates/neondojo-tachiai/examples/stage124_referee.rs`
+[^referee]: NeonDojo · [Independent referee depth for grading all legal plays](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage124.md#frozen-protocol) · `docs/development/stage124.md`

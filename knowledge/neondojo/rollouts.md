@@ -30,7 +30,7 @@ A local rollout records extra evidence for one decision. [Displayed analysis](an
 | Which checker play is better? | **Roll out selected moves** accepts two distinct legal plays, including omitted alternatives. The default is 1,296 full games per play at 2-ply.[^analysis] |
 | Should the player double? | **Roll out cube decision** starts from a legal offer. The default is 360 trials with five half-moves of truncation and 1-ply play.[^analysis] |
 
-Check the money rules first. A MAT file with unspecified beaver rules can prevent a run. In checker comparisons, an approximate 95% interval spanning zero yields **Too close to call**. NeonDojo combines independent standard errors for [NeonGammon](../neongammon/rollouts.md) and uses paired trial differences for [PureTD](../puretd/rollouts.md) and TachiAI.[^analysis]
+Check the money rules first. A MAT file with unspecified beaver rules can prevent a run. In checker comparisons, an approximate 95% interval spanning zero yields **Too close to call**. NeonDojo combines independent standard errors for [NeonGammon](../neongammon/rollouts.md) and uses paired trial differences for [PureTD](../puretd/rollouts.md).[^analysis]
 
 [NeonDojo](index.md) · [All topics](../index.md)
 

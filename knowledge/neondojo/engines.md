@@ -51,7 +51,7 @@ sources:
     last_modified: "2026-12-15T15:52:53Z"
 ---
 
-NeonGammon is the built-in default. PureTD runs as a separate embedded engine. GNUbg and TachiAI require local installations. **Settings → Analysis** and **Settings → Playing** set independent defaults for future work. Engine capabilities and thread choices depend on the operation.[^dojo][^provider][^config][^settings]
+NeonGammon is the built-in default. PureTD runs as a separate embedded engine. GNUbg requires a local installation. **Settings → Analysis** and **Settings → Playing** set independent defaults for future work. Engine capabilities and thread choices depend on the operation.[^dojo][^provider][^config][^settings]
 
 # Choose the evidence
 
