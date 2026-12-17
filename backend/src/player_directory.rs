@@ -10,8 +10,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod common;
 mod comparison;
 mod xg;
+pub use common::CommonDecisions;
+use common::DecisionSource;
 pub use comparison::{RatingComparison, compare_ratings};
 pub use xg::XgReference;
 pub(crate) use xg::xg_reference;
@@ -81,12 +84,14 @@ pub struct PlayerRating {
 
 /// Unrounded losses in rating units, including any one-point multiplier.
 /// Kept in process so comparisons use exactly the same inputs as the full profile.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct RatingContribution {
     side: i16,
     loss: f64,
     checker_loss: Option<f64>,
     checker_decisions: i64,
+    source: Option<DecisionSource>,
+    multiplier: f64,
 }
 
 /// One fully analyzed match of the player, for a rating trend.
@@ -335,16 +340,19 @@ impl RatingLoss {
 impl RatingTotals {
     // Both the history builder and the comparison feed sides grouped by match.
     fn include(&mut self, point: &PlayerRatingPoint) {
-        let c = point.contribution;
-        self.overall.include(c.loss, point.decisions);
-        if self.last_match != Some(point.match_id) {
+        self.add(point.match_id, point.decisions, &point.contribution);
+    }
+
+    fn add(&mut self, id: Uuid, decisions: i64, c: &RatingContribution) {
+        self.overall.include(c.loss, decisions);
+        if self.last_match != Some(id) {
             self.matches += 1;
-            self.last_match = Some(point.match_id);
+            self.last_match = Some(id);
         }
         if let Some(checker) = c.checker_loss {
             self.checker.include(checker, c.checker_decisions);
             self.cube
-                .include(c.loss - checker, point.decisions - c.checker_decisions);
+                .include(c.loss - checker, decisions - c.checker_decisions);
         }
     }
 
@@ -374,6 +382,7 @@ impl RatingHistory {
     /// job saved none; older jobs keep only totals and cannot be split.
     pub(super) fn add(
         &mut self,
+        job: Uuid,
         match_id: Uuid,
         side: i16,
         result: &serde_json::Value,
@@ -393,6 +402,12 @@ impl RatingHistory {
         let loss = player.normalized_equity_loss * rating.multiplier;
         let checker_loss =
             checker_loss.map(|saved| saved.min(player.normalized_equity_loss) * rating.multiplier);
+        let raw = &result["players"][side as usize];
+        let source = raw["checker_decisions"]
+            .as_u64()
+            .zip(raw["cube_decisions"].as_u64())
+            .and_then(|(checker, cube)| checker.checked_add(cube))
+            .map(|expected| DecisionSource::Local { job, expected });
         let point = PlayerRatingPoint {
             match_id,
             date,
@@ -408,6 +423,8 @@ impl RatingHistory {
                 loss,
                 checker_loss,
                 checker_decisions: checker_count,
+                source,
+                multiplier: rating.multiplier,
             },
         };
         self.totals

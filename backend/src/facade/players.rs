@@ -12,6 +12,20 @@ use crate::player_insights::{
 use uuid::Uuid;
 
 impl BackendFacade {
+    /// Recompute comparison totals using the decisions counted by every selected profile.
+    pub fn compare_common_decisions(
+        &self,
+        request: player_directory::CommonDecisions,
+    ) -> FacadeFuture<'_, player_directory::RatingComparison> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            self.state
+                .library()
+                .read(move |db| Ok(request.calculate(db)?))
+                .await
+        })
+    }
+
     /// Match saved external XG analyses to this player's eligible history.
     pub fn xg_reference<'a>(
         &'a self,
