@@ -297,6 +297,10 @@ The [Stage 12.6 comparison](development/stage126.md) keeps the original contact 
 
 The [4-ply investigation](development/stage12-latency.md) compares the original engine with grouped neural evaluation at the last checker decision. On 32 ordinary games, grouping reduced total checker time by 8.4%. The slow 213-play position still took 33–34 seconds. The optimization preserves search depth and leaves the cube analysis path unchanged.
 
+### Shared contact games
+
+The [shared game protocol](development/suite-contact-games.md) defines the training, validation and sealed test games for the next contact study. It explains how to check both board orientations, every legal alternative and the pre-roll cube histories before labelling any positions.
+
 ### Snake specialists and selective double review
 
 The specialists and the double review are opt-in. Set `NEONDOJO_NEONGAMMON_MODEL` before launching the executable directly. The Finder launcher always selects `stage12`. Each experimental profile needs only the matching weight file in addition to the Stage 12 assets. Set the corresponding variable to its local path. These files stay outside the app bundle and Git. A missing or mismatched checkpoint fails the probe.
