@@ -1,7 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title description">
-  <title id="title">NeonDojo — Backgammon study &amp; play</title>
-  <desc id="description">A turquoise torii gate frames a pink checker above the NeonDojo name. On the right, two dice show a 3–1 roll on a backgammon board.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="title description">
+  <title id="title">NeonDojo</title>
+  <desc id="description">Backgammon study &amp; play. A turquoise torii gate frames a pink checker beside the NeonDojo name, a backgammon board and a roll of 3-1.</desc>
   <defs>
     <linearGradient id="base" x2="1" y2=".3">
       <stop stop-color="#0a292d"/>
@@ -20,6 +19,10 @@
       <stop stop-color="#7ffff0"/>
       <stop offset="1" stop-color="#29ebd1"/>
     </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
     <!-- Custom lettering. The repeated lowercase forms share their outlines. -->
     <path id="o" fill-rule="evenodd" d="M37 1C15 1 0-14 0-36S15-73 37-73 74-58 74-36 59 1 37 1ZM37-15C48-15 55-23 55-36S48-57 37-57 19-49 19-36 26-15 37-15Z"/>
     <path id="n" d="M0 0V-71H18V-61C23-69 31-73 42-73 59-73 69-62 69-42V0H50V-39Q50-56 36-56C25-56 19-49 19-37V0Z"/>
@@ -58,7 +61,7 @@
       <path transform="translate(566)" d="M0 24 10 0 20 24M4 16H16"/>
       <path transform="translate(596)" d="M0 0 10 13 20 0M10 13V24"/>
     </g>
-    <linearGradient id="falloff" gradientUnits="userSpaceOnUse" x1="654" x2="815">
+    <linearGradient id="falloff" gradientUnits="userSpaceOnUse" x1="599" y1="229" x2="702" y2="190">
       <stop stop-color="white" stop-opacity="0"/>
       <stop offset="1" stop-color="white"/>
     </linearGradient>
@@ -73,10 +76,10 @@
       <stop stop-color="#ff45a4" stop-opacity="0.3"/>
       <stop offset="1" stop-color="#ff45a4" stop-opacity=".16"/>
     </linearGradient>
-    <filter id="railLight" filterUnits="userSpaceOnUse" x="-10" y="-50" width="720" height="100">
+    <filter id="railLight" filterUnits="userSpaceOnUse" x="-50" y="-50" width="760" height="100">
       <feGaussianBlur stdDeviation="7"/>
     </filter>
-    <path id="spike" d="M-53 0H53L0 486Z" stroke-width="1.5" stroke-opacity="0.6"/>
+    <path id="spike" d="M-53 0H53L0 526Z" stroke-width="1.5" stroke-opacity="0.6"/>
     <radialGradient id="shadow">
       <stop offset=".46" stop-color="#010215" stop-opacity=".95"/>
       <stop offset="1" stop-color="#020214" stop-opacity="0"/>
@@ -194,52 +197,68 @@
     </pattern>
     <linearGradient id="tide" x2="0" y2="1">
       <stop stop-color="white" stop-opacity=".19"/>
-      <stop offset=".22" stop-color="white" stop-opacity="0"/>
-      <stop offset=".77" stop-color="white" stop-opacity="0"/>
+      <stop offset=".265" stop-color="white" stop-opacity="0"/>
+      <stop offset=".74" stop-color="white" stop-opacity="0"/>
       <stop offset="1" stop-color="white" stop-opacity=".16"/>
     </linearGradient>
     <mask id="shore">
       <rect width="1280" height="640" fill="url(#tide)"/>
     </mask>
   </defs>
-
-  <rect width="1280" height="640" fill="url(#base)"/>
-  <ellipse cx="273" cy="135" rx="568" ry="428" fill="url(#halo)"/>
-  <ellipse cx="174" cy="604" rx="552" ry="352" fill="url(#berry)"/>
-  <ellipse cx="1160" cy="45" rx="624" ry="500" fill="url(#berry)"/>
-  <ellipse cx="1120" cy="625" rx="480" ry="308" fill="url(#halo)"/>
-  <rect width="1280" height="640" fill="url(#seigaiha)" mask="url(#shore)" opacity=".8"/>
-
-  <!-- A close-up of one quadrant of the board. -->
-  <g mask="url(#fade)">
-    <g transform="translate(599 205) scale(1.16) matrix(.94 -.30 .41 .69 0 0)">
-      <path d="M-320 0H672V800H-320Z" fill="#09212b"/>
-      <use xlink:href="#spike" x="56" fill="url(#cyanPoint)" stroke="#29ebd1"/>
-      <use xlink:href="#spike" x="168" fill="url(#rosePoint)" stroke="#ff45a4"/>
-      <use xlink:href="#spike" x="280" fill="url(#cyanPoint)" stroke="#29ebd1"/>
-      <use xlink:href="#spike" x="392" fill="url(#rosePoint)" stroke="#ff45a4"/>
-      <use xlink:href="#spike" x="504" fill="url(#cyanPoint)" stroke="#29ebd1"/>
-      <use xlink:href="#spike" x="616" fill="url(#rosePoint)" stroke="#ff45a4"/>
-      <path d="M0-34H700V0H0Z" fill="#0b212a"/>
-      <path d="M0-34H700M0 0H700" stroke="#277c8c" stroke-width="2"/>
-      <path d="M0-6H700" stroke="#2ddaca" stroke-width="6" filter="url(#railLight)"/>
-      <path d="M0-6H700" stroke="#affff9" stroke-width="2"/>
-      <ellipse cx="168" cy="153" rx="117" ry="247" fill="url(#mintLight)"/>
-      <ellipse cx="392" cy="102" rx="117" ry="196" fill="url(#pinkLight)"/>
-      <use xlink:href="#mint" x="168" y="51"/>
-      <use xlink:href="#mint" x="168" y="153"/>
-      <use xlink:href="#mint" x="168" y="255"/>
-      <use xlink:href="#pink" x="392" y="51"/>
-      <use xlink:href="#pink" x="392" y="153"/>
+  <g>
+    <rect width="1280" height="640" fill="url(#base)"/>
+    <ellipse cx="107" cy="159" rx="530" ry="406" fill="url(#halo)"/>
+    <ellipse cx="273" cy="655" rx="420" ry="268" fill="url(#berry)"/>
+    <ellipse cx="1120" cy="18" rx="610" ry="480" fill="url(#berry)"/>
+    <ellipse cx="1030" cy="645" rx="500" ry="272" fill="url(#halo)"/>
+    <rect width="1280" height="640" fill="url(#seigaiha)" mask="url(#shore)" opacity="0.8"/>
+    <!-- A close-up of one quadrant of the board. -->
+    <g mask="url(#fade)">
+      <g transform="matrix(1.055 -.339 .455 .80 565 259)">
+        <path d="M-300 0H672V810H-300Z" fill="#09212b"/>
+        <use xlink:href="#spike" x="56" fill="url(#cyanPoint)" stroke="#29ebd1"/>
+        <use xlink:href="#spike" x="168" fill="url(#rosePoint)" stroke="#ff45a4"/>
+        <use xlink:href="#spike" x="280" fill="url(#cyanPoint)" stroke="#29ebd1"/>
+        <use xlink:href="#spike" x="392" fill="url(#rosePoint)" stroke="#ff45a4"/>
+        <use xlink:href="#spike" x="504" fill="url(#cyanPoint)" stroke="#29ebd1"/>
+        <use xlink:href="#spike" x="616" fill="url(#rosePoint)" stroke="#ff45a4"/>
+        <path d="M-40-34H700V0H-40Z" fill="#0b212a"/>
+        <path d="M-40-34H700M-40 0H700" stroke="#277c8c" stroke-width="2"/>
+        <path d="M-40-6H700" stroke="#2ddaca" stroke-width="6" filter="url(#railLight)"/>
+        <path d="M-40-6H700" stroke="#affff9" stroke-width="2"/>
+        <ellipse cx="168" cy="153" rx="117" ry="247" fill="url(#mintLight)"/>
+        <ellipse cx="392" cy="102" rx="117" ry="196" fill="url(#pinkLight)"/>
+        <use xlink:href="#mint" x="168" y="51"/>
+        <use xlink:href="#mint" x="168" y="153"/>
+        <use xlink:href="#mint" x="168" y="255"/>
+        <use xlink:href="#pink" x="392" y="51"/>
+        <use xlink:href="#pink" x="392" y="153"/>
+      </g>
     </g>
+    <use xlink:href="#die3" transform="translate(1013 390) scale(.97)"/>
+    <use xlink:href="#die1" transform="translate(1163 415) scale(.95)"/>
+    <!-- The standalone mark is embedded so the SVG also works as an image. -->
+    <g transform="translate(210.4 44) scale(1.2)">
+      <!-- Checker as rising sun -->
+      <g filter="url(#glow)">
+        <circle cx="128" cy="126" r="50" fill="#ff4fa3"/>
+        <circle cx="128" cy="126" r="33" fill="none" stroke="#091013" stroke-opacity=".32" stroke-width="5"/>
+      </g>
+      <!-- Board edge -->
+      <rect x="40" y="214" width="176" height="6" rx="3" fill="#3df2e0" opacity=".55"/>
+      <!-- Torii: pillars are backgammon points -->
+      <g fill="#3df2e0" filter="url(#glow)">
+        <path d="M79 72 L96 212 L60 212 Z"/>
+        <path d="M177 72 L196 212 L160 212 Z"/>
+        <rect x="52" y="102" width="152" height="13" rx="3"/>
+        <rect x="121" y="80" width="14" height="24"/>
+        <path d="M26 54 Q128 80 230 54 L224 74 Q128 98 32 74 Z"/>
+      </g>
+    </g>
+    <g transform="translate(74 436) scale(.928)">
+      <use xlink:href="#neon" fill="url(#ice)"/>
+      <use xlink:href="#dojo" x="339" fill="#f2fbf9"/>
+    </g>
+    <use xlink:href="#caption" transform="translate(76 488) scale(.936)"/>
   </g>
-  <use xlink:href="#die3" transform="translate(991 442) scale(.97)"/>
-  <use xlink:href="#die1" transform="translate(1150 462) scale(0.95)"/>
-
-  <image xlink:href="neondojo-logo-transparent.svg" x="224" y="29.75" width="320" height="320"/>
-  <g transform="translate(65.25 448) scale(1.02)">
-    <use xlink:href="#neon" fill="url(#ice)"/>
-    <use xlink:href="#dojo" x="339" fill="#f2fbf9"/>
-  </g>
-  <use xlink:href="#caption" transform="translate(66.76 511) scale(1.03)"/>
 </svg>
