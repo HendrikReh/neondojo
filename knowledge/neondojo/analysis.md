@@ -4,13 +4,21 @@ title: "Displayed analysis and missing results"
 description: "Explain which source drives a decision, how comparison works and why a result can be partial."
 tags: [neondojo, analysis, comparison, coverage]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: analysis
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/analysis.md#displayed-analysis"
     title: "Analysis scope, source selection and evidence"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: catalog
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/analysis.rs#L221"
     title: "Analysis catalog, import and rollout entry points"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T08:01:09Z"
 ---
 
 **Displayed analysis** is a persistent per-match selection. It controls Checker, Cube, Statistics, history colors and new [flashcards](study.md). **Automatic** prefers a complete current whole-match result, then meaningful imported evidence, then a completed scoped or partial analysis. Time and identity break ties. Selecting an entry explicitly preserves its gaps.[^analysis][^catalog]

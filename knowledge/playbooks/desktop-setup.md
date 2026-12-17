@@ -4,46 +4,76 @@ title: "Set up the two embedded engines"
 description: "Check the build pin, wheel data and PureTD exports when a desktop engine cannot initialize."
 tags: [neondojo, neongammon, puretd, setup, assets]
 generated: { by: "codex/gpt-6", at: "2026-12-16T16:43:13Z" }
+status: stable
+stale_after: "2027-01-15T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: dojo
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/README.md"
     title: "NeonDojo overview and requirements"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:40:10Z"
   - id: native
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#developer-setup"
     title: "Native NeonGammon integration and experiments"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:38:48Z"
   - id: build
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/Cargo.toml#L23"
     title: "Backend dependency pins"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T21:27:02Z"
   - id: engine-build
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/Cargo.toml#L10"
     title: "Native NeonGammon dependency pins"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T08:08:54Z"
   - id: pin
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision"
     title: "PureTD build revision"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T21:27:02Z"
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md#reserve-the-mac"
     title: "NeonGammonSuite experiment register"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: wheel
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/wheel-macos-arm64.sha256"
     title: "NeonGammon wheel manifest"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T10:01:04Z"
   - id: ngassets
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/native.rs#L145"
     title: "NeonGammon asset resolution"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: digests
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/assets.sha256"
     title: "PureTD asset manifest"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T21:27:02Z"
   - id: settings
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/settings.md#puretd"
     title: "Engine settings, profiles and conventions"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: bundle-check
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/check_release_bundle.sh"
     title: "Packaged engine file checks"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T10:01:04Z"
   - id: launch12
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/Stage12.command"
     title: "Disposable Stage 12 launcher"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T08:08:54Z"
   - id: profile
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/neongammon.rs"
     title: "NeonGammon snapshots and fingerprint checks"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
 ---
 
 Use this checklist for a source build on Apple Silicon macOS. The build needs Rust, Xcode with Metal and the sibling PureTD crates. Local packaging can finish even when it cannot find one or both sets of engine assets.[^dojo][^native][^bundle-check]

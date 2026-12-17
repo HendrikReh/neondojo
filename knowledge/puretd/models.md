@@ -4,22 +4,36 @@ title: "Model families and Prob5 perspective"
 description: "Identify which model predicts a win probability, nested outcomes or a money equity and whose value it returns."
 tags: [puretd, prob5, equity, models]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: training
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/training-guide.md#2-model-families--ply-numbering"
     title: "PureTD model families and training"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-10T20:11:13Z"
   - id: encoding
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/encoding.py#L134"
     title: "Perspective and cube features"
+    author: "human:alexstrehl"
+    last_modified: "2026-10-15T04:18:01Z"
   - id: prob5
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-nn/src/prob5.rs#L205"
     title: "Probability clamps, equity and perspective"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-06T22:16:50Z"
   - id: stage
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/stage12.rs#L191"
     title: "Stage 12 afterstates and money eligibility"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: presets
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/expectimax/types.rs#L645"
     title: "Search presets and cube values"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T15:44:07Z"
 ---
 
 PureTD uses different outputs for different objectives. Start from the [on-roll board](boards.md). The cubeful encoder adds four values to the 196 checker features for centered, own and opposing cube ownership and the cube-action phase.[^training][^encoding]

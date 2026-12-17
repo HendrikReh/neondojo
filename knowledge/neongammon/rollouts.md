@@ -4,19 +4,31 @@ title: "Stratified rollouts and trial perspective"
 description: "Follow a checker or cube trial from its starting board through variance reduction and stopping."
 tags: [neongammon, rollout, dice, variance]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: ngroll
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/docs/rollout.md#4-variance-reduction-vr"
     title: "Trial phases and rollout statistics"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-06T08:48:17Z"
   - id: engine
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/docs/engine.md"
     title: "Standalone evaluator behavior and filters"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-08T12:06:31Z"
   - id: trial
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/cpp/src/rollout_trial.cpp#L319"
     title: "C++ trial and variance reduction"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-06T08:57:39Z"
   - id: dice
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/cpp/src/rollout_dice.cpp"
     title: "Stratified dice and multiplicities"
+    author: "human:HendrikReh"
+    last_modified: "2026-11-30T10:06:07Z"
 ---
 
 A full rollout plays through to the result or an eligible shortcut such as a pass or [bearoff lookup](bearoff.md). A truncated rollout evaluates the remaining position at a configured half-move horizon. Record the trial count, seed, horizon, play settings and standard error with the estimate.[^ngroll][^engine]

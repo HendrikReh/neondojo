@@ -4,13 +4,21 @@ title: "Coordinate a suite experiment"
 description: "Use the shared register, reserve the Mac and keep training, evaluation and adoption decisions separate."
 tags: [suite, puretd, neongammon, neondojo, training, experiments]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-01-15T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md#reserve-the-mac"
     title: "NeonGammonSuite experiment register"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: queue
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/tools/suite_queue.py#L79"
     title: "Shared Mac reservation commands"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
 ---
 
 Use the current PureTD `experiments/suite/README.md` to choose work. The [desktop build pin](desktop-setup.md) can predate the queue tool. Its SQLite reservation is shared across worktrees under one Mac account. The tool records ownership and evidence. Workers run separately.[^register][^queue]

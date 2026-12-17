@@ -4,31 +4,51 @@ title: "Performance rating and decision counts"
 description: "Interpret Classic and XG-style PR and compare analysis profiles on the same rated player sides."
 tags: [neondojo, metrics, pr, rating, xg]
 generated: { by: "codex/gpt-6", at: "2026-12-16T18:29:35Z" }
+status: stable
+stale_after: "2027-01-15T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: results
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/user-guide/reading-results.md#player-statistics"
     title: "Interpreting ratings and loss rates"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T16:02:36Z"
   - id: pr
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/match_analysis.rs#L25"
     title: "Rating calculation and profile labels"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: analysis
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/analysis.md"
     title: "Analysis scope, source selection and evidence"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: settings
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/settings.md#pr-calculation"
     title: "Engine settings, profiles and conventions"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: xg
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/match_analysis/xg.rs#L43"
     title: "XG-style decision counts and match multiplier"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: profile
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/reference/library.md#player-database"
     title: "Player database and comparison groups"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:46:56Z"
   - id: sides
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/backend/src/player_directory/comparison.rs#L11"
     title: "Intersecting rated sides and accumulating each profile separately"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:46:56Z"
   - id: display
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neondojo-desktop/src/workspaces/players/comparison.rs#L8"
     title: "Profile filters and PR display precision"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:46:56Z"
 ---
 
 Performance rating (PR) measures normalized equity lost per rated decision. Lower is better. At the usual scale, losing 1.000 across 100 counted decisions gives PR 5. Loss rate can include a different set of analyzed decisions. Check [eligibility](../neondojo/play.md) and complete [match coverage](../neondojo/analysis.md) first.[^results][^pr][^analysis]
