@@ -3,11 +3,12 @@ type: Metric
 title: "Centered Jacoby offers in Stage 12"
 description: "Separate offers from responses and distinguish the hypothetical rollout sample from the replay of recorded cube histories."
 tags: [metrics, neondojo, stage12, jacoby, cube]
-generated: { by: "codex/gpt-6", at: "2026-12-16T18:07:08Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T06:54:07Z" }
 status: stable
-stale_after: "2027-01-15T22:00:50Z"
+stale_after: "2027-01-16T07:52:40Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
 sources:
   - id: stage126
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/stage126.md#direct-money-cube"

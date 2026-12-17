@@ -3,11 +3,12 @@ type: Reference
 title: "Engine profiles and local measurements"
 description: "Separate the engine selected for analysis, live play, a timing benchmark or a paired duel."
 tags: [neondojo, engines, configuration, benchmarks]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T06:54:07Z" }
 status: stable
-stale_after: "2027-01-15T22:00:50Z"
+stale_after: "2027-01-16T07:52:40Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
 sources:
   - id: dojo
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/README.md"

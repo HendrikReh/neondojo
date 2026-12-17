@@ -3,11 +3,12 @@ type: Reference
 title: "Saved and local position rollouts"
 description: "Choose a checker comparison or cube experiment and interpret its uncertainty alongside imported evidence."
 tags: [neondojo, rollouts, checker, cube]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T06:54:07Z" }
 status: stable
-stale_after: "2027-03-16T22:00:50Z"
+stale_after: "2027-03-17T07:52:40Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
 sources:
   - id: analysis
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/analysis.md#position-rollouts"

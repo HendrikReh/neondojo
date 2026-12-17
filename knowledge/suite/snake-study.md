@@ -3,11 +3,12 @@ type: Reference
 title: "Snake routing in the Stage 12.6 study"
 description: "Distinguish the offline opponent-bar rule from the deployed specialist and interpret its sampling limits."
 tags: [suite, neondojo, neongammon, stage12, snake, evidence]
-generated: { by: "codex/gpt-6", at: "2026-12-16T18:29:35Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T06:54:07Z" }
 status: stable
-stale_after: "2027-01-15T22:00:50Z"
+stale_after: "2027-01-16T07:52:40Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
 sources:
   - id: bar
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/stage126.py#L42"
