@@ -2,6 +2,26 @@
 
 ## 2026-12-17
 
+### Contact 03 development games and replay
+
+* Recorded the [completed training review and development games](suite/contact-study.md#why-did-contact-03-stop-after-training). Both candidates stopped before independent qualification. The [replay](suite/contact-study.md#what-did-the-contact-03-replay-show) used the original positions.
+
+### Source snapshots
+
+* [NeonDojo at `bdc741a2b1bb`](https://github.com/HendrikReh/neondojo/tree/bdc741a2b1bb2530376d8e8ab6cb120791492fd6)
+* [NeonGammon at `7ffeac9c980c`](https://github.com/HendrikReh/neongammon/tree/7ffeac9c980c6970dabaf26dc79e05a0ef14a18c)
+* [PureTD at `a9115ba09af6`](https://github.com/HendrikReh/puretd/tree/a9115ba09af6918447adff1185d37acc416e4394)
+
+### Contact 02 results and Contact 03 proposal
+
+* Explained [why Contact 02 stopped before training](suite/contact-study.md#why-did-contact-02-stop-before-training) and which games remain sealed. Separated the [proposed Contact 03 review budget](suite/contact-study.md#what-would-contact-03-test) from measured results.
+
+### Source snapshots
+
+* [NeonDojo at `bdc741a2b1bb`](https://github.com/HendrikReh/neondojo/tree/bdc741a2b1bb2530376d8e8ab6cb120791492fd6)
+* [NeonGammon at `7ffeac9c980c`](https://github.com/HendrikReh/neongammon/tree/7ffeac9c980c6970dabaf26dc79e05a0ef14a18c)
+* [PureTD at `135fa130a155`](https://github.com/HendrikReh/puretd/tree/135fa130a155e9061592db3f5ffa0477c79b988b)
+
 ### Contact 01 replay and proposed follow-up
 
 * Separated the [retrospective estimates](suite/contact-study.md#what-did-the-replay-explain) from the original strength test and outlined the [Contact 02 proposal](suite/contact-study.md#what-would-contact-02-test). Both Contact 01 candidates remain stopped.

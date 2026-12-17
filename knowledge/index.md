@@ -21,8 +21,9 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | Did Stage 12.6 change the app? | [Snake selection](suite/snake-study.md) → [Centered offers](metrics/centered-offers.md) → [Desktop profile](suite/stage-12.md) |
 | Why can four-ply analysis still be slow? | [Search depth](suite/depth.md) → [Checker latency](metrics/checker-latency.md) |
 | Which games can train the contact model? | [Contact study](suite/contact-study.md) → [Experiment protocol](playbooks/experiments.md) |
-| Why did both contact candidates stop? | [Held-out results](suite/contact-study.md#why-did-both-candidates-stop) → [Playing strength](metrics/playing-strength.md) |
-| What would Contact 02 test? | [Contact 01 replay](suite/contact-study.md#what-did-the-replay-explain) → [Proposed comparison](suite/contact-study.md#what-would-contact-02-test) |
+| Why did both Contact 01 candidates stop? | [Held-out results](suite/contact-study.md#why-did-both-candidates-stop) → [Playing strength](metrics/playing-strength.md) |
+| Why did Contact 02 stop before training? | [Review results and weight limit](suite/contact-study.md#why-did-contact-02-stop-before-training) → [Contact 03 budget](suite/contact-study.md#what-would-contact-03-test) |
+| Why did Contact 03 stop after training? | [Development games](suite/contact-study.md#why-did-contact-03-stop-after-training) → [Replay](suite/contact-study.md#what-did-the-contact-03-replay-show) |
 | Does a result support adoption? | [Checker evidence](metrics/checker-benchmark.md) → [Strength gates](metrics/playing-strength.md) → [Suite protocol](playbooks/experiments.md) |
 
 ## Browse by topic
