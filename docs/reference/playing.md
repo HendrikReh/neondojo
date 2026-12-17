@@ -1,7 +1,7 @@
 # Playing
 
 For a first game, follow [the Tutor walkthrough](../user-guide/playing.md#starting-a-match).
-NeonDojo supplies live rules, dice and scoring for Two Humans, NeonGammon, PureTD and TachiAI.
+NeonDojo supplies live rules, dice and scoring for Two Humans, NeonGammon and PureTD.
 Only a GNUbg opponent needs GNU Backgammon with embedded Python. [Check your installation](../user-guide/settings-and-extras.md#engines-on-this-computer) if you choose it.
 
 - Set **playing strength** to change how well the [opponent plays](#neongammon-difficulty-presets).
@@ -14,14 +14,13 @@ Only a GNUbg opponent needs GNU Backgammon with embedded Python. [Check your ins
 
 ## Playing against an engine
 
-Choose **NeonGammon**, **GNUbg**, **PureTD**, or **TachiAI** as the bot engine:
+Choose **NeonGammon**, **GNUbg**, or **PureTD** as the bot engine.
 
 | Engine | Playing depths / options | Notes |
 | --- | --- | --- |
 | **NeonGammon** *(default)* | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)**, or 4 difficulty presets | Built into the app (5.0.0 assets). Switching to NeonGammon for a single match defaults to **2-ply**. |
 | **GNUbg** | 1–3 ply (default 1-ply) | Runs its own game loop and requires embedded Python. |
 | **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.6). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules. |
-| **TachiAI** | 1–4 ply (starts at 2-ply when selected for a single match) | Native port of BGBlitz's evaluator; requires a local BGBlitz install. Accepts or declines resignations itself. |
 
 - **2-ply + Top-2 (10 mEq):** Available for NeonGammon in **New match** (single match) or **Settings → Playing** (default for future matches, stored in the active configuration profile). In contact positions where the two leading checker plays are at most `0.010` equity apart at 2-ply, NeonGammon re-evaluates both at 3-ply and plays the better one. Races, wider gaps, and all cube decisions remain at 2-ply. Cannot be combined with a difficulty preset.
 - A paused match retains the engine, depth, preset, or Top-2 setting it started with.
@@ -128,4 +127,4 @@ New matches default to **Coach** (configurable in **Settings → Playing** along
 - **Live mode switching:** The match bar preserves your position, dice order and unconfirmed steps when you change modes. Leaving unassisted Competition in a bot match requires confirmation. Once learning aids are used, switching back keeps that match out of ratings. In Tutor mode, editing **Tutor warning threshold** rechecks any pending warning immediately.
 - **Coach interaction flow:** When Coach intercepts a checker error or missed double, choose **Continue**, press **Enter**, or click your dice again to proceed — or use **Try again** (**R**) to change the decision. **Explain** (**E**) opens the alternatives. With the default **All** setting, each double, take and drop also shows Coach feedback (confirm with **Continue**, **Enter**, or clicking the cube). When a retry replaces an earlier choice, the move history records the first attempt and its loss underneath the played row.
 - **Competition protections:** Ongoing Competition matches reopen in Playing rather than Analysis, hide pip counts, and clear cached analysis if switched into Competition mid-match. They become available for review once the match or money game finishes. Until then **Copy** is unavailable for the match in **Match database**, so no copy can be analyzed or rated ahead of it.
-- **Learning review & first-attempt PR:** Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is `500 × original normalized equity loss / native-relevant decisions` over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. NeonGammon, PureTD and TachiAI use NeonDojo PR v1. GNUbg supplies its own statistics. Incomplete coverage or no eligible choices leaves the rating blank. The match database omits PR for any match that used learning aids.
+- **Learning review & first-attempt PR:** Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is `500 × original normalized equity loss / native-relevant decisions` over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. NeonGammon and PureTD use NeonDojo PR v1. GNUbg supplies its own statistics. Incomplete coverage or no eligible choices leaves the rating blank. The match database omits PR for any match that used learning aids.

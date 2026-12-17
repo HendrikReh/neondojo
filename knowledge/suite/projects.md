@@ -4,46 +4,76 @@ title: "Which project owns a decision?"
 description: "Trace a NeonDojo analysis through NeonGammon, its Snake specialist and PureTD’s models and search."
 tags: [suite, neondojo, neongammon, puretd, architecture]
 generated: { by: "codex/gpt-6", at: "2026-12-16T19:19:59Z" }
+status: stable
+stale_after: "2027-01-15T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: dojo
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/README.md"
     title: "NeonDojo overview and requirements"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:40:10Z"
   - id: native
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md"
     title: "Native NeonGammon integration and experiments"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T15:38:48Z"
   - id: port
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neongammon-engine/src/lib.rs"
     title: "Rust port and golden fixture origin"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: analysis
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/analysis.md"
     title: "Analysis scope, source selection and evidence"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: catalog
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/analysis.rs#L221"
     title: "Analysis catalog, import and rollout entry points"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T08:01:09Z"
   - id: gammon
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/README.md"
     title: "NeonGammon standalone interfaces"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: analyzer
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/facade.py#L120"
     title: "BgBotAnalyzer interface"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-06T07:36:57Z"
   - id: td
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/README.md"
     title: "PureTD research and integration overview"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: register
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md"
     title: "NeonGammonSuite experiment register"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:20:03Z"
   - id: rust
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/lib.rs"
     title: "Rust search exports"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T16:05:09Z"
   - id: slots
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/stage12.rs#L118"
     title: "Stage 12 generalist and Snake slots"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T15:52:53Z"
   - id: pinning
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/crates/neongammon-engine/src/tree.rs#L339"
     title: "Contact search, race routing and exact bearoff priority"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T08:08:54Z"
   - id: direct
     resource: "https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/backend/src/engines/puretd.rs#L276"
     title: "PureTD engines for direct analysis"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T19:06:26Z"
 ---
 
 A NeonDojo analysis starts in the [native desktop](../neondojo/desktop.md). The app keeps the library, user settings, jobs and results. Its built-in NeonGammon engine runs Rust code in the app process. The standalone Python wheel supplies reference assets for that port.[^dojo][^native][^port]

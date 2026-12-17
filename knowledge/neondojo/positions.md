@@ -4,19 +4,31 @@ title: "Board identity and decision occurrences"
 description: "Choose between a GNUbg Position ID, a Match ID and a specific occurrence in a recording."
 tags: [neondojo, gnubg, positions, identity]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: arch
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/architecture.md#how-matches-and-positions-are-stored"
     title: "Desktop architecture and library storage"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T16:02:36Z"
   - id: library
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/library.md#similar-positions"
     title: "Match library, positions and player profiles"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T14:02:25Z"
   - id: schema
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/library/schema_v1.sql"
     title: "Base library schema and indexes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T17:02:15Z"
   - id: study
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/study.md#flashcards-and-anki"
     title: "Study, practice, packages and scheduling"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-14T20:55:30Z"
 ---
 
 The same board can occur with different dice, scores or cube owners. A 14-character GNUbg **Position ID** encodes the 80-bit checker arrangement. The 72-bit **Match ID** supplies context including score, dice, cube and rules. Both IDs together can still occur more than once.[^arch][^library]

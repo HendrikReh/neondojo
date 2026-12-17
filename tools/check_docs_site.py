@@ -26,6 +26,7 @@ class Page(HTMLParser):
         self.links = []
         self.images = []
         self.icons = []
+        self.social_images = []
         self.source_components = 0
         self.source_repos = []
         self._repo_versions = []
@@ -49,6 +50,8 @@ class Page(HTMLParser):
             self.images.append(attrs["src"])
         if tag == "link" and "icon" in attrs.get("rel", "").split():
             self.icons.append(attrs["href"])
+        if tag == "meta" and attrs.get("property") == "og:image":
+            self.social_images.append(attrs.get("content"))
         if self._repo_depth > 0:
             self._repo_depth += 1
         elif "md-source__repository" in classes:
@@ -110,7 +113,7 @@ def check():
     with (ROOT / "zensical.toml").open("rb") as config:
         project = tomllib.load(config)["project"]
     site = ROOT / project["site_dir"]
-    base = "http://localhost/"
+    base = project["site_url"]
     repo = project["repo_url"] + "/"
     repo_name = project.get("repo_name")
     if not repo_name:
@@ -123,8 +126,13 @@ def check():
             f"expected {expected_version!r} from Cargo.toml"
         )
     logo = project["theme"]["logo"]
+    favicon = project["theme"]["favicon"]
+    social_image = project["extra"]["social_image"]
     if (site / logo).read_bytes() != (ROOT / "crates/neondojo-desktop/assets/neondojo-logo.svg").read_bytes():
         raise ValueError("Published logo differs from the application's logo")
+    for asset in (favicon, social_image):
+        if not (site / asset).is_file() or (site / asset).read_bytes() != (ROOT / asset).read_bytes():
+            raise ValueError(f"Missing or outdated handbook asset: {asset}")
 
     pages = {
         file.relative_to(site): Page(file.read_text(encoding="utf-8"))
@@ -135,10 +143,12 @@ def check():
     errors = []
     for path, page in pages.items():
         page_url = urljoin(base, path.as_posix())
-        for sources in (page.images, page.icons):
-            if not any(urljoin(page_url, src) == urljoin(base, logo) for src in sources):
-                errors.append(f"{path}: missing logo or favicon")
-                break
+        if not any(urljoin(page_url, src) == urljoin(base, logo) for src in page.images):
+            errors.append(f"{path}: missing logo")
+        if not any(urljoin(page_url, src) == urljoin(base, favicon) for src in page.icons):
+            errors.append(f"{path}: missing favicon")
+        if page.social_images != [urljoin(base, social_image)]:
+            errors.append(f"{path}: missing or incorrect social preview")
         errors.extend(check_source_header(path, page, repo_name, release_version))
         for href in page.links + page.images:
             url = urljoin(page_url, href)
@@ -167,7 +177,7 @@ def check():
     if errors:
         sys.exit("\n".join(sorted(set(errors))))
     print(
-        f"Checked links, logo, favicon, and header version ({release_version}) "
+        f"Checked links, logo, favicon, social preview, and header version ({release_version}) "
         f"on {len(pages)} HTML pages."
     )
     check_built_guide(site)

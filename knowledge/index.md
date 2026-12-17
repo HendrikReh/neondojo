@@ -34,4 +34,4 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 
 The [history](log.md) records all three source revisions for each update. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
 
-The concepts are generated and have no recorded verification. OKF validation checks the bundle structure. Historical measurements are sourced reports, with no executable attestations.
+Check each concept’s `generated`, `verified`, `status` and `stale_after` fields. A review covers the current text only if it is at least as recent as the generation time. The recorded Codex reviews are automated source checks. OKF validation checks the bundle structure. Historical measurements are sourced reports, with no executable attestations.

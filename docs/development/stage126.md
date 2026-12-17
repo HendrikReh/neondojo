@@ -20,9 +20,9 @@ The new [Stage 12.5 XG batch](stage125.md#xg-comparison) covered 1,280 decisions
 | --- | ---: | ---: | ---: | ---: |
 | 12.5 vs original Stage 12 | 19,125 | 241 | 0 | +0.0201 [+0.0064, +0.0351] |
 | 12.5 vs 12.2 | 19,125 | 178 | 0 | +0.0111 [+0.0006, +0.0223] |
-| GNUbg vs TachiAI | 1,024 | 180 | 1 | −0.7601 [−1.0101, −0.5263] |
+| GNUbg vs second referee | 1,024 | 180 | 1 | −0.7601 [−1.0101, −0.5263] |
 | 12.5 vs GNUbg | 1,024 | 144 | 4 | +0.3233 [+0.1255, +0.5444] |
-| 12.5 vs TachiAI | 1,024 | 200 | 5 | −0.4368 [−0.7108, −0.1524] |
+| 12.5 vs second referee | 1,024 | 200 | 5 | −0.4368 [−0.7108, −0.1524] |
 
 The full game comparison includes 18,884 identical choices against the parent. Agreements contribute exactly zero even when they were never exported. The referee comparison uses only the random control. The historical XG archive stays separate. Filtered alternatives support signed differences only. Stage 12.4 and 12.5 agreed throughout. In the exploratory breakdown, racing against racing **with contact** contributed +0.0102 of the +0.0201 loss, followed by anchoring against racing at +0.0053. These categories were inspected after scoring.
 
@@ -30,15 +30,15 @@ The full game comparison includes 18,884 identical choices against the parent. A
 
 The game sample consists of 1,024 new GNUbg money games with Jacoby and cube play disabled. The generator and legal-play checks follow the [independent checker protocol](../neongammon-native.md#stage-121-independent-checker-benchmark). The prior archive includes Stage 12.5's protected positions, all its game turns and its additional Snake and priming reviews. Each run reserves the same new synthetic roots and alternatives before scoring. The game sample excludes known roots or successors in either orientation, repeated roots, passes and forced choices. This underrepresents common openings and endings. The parent's full historical self-play is unavailable.
 
-The reference grades every legal play at native GNUbg 2-ply. Each model picks at NeonDojo 1-ply (PureTD 0-ply) with no search, cube or bearoff lookup. TachiAI scores every alternative on a separate uniform sample of 2,048 of the same decisions. Absolute checker PR is half the mean loss in mEq. The 95% intervals use 10,000 paired bootstrap draws over games or independent specialist roots within each group. They describe sampling uncertainty with fixed models and referees.
+The reference grades every legal play at native GNUbg 2-ply. Each model picks at NeonDojo 1-ply (PureTD 0-ply) with no search, cube or bearoff lookup. The [second referee](stage124.md#frozen-protocol) scores every alternative on a separate uniform sample of 2,048 of the same decisions. Absolute checker PR is half the mean loss in mEq. The 95% intervals use 10,000 paired bootstrap draws over games or independent specialist roots within each group. They describe sampling uncertainty with fixed models and referees.
 
-The specialist sample has 200 positions in each of four Snake groups and twelve backgame or containment groups. The previous selector replays only the Snake part of 12.3. The second review grades disagreements among the original Stage 12, the new rule and that selector on the bar and prime-holder groups. For natural games the third comparator is 12.4. Deeper GNUbg scores use native 3-ply. TachiAI rollouts use common dice, variance reduction, 1-ply checker play and no cube. They use 432 trials over 14 half-moves for the two Snake groups and 144 trials over six half-moves for games. Only the policies' selected moves are compared. Agreements remain in the denominator.
+The specialist sample has 200 positions in each of four Snake groups and twelve backgame or containment groups. The previous selector replays only the Snake part of 12.3. The second review grades disagreements among the original Stage 12, the new rule and that selector on the bar and prime-holder groups. For natural games the third comparator is 12.4. Deeper GNUbg scores use native 3-ply. Independent rollouts use common dice, variance reduction, 1-ply checker play and no cube. They use 432 trials over 14 half-moves for the two Snake groups and 144 trials over six half-moves for games. Only the policies' selected moves are compared. Agreements remain in the denominator.
 
 ## December 16, 2026 results
 
 All 1,024 games contributed decisions. The new rule matched the original Stage 12 on all 38,343 retained turns. No natural Snake decisions survived the filters. This comparison checks the rest of the board distribution but cannot establish a gain from the new rule. The game manifest had SHA-256 `3c91f8d1b0671d69fba636b69cb0350d39f52b272082b95593249bb091b03ab1`.
 
-| Raw checker policy | GNUbg, 38,343 decisions | GNUbg, matched 2,048 | TachiAI, matched 2,048 |
+| Raw checker policy | GNUbg, 38,343 decisions | GNUbg, matched 2,048 | Second referee, matched 2,048 |
 | --- | ---: | ---: | ---: |
 | Stage 11R | 1.6200 | 1.6308 | 1.8606 |
 | Prob5 alone | 0.6621 | 0.7142 | 1.3051 |
@@ -46,7 +46,7 @@ All 1,024 games contributed decisions. The new rule matched the original Stage 1
 | Stage 12.4 | 0.6535 | 0.7106 | 1.3090 |
 | Stage 12.6 | 0.6621 | 0.7142 | 1.3051 |
 
-The trial met the checker target under GNUbg with a 95% interval of [0.6313, 0.6933]. Its TachiAI interval was [1.1294, 1.4981]. There were 1,153 natural backgame decisions in 142 games, including double anchors and massive backgames. Stage 12.6 scored 1.3574 [1.1262, 1.5886] against Stage 11R's 2.6264. On another 888 containment decisions in 160 games the scores were 0.9844 and 2.2333 respectively.
+The trial met the checker target under GNUbg with a 95% interval of [0.6313, 0.6933]. The second referee’s interval was [1.1294, 1.4981]. There were 1,153 natural backgame decisions in 142 games, including double anchors and massive backgames. Stage 12.6 scored 1.3574 [1.1262, 1.5886] against Stage 11R's 2.6264. On another 888 containment decisions in 160 games the scores were 0.9844 and 2.2333 respectively.
 
 Stage 12.4 changed 526 moves. Its difference against the original Stage 12 was −0.00862 [−0.01927, +0.00194] at native GNUbg 2-ply, −0.00381 [−0.01288, +0.00499] at 3-ply and −0.00813 [−0.01736, +0.00049] by paired rollout. All three intervals include zero.
 
@@ -56,7 +56,7 @@ The supplementary Stage 11R screen covered 28,080,015 turns in 500,000 games. Si
 
 Of the 3,200 independent specialist positions, 214 met the new rule and 177 changed moves. The new rule preserved every choice on the other 2,800 positions outside the two groups below. Both rules chose the same plays on the 200 positions generated specifically to stress play against a checker on the bar. Each difference below is relative to the original Stage 12 and includes all 200 positions in that group. Negative numbers favor the rule.
 
-| Group and policy | Changed moves | GNUbg 2-ply difference | GNUbg 3-ply difference | TachiAI rollout difference |
+| Group and policy | Changed moves | GNUbg 2-ply difference | GNUbg 3-ply difference | Independent rollout difference |
 | --- | ---: | ---: | ---: | ---: |
 | Bar, either rule | 167 | −21.14 [−24.50, −17.91] | −23.60 [−27.40, −19.85] | −21.56 [−25.32, −17.88] |
 | Prime holder, 12.6 | 10 | −0.86 [−3.04, +1.11] | −1.43 [−4.10, +0.96] | +0.65 [−0.75, +2.30] |
@@ -95,9 +95,11 @@ The follow-up froze that single rule before generating 512 further games. After 
 
 Both depths found the same 46 improvements, 28 ties and zero losses among the 74 changed offers. At 3-ply the paired difference from Stage 11R was −0.3230 [−0.8234, +0.0316]. These data support improving Stage 12's centered offers. They do not establish superiority over Stage 11R. Both checks use the same positions and referee family. Independent cubeful rollouts and tests on real cube histories should precede an application change. The follow-up manifest had SHA-256 `0e5c1b77a05512413fe5dbe0f41d7c20ea539b29569b71ba0069d5c9d10becda`.
 
-The [centered-cube follow-up](stage12-centered.md) matched the frozen choices against native PureTD and played out all 74 changes under TachiAI. The paired improvement persisted on these hypothetical roots. A separate [live cube study](stage12-centered.md#games-with-live-doubling) confirmed the average gain on 4,289 centered offers in ordinary contact.
+The [centered-cube follow-up](stage12-centered.md) matched the frozen choices against native PureTD and used the independent referee to play out all 74 changes. The paired improvement persisted on these hypothetical roots. A separate [live cube study](stage12-centered.md#games-with-live-doubling) confirmed the average gain on 4,289 centered offers in ordinary contact.
 
 ### Isolated latency
+
+The [4-ply follow-up](stage12-latency.md) repeats the slow 3–3 position and compares all ranked plays and cube equities on 40 positions. The original measurements below remain the historical baseline.
 
 These are elapsed times on the M4 Pro with four search threads. The 4-ply checker and cube probes use the original Stage 12 engine. The offline rule only operates on raw 1-ply choices. Each sampled position was timed once, with model loading excluded.
 
@@ -123,7 +125,7 @@ if [ ! -e "$OLD/xg/results.json" ]; then
   PYTHONPATH="$NGPATH" "$NGPY" tools/neongammon/stage125_xg.py score-batch "$OLD" --analyzed "$ANALYZED"
 fi
 PYTHONPATH="$NGPATH" "$NGPY" tools/neongammon/stage126_xg.py "$OLD" "$ANALYZED" "$DATA/xg.json"
-cargo build --locked --release -p neondojo-tachiai -p neongammon-engine \
+cargo build --locked --release \
   --example stage124_referee --example stage12 --example stage126_latency --example stage126_screen
 EXAMPLES="${CARGO_TARGET_DIR:-target}/release/examples"
 mkdir -p "$DATA/examples"
@@ -149,7 +151,7 @@ done
 
 The scorer takes a private copy of the referee for each run. The long review saves groups of four comparisons under `long-rollouts/`. Repeating an interrupted step reuses only complete scores that match the binary, reference files, positions, move lists and seeds. The first run failed its end-of-run checksum check after Cargo replaced the executable. Its rollout scores were discarded.
 
-The repeat used the same TachiAI binary as the fresh game comparison, SHA-256 `53ca2925839c9ca04a6f5ada041184f230b44afda34102874760244ca761e899`. The specialist roots, choices and GNUbg 3-ply records matched the saved originals byte for byte. All 278 long comparisons passed the integrity checks. The audit found no shared root or legal successor between the specialist sample and the 38,343 retained game decisions.
+The repeat used the same referee binary as the fresh game comparison, SHA-256 `53ca2925839c9ca04a6f5ada041184f230b44afda34102874760244ca761e899`. The specialist roots, choices and GNUbg 3-ply records matched the saved originals byte for byte. All 278 long comparisons passed the integrity checks. The audit found no shared root or legal successor between the specialist sample and the 38,343 retained game decisions.
 
 The direct money check selects one random ordinary contact root after the opening per eligible game. It uses each root for two hypothetical cube states, centered at one and owned by the player at two. Both use uncapped Jacoby money play with beavers disabled. GNUbg grades the no-double, double/take and double/pass branches at native cubeful 2-ply and 3-ply. The offer compares no-double with the lesser of the two doubled values. Response loss uses the receiver's perspective and only reference offers. These are conditional diagnostics. The game stream did not generate actual cube histories.
 

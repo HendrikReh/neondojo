@@ -338,7 +338,7 @@ pub(super) fn ratings(
                  AND newer.result ->> '$.performance_rating.profile'
                      = j.result ->> '$.performance_rating.profile'
                  AND (newer.created_at, newer.id) > (j.created_at, j.id)))
-         SELECT c.match_uuid, p.side, c.result, c.played, {CHECKER_LOSS}
+         SELECT c.match_uuid, p.side, c.result, c.played, {CHECKER_LOSS}, c.job_id
          FROM candidates c JOIN participants p ON p.match_id = c.match_uuid
          WHERE c.result IS NOT NULL ORDER BY c.match_uuid",
         rated_job("j"),
@@ -350,6 +350,7 @@ pub(super) fn ratings(
     while let Some(row) = rows.next()? {
         let result = row.get::<_, Json<serde_json::Value>>(2)?.0;
         ratings.add(
+            row.get::<_, Id>(5)?.0,
             row.get::<_, Id>(0)?.0,
             row.get(1)?,
             &result,

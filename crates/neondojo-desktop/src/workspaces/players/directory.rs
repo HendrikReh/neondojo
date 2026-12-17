@@ -318,6 +318,7 @@ impl PlayersWorkspace {
     ) {
         self._selection_task = None;
         self._details_task = None;
+        self.comparison_task = None;
         self._matches_task = None;
         self._analyze_unrated_task = None;
         self.analyzing_unrated = false;

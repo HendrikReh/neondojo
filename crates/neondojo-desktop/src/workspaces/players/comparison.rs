@@ -2,7 +2,7 @@
 //! use the same set of IDs, independently of the displayed job of each match.
 use super::*;
 use gpui_kit::component::{checkbox::Checkbox, radio::RadioGroup};
-use neondojo::player_directory::compare_ratings;
+use neondojo::player_directory::{CommonDecisions, compare_ratings};
 use std::{collections::BTreeSet, path::PathBuf};
 
 pub(super) fn profile_pr(locale: Locale, value: f64) -> String {
@@ -12,15 +12,20 @@ pub(super) fn profile_pr(locale: Locale, value: f64) -> String {
 #[derive(Clone, Default)]
 pub(super) struct ComparisonFilter {
     pub(super) shared: bool,
+    common: bool,
     excluded: BTreeSet<String>,
 }
 
+pub(super) enum Comparison {
+    Ready(RatingComparison),
+    Load(CommonDecisions),
+}
+
 impl ComparisonFilter {
-    pub(super) fn calculate(
-        &mut self,
-        details: &SelectedDetails,
-        xg: &XgReference,
-    ) -> RatingComparison {
+    pub(super) fn calculate(&mut self, details: &SelectedDetails, xg: &XgReference) -> Comparison {
+        if !details.ratings().iter().all(PlayerRating::is_xg_style) {
+            self.common = false;
+        }
         let ratings = details
             .ratings()
             .iter()
@@ -30,16 +35,21 @@ impl ComparisonFilter {
             *self = Self::default();
         }
         if !self.shared {
-            return RatingComparison::default();
+            return Comparison::Ready(RatingComparison::default());
         }
         self.excluded
             .retain(|name| ratings.iter().any(|r| r.profile == *name));
-        let included = ratings
+        let included: BTreeSet<_> = ratings
             .iter()
             .filter(|r| !self.excluded.contains(&r.profile))
             .map(|r| r.profile.clone())
             .collect();
-        compare_ratings(details.rating_history().iter().chain(&xg.points), &included)
+        let history = details.rating_history().iter().chain(&xg.points);
+        if self.common && included.len() >= 2 {
+            Comparison::Load(CommonDecisions::new(history, &included))
+        } else {
+            Comparison::Ready(compare_ratings(history, &included))
+        }
     }
 }
 
@@ -131,12 +141,50 @@ impl PlayersWorkspace {
 
     fn comparison_changed(&mut self, cx: &mut Context<Self>) {
         let Some(details) = &self.details else { return };
-        self.shared_ratings = self.comparison.calculate(details, &self.xg_reference);
+        let comparison = self.comparison.calculate(details, &self.xg_reference);
         self.matches_page = 1;
         self.matches.clear();
         self.matches_total = 0;
-        self.load_selected_matches(cx);
+        self.apply_comparison(comparison, cx);
         cx.notify();
+    }
+
+    pub(super) fn apply_comparison(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
+        self.comparison_task = None;
+        match comparison {
+            Comparison::Ready(ratings) => {
+                self.shared_ratings = ratings;
+                self.load_selected_matches(cx);
+            }
+            Comparison::Load(request) => {
+                self.shared_ratings = RatingComparison::default();
+                self._matches_task = None;
+                self.matches.clear();
+                self.matches_total = 0;
+                self.matches_loading = false;
+                let Some(read) = spawn_facade_read(cx, move |facade| async move {
+                    facade.compare_common_decisions(request).await
+                }) else {
+                    return;
+                };
+                self.comparison_task = Some(cx.spawn(async move |this, cx| {
+                    let result = read.await;
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.comparison_task = None;
+                        match result {
+                            Ok(Ok(ratings)) => ws.shared_ratings = ratings,
+                            Ok(Err(err)) => {
+                                ws.error_message =
+                                    Some(format_domain_error(current_locale(cx), &err).into())
+                            }
+                            Err(_) => return,
+                        }
+                        ws.load_selected_matches(cx);
+                        cx.notify();
+                    });
+                }));
+            }
+        }
     }
 
     pub(super) fn rating_table(
@@ -148,6 +196,7 @@ impl PlayersWorkspace {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let shared = self.comparison.shared;
+        let supports_common = ratings.iter().all(PlayerRating::is_xg_style);
         let t = |key| I18n::t(locale, "player-directory", key);
         let pr = |value: Option<f64>| {
             value
@@ -268,6 +317,10 @@ impl PlayersWorkspace {
                                         < 2
                                     {
                                         t("comparisonSelect").to_owned()
+                                    } else if self.comparison_task.is_some() {
+                                        t("loading").to_owned()
+                                    } else if count == 0 && self.comparison.common {
+                                        t("comparisonNoDecisions").to_owned()
                                     } else if count == 0 {
                                         t("comparisonEmpty").to_owned()
                                     } else {
@@ -282,11 +335,45 @@ impl PlayersWorkspace {
                             }),
                     )
                     .when(shared, |table| {
+                        let entity = cx.entity();
                         table.child(
-                            div()
-                                .text_meta()
-                                .text_color(p.muted)
-                                .child(t("comparisonHint")),
+                            row()
+                                .flex_wrap()
+                                .when(supports_common, |row| {
+                                    row.child(
+                                        Checkbox::new("player-pr-common")
+                                            .label(t("comparisonCommon"))
+                                            .checked(self.comparison.common)
+                                            .on_change(move |&checked, _, cx| {
+                                                entity.update(cx, |ws, cx| {
+                                                    ws.comparison.common = checked;
+                                                    ws.comparison_changed(cx);
+                                                });
+                                            }),
+                                    )
+                                })
+                                .child(div().text_meta().text_color(p.muted).child(t(
+                                    if self.comparison.common {
+                                        "comparisonCommonHint"
+                                    } else {
+                                        "comparisonHint"
+                                    },
+                                )))
+                                .when(self.shared_ratings.skipped_sides > 0, |row| {
+                                    row.child(div().text_meta().text_color(p.muted).child(
+                                        I18n::format(
+                                            locale,
+                                            "player-directory",
+                                            "comparisonSkipped",
+                                            &[(
+                                                "count",
+                                                Param::from(
+                                                    self.shared_ratings.skipped_sides as i64,
+                                                ),
+                                            )],
+                                        ),
+                                    ))
+                                }),
                         )
                     })
             })

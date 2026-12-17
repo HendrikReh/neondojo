@@ -280,6 +280,7 @@ pub struct PlayersWorkspace {
     rated_matches: usize,
     comparison: ComparisonFilter,
     shared_ratings: RatingComparison,
+    comparison_task: Option<Task<()>>,
     xg_reference: XgReference,
     detail_scroll: ScrollHandle,
     detail_tab: DetailTab,
@@ -408,6 +409,7 @@ impl PlayersWorkspace {
             rated_matches: 0,
             comparison: ComparisonFilter::default(),
             shared_ratings: RatingComparison::default(),
+            comparison_task: None,
             xg_reference: XgReference::default(),
             detail_scroll: ScrollHandle::new(),
             detail_tab,
@@ -1267,9 +1269,10 @@ impl PlayersWorkspace {
     }
 
     fn update_rating_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
+        self.comparison_task = None;
         if self.comparison.shared {
-            self.shared_ratings = self.comparison.calculate(details, &self.xg_reference);
-            self.load_selected_matches(cx);
+            let comparison = self.comparison.calculate(details, &self.xg_reference);
+            self.apply_comparison(comparison, cx);
         }
         let history = details.rating_history();
         self.rated_matches = history
@@ -1344,6 +1347,9 @@ impl PlayersWorkspace {
     }
 
     fn load_selected_matches(&mut self, cx: &mut Context<Self>) {
+        if self.comparison_task.is_some() {
+            return;
+        }
         self.matches_dirty = self.detail_tab != DetailTab::Profile;
         if self.matches_dirty {
             self._matches_task = None;
@@ -1660,6 +1666,7 @@ impl PlayersWorkspace {
 
     pub(crate) fn on_virtual_profile_deleted(&mut self, deleted_id: Uuid, cx: &mut Context<Self>) {
         if self.selection == Some(PlayerSelection::Virtual(deleted_id)) {
+            self.comparison_task = None;
             self._details_task = None;
             self._matches_task = None;
             self._selection_task = None;
@@ -3737,7 +3744,7 @@ mod tests {
         let selection = PlayerSelection::Real(id);
         let shared = Uuid::new_v4();
         let mut details = make_real_details(id, "Alice");
-        for name in ["Profile A", "Profile B"] {
+        for name in ["XG-style PR v1 · Profile A", "XG-style PR v1 · Profile B"] {
             details.ratings.push(PlayerRating {
                 profile: name.to_owned(),
                 decisions: 10,
@@ -3769,6 +3776,15 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(query(cx).comparison_match_ids, Some(vec![shared]));
             assert_eq!(query(cx).page, Some(1));
+            window.click("player-pr-common", cx);
+            window.render_frame(cx);
+            // This isolated window has no backend. Never leave the old totals
+            // in the table while waiting for a common decision comparison.
+            assert!(workspace.read(cx).shared_ratings.ratings.is_empty());
+            window.click("player-pr-common", cx);
+            window.render_frame(cx);
+            assert_eq!(query(cx).comparison_match_ids, Some(vec![shared]));
+            assert_eq!(workspace.read(cx).shared_ratings.ratings.len(), 2);
             window.click("player-pr-include-0", cx);
             window.render_frame(cx);
             assert_eq!(query(cx).comparison_match_ids, Some(vec![]));

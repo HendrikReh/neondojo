@@ -1,6 +1,7 @@
 //! Offline paired money games. Exercise the versioned app adapter for every offer
 //! and reply. Use the same stream of dice in both seats and in both policies.
 mod opponent;
+mod timing;
 
 use super::*;
 use neongammon_engine::board::{check_game_over, flip};
@@ -85,7 +86,11 @@ struct Game {
     dropped: bool,
     correction: Option<(usize, Board, bool)>,
     sample: Option<(usize, Board)>,
+    #[serde(skip)]
+    first_take: Option<usize>,
     trace: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    roots: Vec<Board>,
 }
 
 fn checker(bot: &Runtime, board: Board, cube: CubeContext, dice: [i32; 2]) -> Result<Board> {
@@ -103,10 +108,39 @@ fn checker(bot: &Runtime, board: Board, cube: CubeContext, dice: [i32; 2]) -> Re
         .board)
 }
 
-fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result<Game> {
+fn game(
+    bot: &Runtime,
+    other: &mut Pair<'_>,
+    seed: u64,
+    tested: usize,
+    history: bool,
+) -> Result<Game> {
+    play_from(
+        bot,
+        other,
+        seed,
+        tested,
+        STARTING_BOARD,
+        dice(seed),
+        history,
+    )
+}
+
+// Turn zero has no offer. It is either the opening roll or a forced wait
+// before the first roll of a continuation.
+fn play_from(
+    bot: &Runtime,
+    other: &mut Pair<'_>,
+    seed: u64,
+    tested: usize,
+    mut board: Board,
+    rolls: impl Iterator<Item = [i32; 2]>,
+    history: bool,
+) -> Result<Game> {
     use sha2::{Digest, Sha256};
     let mut trace = Sha256::new();
-    let mut board = STARTING_BOARD;
+    let mut roots = Vec::new();
+    let mut first_take = None;
     let mut cube = CubeContext {
         beaver: false,
         ..Default::default()
@@ -117,7 +151,12 @@ fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result
     let mut sample = None;
     let mut eligible = 0u32;
     let routes = neongammon_engine::routing::RoutingManifest::stage11_phased();
-    for (turn, [a, b]) in dice(seed).enumerate() {
+    for (turn, [a, b]) in rolls.take(512).enumerate() {
+        // The exclusion audit needs every pre-roll root, including a final
+        // double/pass. Keep the actual mover orientation until move generation.
+        if history {
+            roots.push(board);
+        }
         let side = turn % 2;
         let sign = if side == 0 { 1 } else { -1 };
         if turn > 0 && cube.owner != CubeOwner::Opponent {
@@ -158,15 +197,18 @@ fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result
                 trace.update([if take { 2 } else { 1 }]);
                 if !take {
                     return Ok(Game {
+                        roots,
                         points: sign * cube.cube_value,
                         turns: turn,
                         cube: cube.cube_value,
                         dropped: true,
                         correction,
                         sample,
+                        first_take,
                         trace: format!("{:x}", trace.finalize()),
                     });
                 }
+                first_take.get_or_insert(turn);
                 cube.cube_value = cube.cube_value.checked_mul(2).context("Cube overflow")?;
                 cube.owner = CubeOwner::Opponent;
             }
@@ -186,12 +228,14 @@ fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result
         if result != 0 {
             ensure!(result > 0, "Invalid terminal board");
             return Ok(Game {
+                roots,
                 points: sign * payoff(cube.cube_value, result),
                 turns: turn + 1,
                 cube: cube.cube_value,
                 dropped: false,
                 correction,
                 sample,
+                first_take,
                 trace: format!("{:x}", trace.finalize()),
             });
         }
@@ -201,17 +245,23 @@ fn game(bot: &Runtime, other: &mut Pair<'_>, seed: u64, tested: usize) -> Result
     bail!("Game exceeded 512 turns")
 }
 
-fn strength(opponent: &str, depth: i32, tested_depth: i32, seeds: Vec<u64>) -> Result<()> {
+fn strength(
+    opponent: &str,
+    depth: i32,
+    tested_depth: i32,
+    seeds: Vec<u64>,
+    history: bool,
+) -> Result<()> {
     let old = player("stage12", tested_depth)?;
     let new = player("stage12-cash", tested_depth)?;
     let other = Opponent::new(opponent, depth)?;
     for seed in seeds {
         for seat in 0..=1 {
             let mut pair = Pair::new(&other);
-            let baseline = game(&old, &mut pair, seed, seat)?;
-            let candidate = game(&new, &mut pair, seed, seat)?;
+            let baseline = game(&old, &mut pair, seed, seat, history)?;
+            let candidate = game(&new, &mut pair, seed, seat, history)?;
             if seed.is_multiple_of(128) {
-                let replay = game(&new, &mut Pair::new(&other), seed, seat)?;
+                let replay = game(&new, &mut Pair::new(&other), seed, seat, history)?;
                 ensure!(candidate == replay, "Opponent replay drift");
             }
             ensure!(baseline.correction.is_none(), "Control received correction");
@@ -235,11 +285,21 @@ fn strength(opponent: &str, depth: i32, tested_depth: i32, seeds: Vec<u64>) -> R
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum Job {
+    Overlap {
+        roots: Vec<Board>,
+        previous: Vec<Board>,
+    },
+    Timing {
+        board: Board,
+        seed: u64,
+    },
     Games {
         opponent: String,
         depth: i32,
         tested_depth: i32,
         seeds: Vec<u64>,
+        #[serde(default)]
+        history: bool,
     },
     Search {
         depth: i32,
@@ -251,12 +311,21 @@ enum Job {
 #[ignore = "requires pinned assets and a frozen paired-game or depth job on stdin"]
 fn cash_strength() -> Result<()> {
     match serde_json::from_reader(std::io::stdin().lock())? {
+        Job::Overlap { roots, previous } => {
+            println!(
+                "{}",
+                json!({"blocked": timing::overlap(&roots, &previous)?})
+            );
+            Ok(())
+        }
+        Job::Timing { board, seed } => timing::compare(board, seed),
         Job::Games {
             opponent,
             depth,
             tested_depth,
             seeds,
-        } => strength(&opponent, depth, tested_depth, seeds),
+            history,
+        } => strength(&opponent, depth, tested_depth, seeds, history),
         Job::Search { depth, roots } => {
             ensure!((1..=4).contains(&depth), "Unsupported depth");
             let old = player("stage12", depth)?;

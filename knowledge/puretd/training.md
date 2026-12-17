@@ -4,22 +4,36 @@ title: "Self-play targets and collection"
 description: "Distinguish sampled training, exact dice expectations and cube-phase targets in the PureTD trainers."
 tags: [puretd, training, td, mlx]
 generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+status: stable
+stale_after: "2027-03-16T22:00:50Z"
+verified:
+  - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
 sources:
   - id: training
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/training-guide.md"
     title: "PureTD model families and training"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-10T20:11:13Z"
   - id: collect
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/puretd/training/threaded_collect.py#L193"
     title: "CPU collection and worker selection"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-08T12:26:03Z"
   - id: batchtrain
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/train_batch.py#L284"
     title: "Batch trainer flags and constraints"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-08T12:26:03Z"
   - id: ptrain
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/train_prob5.py#L2023"
     title: "Prob5 trainer and resume state"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-07T15:44:07Z"
   - id: gates
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/evaluation-and-gates.md"
     title: "Three evaluation tiers and deployment checks"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-09T16:28:45Z"
 ---
 
 The self-play loop collects positions and targets, updates a network on shuffled samples and uses the updated model for later rounds. On Apple Silicon the threaded collector can overlap CPU work with MLX training. The appropriate worker count depends on model size. [Model families](models.md) determine what each target represents.[^training][^collect]

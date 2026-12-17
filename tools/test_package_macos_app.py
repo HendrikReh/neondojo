@@ -293,6 +293,19 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             res = check(app)
             self.assertEqual(res.returncode, 0, res.stderr)
 
+            for filename, source in (
+                ("LICENSE", ROOT / "LICENSE"),
+                ("MPL-2.0.txt", ROOT / "backend/licenses/MPL-2.0.txt"),
+            ):
+                with self.subTest(license=filename):
+                    bundled = resources / filename
+                    self.assertEqual(bundled.read_bytes(), source.read_bytes())
+                    bundled.unlink()
+                    res = check(app)
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertIn(f"Contents/Resources/{filename}", res.stderr)
+                    bundled.write_bytes(source.read_bytes())
+
             model = resources / "neongammon" / "models" / "model-0.weights.best"
             model.unlink()
             res = check(app)

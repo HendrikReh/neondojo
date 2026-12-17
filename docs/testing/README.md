@@ -2,7 +2,7 @@
 
 This guide is for QA testers, release verifiers, and contributors validating NeonDojo builds on Apple Silicon macOS. It covers disposable test environments, manual release smoke checklists, Anki/opening-book/corpus verification, and handbook QA.
 
-For automated Cargo suites, `tools/verify_local.sh`, NeonGammon and TachiAI oracle parity checks, and SQLite query-plan benchmarks, see [Automated Verification & Test Suites](../development/testing.md).
+For automated Cargo suites, `tools/verify_local.sh`, NeonGammon oracle parity checks, and SQLite query-plan benchmarks, see [Automated Verification & Test Suites](../development/testing.md).
 
 ---
 
@@ -41,7 +41,6 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
   - **NeonGammon** (bundled 5.0.0 assets)
   - **PureTD** (0.1.6, both bundled 5L-Wide networks and `bg_bearoff_c.bin`)
   - **GNU Backgammon** (1.08.003 via **Settings → Engines → Check installation**)
-  - **TachiAI** (when BGBlitz is installed in `/Applications/BGBlitz` or `NEONDOJO_BGBLITZ_HOME`)
 - [ ] Click **Copy version information** and confirm the clipboard contains the full report.
 - [ ] Close the window with **⌘W**, choose **File → New Window** and confirm the footer shows only the engines marked available in **About NeonDojo** after the checks finish.
 - [ ] Confirm NeonDojo never silently switches engines when a selected engine is unavailable.
@@ -61,9 +60,9 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 ### 5. Analysis and rollouts
 
-- [ ] Run a game or match analysis with **NeonGammon**, **GNUbg**, **PureTD**, and (if installed) **TachiAI**. Verify live progress, remaining-time estimates, and **Cancel analysis**.
+- [ ] Run a game or match analysis with **NeonGammon**, **GNUbg**, and **PureTD**. Verify live progress, remaining-time estimates, and **Cancel analysis**.
 - [ ] Switch **Displayed analysis** between imported and local results; confirm missing positions show `—` / **Not evaluated** without mixing engines.
-- [ ] Verify a dead-cube double analyzed by TachiAI or PureTD displays **Not evaluated** in **Cube** and **Partial** in **Match database**, with **Roll out cube decision** disabled and an explanatory tooltip.
+- [ ] Verify a dead-cube double analyzed by PureTD displays **Not evaluated** in **Cube** and **Partial** in **Match database**, with **Roll out cube decision** disabled and an explanatory tooltip.
 - [ ] Run a short checker rollout (for example 36 trials at 1-ply) and a cube rollout on `WC2014.xg`, reopen via **Saved rollouts**, and confirm trial counts and intervals display properly.
 - [ ] Open **Checker → Dice equity** and verify the 6 × 6 heatmap, **Ø**, **σ**, **Worst**/**Best** chips, and **Delete dice equity**.
 
@@ -133,7 +132,8 @@ For full automated Anki fidelity checks (source fields, templates, CSS, presets,
 | Goal | Command | Details |
 | --- | --- | --- |
 | Default local verification (committed `HEAD`) | `tools/verify_local.sh` | [Local verification](../development/testing.md#local-verification) |
-| Full pre-merge check (docs + NeonGammon + TachiAI) | `tools/verify_local.sh --docs --neongammon --tachiai` | [Local verification](../development/testing.md#local-verification) |
+| Handbook and NeonGammon checks | `tools/verify_local.sh --docs --neongammon` | [Local verification](../development/testing.md#local-verification) |
+| Full pre-merge verification | Add the required oracle flag from `tools/verify_local.sh --help` to the command above | [Engine parity checks](../development/testing.md#engine-parity-checks) |
 | Uncommitted working-tree check | `tools/verify_local.sh --in-place` | [Local verification](../development/testing.md#local-verification) |
 | Full release verification & ZIP packaging | `tools/verify_local.sh --release` | [Release packaging](../development/testing.md#release-packaging-and-publication) |
 | Python helper & docs-checker unit tests | `python3 -m unittest discover -s tools -p 'test_*.py'` | [Verification](../development/testing.md#verification) |
