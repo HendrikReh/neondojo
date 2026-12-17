@@ -1,13 +1,14 @@
 ---
 type: Reference
 title: "Stage 12 in NeonDojo"
-description: "See when NeonGammon keeps its Snake specialist, when Stage 12 uses PureTD’s Prob5 and how money equity works."
+description: "Check when Stage 12 uses Prob5 or Snake, how the home-board minimum works and when money equity applies."
 tags: [suite, stage12, neondojo, neongammon, puretd, snake]
-generated: { by: "codex/gpt-6", at: "2026-12-16T19:19:59Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-16T20:01:13Z" }
 status: stable
-stale_after: "2027-01-15T22:00:50Z"
+stale_after: "2027-01-16T08:37:49Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T08:37:49Z" }
 sources:
   - id: native
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#experimental-stage-12"
@@ -67,7 +68,9 @@ NeonGammon still generates moves, searches, runs rollouts and applies difficulty
 
 # When does Snake take over?
 
-Either player can hold the prime. The [Snake detector](../neongammon/routing.md) looks for at least four consecutive made points on the far side, at least ten opposing checkers in their home board and an opposing checker behind the prime or on the bar. Both bars can be empty.[^shape][^selector]
+Either player can hold the prime. The [Snake detector](../neongammon/routing.md) looks for at least four consecutive made points on the far side. From the prime holder’s perspective, the opponent needs at least ten checkers on points 19–24 and at least one checker behind the prime or on the bar.[^shape][^selector]
+
+**An opposing checker on the bar satisfies the trapped-checker condition but does not count toward the ten-checker home-board minimum.** Both bars can be empty if an opposing checker is behind the prime.[^shape]
 
 If the starting position (the root) selects Snake, the search keeps slot 22 for subsequent contact positions **even if the prime breaks**. Without that pin, the search classifies each position normally. Pure races ignore the pin, and an available exact bearoff lookup takes priority.[^slots][^tree][^pinning]
 

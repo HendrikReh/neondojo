@@ -1,7 +1,21 @@
 # Bundle history
 
+## 2026-12-17
+
+* Explained [common decisions and linked XG depth](metrics/performance-rating.md) and separated [one-ply cash recommendations](metrics/centered-offers.md) from whole-game scores.
+* Added the [four-ply checker timings](metrics/checker-latency.md) and [shared contact study](suite/contact-study.md). Stage 11R remains the default.
+* Documented the [knowledge check before merging](playbooks/verification.md). The [routing](neongammon/routing.md) and [Stage 12](suite/stage-12.md) examples received a new automated source review.
+* Checked the five new or revised concepts against their cited sources. PureTD’s [paired development results](https://github.com/HendrikReh/puretd/blob/a7d86421b72f76f419de16957a492f9874b31010/experiments/suite/suite-contact-01.md#development-results) cover 12,888 validation decisions. The parent scored 0.869271 checker PR, broad 0.830347 and targeted 0.826978. Both candidates still need independent evaluation.
+
+### Source snapshots
+
+* [NeonDojo at `3b8520a0193f`](https://github.com/HendrikReh/neondojo/tree/3b8520a0193f3498838a4a1d75ba00535b47d694)
+* [NeonGammon at `19cefc71c67e`](https://github.com/HendrikReh/neongammon/tree/19cefc71c67e13eb03c92b5090fb312b75bb5301)
+* [PureTD at `a7d86421b72f`](https://github.com/HendrikReh/puretd/tree/a7d86421b72f76f419de16957a492f9874b31010)
+
 ## 2026-12-16
 
+* Clarified why [Snake counts a checker on the bar as trapped](neongammon/routing.md) while [Stage 12 counts only points 19–24 toward the home-board minimum](suite/stage-12.md).
 * Corrected the [training reference](neongammon/training.md) to distinguish exact comparisons from the `1e-6` absolute tolerance for selected extended inputs. An automated review checked all 40 concepts against their cited Git revisions.
 * Recorded the author and commit time of the last change to each source file at the pinned revision. Review metrics, playbooks, suite guidance, engine selection, routing, specialist training and model exports in 30 days. Review the remaining references in 90 days.
 * Clarified [which engine runs](suite/projects.md), how [Snake qualifies with empty bars](neongammon/routing.md) and when [Stage 12 keeps the specialist](suite/stage-12.md) during search.
