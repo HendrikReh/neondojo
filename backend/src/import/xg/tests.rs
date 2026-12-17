@@ -296,6 +296,23 @@ fn xg_reference_requires_complete_3_ply_and_keeps_native_losses() {
     assert_eq!(white.checker_loss, 0.035);
     assert_eq!(white.cube_loss, 0.012);
     assert_eq!(black.cube_loss, 0.027);
+    use crate::match_analysis::xg::Action;
+    let offer = white.decisions.last().unwrap();
+    let reply = black.decisions.last().unwrap();
+    assert_eq!(
+        (offer.game, offer.action, offer.loss),
+        (1, Action::Double, Some(0.012))
+    );
+    assert_eq!(
+        (reply.number, reply.action, reply.loss),
+        (offer.number + 1, Action::Drop, Some(0.027))
+    );
+    assert!(
+        black
+            .decisions
+            .iter()
+            .any(|d| d.action == Action::Checker && d.loss.is_none())
+    );
     // Both sides use the performed depth even when the request was deeper.
     let double = records
         .as_chunks::<RECORD_BYTES>()

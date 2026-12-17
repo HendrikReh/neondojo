@@ -7,6 +7,32 @@ use neondojo::{
 use uuid::Uuid;
 
 #[tokio::test]
+async fn common_decisions_never_substitute_aggregate_ratings_for_missing_evidence()
+-> anyhow::Result<()> {
+    use neondojo::player_directory::{CommonDecisions, PlayerRatingPoint, compare_ratings};
+    let (_dir, library, facade) = open_library().await;
+    let id = Uuid::new_v4();
+    let history = ["A", "B"].map(|profile| PlayerRatingPoint {
+        match_id: id,
+        profile: profile.to_owned(),
+        decisions: 3,
+        value: 25.,
+        date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().into(),
+        checker_value: None,
+        cube_value: None,
+        contribution: Default::default(),
+    });
+    let names = history.iter().map(|p| p.profile.clone()).collect();
+    assert_eq!(compare_ratings(&history, &names).match_ids, [id]);
+    let request = CommonDecisions::new(&history, &names);
+    let group = facade.compare_common_decisions(request).await?;
+    assert!(group.match_ids.is_empty() && group.ratings.is_empty());
+    assert_eq!(group.skipped_sides, 1);
+    library.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn match_export_preserves_sort_and_side_across_pages() -> anyhow::Result<()> {
     let (_dir, library, facade) = open_library().await;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -5,15 +5,38 @@ use super::{
     container::{RECORD_BYTES, bool_at, f32_at, f64_at, i32_at, main_records},
     convert::convert_records,
 };
-use crate::{library::derived::replay_fingerprint, match_analysis::xg::counts_offer};
+use crate::{
+    library::derived::replay_fingerprint,
+    match_analysis::xg::{Action, RatedDecision, counts_offer},
+};
 use anyhow::{Context, Result, ensure};
 
-#[derive(Default, Debug, Clone, Copy, PartialEq)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub(crate) struct Side {
     pub checker: i64,
     pub cube_depths: [i64; 2],
     pub checker_loss: f64,
     pub cube_loss: f64,
+    pub decisions: Vec<RatedDecision>,
+}
+
+// Local analyses number every action in a game across both players.
+#[derive(Default)]
+struct Cursor {
+    game: i32,
+    number: i32,
+}
+
+impl Cursor {
+    fn record(&mut self, player: &mut Side, action: Action, loss: Option<f64>) {
+        self.number += 1;
+        player.decisions.push(RatedDecision {
+            game: self.game,
+            number: self.number,
+            action,
+            loss,
+        });
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -29,7 +52,7 @@ fn side(active: i32) -> Result<usize> {
     Ok(usize::from(active == -1))
 }
 
-fn checker(row: &[u8], sides: &mut [Side; 2]) -> Result<()> {
+fn checker(row: &[u8], sides: &mut [Side; 2], cursor: &mut Cursor) -> Result<()> {
     // The request and analysis levels are zero based. An opening book
     // candidate can carry a separate level even at a 3-ply setting.
     ensure!(
@@ -39,12 +62,14 @@ fn checker(row: &[u8], sides: &mut [Side; 2]) -> Result<()> {
     let loss = -f64_at(row, 2312)?;
     ensure!((0.0..1000.0).contains(&loss), "Missing XG checker loss");
     let player = &mut sides[side(i32_at(row, 64)?)?];
-    player.checker += i64::from(!bool_at(row, 2304)?);
+    let counted = !bool_at(row, 2304)?;
+    player.checker += i64::from(counted);
     player.checker_loss += loss;
+    cursor.record(player, Action::Checker, counted.then_some(loss));
     Ok(())
 }
 
-fn cube(row: &[u8], sides: &mut [Side; 2]) -> Result<()> {
+fn cube(row: &[u8], sides: &mut [Side; 2], cursor: &mut Cursor) -> Result<()> {
     let action = i32_at(row, 16)?;
     // No cube available, or no action before the game ended.
     if matches!(action, -2 | -1) {
@@ -67,12 +92,22 @@ fn cube(row: &[u8], sides: &mut [Side; 2]) -> Result<()> {
     let loss = f64_at(row, 200)?;
     ensure!((0.0..1000.0).contains(&loss), "Missing XG offer loss");
     sides[actor].cube_loss += loss;
-    sides[actor].cube_depths[depth] += i64::from(counts_offer(
+    let counted = counts_offer(
         f32_at(row, 152)?,
         f32_at(row, 156)?,
         f32_at(row, 160)?,
         action == 1,
-    ));
+    );
+    sides[actor].cube_depths[depth] += i64::from(counted);
+    cursor.record(
+        &mut sides[actor],
+        if action == 1 {
+            Action::Double
+        } else {
+            Action::NoDouble
+        },
+        counted.then_some(loss),
+    );
     if action == 1 {
         let response = -f64_at(row, 216)?;
         ensure!(
@@ -81,6 +116,12 @@ fn cube(row: &[u8], sides: &mut [Side; 2]) -> Result<()> {
         );
         sides[1 - actor].cube_depths[depth] += 1;
         sides[1 - actor].cube_loss += response;
+        let reply = if i32_at(row, 20)? == 1 {
+            Action::Take
+        } else {
+            Action::Drop
+        };
+        cursor.record(&mut sides[1 - actor], reply, Some(response));
     }
     Ok(())
 }
@@ -113,7 +154,8 @@ pub(super) fn decode_rating(input: &[u8]) -> Result<XgMatchRating> {
             && i32_at(last_game, 12)?.max(i32_at(last_game, 16)?) >= game.match_length,
         "Expected a completed point match"
     );
-    let mut sides = [Side::default(); 2];
+    let mut sides = Default::default();
+    let mut cursor = Cursor::default();
     for (index, row) in records.iter().enumerate() {
         if row[8] == 3 {
             let previous = &records[index - 1];
@@ -123,8 +165,12 @@ pub(super) fn decode_rating(input: &[u8]) -> Result<XgMatchRating> {
             );
         }
         match row[8] {
-            2 => cube(row, &mut sides)?,
-            3 => checker(row, &mut sides)?,
+            1 => {
+                cursor.game += 1;
+                cursor.number = 0;
+            }
+            2 => cube(row, &mut sides, &mut cursor)?,
+            3 => checker(row, &mut sides, &mut cursor)?,
             _ => {}
         }
     }

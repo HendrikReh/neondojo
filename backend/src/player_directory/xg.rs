@@ -195,7 +195,7 @@ fn point(
     side: i16,
     reversed: bool,
 ) -> Option<(PlayerRatingPoint, [i64; 2])> {
-    let s = file.sides[(side as usize) ^ usize::from(reversed)];
+    let s = &file.sides[(side as usize) ^ usize::from(reversed)];
     let factor = multiplier(file.length);
     let loss = (s.checker_loss + s.cube_loss) * factor;
     let cubes = s.cube_depths.iter().sum::<i64>();
@@ -214,6 +214,8 @@ fn point(
                 loss,
                 checker_loss: Some(s.checker_loss * factor),
                 checker_decisions: s.checker,
+                source: Some(super::DecisionSource::Linked(s.decisions.as_slice().into())),
+                multiplier: factor,
             },
         },
         s.cube_depths,

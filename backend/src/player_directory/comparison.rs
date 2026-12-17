@@ -6,20 +6,19 @@ use uuid::Uuid;
 pub struct RatingComparison {
     pub match_ids: Vec<Uuid>,
     pub ratings: BTreeMap<String, PlayerRating>,
+    /// Shared sides without a complete, aligned decision history.
+    pub skipped_sides: usize,
 }
 
-/// Intersect fully rated sides, not just match IDs. A virtual player may
-/// represent both opponents. Each profile keeps its own decision counts.
-pub fn compare_ratings<'a>(
+/// A virtual player may represent both opponents. Intersect sides first in
+/// both comparison modes and keep each match's contributions together.
+pub(super) fn shared_sides<'a>(
     history: impl IntoIterator<Item = &'a PlayerRatingPoint>,
     profiles: &BTreeSet<String>,
-) -> RatingComparison {
-    if profiles.len() < 2 {
-        return RatingComparison::default();
-    }
+) -> impl Iterator<Item = (Uuid, Vec<&'a PlayerRatingPoint>)> {
     let mut sides = BTreeMap::new();
     for point in history {
-        if profiles.contains(&point.profile) {
+        if profiles.len() >= 2 && profiles.contains(&point.profile) {
             sides
                 .entry((point.match_id, point.contribution.side))
                 .or_insert_with(BTreeMap::new)
@@ -27,26 +26,54 @@ pub fn compare_ratings<'a>(
         }
     }
 
-    let mut match_ids = Vec::new();
-    let mut totals: BTreeMap<&str, RatingTotals> = BTreeMap::new();
-    for ((id, _), points) in sides {
-        if points.len() != profiles.len() {
-            continue;
-        }
-        if match_ids.last() != Some(&id) {
-            match_ids.push(id);
-        }
-        for (profile, point) in points {
-            totals.entry(profile).or_default().include(point);
+    let required = profiles.len();
+    sides
+        .into_iter()
+        .filter(move |(_, points)| points.len() == required)
+        .map(|((id, _), points)| (id, points.into_values().collect()))
+}
+
+#[derive(Default)]
+pub(super) struct GroupTotals<'a> {
+    pub match_ids: Vec<Uuid>,
+    pub totals: BTreeMap<&'a str, RatingTotals>,
+    pub skipped_sides: usize,
+}
+
+impl GroupTotals<'_> {
+    pub fn finish(mut self) -> RatingComparison {
+        self.match_ids.dedup();
+        let ratings = self
+            .totals
+            .into_iter()
+            .filter_map(|(profile, total)| {
+                Some((profile.to_owned(), total.rating(profile.to_owned())?))
+            })
+            .collect();
+        RatingComparison {
+            match_ids: self.match_ids,
+            ratings,
+            skipped_sides: self.skipped_sides,
         }
     }
-    let ratings = totals
-        .into_iter()
-        .filter_map(|(profile, total)| {
-            Some((profile.to_owned(), total.rating(profile.to_owned())?))
-        })
-        .collect();
-    RatingComparison { match_ids, ratings }
+}
+
+pub fn compare_ratings<'a>(
+    history: impl IntoIterator<Item = &'a PlayerRatingPoint>,
+    profiles: &BTreeSet<String>,
+) -> RatingComparison {
+    let mut group = GroupTotals::default();
+    for (id, points) in shared_sides(history, profiles) {
+        group.match_ids.push(id);
+        for point in points {
+            group
+                .totals
+                .entry(&point.profile)
+                .or_default()
+                .include(point);
+        }
+    }
+    group.finish()
 }
 
 #[cfg(test)]

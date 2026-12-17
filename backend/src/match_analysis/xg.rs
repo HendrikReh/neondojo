@@ -42,57 +42,88 @@ impl Counts {
 
     fn record(&mut self, d: &Decision) -> Option<()> {
         let side = usize::try_from(d.player).ok().filter(|&s| s < 2)?;
-        match d.kind.as_str() {
-            "checker" => {
-                self.checker[side] += 1;
-                if d.evaluation_status == "forced" && d.equity_loss == 0. {
-                    return Some(());
-                }
-                let (played, best) = evaluated_equities(d)?;
-                // XG has its own search-time forced flag. Local engines
-                // expose the evaluated alternatives, sometimes at mixed
-                // depths. A missing candidate list cannot establish a tie.
-                if d.checker_candidates.is_empty() {
-                    return None;
-                }
-                let (mut low, mut high) = (played, best);
-                for c in &d.checker_candidates {
-                    if !c.equity.is_finite() {
-                        return None;
-                    }
-                    low = low.min(c.equity);
-                    high = high.max(c.equity);
-                }
-                self.unforced[side] += i32::from(high - low >= 0.001 - 1e-12);
-            }
-            "cube" => {
-                evaluated_equities(d)?;
-                self.cube[side] += 1;
-                let counted = match d.played.as_str() {
-                    "take" | "drop" => true,
-                    "double" | "no double" => {
-                        let c = d.cube_evaluation.as_ref()?;
-                        if !matches!(c.unit, CubeEquityUnit::Cubeful)
-                            || ![c.no_double, c.double_take, c.double_pass]
-                                .iter()
-                                .all(|v| v.is_finite())
-                        {
-                            return None;
-                        }
-                        counts_offer(
-                            c.no_double,
-                            c.double_take,
-                            c.double_pass,
-                            d.played == "double",
-                        )
-                    }
-                    _ => return None,
-                };
-                self.close[side] += i32::from(counted);
-            }
-            _ => return None,
+        let (action, counted) = classify(d)?;
+        if action == Action::Checker {
+            self.checker[side] += 1;
+            self.unforced[side] += i32::from(counted);
+        } else {
+            self.cube[side] += 1;
+            self.close[side] += i32::from(counted);
         }
         Some(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    Checker,
+    NoDouble,
+    Double,
+    Take,
+    Drop,
+}
+
+/// Keep excluded actions in the sequence so an omitted offer cannot shift
+/// subsequent decisions onto a different occurrence of the same position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RatedDecision {
+    pub game: i32,
+    pub number: i32,
+    pub action: Action,
+    pub loss: Option<f64>,
+}
+
+pub(crate) fn classify(d: &Decision) -> Option<(Action, bool)> {
+    match d.kind.as_str() {
+        "checker" => {
+            if d.evaluation_status == "forced" && d.equity_loss == 0. {
+                return Some((Action::Checker, false));
+            }
+            let (played, best) = evaluated_equities(d)?;
+            // XG has its own search-time forced flag. Local engines
+            // expose the evaluated alternatives, sometimes at mixed
+            // depths. A missing candidate list cannot establish a tie.
+            if d.checker_candidates.is_empty() {
+                return None;
+            }
+            let (mut low, mut high) = (played, best);
+            for c in &d.checker_candidates {
+                if !c.equity.is_finite() {
+                    return None;
+                }
+                low = low.min(c.equity);
+                high = high.max(c.equity);
+            }
+            Some((Action::Checker, high - low >= 0.001 - 1e-12))
+        }
+        "cube" => {
+            evaluated_equities(d)?;
+            match d.played.as_str() {
+                "take" => Some((Action::Take, true)),
+                "drop" => Some((Action::Drop, true)),
+                "double" | "no double" => {
+                    let c = d.cube_evaluation.as_ref()?;
+                    if !matches!(c.unit, CubeEquityUnit::Cubeful)
+                        || ![c.no_double, c.double_take, c.double_pass]
+                            .iter()
+                            .all(|v| v.is_finite())
+                    {
+                        return None;
+                    }
+                    let doubled = d.played == "double";
+                    Some((
+                        if doubled {
+                            Action::Double
+                        } else {
+                            Action::NoDouble
+                        },
+                        counts_offer(c.no_double, c.double_take, c.double_pass, doubled),
+                    ))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
