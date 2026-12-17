@@ -1,5 +1,5 @@
 <h1 id="neondojo">
-  <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study &amp; play" width="100%">
+  <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study + play" width="100%">
 </h1>
 
 <!-- Update the release badge and its tag link when publishing a release. -->
