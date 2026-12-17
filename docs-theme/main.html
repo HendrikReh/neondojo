@@ -10,6 +10,8 @@
 {% block extrahead %}
   {{ super() }}
   {% if page.canonical_url == config.site_url %}
+    <meta name="theme-color" content="#07181e">
+    <link rel="apple-touch-icon" href="assets/cover/neondojo-logo-256.png">
     <link rel="stylesheet" href="assets/cover/front.css">
   {% endif %}
   <meta property="og:type" content="website">
