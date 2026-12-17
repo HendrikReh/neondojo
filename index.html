@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -55,6 +55,8 @@
       
     
     
+      <link rel="stylesheet" href="./assets/handbook.css">
+    
     <script>__md_scope=new URL(".",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -63,12 +65,13 @@
     
   
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Home – NeonDojo">
+  <meta property="og:title" content="NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -118,9 +121,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="" title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -222,6 +223,153 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+    
+  
+  
+    <li class="md-tabs__item md-tabs__item--active">
+      <a href="" class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="./user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="./reference/playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="./testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="./development/architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -229,14 +377,18 @@
           
             
               
-              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" hidden>
                 <div class="md-sidebar__scrollwrap">
                   <div class="md-sidebar__inner">
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="" title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -334,6 +486,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choose-your-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose your path
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#getting-started-on-macos" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -345,10 +508,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#choose-your-path" class="md-nav__link">
+  <a href="#common-tasks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Choose your path
+        Common tasks
       </span>
     </span>
   </a>
@@ -395,6 +558,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -410,7 +576,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -426,7 +592,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -665,6 +831,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -680,7 +849,7 @@
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -696,7 +865,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -908,6 +1077,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -923,7 +1095,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -939,7 +1111,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1043,6 +1215,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1058,7 +1233,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -1074,7 +1249,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1290,7 +1465,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1310,7 +1511,9 @@
             
             
               
-              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" hidden>
                 <div class="md-sidebar__scrollwrap">
                   
                   <div class="md-sidebar__inner">
@@ -1331,6 +1534,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choose-your-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose your path
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#getting-started-on-macos" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1342,10 +1556,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#choose-your-path" class="md-nav__link">
+  <a href="#common-tasks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Choose your path
+        Common tasks
       </span>
     </span>
   </a>
@@ -1394,99 +1608,59 @@
   
 
 
-<h1 id="neondojo-documentation">NeonDojo Documentation</h1>
-<p>NeonDojo helps you play and study backgammon on an Apple Silicon Mac.
-Start with a single question. <strong>Can your opponent hit a checker after your move?</strong></p>
-<h2 id="getting-started-on-macos">Getting started on macOS</h2>
-<p><a href="user-guide/">Open the illustrated user guide</a> to choose your first
-profile and try a <a href="user-guide/#your-first-decision">short practice game</a>.
-The example works with the built-in analysis engine and an empty library.
-Once you have tried the 3–1, use <a href="user-guide/analysis/#trying-two-lines">Pin A, Pin B and Explore</a>
-to see the opponent’s reply.</p>
+<div class="handbook-hero" id="neondojo-documentation">
+<p>Player handbook</p>
+<h1 id="neondojo">NeonDojo</h1>
+<p>Play backgammon on your Mac, review tricky moves and make flashcards from your own matches.</p>
+<p><a href="user-guide/">Open the player guide</a> <a href="user-guide/#your-first-decision">Try the opening 3–1</a></p>
+</div>
+<div class="paths">
 <h2 id="choose-your-path">Choose your path</h2>
-<table>
-<thead>
-<tr>
-<th>I want to…</th>
-<th>Try this</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Play against the computer</td>
-<td><a href="user-guide/playing/#starting-a-match">Start a Tutor match</a> and try a second move before asking for the solution.</td>
-</tr>
-<tr>
-<td>Understand my last game</td>
-<td><a href="user-guide/analysis/#opening-a-match">Open a match</a> and <a href="user-guide/analysis/#trying-two-lines">compare two replies</a>.</td>
-</tr>
-<tr>
-<td>Remember an idea</td>
-<td><a href="user-guide/analysis/#study-cards">Make one card</a> and <a href="user-guide/study/#studying-a-card">answer it from memory</a>.</td>
-</tr>
-<tr>
-<td>Find other examples</td>
-<td><a href="user-guide/library/#all-analyzed-decisions">Search analyzed decisions</a> or <a href="user-guide/library/#similar-positions">look for similar boards</a>.</td>
-</tr>
-<tr>
-<td>Keep my work safe</td>
-<td><a href="user-guide/settings-and-extras/#database-backup">Export a library backup</a>.</td>
-</tr>
-<tr>
-<td>Understand a number or a report</td>
-<td><a href="user-guide/reading-results/">Read real examples of equity, ratings, luck and practice results</a>.</td>
-</tr>
-<tr>
-<td>Find a control or fix a problem</td>
-<td><a href="user-guide/reference-and-help/">Shortcuts, troubleshooting and glossary</a></td>
-</tr>
-</tbody>
-</table>
-<h2 id="feature-reference">Feature reference</h2>
-<p>Use these pages for exact rules and exceptions after trying a task in the guide.</p>
-<table>
-<thead>
-<tr>
-<th>Question</th>
-<th>Reference</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>What does each feedback mode reveal?</td>
-<td><a href="reference/playing/">Playing</a></td>
-</tr>
-<tr>
-<td>How are moves, dice and cube decisions evaluated?</td>
-<td><a href="reference/analysis/">Analysis</a></td>
-</tr>
-<tr>
-<td>Which files import and which matches count?</td>
-<td><a href="reference/library/">Match library, positions and players</a></td>
-</tr>
-<tr>
-<td>What changes a review date or syncs with Anki?</td>
-<td><a href="reference/study/">Study and Anki</a></td>
-</tr>
-<tr>
-<td>Which engines, depths and settings are available?</td>
-<td><a href="reference/settings/">Settings, engines and profiles</a></td>
-</tr>
-<tr>
-<td>What happens during a backup, benchmark or duel?</td>
-<td><a href="reference/extras/">Extras</a></td>
-</tr>
-<tr>
-<td>Where can I find a familiar HedgeHog workflow?</td>
-<td><a href="reference/hedgehog-comparison/">HedgeHog comparison</a></td>
-</tr>
-</tbody>
-</table>
-<h2 id="testing--development">Testing &amp; development</h2>
 <ul>
-<li><strong>Testers</strong> can follow the <a href="testing/">Tester &amp; QA Guide</a>, <a href="development/testing/">automated verification</a> and <a href="import-corpus-results/">import corpus results</a>.</li>
-<li><strong>Developers</strong> can start with <a href="development/architecture/">Architecture &amp; Storage</a>, <a href="development/api/">Backend Facade &amp; API</a> and the <a href="neongammon-native/">NeonGammon engine</a>. For desktop conventions see <a href="ui-navigation/">UI navigation</a>, <a href="typography/">typography</a> and <a href="design/action-icons-proposal/">action icons</a>.</li>
+<li><a href="user-guide/playing/#starting-a-match">Play a match</a> Start a Tutor match and try a second move before you reveal the best play.</li>
+<li><a href="user-guide/analysis/#opening-a-match">Review a decision</a> Open a match, compare two moves and see how your opponent could reply.</li>
+<li><a href="user-guide/study/#studying-a-card">Study with flashcards</a> Play a saved position from memory and rate how well you knew the answer.</li>
 </ul>
+</div>
+<div class="directory">
+<div>
+<h2 id="getting-started-on-macos">Getting started on macOS</h2>
+<p>Open NeonDojo on an Apple Silicon Mac with macOS 14 or later and
+<a href="user-guide/#first-launch">choose a profile</a>.
+The practice game works with an empty library and the built-in NeonGammon engine.</p>
+<p><strong>Can your opponent hit a checker?</strong> Play the <a href="user-guide/#your-first-decision">opening 3–1</a>,
+then <a href="user-guide/analysis/#trying-two-lines">give Black a 4–2</a> on both boards.
+<a href="user-guide/analysis/#study-cards">Save the decision as a card</a> to try it again later.</p>
+<h2 id="common-tasks">Common tasks</h2>
+<ul>
+<li><a href="user-guide/library/#build-a-position-without-a-match">Set up a position without a match</a></li>
+<li><a href="user-guide/library/#all-analyzed-decisions">Search analyzed decisions</a> or <a href="user-guide/library/#similar-positions">find similar boards</a></li>
+<li><a href="user-guide/reading-results/">Read equity, luck and player ratings</a></li>
+<li><a href="user-guide/settings-and-extras/#database-backup">Back up your library</a></li>
+<li><a href="user-guide/reference-and-help/">Find shortcuts, troubleshooting and the glossary</a></li>
+</ul>
+</div>
+<div>
+<h2 id="feature-reference">Feature reference</h2>
+<ul>
+<li><a href="reference/playing/">Playing</a> covers feedback modes and match rules.</li>
+<li><a href="reference/analysis/">Analysis</a> explains move, dice and cube evaluations.</li>
+<li><a href="reference/library/">Library and players</a> lists import formats and rating rules.</li>
+<li><a href="reference/study/">Study and Anki</a> explains scheduling and sync.</li>
+<li><a href="reference/settings/">Settings and engines</a> compares profiles and search depths.</li>
+<li><a href="reference/extras/">Extras</a> covers backups, benchmarks and engine duels.</li>
+<li><a href="reference/hedgehog-comparison/">HedgeHog comparison</a> maps familiar workflows to NeonDojo.</li>
+</ul>
+<h2 id="testing--development">Testing &amp; development</h2>
+<p>Start with the <a href="testing/">QA guide</a>, <a href="development/testing/">automated checks</a>
+or <a href="import-corpus-results/">import results</a>. For implementation details, see
+<a href="development/architecture/">architecture and storage</a>, the <a href="development/api/">backend API</a>
+and <a href="neongammon-native/">NeonGammon in NeonDojo</a>.</p>
+<p><a href="ui-navigation/">UI navigation</a> · <a href="typography/">Typography</a> · <a href="design/action-icons-proposal/">Action icons</a></p>
+</div>
+</div>
+
+  
 
 
 
@@ -1496,8 +1670,13 @@ to see the opponent’s reply.</p>
 
 
 
+  
+  
 
 
+
+
+  
 
 
 
@@ -1508,6 +1687,12 @@ to see the opponent’s reply.</p>
           
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
         
       </main>
       
@@ -1542,7 +1727,7 @@ to see the opponent’s reply.</p>
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":".","features":[],"redirect":null,"search":"./assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":".","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"./assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="./assets/javascripts/bundle.ef37db6d.min.js"></script>

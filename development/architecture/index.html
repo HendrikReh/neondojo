@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -57,6 +57,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -66,11 +68,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Architecture &amp; Storage – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/architecture/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -120,9 +123,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -224,6 +225,153 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="././" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -237,8 +385,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -304,6 +454,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -319,7 +472,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -335,7 +488,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -574,6 +727,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -589,7 +745,7 @@
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -605,7 +761,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -817,6 +973,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -832,7 +991,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -848,7 +1007,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -954,22 +1113,28 @@
     
     
     
+      
+        
+        
+      
+      
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
         
           
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
             
   
   
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -985,7 +1150,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1400,7 +1565,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1649,10 +1840,6 @@
 <td>GPU-accelerated GPUI <code>BoardView</code>, 9 built-in themes + direct Rust BGBlitz ZIP loader, <code>ThemeAtlasCache</code>, 60–120fps animation state, and <code>rodio</code> play audio</td>
 </tr>
 <tr>
-<td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-tachiai"><code>crates/neondojo-tachiai/</code></a></td>
-<td>TachiAI, the native port of BGBlitz's evaluator: networks, Bebop bearoff database, multi-ply search, match equity tables, cube model, analysis values and rollouts. It has no dependencies and reads the weights of a local BGBlitz install. <a href="https://github.com/HendrikReh/neondojo/tree/main/tools/tachiai-oracle"><code>tools/tachiai-oracle/</code></a> holds the oracles that <a href="../testing/#tachiai-checks-against-bgblitz">check it against BGBlitz</a></td>
-</tr>
-<tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-desktop"><code>crates/neondojo-desktop/</code></a></td>
 <td>Native macOS GPUI desktop shell (<code>AppShell</code>), <code>TokioBridge</code>, <code>NeonTheme</code> (6 palettes), <code>Settings</code>, shared <code>review/</code>, all 7 workspaces, and scoped <code>WKWebView</code> for third-party HTML/JS Anki cards</td>
 </tr>
@@ -1670,7 +1857,7 @@
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/backend/src/engines"><code>backend/src/engines/</code></a></td>
-<td>Engine providers, capability checks, and in-process adapters for NeonGammon (<code>native.rs</code>), TachiAI (<code>tachiai.rs</code>), and PureTD (<code>puretd.rs</code>)</td>
+<td>Engine providers, capability checks, and in-process adapters for NeonGammon (<code>native.rs</code>) and PureTD (<code>puretd.rs</code>)</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/jobs.rs"><code>backend/src/jobs.rs</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/match_jobs.rs"><code>backend/src/match_jobs.rs</code></a></td>
@@ -1700,7 +1887,7 @@
 </table>
 <p>The desktop starts <code>CoreRuntime</code> on its SQLite library and obtains a typed <code>BackendFacade</code>. Each running instance owns its opening-book caches and its Study, Play and Anki operation limits.</p>
 <h3 id="engine-providers">Engine providers</h3>
-<p>Stored snapshots and settings use the engine ID strings <code>gnubg</code>, <code>neongammon</code> (NeonGammon, the in-process Rust port in <code>crates/neongammon-engine</code>), <code>tachiai</code> (TachiAI, the in-process port in <code>crates/neondojo-tachiai</code>) and <code>puretd</code> (PureTD, embedded in process via <code>puretd-search</code> and <code>puretd-nn</code>). The retired Python engine's ID <code>bgsage</code> is rejected. <a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/provider.rs"><code>engines/provider.rs</code></a> parses them into <code>EngineId</code>, which owns the display and product names, the verified depths and thread minimums from <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration options</a>, and every capability that differs between engines: GNUbg's own play process, use of the GNUbg thread settings, verified NeonGammon profiles, difficulty presets, top-2 play and practice depth caps. Unknown IDs parse to nothing and fail; nothing falls back to another engine. <code>AnalysisEngine</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/dispatch.rs"><code>engines/dispatch.rs</code></a> dispatches the operations the engines share (analysis, cube equities, installation checks, benchmark binary identity, cold-worker restart). Feature modules that need an engine-specific implementation, such as play feedback, duel turns, the play benchmark and practice checker scoring, match <code>AnalysisEngine</code> exhaustively, so a new engine is a compile error at each of them.</p>
+<p>Engine IDs in stored snapshots and settings include <code>gnubg</code>, <code>neongammon</code> (NeonGammon, the in-process Rust port in <code>crates/neongammon-engine</code>) and <code>puretd</code> (PureTD, embedded in process via <code>puretd-search</code> and <code>puretd-nn</code>). The retired Python engine's ID <code>bgsage</code> is rejected. <a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/provider.rs"><code>engines/provider.rs</code></a> parses them into <code>EngineId</code>, which owns the display and product names, the verified depths and thread minimums from <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration options</a>, and every capability that differs between engines: GNUbg's own play process, use of the GNUbg thread settings, verified NeonGammon profiles, difficulty presets, top-2 play and practice depth caps. Unknown IDs parse to nothing and fail; nothing falls back to another engine. <code>AnalysisEngine</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/dispatch.rs"><code>engines/dispatch.rs</code></a> dispatches the operations the engines share (analysis, cube equities, installation checks, benchmark binary identity, cold-worker restart). Feature modules that need an engine-specific implementation, such as play feedback, duel turns, the play benchmark and practice checker scoring, match <code>AnalysisEngine</code> exhaustively, so a new engine is a compile error at each of them.</p>
 <h3 id="study-and-play-workspaces">Study and Play workspaces</h3>
 <p>The GPUI entities in <code>workspaces/study/mod.rs</code> and <code>workspaces/play/mod.rs</code> own view state, subscriptions and the workspace lifecycle. Their child modules implement the workflows. The <a href="../testing/#study-and-play-workspace-benchmarks">desktop tests and benchmarks</a> exercise the boundaries between them.</p>
 <ul>
@@ -1799,6 +1986,12 @@
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
         
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
       </main>
       
         <footer class="md-footer">
@@ -1832,7 +2025,7 @@
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>

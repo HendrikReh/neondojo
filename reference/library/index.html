@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -57,6 +57,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -66,11 +68,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Match Library, Positions &amp; Players – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/library/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -120,9 +123,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -224,6 +225,153 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../development/architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -237,8 +385,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -304,6 +454,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -319,7 +472,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -335,7 +488,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -576,22 +729,28 @@
     
     
     
+      
+        
+        
+      
+      
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
             
   
   
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -607,7 +766,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1107,6 +1266,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1122,7 +1284,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -1138,7 +1300,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1242,6 +1404,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1257,7 +1422,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -1273,7 +1438,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1489,7 +1654,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1872,7 +2063,7 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <li><strong>Match inspector:</strong> Toggle the resizable right-hand <strong>Match inspector</strong> from the toolbar or with <strong>I</strong> (persisted width, resettable via <strong>View → Reset Pane Widths</strong>) to view metadata, tags, full comment, PR profile, net luck, game-by-game score breakdown (<strong>Games</strong>), import warnings, and one-click actions without leaving the match list.</li>
 <li><strong>Analysis status.</strong> <strong>Completed</strong> uses the success color, <strong>Imported</strong> is blue, and <strong>Not analysed</strong> is orange. A failed batch job takes priority and displays in the error color.</li>
 <li><strong>Edit match details</strong> lets you change the match name, players, played date, event, round, location, result, scores, PR, comment, and tags. For <strong>Played on</strong>, enter a four-digit year such as <code>1998</code> or a full date in <code>YYYY-MM-DD</code> format. The tag editor uses the same searchable cloud as <strong>Edit position tags</strong>. Click tags to select or deselect them, type one tag per line, or use <strong>Clear tags</strong> to empty the field. <strong>Save</strong> checks the current versions of the match and its notes. Reopen the editor if either changed while you were editing. Finish live matches before editing their players or result. XG and BGF imports use the source event, played date, round, and location when supplied, and the score after the last completed game.</li>
-<li><strong>PR and Partial status.</strong> Match database calculates <strong>PR</strong> from a complete whole-match analysis (<code>500 × normalized equity loss / (unforced checker decisions + close or actual cube decisions)</code>). <strong>NeonDojo PR v1</strong> counts distinct legal end boards before search pruning to identify unforced plays for NeonGammon, PureTD and TachiAI. A no-double counts if the best equity minus the lesser of double/take equity and 1 is below 0.16. GNUbg supplies its own statistics. Compare ratings within the same engine, depth and method. Game-only analyses, matches with skipped games or moves, and whole-match analyses with unevaluated decisions show <strong>Partial</strong> and have no calculated PR. For example, TachiAI and PureTD leave doubles with a dead cube unevaluated.</li>
+<li><strong>PR and Partial status.</strong> Match database calculates <strong>PR</strong> from a complete whole-match analysis (<code>500 × normalized equity loss / (unforced checker decisions + close or actual cube decisions)</code>). <strong>NeonDojo PR v1</strong> counts distinct legal end boards before search pruning to identify unforced plays for NeonGammon and PureTD. A no-double counts if the best equity minus the lesser of double/take equity and 1 is below 0.16. GNUbg supplies its own statistics. Compare ratings within the same engine, depth and method. Game-only analyses, matches with skipped games or moves, and whole-match analyses with unevaluated decisions show <strong>Partial</strong> and have no calculated PR. For example, PureTD leaves doubles with a dead cube unevaluated.</li>
 <li><strong>White PR override</strong> and <strong>Black PR override</strong> set the displayed PR on eligible matches. An asterisk and tooltip identify an override. Import warnings appear in the analysis column. Clear it to display calculated PR again. Player statistics continue to use rated analysis.</li>
 </ul>
 <h3 id="bulk-actions-and-exports">Bulk actions and exports</h3>
@@ -2008,7 +2199,7 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <h3 id="practice-similar-positions">Practice similar positions</h3>
 <p>Click <strong>Practice results</strong> to drill the checker positions with rolls in the current list order.</p>
 <ul>
-<li>Play a complete legal checker move and click <strong>Check my move</strong>. NeonDojo grades it with the configured analysis engine from <strong>Settings → Analysis</strong>, capped at <strong>3-ply for GNUbg and PureTD</strong> or <strong>2-ply for NeonGammon and TachiAI</strong> (failing closed if that engine is unavailable; forced passes require no engine). Scoring leaves displayed match analyses unchanged.</li>
+<li>Play a complete legal checker move and click <strong>Check my move</strong>. NeonDojo grades it with the configured analysis engine from <strong>Settings → Analysis</strong>, capped at <strong>3-ply for GNUbg and PureTD</strong> or <strong>2-ply for NeonGammon</strong> (failing closed if that engine is unavailable; forced passes require no engine). Scoring leaves displayed match analyses unchanged.</li>
 <li><strong>Reveal answer</strong> displays the best play from the match's displayed analysis without scoring. After checking, switch <strong>Your move</strong> / <strong>Best play</strong> arrows on the board.</li>
 <li><strong>Next</strong> / <strong>Finish</strong> advances (becomes <strong>Skip position</strong> while a check is running). At round end, <strong>Retry missed moves</strong> re-drills every scored move that lost equity.</li>
 <li>Rounds with at least one scored move save a summary (timestamp, positions, scored moves, losses, total loss, retry flag) under <strong>Study → Practice history</strong> with a rolling-average chart (5 / 10 / 20 rounds, excluding retries). If saving is interrupted, <strong>Retry save</strong> stays enabled to resubmit safely.</li>
@@ -2025,6 +2216,8 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <li><strong>Back</strong> and <strong>Forward</strong> restore each visit's tab, report filters, focused Insights group, comparison group, Profile database, match page and scroll position when the content is available. If the page size changed, the page containing the previous first row opens. Clicking the selected player again preserves the current view.</li>
 <li><strong>Profile</strong> shows aliases or members and one row per analysis profile. Read the rated and eligible match counts beside the total, checker and cube PR. The total is weighted by the decisions counted under the selected <a href="../settings/#pr-calculation">PR calculation</a>. A simple average of individual match PRs can therefore differ from the profile total. A dash means the split is unavailable. The manually entered PR appears with the profile details.</li>
 <li><strong>Comparison group</strong> appears when the player has at least two analysis profiles. <strong>All rated matches</strong> shows each profile's own results. Choose <strong>Shared matches</strong> and check at least two profiles to compare them on the same matches. Every checked profile must have rated the same player side. The table shows the shared match count and each profile's own decision count. Total, checker and cube PR use unrounded losses and display two decimal places.</li>
+<li>With <strong>XG-style PR</strong>, turn on <strong>Only common decisions</strong> under <strong>Shared matches</strong> to compare the same checker plays and cube decisions. Each checked profile keeps its own losses for the decisions all of them count. The other decisions and their losses drop out of the comparison. A double and its response are separate decisions. The usual one-point match multiplier still applies.</li>
+<li>The comparison includes matches with at least one common decision. If the saved actions are incomplete or do not line up, the comparison skips that player side and shows how many sides it skipped. Clear <strong>Only common decisions</strong> to return to each profile’s own counts and losses.</li>
 <li>To compare eXtreme Gammon with local engines, select <strong>XG-style PR</strong>, then choose <strong>Link XG folder…</strong> in <strong>Profile</strong>. Select the folder containing the completed XG 2.10 (v30) point matches saved with 3-ply analysis. NeonDojo reads the <code>.xg</code> files directly in that folder and matches the replay, match length and both player names, even when the sides are reversed. <strong>Unlink XG</strong> removes the local folder preference. Linking leaves your library and displayed analyses unchanged.</li>
 <li>The <strong>XG</strong> row uses XG’s saved losses and forced-move flags. The depth note counts this player’s cube decisions at 2-ply and 3-ply across all linked matches. NeonDojo reads the depth XG used to calculate the cube equities (<code>DoubleD.Level</code>) for both the double and the response. A 3-ply request can include genuine 2-ply results. Missing evaluations, unsupported files and conflicting copies are excluded. The comparison includes only sides with a complete local XG-style rating.</li>
 <li><strong>Shared matches</strong> also limits the Profile match list and CSV export. The database selector can narrow them further. Each match keeps its displayed analysis. Switching groups leaves Stats, Insights and bulk analysis unchanged.</li>
@@ -2117,6 +2310,12 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
         
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
       </main>
       
         <footer class="md-footer">
@@ -2150,7 +2349,7 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>

@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -53,6 +53,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -62,11 +64,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Stage 12.4 independent references and contact distillation – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/stage124/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -116,9 +119,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -220,6 +221,151 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -233,8 +379,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -300,6 +448,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -315,7 +466,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -331,7 +482,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -570,6 +721,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -585,7 +739,7 @@
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -601,7 +755,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -813,6 +967,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -828,7 +985,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -844,7 +1001,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -948,6 +1105,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -963,7 +1123,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -979,7 +1139,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1195,7 +1355,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1341,27 +1527,28 @@
 </tbody>
 </table>
 <p>Protect the prior archive, all previous Stage 12.3 games and 1,600 new synthetic specialist decisions first. Protect each split's entire set of roots and legal afterstates, including filtered turns, before accepting any decisions in the next split. Check both player orientations without dice. Passes, forced moves, repeated roots and known roots or successors do not contribute to the measured PR. This removes many common openings and endings. The full historical self-play of the parent is unavailable.</p>
-<p>The independent TachiAI referee checks <strong>all</strong> legal afterstates of a fixed uniform sample of 8,192 retained test decisions at 2-ply in BGBlitz numbering. A second move generator checks the set again. TachiAI reads local BGBlitz weights and Bebop. Its marks never enter training. The separate 1,600-decision specialist set has 100 decisions in each of four Snake groups and twelve backgame or containment groups. The historical XG audit compares the original Stage 12 move and the best recorded XG play on missing rows by TachiAI rollout. These scores stay separate from the XG benchmark.</p>
+<p>The second referee checks <strong>all</strong> legal afterstates of a fixed uniform sample of 8,192 retained test decisions at 2-ply in the referee’s native numbering. A second move generator checks the set again. The referee uses local weights and a bearoff database. Its scores never enter training. The separate 1,600-decision specialist set has 100 decisions in each of four Snake groups and twelve backgame or containment groups. The historical XG audit compares the original Stage 12 move and the best recorded XG play on missing rows using independent rollouts. These scores stay separate from the XG benchmark.</p>
 <h2 id="reproduce-the-benchmark">Reproduce the benchmark</h2>
-<p>Start from the NeonDojo checkout. Use the <a href="../../neongammon-native/#reproduce-the-stage-12-comparison">asset variables</a>, the pinned sibling PureTD Rust revision, GNUbg with embedded Python and a local BGBlitz installation. Use absolute paths for the following inputs.</p>
+<p>Start from the NeonDojo checkout. Use the <a href="../../neongammon-native/#reproduce-the-stage-12-comparison">asset variables</a>, the pinned sibling PureTD Rust revision, GNUbg with embedded Python and the licensed reference assets. Use absolute paths for the following inputs.</p>
 <ul>
 <li><code>OLD</code> holds the <a href="../../neongammon-native/#stage-123-selective-checker-experiment">complete Stage 12.3 archive</a>, including the exact Rust release examples that produced it.</li>
 <li><code>PRIOR</code> contains PureTD's earlier <code>stage122</code> and <code>stage123</code> run directories. <code>V3</code> points to the original Snake v3 weight file.</li>
 <li><code>PT</code> is the current PureTD training checkout. <code>PTPY</code> is a Python interpreter with NumPy, PyTorch and MLX.</li>
+<li>Set <code>REFEREE_OPTION</code> to the required option for the second executable in <code>python3 tools/neongammon/stage124_reference.py --help</code> (the option after <code>--binary</code>). The evaluation and review scripts use the same flag.</li>
 <li><code>NGS</code> is the standalone NeonGammon checkout with its original XG exports, verified Stage 11R weights, local C++ module and Python environment.</li>
 <li><code>DATA</code> is a new ignored experiment directory. Retain the data files, hashes, binaries and reference assets locally.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">VECLIB_MAXIMUM_THREADS</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">OMP_NUM_THREADS</span><span class="o">=</span><span class="m">1</span>
 <span class="nb">export</span><span class="w"> </span><span class="nv">LAB</span><span class="o">=</span><span class="s2">"</span><span class="nv">$OLD</span><span class="s2">/examples/stage12_lab"</span>
-<span class="nb">export</span><span class="w"> </span><span class="nv">TACHI</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/target/release/examples/stage124_referee"</span>
-cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--example<span class="w"> </span>stage124_referee
+<span class="nb">export</span><span class="w"> </span><span class="nv">REFEREE</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/target/release/examples/stage124_referee"</span>
+cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>stage124_referee
 cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage124_latency
 python3<span class="w"> </span>tools/neongammon/stage124_prepare.py<span class="w"> </span>reserve<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span><span class="w"> </span>--previous<span class="w"> </span><span class="s2">"</span><span class="nv">$OLD</span><span class="s2">"</span>
 python3<span class="w"> </span>tools/neongammon/generate_stage12.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/games"</span><span class="w"> </span>--games<span class="w"> </span><span class="m">5300</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">12420261215</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">9</span>
 python3<span class="w"> </span>tools/neongammon/stage124_prepare.py<span class="w"> </span>split<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span>
 <span class="k">for</span><span class="w"> </span>step<span class="w"> </span><span class="k">in</span><span class="w"> </span>special<span class="w"> </span>secondary<span class="w"> </span>xg<span class="p">;</span><span class="w"> </span><span class="k">do</span>
 <span class="w">  </span>python3<span class="w"> </span>tools/neongammon/stage124_reference.py<span class="w"> </span><span class="s2">"</span><span class="nv">$step</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--tachi<span class="w"> </span><span class="s2">"</span><span class="nv">$TACHI</span><span class="s2">"</span><span class="w"> </span>--source<span class="w"> </span><span class="s2">"</span><span class="nv">$NGS</span><span class="s2">"</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">8</span>
+<span class="w">    </span><span class="s2">"</span><span class="nv">$REFEREE_OPTION</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$REFEREE</span><span class="s2">"</span><span class="w"> </span>--source<span class="w"> </span><span class="s2">"</span><span class="nv">$NGS</span><span class="s2">"</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">8</span>
 <span class="k">done</span>
 </code></pre></div>
 <p>The generator can resume the same stream. With <code>split --wait</code> the split process can follow it after <code>games/config.json</code> appears. It checks each file against the sealed manifest before releasing the split. Completed splits can be reused after a digest check. The secondary sample can start as soon as <code>splits/test.json</code> exists.</p>
@@ -1372,23 +1559,23 @@ python3<span class="w"> </span>tools/neongammon/stage124_prepare.py<span class="
 <span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PT</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/stage124_distill.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/development"</span><span class="w"> </span>runs/stage124<span class="o">)</span>
 <span class="k">for</span><span class="w"> </span>step<span class="w"> </span><span class="k">in</span><span class="w"> </span>lock<span class="w"> </span>test<span class="p">;</span><span class="w"> </span><span class="k">do</span>
 <span class="w">  </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage124_evaluate.py<span class="w"> </span><span class="s2">"</span><span class="nv">$step</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--binary<span class="w"> </span><span class="s2">"</span><span class="nv">$LAB</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--fit<span class="w"> </span><span class="s2">"</span><span class="nv">$PT</span><span class="s2">/runs/stage124"</span><span class="w"> </span>--tachi<span class="w"> </span><span class="s2">"</span><span class="nv">$TACHI</span><span class="s2">"</span><span class="w"> </span>--v3<span class="w"> </span><span class="s2">"</span><span class="nv">$V3</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--fit<span class="w"> </span><span class="s2">"</span><span class="nv">$PT</span><span class="s2">/runs/stage124"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$REFEREE_OPTION</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$REFEREE</span><span class="s2">"</span><span class="w"> </span>--v3<span class="w"> </span><span class="s2">"</span><span class="nv">$V3</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--broad<span class="w"> </span><span class="s2">"</span><span class="nv">$PRIOR</span><span class="s2">/stage122/selected.bin"</span><span class="w"> </span>--priming<span class="w"> </span><span class="s2">"</span><span class="nv">$PRIOR</span><span class="s2">/stage123/selected.bin"</span>
 <span class="k">done</span>
 <span class="k">for</span><span class="w"> </span>step<span class="w"> </span><span class="k">in</span><span class="w"> </span>deep<span class="w"> </span>rollout<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">  </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage124_review.py<span class="w"> </span><span class="s2">"</span><span class="nv">$step</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>--tachi<span class="w"> </span><span class="s2">"</span><span class="nv">$TACHI</span><span class="s2">"</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">9</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage124_review.py<span class="w"> </span><span class="s2">"</span><span class="nv">$step</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$REFEREE_OPTION</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$REFEREE</span><span class="s2">"</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">9</span>
 <span class="k">done</span>
 <span class="s2">"</span><span class="nv">$PTPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage124_audit.py<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/audit.json"</span>
 target/release/examples/stage124_latency<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="s2">"</span><span class="nv">$NEONDOJO_PURETD_HOME</span><span class="s2">/cubeless_prob5_768_768_512_256_256.bin"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="s2">"</span><span class="nv">$PT</span><span class="s2">/runs/stage124/selected.bin"</span><span class="w"> </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/development/valid.jsonl"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/latency.json"</span>
 </code></pre></div>
-<p><code>audit.json</code> replays every test turn and its legal alternatives from the source games. It checks losses against the original grades and verifies that no retained development board or legal successor occurs in the test. It also compares Stage 12.2 on the same decisions and aligns the GNUbg and TachiAI samples.</p>
+<p><code>audit.json</code> replays every test turn and its legal alternatives from the source games. It checks losses against the original grades and verifies that no retained development board or legal successor occurs in the test. It also compares Stage 12.2 on the same decisions and aligns the samples from both referees.</p>
 <p>Run the latency step alone on an idle Mac. It alternates both warmed networks across ten passes over 1,024 identical validation batches, timing the native forward calls only. A median time ratio above 1.05 fails the speed target. Run the separate PureTD paired-game screen in the training guide.</p>
 <h2 id="interpret-the-results">Interpret the results</h2>
 <p><code>evaluation/results.json</code> gives absolute PR, paired differences, errors, loss contributions by severity and breakdowns by type, game stage and doubles. PR equals half the mean cubeless loss in mEq. The 95% intervals use 10,000 shared bootstrap draws of entire games or, for synthetic roots, resampling within each stratum. They measure sampling variation conditional on the referee and the locked checkpoint.</p>
 <ul>
-<li>The primary target is a PR at or below 0.8 with the upper 95% bound at or below 0.8. Report TachiAI separately. Compare the candidate and original Stage 12 on identical decisions. A supported gain requires improved validation and a paired 95% interval below zero. Inspect the independent control for regressions.</li>
+<li>The primary target is a PR at or below 0.8 with the upper 95% bound at or below 0.8. Report the second referee’s results separately. Compare the candidate and original Stage 12 on identical decisions. A supported gain requires improved validation and a paired 95% interval below zero. Inspect the independent control for regressions.</li>
 <li><code>evaluation/deep</code> repeats GNUbg at native 3-ply on <strong>all</strong> disagreements. Agreed plays have zero paired difference.</li>
 <li><code>evaluation/rollout</code> uses 144 shared trials, 1-ply play, variance reduction, six half-moves and no cube. Compare against the fixed GNUbg move on the first 1,024 uniform sample entries. Separately review a random sample of up to 192 disagreements with the parent. Both checks estimate signed differences. An absolute rollout PR would require a reliable grade for every legal move.</li>
 <li>A candidate that fails the paired-game screen stays experimental. Cube, match play, difficulty presets, rollouts and 4-ply latency have their own production checks. No step installs candidate weights.</li>
@@ -1400,7 +1587,7 @@ target/release/examples/stage124_latency<span class="w"> </span><span class="se"
 <tr>
 <th>Raw 1-ply model</th>
 <th style="text-align: right;">GNUbg, 110,735 decisions</th>
-<th style="text-align: right;">TachiAI, 8,192 decisions</th>
+<th style="text-align: right;">Second referee, 8,192 decisions</th>
 <th style="text-align: right;">GNUbg errors ≥20 mEq</th>
 <th style="text-align: right;">Of these ≥80 mEq</th>
 </tr>
@@ -1444,9 +1631,9 @@ target/release/examples/stage124_latency<span class="w"> </span><span class="se"
 </tbody>
 </table>
 <p>The candidate's GNUbg PR was 0.6553 [0.6318, 0.6806]. Its paired difference from the parent was −0.00920 [−0.01469, −0.00364]. The corresponding difference from Stage 12.2 was −0.00329 [−0.00794, +0.00151]. GNUbg at native 3-ply confirmed a smaller gain over the parent across 1,415 disagreements, with agreements counted as zero across the full sample, −0.00535 [−0.01043, −0.00017].</p>
-<p>On the <strong>same 8,192 test positions</strong>, GNUbg gave the candidate 0.6187 and TachiAI 1.2747 [1.1784, 1.3761]. The TachiAI paired change from the parent was −0.03528 [−0.06649, −0.00531]. The absolute target depends on the referee. The paired TachiAI rollouts gave −0.02072 [−0.05702, +0.01178] on 1,024 random decisions, and +0.446 [−0.779, +1.753] on 192 sampled disagreements. Neither rollout interval excludes zero.</p>
+<p>On the <strong>same 8,192 test positions</strong>, GNUbg gave the candidate 0.6187 and the second referee gave it 1.2747 [1.1784, 1.3761]. The second referee’s paired change from the parent was −0.03528 [−0.06649, −0.00531]. The absolute target depends on the referee. The paired independent rollouts gave −0.02072 [−0.05702, +0.01178] on 1,024 random decisions, and +0.446 [−0.779, +1.753] on 192 sampled disagreements. Neither rollout interval excludes zero.</p>
 <p>Ordinary contact accounted for 84,373 decisions (0.7210 → 0.7089 PR). Exploratory regressions include priming against priming (0.7483 → 0.7826) and racing against racing with contact (0.8830 → 0.9012). All 26,362 other decisions retained the parent's choices. The 16 natural Snake decisions came from one game. On the separate 1,600 synthetic roots the parent and 12.4 scored 11.5001 by construction. The 12.3 selector scored 9.7023. Keep the two experiments separate.</p>
-<p>On the 26 missing historical XG choices the legacy scoring rule charged an average 32.617 mEq. The TachiAI rollouts found a mean signed gap of −0.230 mEq against the recorded XG favorite. This diagnostic cannot establish a revised XG PR.</p>
+<p>On the 26 missing historical XG choices the legacy scoring rule charged an average 32.617 mEq. The independent rollouts found a mean signed gap of −0.230 mEq against the recorded XG favorite. This diagnostic cannot establish a revised XG PR.</p>
 <p>The direct PureTD test used the two raw networks throughout each game. With 5,000 independent pairs (10,000 cubeless games, seed 12487903), the candidate earned +7.30 mEq per game before correction and <strong>+0.13 mEq per game</strong> after luck correction (95% interval −0.71 to +0.98). The whole adjusted interval falls below +1.5 mEq per game. The run stopped after Tier 1. Stage 11R remains the NeonDojo default. The <a href="../stage126/#isolated-latency">subsequent isolated latency check</a> passed the raw network speed target with a median time ratio of 0.9999.</p>
 
 
@@ -1469,6 +1656,12 @@ target/release/examples/stage124_latency<span class="w"> </span><span class="se"
           
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
         
       </main>
       
@@ -1503,7 +1696,7 @@ target/release/examples/stage124_latency<span class="w"> </span><span class="se"
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>

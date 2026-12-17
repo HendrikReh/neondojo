@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -57,6 +57,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -66,11 +68,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Analysis – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/analysis/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -120,9 +123,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -224,6 +225,153 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../development/architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -237,8 +385,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -304,6 +454,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -319,7 +472,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -335,7 +488,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -576,22 +729,28 @@
     
     
     
+      
+        
+        
+      
+      
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
             
   
   
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -607,7 +766,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -801,17 +960,6 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Running local rollouts
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#tachiai-rollouts" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        TachiAI rollouts
       </span>
     </span>
   </a>
@@ -1178,6 +1326,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1193,7 +1344,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -1209,7 +1360,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1313,6 +1464,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1328,7 +1482,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -1344,7 +1498,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1560,7 +1714,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1695,17 +1875,6 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Running local rollouts
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#tachiai-rollouts" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        TachiAI rollouts
       </span>
     </span>
   </a>
@@ -2060,7 +2229,7 @@ purpose. It lets you try the current roll again before confirming a live turn.</
 <ul>
 <li>Switch the grid between equity, <strong>Δ from mean</strong>, and <strong>Percentile</strong>. The percentile counts ordered rolls at or below that equity, including ties. It requires all 21 distinct pairs. <strong>Win</strong> and <strong>Lose G+</strong> are available when the engine supplies probabilities. G+ includes backgammons. Missing values use a dash. The summary and extremes always refer to equity.</li>
 <li>Evaluates all 21 distinct rolls (6 doubles weighted <code>1/36</code>, 15 non-doubles weighted <code>2/36</code>) into a 6 × 6 diverging heatmap centered on the weighted mean <strong>Ø</strong> (emerald above <strong>Ø</strong>, warm amber-red below <strong>Ø</strong>, scaled symmetrically to the largest deviation). <strong>σ</strong> reports weighted volatility across all 36 ordered rolls. Blocked rolls evaluate as forced passes.</li>
-<li>GNUbg evaluates all 21 rolls in one validated batch; NeonGammon, TachiAI, and PureTD evaluate rolls through their in-process engines. PureTD displays the checker depth actually used.</li>
+<li>GNUbg evaluates all 21 rolls in one validated batch. NeonGammon and PureTD evaluate rolls through their in-process engines. PureTD displays the checker depth actually used.</li>
 <li>Selecting any cell previews its best play on the board (<strong>Reset preview</strong> returns to the recorded move). Clickable <strong>Worst</strong> and <strong>Best</strong> chips jump to the extreme rolls.</li>
 <li><strong>Delete dice equity</strong> beside <strong>Ø</strong> permanently deletes the displayed calculation after confirmation (disabled while queued or running). Deleting leaves the tab empty rather than auto-recalculating until you switch back or run <strong>Recalculate dice equity</strong>.</li>
 </ul>
@@ -2072,9 +2241,9 @@ purpose. It lets you try the current roll again before confirming a live turn.</
 <li><strong>PR calculation</strong> in <a href="../settings/#pr-calculation">Settings → Analysis</a> switches between Classic and XG-style ratings for complete local analyses. The setting applies to both sides of a comparison.</li>
 <li><strong>Statistics drill-down, luck &amp; comparison:</strong> Clicking any count in <strong>Statistics</strong> opens <strong>Checker</strong> (jumping straight to the first matching game) or <strong>Cube</strong> filtered to that player, severity, and game scope. Statistics also displays match <strong>Luck</strong> KPIs per player (with on-demand <strong>Calculate luck</strong> when not yet computed) and per-game <strong>Result</strong>, <strong>Moves</strong>, <strong>Luck W</strong>, <strong>Luck B</strong>, and color-coded <strong>PR</strong> columns. <strong>Compare saved analyses</strong> places any two catalog entries side by side without altering <strong>Displayed analysis</strong>.</li>
 <li><strong>Engine rules &amp; coverage edge cases:</strong></li>
-<li><strong>Cube-disabled games (<code>RU[NoCube]</code>):</strong> Evaluated cubelessly with zero cube decisions. GNUbg, TachiAI, and PureTD support cubeless evaluation across match/money games; NeonGammon supports cubeless checker evaluation in money games without Jacoby and rejects other cube-disabled configurations. Cube-disabled checker flashcards keep their own identity and FSRS schedule separate from cube-enabled games.</li>
-<li><strong>Away-score limits:</strong> NeonGammon and PureTD evaluate match play up to 25-away (longer matches can still be imported and their supported games analyzed individually; GNUbg and TachiAI evaluate any match length).</li>
-<li><strong>Dead-cube doubles (TachiAI &amp; PureTD):</strong> A recorded double when the cube is already dead (doubler's score + cube value ≥ match length), along with its take/drop, has no cube decision in BGBlitz's or PureTD's model. Both engines finish analyzing the rest of the game and leave those two decisions <strong>Not evaluated</strong>, marking the analysis <strong>Partial coverage</strong> in Statistics and <strong>Partial</strong> in the Match database (no PR).</li>
+<li><strong>Cube-disabled games (<code>RU[NoCube]</code>):</strong> Evaluated cubelessly with zero cube decisions. GNUbg and PureTD support cubeless evaluation across match/money games; NeonGammon supports cubeless checker evaluation in money games without Jacoby and rejects other cube-disabled configurations. Cube-disabled checker flashcards keep their own identity and FSRS schedule separate from cube-enabled games.</li>
+<li><strong>Away-score limits:</strong> NeonGammon and PureTD evaluate match play up to 25-away. You can still import longer matches and analyze supported games individually. GNUbg evaluates matches of any length.</li>
+<li><strong>Dead-cube doubles (PureTD).</strong> If the doubler’s score plus the cube value already reaches the match length, PureTD leaves the recorded double and its take or drop <strong>Not evaluated</strong>. It still analyzes the rest of the game. Statistics shows <strong>Partial coverage</strong> and the Match database shows <strong>Partial</strong> with no PR.</li>
 <li><strong>Graceful quit:</strong> After confirming ⌘Q, <strong>Quit NeonDojo</strong>, Dock quit, or macOS logout/restart, the app hides immediately and waits up to 5 seconds for running analyses to return cleanly to the queue (preserving completed games without consuming retry attempts). Force-quits recover automatically once the 2-minute worker lease expires.</li>
 </ul>
 <h3 id="candidate-comparison-and-decision-review">Candidate comparison and decision review</h3>
@@ -2094,7 +2263,7 @@ inspect their loss.</p>
 <li><strong>Compact candidate layout:</strong> Local, imported, and opening-book tables place a single-row action bar above the grid (<strong>EMG</strong> / <strong>MWC</strong> unit toggle in match play, <strong>Hover preview</strong>, <strong>Rollout (N)</strong> / <strong>Roll out selected moves</strong>, quick flashcard add, and <strong>Recalculate position</strong>). Rows mark <strong>Best</strong> and <strong>Played</strong> separately from <strong>Preview</strong>, show signed loss with severity pills, render an inline win/loss proportion bar, and display <strong>Wins</strong> and <strong>Losses</strong> (total, gammon, backgammon; total includes gammons/backgammons, gammon excludes backgammons) at one decimal place. Missing or inconsistent values appear as dashes. Equity differences require the same known unit; MWC differences use percentage points, and converted match-play values are labeled <strong>converted</strong>.</li>
 <li>Hover over <strong>EMG</strong> or <strong>MWC</strong> to see how to read the table. <strong>EMG</strong> (Equivalent Money Game) uses +1 for a single win and −1 for a single loss at the current cube value. <strong>MWC</strong> (Match Winning Chance) estimates the chance of winning the whole match after the move. If the best move gives 55% and another gives 54%, <strong>Loss</strong> for the second move is −1 percentage point.</li>
 <li><strong>Hover preview &amp; rollout badges:</strong> Enable <strong>Hover preview</strong> to display board arrows while hovering over candidate rows (or step with <strong>Alt+↑</strong> / <strong>Alt+↓</strong>). Whenever saved local or imported rollouts exist for the current position, a clickable <strong>Rollout (N)</strong> badge opens <strong>Saved rollouts</strong> directly.</li>
-<li><strong>Compare moves</strong> aligns plays reaching the same end board across saved <strong>eXtreme Gammon</strong>, <strong>GNU Backgammon</strong>, <strong>NeonGammon</strong>, <strong>TachiAI</strong>, <strong><a href="../settings/#tachiai-enhanced">TachiAI Enhanced</a></strong>, and <strong>PureTD</strong> analyses with dynamic engine columns. Each column starts on its latest, deepest saved analysis (switchable via column header menus, with searchable dropdowns when 5+ analyses exist).</li>
+<li><strong>Compare moves</strong> aligns plays reaching the same end board across saved <strong>eXtreme Gammon</strong>, <strong>GNU Backgammon</strong>, <strong>NeonGammon</strong>, and <strong>PureTD</strong> analyses with dynamic engine columns. Each column starts on its latest, deepest saved analysis (switchable via column header menus, with searchable dropdowns when 5+ analyses exist).</li>
 <li>When you return to <strong>Analysis</strong> after running another engine in <strong>Match database</strong> or <strong>Player database</strong>, the comparison includes the newly saved results for the current move. An explicit <strong>Displayed analysis</strong> choice stays selected.</li>
 <li>Values default to compact <strong>3 dec</strong> precision; use the <strong>3 dec</strong> / <strong>6 dec</strong> toggle to switch to full 6-decimal precision (hovering a cell shows the 6-decimal value in a tooltip).</li>
 <li>Choose a <strong>Reference</strong> engine. <strong>|Δ|</strong> sorts another column by absolute equity difference from that reference. Deltas require compatible known units. Rank arrows show higher or lower rankings. <strong>Rank changes</strong> keeps shared moves with differing ranks. Agreement on the best board requires comparable readings from at least two engines. A rollout suggestion never starts a calculation. The latest completed local checker rollout displays its own two play labels, engine, unit and gap. A 95% interval spanning zero is marked <strong>Too close to call</strong>. When no interval was recorded, uncertainty stays unavailable.</li>
@@ -2106,19 +2275,10 @@ inspect their loss.</p>
 <p>Click <strong>Rollout details</strong> beside an imported XG checker move or cube decision to read XG's rollout record directly from the stored original match file: completed trials per line, equity, 95% uncertainty, win/gammon/backgammon chances, search/truncation/stopping/seed/VR settings, and first-roll statistics (in XG's recorded perspective and units).</p>
 <h4 id="running-local-rollouts">Running local rollouts</h4>
 <ul>
-<li><strong>Checker comparisons:</strong> Choose <strong>Roll out selected moves</strong> in <strong>Candidate moves</strong> or <strong>Compare moves</strong>, pick two distinct legal plays (searchable by notation; even plays omitted from the original analysis), choose <strong>NeonGammon</strong>, <strong>TachiAI</strong>, or <strong>PureTD</strong>, and start. Defaults: <strong>1,296</strong> full games per play at <strong>2-ply</strong> (min 36, max 20,736; toggle <strong>Full game</strong> off for 1–24 half-move truncation; seed 1).</li>
+<li><strong>Checker comparisons:</strong> Choose <strong>Roll out selected moves</strong> in <strong>Candidate moves</strong> or <strong>Compare moves</strong>, pick two distinct legal plays (searchable by notation; even plays omitted from the original analysis), choose <strong>NeonGammon</strong> or <strong>PureTD</strong>, and start. Defaults: <strong>1,296</strong> full games per play at <strong>2-ply</strong> (min 36, max 20,736; toggle <strong>Full game</strong> off for 1–24 half-move truncation; seed 1).</li>
 <li><strong>Cube rollouts:</strong> Choose <strong>Roll out cube decision</strong> in <strong>Cube</strong> (disabled with an explanatory tooltip where doubling is illegal, such as a dead cube). Defaults: <strong>360</strong> trials, 5-half-move truncation, <strong>1-ply</strong> play (min 36, max 1,296; seed 1).</li>
-<li><strong>Results &amp; saved runs:</strong> Checker tables report the equity difference and approximate 95% interval (<strong>Too close to call</strong> when it spans zero). NeonGammon combines independent standard errors; TachiAI and PureTD use paired trial-by-trial differences on identical dice. In eligible money games, NeonGammon can surface a profitable immediate redouble (beaver) line. Reopen <strong>Saved rollouts</strong> at the same decision to inspect history or cancel active runs (a completed NeonGammon first checker line stays saved if cancelled during the second).</li>
+<li><strong>Results &amp; saved runs:</strong> Checker tables report the equity difference and approximate 95% interval (<strong>Too close to call</strong> when it spans zero). NeonGammon combines independent standard errors. PureTD uses paired trial-by-trial differences on identical dice. In eligible money games, NeonGammon can surface a profitable immediate redouble (beaver) line. Reopen <strong>Saved rollouts</strong> at the same decision to inspect history or cancel active runs (a completed NeonGammon first checker line stays saved if cancelled during the second).</li>
 <li><strong>Rule requirements:</strong> Local rollouts require known cube rules (money MAT files with unspecified beaver rules are rejected; cube-disabled NeonGammon rollouts require money play with Jacoby off). Rollouts are stored as separate evidence and never alter match PR or study grading.</li>
-</ul>
-<h4 id="tachiai-rollouts">TachiAI rollouts</h4>
-<p><a href="../settings/#tachiai">TachiAI</a> reproduces BGBlitz's rollouts bit for bit (for identical seed and settings with BGBlitz's cache off):</p>
-<ul>
-<li><strong>Dice:</strong> BGBlitz's Mersenne Twister reseeded per trial (36-trial first-roll stratification; 1,296-trial two-roll stratification).</li>
-<li><strong>Checker plays:</strong> Both moves share the same dice. Defaults to <strong>cubeless</strong> at the match score with 1-ply luck variance reduction (EMG at current cube in match play). Enable <strong>Cubeful trials</strong> to include the cube (BGBlitz has no variance reduction with the cube, so raise trials for tight intervals).</li>
-<li><strong>Cube decisions:</strong> No double and double/take share dice with the cube and no variance reduction; double/pass uses its exact rule value.</li>
-<li><strong>Rules &amp; saving:</strong> No beaver and no cube limit; always uses BGBlitz's Bebop bearoff database. Lines save atomically on completion.</li>
-<li><strong>Reference timing (Mac mini M4 Pro, 4 threads, 1,296 full games, opening 3-1):</strong> ~1 s at 1-ply cubeful (SE 0.073), ~3.5 min at 2-ply cubeful (SE 0.086), ~3 min at 2-ply cubeless with VR (SE 0.005).</li>
 </ul>
 <h4 id="puretd-rollouts">PureTD rollouts</h4>
 <p><a href="../settings/#puretd">PureTD</a> runs deterministic stratified variance-reduced rollouts across all physical CPU cores (reduced in ascending trial order so results are bit-identical across thread counts):</p>
@@ -2133,7 +2293,7 @@ inspect their loss.</p>
 <h3 id="cube-context-take-point-and-move-explanations">Cube context, take point and move explanations</h3>
 <ul>
 <li><strong>Plain-language cube context:</strong> Cube review, cube practice, flashcards, and Playing feedback summarize match length or money rules, away scores (e.g. <code>Alice 7-away, Bob 6-away</code>), Crawford/post-Crawford status, match <strong>score situation</strong> (<em>Money game</em>, <em>DMP</em>, <em>Gammon-Go</em>, <em>Gammon-Save</em>, <em>Trailing</em>, <em>Even</em>, or <em>Leading</em>), cube value/owner (showing a pending offer only on take/drop responses, not pre-double decisions), and all outcomes (<strong>No double</strong>, <strong>Double / take</strong>, <strong>Double / pass</strong>, or <strong>Take</strong> / <strong>Pass</strong>) with a <strong>Played</strong> badge, <code>Loss (Δ)</code>, <strong>EMG</strong> / <strong>MWC</strong> unit toggle in match play, perspective, and <strong>Too good to double</strong> flags.</li>
-<li><strong>Cubeless winning chances:</strong> New native analyses save cubeless win/gammon/backgammon chances for cube decisions. For older analyses, <strong>Calculate winning chances</strong> evaluates that single decision on demand with the active analysis engine (capped at 3-ply for GNUbg/PureTD and 2-ply for NeonGammon/TachiAI) without altering the stored analysis.</li>
+<li><strong>Cubeless winning chances:</strong> New native analyses save cubeless win/gammon/backgammon chances for cube decisions. For older analyses, <strong>Calculate winning chances</strong> evaluates that single decision on demand with the active analysis engine (capped at 3-ply for GNUbg/PureTD and 2-ply for NeonGammon) without altering the stored analysis.</li>
 <li><strong>Take point &amp; gammon values:</strong> Take point is 25% in money play and derived in match play (up to 25-away, non-Crawford) from the Kazaross-XG2 match equity table (<a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/met_kazaross_xg2.json"><code>met_kazaross_xg2.json</code></a>), alongside <strong>Doubler</strong> and <strong>Taker gammon values</strong> (<code>Gammon values · Doubler … · Taker …</code>).</li>
 <li><strong>What the plays do differently:</strong> Whenever the played/chosen checker move differs from the best move, compares the two resulting boards with inline <strong>Theme</strong> and <strong>Coach's note</strong> badges plus up to 3 facts under <strong>Speaks for the best play</strong> and up to 2 under <strong>Speaks for the chosen play</strong> (in priority order: win chance, opponent checkers hit, opponent shots and average pip cost back to the bar, points held, longest prime, checkers buried on 1–3 points during contact, stacks beyond 3, blots when shots tie, and gammon <code>(G+BG)</code> chances). Appears in Analysis, Coach/Tutor details, and checker practice results alongside <strong>Terms</strong>.</li>
 </ul>
@@ -2202,7 +2362,7 @@ inspect their loss.</p>
 <p>While running, the header shows <strong>Estimated time remaining: approx. …</strong> using a monotonic clock (excluding queue/CPU wait time), switching from the benchmark baseline to actual measured per-move pace after the first completed game and counting down smoothly between games. Confirmed timing survives restarts and resumptions; if a game outlasts its estimate, the UI shows <strong>Recalculating time remaining …</strong>.</p>
 <hr />
 <h2 id="analysis-jobs">Analysis jobs</h2>
-<p>Supported analysis depths: <strong>NeonGammon</strong> 1–4 ply, <strong>GNUbg</strong> 1–5 ply, <strong>PureTD</strong> 1–4 ply (4-ply cube / 3-ply checker), <strong>TachiAI</strong> and <strong>TachiAI Enhanced</strong> 1–4 ply (default 3-ply).</p>
+<p>Supported analysis depths: <strong>NeonGammon</strong> 1–4 ply, <strong>GNUbg</strong> 1–5 ply, and <strong>PureTD</strong> 1–4 ply (4-ply cube / 3-ply checker).</p>
 <ul>
 <li><strong>Lifecycle &amp; deduplication:</strong> Jobs progress <code>queued → running → completed|failed</code>. Active jobs deduplicate by target, scope, depth, engine, and pinned installation/version. Up to <code>1–8</code> simultaneous jobs run (default <code>1</code>, configured in <strong>Settings → Engines</strong>), sharing the host CPU budget with interactive playing/hints/Study reserved ahead of background batches.</li>
 <li><strong>Checkpointing &amp; recovery:</strong> Match analyses validate and checkpoint each completed game atomically in batches of 500 decisions so completed games survive cancellations or later failures. Workers renew a 120-second lease every 20 seconds (retrying transient errors); expired jobs reclaim automatically up to 3 attempts, resuming at the next incomplete game.</li>
@@ -2231,6 +2391,12 @@ inspect their loss.</p>
           
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
         
       </main>
       
@@ -2265,7 +2431,7 @@ inspect their loss.</p>
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>

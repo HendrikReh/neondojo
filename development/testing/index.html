@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -57,6 +57,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -66,11 +68,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Automated Verification &amp; Tests – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/testing/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -120,9 +123,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -224,6 +225,153 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -237,8 +385,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -304,6 +454,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -319,7 +472,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -335,7 +488,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -574,6 +727,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -589,7 +745,7 @@
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -605,7 +761,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -819,22 +975,28 @@
     
     
     
+      
+        
+        
+      
+      
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
             
   
   
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -850,7 +1012,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -980,6 +1142,34 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Pull requests and merges">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#required-github-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Required GitHub status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#knowledge-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Knowledge changes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -1194,10 +1384,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-checks-against-bgblitz" class="md-nav__link">
+  <a href="#engine-parity-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI checks against BGBlitz
+        Engine parity checks
       </span>
     </span>
   </a>
@@ -1205,10 +1395,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-analysis-checks" class="md-nav__link">
+  <a href="#checker-analysis-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI analysis checks
+        Checker analysis checks
       </span>
     </span>
   </a>
@@ -1216,10 +1406,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-enhanced-cube-regression" class="md-nav__link">
+  <a href="#cube-regression-against-rollouts" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI Enhanced cube regression
+        Cube regression against rollouts
       </span>
     </span>
   </a>
@@ -1227,10 +1417,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-rollout-checks" class="md-nav__link">
+  <a href="#rollout-parity-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI rollout checks
+        Rollout parity checks
       </span>
     </span>
   </a>
@@ -1390,6 +1580,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1405,7 +1598,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -1421,7 +1614,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1637,7 +1830,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1708,6 +1927,34 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Pull requests and merges">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#required-github-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Required GitHub status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#knowledge-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Knowledge changes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -1922,10 +2169,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-checks-against-bgblitz" class="md-nav__link">
+  <a href="#engine-parity-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI checks against BGBlitz
+        Engine parity checks
       </span>
     </span>
   </a>
@@ -1933,10 +2180,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-analysis-checks" class="md-nav__link">
+  <a href="#checker-analysis-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI analysis checks
+        Checker analysis checks
       </span>
     </span>
   </a>
@@ -1944,10 +2191,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-enhanced-cube-regression" class="md-nav__link">
+  <a href="#cube-regression-against-rollouts" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI Enhanced cube regression
+        Cube regression against rollouts
       </span>
     </span>
   </a>
@@ -1955,10 +2202,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai-rollout-checks" class="md-nav__link">
+  <a href="#rollout-parity-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TachiAI rollout checks
+        Rollout parity checks
       </span>
     </span>
   </a>
@@ -2099,26 +2346,38 @@ tools/build_local_desktop.sh<span class="w"> </span>--locked
 <h3 id="local-verification">Local verification</h3>
 <p>Run verification on the Apple Silicon Mac used to build and run NeonDojo.</p>
 <div class="highlight"><pre><span></span><code>tools/verify_local.sh
-tools/verify_local.sh<span class="w"> </span>--docs<span class="w"> </span>--neongammon<span class="w"> </span>--tachiai
+tools/verify_local.sh<span class="w"> </span>--docs<span class="w"> </span>--neongammon
 tools/verify_local.sh<span class="w"> </span>--in-place
 </code></pre></div>
 <p>By default, the script tests the committed <code>HEAD</code> in <code>target/worktrees/&lt;PureTD revision&gt;/verify-local</code> under the main checkout. It reads <code>tools/puretd/revision</code> from the commit being tested and exports the Rust and C sources from the sibling PureTD Git repository. Fetch the pinned commit there if needed. The script compares the cached sources on reuse and leaves older checkouts and their links intact. Revisions predating the pin still use <code>target/worktrees/verify-local</code>.</p>
 <p>Pass <code>--commit &lt;revision&gt;</code> to verify another commit. The verification directory keeps its build outputs under <code>target/</code> and reuses the handbook builder’s ignored <code>.cache/</code> directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use <code>--in-place</code> when testing uncommitted changes.</p>
 <p>The default checks cover formatting, workspace Clippy, Rust tests with the SQLite library and Python tool tests.</p>
 <p><code>--neongammon</code> runs the Rust port’s 5.0.0 fixture tests up to 4-ply, including the network, bearoff, search and rollout comparisons. The backend uses the same files for live checker, cube, and match analysis (<code>neongammon::native_checker_cube_and_match_analysis</code>) and the comparison with the wheel's recorded answers (<code>native_matches_the_recorded_wheel</code>), both in release. It needs the wheel only for its networks and bearoff database. <code>tools/neongammon/extract_assets.py</code> verifies the wheel's SHA-256 against the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256">wheel manifest</a> and extracts <code>neongammon/_assets/*</code> under <code>target/</code> (reusing <code>local-data/neongammon-5.0.0/assets</code> if present). The script takes the wheel from <code>local-data/neongammon-&lt;version&gt;/wheels</code> of the main checkout (<a href="../../neongammon-native/#download-and-extract-the-verified-wheel">developer setup</a>), or downloads it with the authenticated GitHub CLI. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> to an assets directory to skip extraction. <a href="../../neongammon-native/#parity-with-the-500-wheel">Parity with the 5.0.0 wheel</a></p>
-<p><code>--tachiai</code> runs the <a href="#tachiai-checks-against-bgblitz">TachiAI checks against BGBlitz</a> in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from <code>local-data/tachiai-oracle</code> of the main checkout; set <code>TACHIAI_ORACLE_DIR</code> to use another directory. It needs BGBlitz in <code>/Applications/BGBlitz</code> (<code>BGBLITZ_HOME</code> selects another install).</p>
+<p>For the full pre-merge run, include the required <a href="#engine-parity-checks">engine parity checks</a> as well. Run <code>tools/verify_local.sh --help</code> for the additional oracle flag and the location of the reference files. A clean checkout has no local fixtures. The normal workspace tests can skip missing fixtures, but the merge and release checks must run every required comparison.</p>
 <h3 id="pull-requests-and-merges">Pull requests and merges</h3>
 <p>Push the PR branch after bringing it up to date with <code>main</code>. After reviewing the diff, run the local merge command from a checkout containing the PR head.</p>
 <div class="highlight"><pre><span></span><code>tools/merge_local_pr.sh<span class="w"> </span>&lt;number&gt;
 </code></pre></div>
-<p>The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, TachiAI, and handbook checks. It confirms the PR head and <code>main</code> are still at the tested revisions, then fast-forwards <code>main</code> to the verified commit. GitHub records the PR as merged when that commit reaches <code>main</code>. Rerun against the updated PR if either revision advances.</p>
+<p>The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, required engine parity, and handbook checks. It confirms the PR head and <code>main</code> are still at the tested revisions, then fast-forwards <code>main</code> to the verified commit. GitHub records the PR as merged when that commit reaches <code>main</code>. Rerun against the updated PR if either revision advances.</p>
+<h4 id="required-github-status">Required GitHub status</h4>
+<p>The <a href="https://github.com/HendrikReh/neondojo/rules/29790726">GitHub ruleset for main</a> requires the <code>neondojo/knowledge</code> commit status for both pushes and web merges. It requires an up-to-date branch, blocks force pushes and deletion, and has no bypass actors. The <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/github/knowledge-ruleset.json">ruleset definition</a> records the settings. Editing that file alone does not change GitHub.</p>
+<p>Use the local merge command above for every PR, including those that leave <code>knowledge/</code> unchanged. The Mac publishes the status through the authenticated GitHub CLI. GitHub Actions stays disabled. A missing status means the commit still needs verification. The standalone audit below cannot authorize a merge.</p>
+<p>The merge command posts <strong>pending</strong> to the PR head, runs verification and rechecks both branches. It posts <strong>success</strong> only for that commit immediately before the fast-forward. If verification or the push fails, it reports <strong>failure</strong>. Check the local output, address the cause and rerun the merge command. If GitHub cannot receive the status, check the latest status on the PR before retrying.</p>
+<p><a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging">GitHub accepts commit statuses</a> from accounts and integrations with status write access. Limit that permission to trusted publishers. The rule has no dedicated GitHub App as its expected source.</p>
+<h4 id="knowledge-changes">Knowledge changes</h4>
+<p>When a PR changes <code>knowledge/</code>, the merge script runs BundleWalker’s read-only audit on the PR commit before the build and again before the final branch checks. The second audit catches reviews that expire during verification. Other PRs do not require BundleWalker.</p>
+<p>To check a committed revision independently, run the following command from the checkout root. It defaults to <code>HEAD</code>.</p>
+<div class="highlight"><pre><span></span><code>tools/check_knowledge.sh<span class="w"> </span>HEAD
+</code></pre></div>
+<p>The check uses the Python interpreter in <code>../BundleWalker/.venv/bin/python</code> relative to the main checkout and the local helper at <code>~/Library/Application Support/NeonGammonSuite/okf-sync/sync.py</code>. Both must be available on the verification Mac. The helper runs <code>--check</code> on the committed Git tree without syncing the preview or recording reviews.</p>
+<p>If a page changes, preserve earlier verification events, update <code>generated.at</code> for changed prose, and check each citation against its pinned source. Append a fresh <code>verified</code> event and set <code>stale_after</code> using the page’s review interval. Commit the corrections, then record the source findings for the exact page hashes through the knowledge review workflow. Rerun the check before merging. Missing reviews, invalid metadata and expired deadlines block the merge.</p>
 <h3 id="release-packaging-and-publication">Release packaging and publication</h3>
 <p>Prepare the approved version, changelog, and notes in a PR. After merging, update the local <code>main</code> checkout and verify the release commit.</p>
 <div class="highlight"><pre><span></span><code>git<span class="w"> </span>switch<span class="w"> </span>main
 git<span class="w"> </span>pull<span class="w"> </span>--ff-only
 tools/verify_local.sh<span class="w"> </span>--release
 </code></pre></div>
-<p>A successful run includes the <code>--docs</code>, <code>--neongammon</code> and <code>--tachiai</code> checks, so it needs BGBlitz and its results as <a href="#local-verification"><code>--tachiai</code></a> does. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires 21 NeonGammon networks, both engines’ bearoff tables and the <a href="../../reference/settings/#puretd">PureTD</a> networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
+<p>Release verification includes <code>--docs</code>, <code>--neongammon</code> and the full <a href="#engine-parity-checks">engine parity checks</a>. Prepare the licensed reference installation and local results before running it. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires 21 NeonGammon networks, both engines’ bearoff tables and the <a href="../../reference/settings/#puretd">PureTD</a> networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span><span class="s2">"/path/to/printed-release-directory"</span>
 shasum<span class="w"> </span>-a<span class="w"> </span><span class="m">256</span><span class="w"> </span>-c<span class="w"> </span>SHA256SUMS
 </code></pre></div>
@@ -2780,7 +3039,7 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>phase5_rollout_benchmark<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
 <span class="nv">NEONDOJO_DIAGNOSTICS_BENCH</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>neondojo-desktop<span class="w"> </span>--lib<span class="w"> </span>diagnostics<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
 </code></pre></div>
-<p>The rollout benchmark decodes a job's saved JSON and applies two prepared TachiAI lines for either a checker comparison or a cube response. PureTD uses the same conversion. The diagnostics benchmark formats an English report with four engines, a failed library connection, one tracked job, a play session, a recorded error and a source URL containing credentials. Neither benchmark includes engine simulation, SQLite I/O, UI rendering or clipboard access.</p>
+<p>The rollout benchmark decodes a job's saved JSON and applies two prepared rollout lines for either a checker comparison or a cube response. PureTD uses the same conversion. The diagnostics benchmark formats an English report with engine statuses, a failed library connection, one tracked job, a play session, a recorded error and a source URL containing credentials. Neither benchmark includes engine simulation, SQLite I/O, UI rendering or clipboard access.</p>
 <p>The Phase 5 comparison used Apple Silicon debug binaries. The baseline at <code>1ec3e026</code> included the timing fixtures and extracted the original clone-and-decode expression into the same helper. Each run warmed up once and measured seven batches of 5,000 operations. The table shows the median of seven run medians per operation. The builds alternated first position across pairs. All three timings improved in every pair.</p>
 <table>
 <thead>
@@ -2837,25 +3096,29 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 </tr>
 </tbody>
 </table>
-<h3 id="tachiai-checks-against-bgblitz">TachiAI checks against BGBlitz</h3>
-<p>Every layer of the TachiAI port is compared with the installed BGBlitz, bit for bit. Java oracles in <a href="https://github.com/HendrikReh/neondojo/tree/main/tools/tachiai-oracle"><code>tools/tachiai-oracle/</code></a> drive BGBlitz by reflection with its evaluator cache off, noise 0, the plain forward pass, and Bebop with its tie-break on. Each oracle reads commands from stdin and writes JSON lines, which the tests of <code>neondojo-tachiai</code> read from the git-ignored <code>local-data/tachiai-oracle/</code> (<code>TACHIAI_ORACLE_DIR</code> selects another directory). The oracles need a JDK 21 or later and BGBlitz in <code>/Applications/BGBlitz</code> (<code>BGBLITZ_HOME</code> selects another install). BGBlitz's weights and results stay out of the repository.</p>
+<h3 id="engine-parity-checks">Engine parity checks</h3>
+<p>The merge and release scripts require bit-for-bit agreement with the licensed reference installation. Keep the installation, weights and generated results outside Git and release bundles. Use JDK 21 or later to compile the Java oracles. The reference run disables the evaluator cache, sets noise to zero and uses the plain forward pass with bearoff tie-breaking enabled.</p>
+<p>From the checkout root, find the oracle runner and the integration tests. The runner lists its installation and build directory overrides. The test headers give the exact commands for generating each fixture from the installed reference. Each oracle reads commands from standard input and writes JSON lines.</p>
+<div class="highlight"><pre><span></span><code>tools/verify_local.sh<span class="w"> </span>--help
+git<span class="w"> </span>ls-files<span class="w"> </span><span class="s1">'tools/*-oracle/run.sh'</span><span class="w"> </span><span class="s1">'crates/*/tests/oracle.rs'</span>
+</code></pre></div>
 <table>
 <thead>
 <tr>
 <th>Test</th>
 <th>Oracle</th>
-<th>What must agree with BGBlitz</th>
+<th>What must agree with the reference</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>tests/oracle.rs</code></td>
-<td><code>TachiOracle</code></td>
-<td>Network selection, input encoding, forward pass, output post-processing and the Bebop bearoff database at 1-ply</td>
+<td>Default runner</td>
+<td>Network selection, input encoding, forward pass, output post-processing and the bearoff database at 1-ply</td>
 </tr>
 <tr>
 <td><code>tests/moves.rs</code></td>
-<td><code>TachiOracle</code> (<code>moves</code>)</td>
+<td>Default runner (<code>moves</code>)</td>
 <td>The legal plays of <code>neondojo-rules</code>, as sets of resulting positions</td>
 </tr>
 <tr>
@@ -2876,49 +3139,28 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 <tr>
 <td><code>tests/analysis.rs</code></td>
 <td><code>AnalysisOracle</code></td>
-<td>The value and order of the checker plays an analysis lists (<a href="#tachiai-analysis-checks">details</a>)</td>
+<td>The value and order of the checker plays an analysis lists (<a href="#checker-analysis-checks">details</a>)</td>
 </tr>
 <tr>
 <td><code>tests/rollout.rs</code></td>
 <td><code>RolloutOracle</code></td>
-<td>Rollouts (<a href="#tachiai-rollout-checks">details</a>)</td>
+<td>Rollouts (<a href="#rollout-parity-checks">details</a>)</td>
 </tr>
 </tbody>
 </table>
-<p>The header of each test file gives the commands that make its reference files. Run all of them in a release build; a debug build skips the rows above 2-ply, and a test without its reference files or without BGBlitz reports that it was skipped.</p>
-<p>Keep the reference files in <code>local-data/tachiai-oracle/</code> of the main checkout, where they outlive worktrees. <code>tools/verify_local.sh --tachiai</code> reads them there and fails on a check that cannot run, and <code>tools/merge_local_pr.sh</code> includes it. In a worktree, set <code>TACHIAI_ORACLE_DIR</code> for the tests and <code>TACHIAI_ORACLE_BUILD</code> for <code>run.sh</code> to that directory; setting <code>TACHIAI_ORACLE_REQUIRED</code> turns a skipped check into a failure.</p>
-<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--<span class="w"> </span>--nocapture
-</code></pre></div>
-<h3 id="tachiai-analysis-checks">TachiAI analysis checks</h3>
-<p>The values TachiAI shows for checker plays are checked against BGBlitz's own analyser. The oracle calls <code>getBestMoves</code> of the installed BGBlitz by reflection, with its evaluator cache off, and writes one JSON line per list into the git-ignored <code>local-data/tachiai-oracle/analysis/</code>. It needs a JDK and BGBlitz in <code>/Applications/BGBlitz</code>.</p>
-<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/tachiai-oracle/analysis_cmds.py<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>local-data/tachiai-oracle/search/positions.txt<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>local-data/tachiai-oracle/positions-large.txt<span class="w"> </span>local-data/tachiai-oracle/analysis
-<span class="k">for</span><span class="w"> </span><span class="nb">set</span><span class="w"> </span><span class="k">in</span><span class="w"> </span>money<span class="w"> </span>match<span class="w"> </span>order<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">  </span><span class="nv">TACHIAI_ORACLE_MAIN</span><span class="o">=</span>AnalysisOracle<span class="w"> </span>tools/tachiai-oracle/run.sh<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>&lt;<span class="w"> </span>local-data/tachiai-oracle/analysis/cmds_<span class="nv">$set</span>.txt<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'^{'</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>&gt;<span class="w"> </span>local-data/tachiai-oracle/analysis/ref_<span class="nv">$set</span>.jsonl
-<span class="k">done</span>
-cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--test<span class="w"> </span>analysis
-</code></pre></div>
-<p>The release run compares 14,441 plays of 3,060 lists (half in money play, half in match play) and 218 played moves the list leaves out, bit for bit: the plays, their order, their cubeless evaluation and their value, at 1–3 ply, with and without the cube, with centred and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. The search hands BGBlitz its plays ordered by cubeless value already, so these lists do not show how plays of equal cubeful value are ordered. <code>cmds_order.txt</code> covers that: BGBlitz's list comparator sorts 400 lists of made-up values, 277 of them decided by the cubeless value, and the port must return the same order. Without the reference files the tests report that they were skipped.</p>
-<h3 id="tachiai-enhanced-cube-regression">TachiAI Enhanced cube regression</h3>
-<p>Keep the private 53-position JSON fixture in ignored <code>local-data/</code>. Set <code>TACHIAI_ENHANCED_CASES</code> to its absolute path and use the same local BGBlitz weights as the original analyses.</p>
-<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--test<span class="w"> </span>enhanced<span class="w"> </span>enhanced_against_rollouts<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
+<p>Keep generated files in the main checkout’s ignored <code>local-data/</code> directory, where they outlive worktrees. When generating them in a worktree, point the runner’s build output and the tests’ reference directory at the same location. Use the oracle flag shown by <code>tools/verify_local.sh --help</code> to run the full release suite. The flag makes a missing installation, missing fixture or skipped comparison a failure. A debug run omits rows above 2-ply.</p>
+<h3 id="checker-analysis-checks">Checker analysis checks</h3>
+<p>Use the commands at the top of <code>tests/analysis.rs</code> to generate the money, match and order fixtures with <code>analysis_cmds.py</code> and <code>AnalysisOracle</code>. Run the oracle with the reference cache off. It calls <code>getBestMoves</code> and writes one JSON line per list to the local <code>analysis/</code> directory. Run the release suite with all three sets.</p>
+<p>The release run compares 14,441 plays across 3,060 lists (half money play, half match play) and 218 played moves omitted from the lists. The plays, their order, their cubeless evaluation and their value must match bit for bit. Cases cover 1–3 ply, play with and without the cube, centered and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. The search passes plays to the reference in cubeless value order, so these lists do not show how plays of equal cubeful value are ordered. To check tie-breaking, the reference comparator sorts 400 synthetic lists in <code>cmds_order.txt</code>. Cubeless values decide the order in 277 of them. The port must reproduce every ordering. Without the reference files the tests report that they were skipped.</p>
+<h3 id="cube-regression-against-rollouts">Cube regression against rollouts</h3>
+<p>Keep the private 53-position JSON fixture in ignored <code>local-data/</code> and use the same local weights as the original analyses. Set the fixture variable read by <code>enhanced_against_rollouts</code> in <code>tests/enhanced.rs</code> to the file’s absolute path. Run this separate regression explicitly.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>--test<span class="w"> </span>enhanced<span class="w"> </span>enhanced_against_rollouts<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
 </code></pre></div>
 <p>Each row in the JSON array contains a unique <code>key</code> (match, game and decision numbers), the absolute 26-count board <code>b</code>, player on roll <code>p</code> (0 or 1), away scores <code>ax</code> and <code>ay</code> from that player's perspective, cube <code>val</code>, owner <code>own</code> (<code>"0"</code> for centered or <code>"x"</code> for the roller) and <code>craw</code> (0). Both <code>gnu</code> and <code>sage</code> hold a pair of full-game rollout equities in EMG, with no double first and double/take second.</p>
-<p>Average GNUbg and Open Sage for each branch before computing the cost of waiting as <code>max(0, min(double_take, 1) - no_double)</code>. The 3-ply test checks mean loss, mean absolute errors in loss and no-double equity, and the number of loss errors above 0.020. These positions helped develop Enhanced, so they measure regression on this set. Use fresh positions to assess generalization.</p>
-<h3 id="tachiai-rollout-checks">TachiAI rollout checks</h3>
-<p>TachiAI's rollouts are checked against BGBlitz itself. The oracle drives the rollout job of the installed BGBlitz by reflection, with its evaluator cache off, and writes one JSON line per rollout into the git-ignored <code>local-data/tachiai-oracle/rollout/</code>. It needs a JDK and BGBlitz in <code>/Applications/BGBlitz</code>; the weights and BGBlitz's results stay out of the repository.</p>
-<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/tachiai-oracle/rollout_cmds.py<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>local-data/tachiai-oracle/search/positions.txt<span class="w"> </span>local-data/tachiai-oracle/rollout
-<span class="k">for</span><span class="w"> </span><span class="nb">set</span><span class="w"> </span><span class="k">in</span><span class="w"> </span>dice<span class="w"> </span>money<span class="w"> </span>match<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">  </span><span class="nv">TACHIAI_ORACLE_MAIN</span><span class="o">=</span>RolloutOracle<span class="w"> </span>tools/tachiai-oracle/run.sh<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>&lt;<span class="w"> </span>local-data/tachiai-oracle/rollout/cmds_<span class="nv">$set</span>.txt<span class="w"> </span>&gt;<span class="w"> </span>local-data/tachiai-oracle/rollout/ref_<span class="nv">$set</span>.jsonl
-<span class="k">done</span>
-cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>--test<span class="w"> </span>rollout
-</code></pre></div>
-<p>The release run compares all 726 rollouts (275 in money play, 451 in match play) and the dice of seven jobs bit for bit: every candidate, count, mean, match winning chance and variance, at 1–3 ply, with and without truncation, variance reduction and the cube, cube decisions, Jacoby, Crawford and 1,296-trial stratification. A debug run checks a sample. Without the reference files the tests report that they were skipped.</p>
+<p>Average GNUbg and Open Sage for each branch before computing the cost of waiting as <code>max(0, min(double_take, 1) - no_double)</code>. The 3-ply test checks mean loss, mean absolute errors in loss and no-double equity, and the number of loss errors above 0.020. These positions helped develop the cube search, so they measure regression on this set. Use fresh positions to assess generalization.</p>
+<h3 id="rollout-parity-checks">Rollout parity checks</h3>
+<p>Follow the commands at the top of <code>tests/rollout.rs</code>. Generate the dice, money and match command files with <code>rollout_cmds.py</code>. Run <code>RolloutOracle</code> against the installed reference with its cache off. Keep the resulting JSON lines in the ignored <code>rollout/</code> directory and run the release suite with all three sets.</p>
+<p>The release run compares all 726 rollouts (275 in money play, 451 in match play) and the dice of seven jobs. Every candidate, count, mean, match winning chance and variance must agree bit for bit. The 1–3 ply cases cover play with and without truncation, variance reduction and the cube, as well as cube decisions, Jacoby, Crawford and 1,296-trial stratification. A debug run checks a sample. Without the reference files the tests report that they were skipped.</p>
 <h3 id="gnubg-executable-verification">GNUbg executable verification</h3>
 <p>On macOS, point <code>GNUBG_BIN</code> at a native GNUbg binary with its evaluation weights available. This opt-in benchmark measures the executable identity check on its own and the complete version and 1-ply position probe with and without a saved engine version.</p>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>benchmark_native_installation_checks<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
@@ -2981,7 +3223,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p>On 2026-12-07, all 437 notes, including their 23,915 fields, original tags, model definitions and card links, matched the reference after SQLite import. The Rust renderer also matched both Anki template faces, reviewer faces and CSS for all 437 cards. The separate full-library comparison includes the editable NeonDojo study tags, which are normalized on import. The source checks include the original tag strings.</p>
 <p>The full snapshot additionally records note GUIDs and field hashes, note types with their templates and CSS, decks, presets, card state and review logs. The reference reads original schema-11 JSON before Anki upgrades it. Use <code>python3 tools/anki_fidelity.py compare-source reference.json library.sqlite</code> to verify stored original data independently of display differences. To compare two full snapshots, run <code>python3 tools/anki_fidelity.py compare reference.json candidate.json</code>. To inspect the manifest entry for a new corpus package, use <code>snapshot --summary</code>. The checked-in manifest contains counts and digests. Keep the third-party packages and per-card snapshots local.</p>
 <h3 id="user-guide-screenshots">User guide screenshots</h3>
-<p>The <a href="https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images">user guide images</a> come from the packaged macOS app. Set <strong>Settings → General → Language</strong> to <strong>English</strong> before capturing any workspace. Use the <strong>Ocean</strong> interface theme in <strong>Dark</strong> mode and the built-in <strong>Pelagic</strong> board, with the checker set, cube and dice on <strong>Match board</strong>. Use a disposable SQLite library. Import <a href="../../user-guide/first-game.sgf">first-game.sgf</a> and follow <a href="../../user-guide/#your-first-decision">the opening lesson</a> to reproduce the candidate, <a href="../../user-guide/analysis/#trying-two-lines">Pin A and Pin B</a>, bookmark and card examples. Use <strong>NeonGammon</strong> at 2-ply for the saved match and 3-ply for the reply comparison. For longer examples use the public <a href="https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures">match fixtures</a>: <code>WC2014.xg</code>, <code>WC1988-final.txt</code>, <code>tutorial.mat</code>, <code>game-results-match.sgf</code> and <code>hedgehog-cdf-analyzed.ogxm</code>.</p>
+<p>The <a href="https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images">user guide images</a> come from the packaged macOS app. Set <strong>Settings → General → Language</strong> to <strong>English</strong> before capturing any workspace. Use the <strong>Ocean</strong> interface theme in <strong>Dark</strong> mode and the built-in <strong>Pelagic</strong> board, with the checker set, cube and dice on <strong>Match board</strong>. Use a disposable SQLite library with <strong>NeonGammon</strong> selected for analysis and play. Leave optional evaluators unconfigured and frame each example around the controls used in the lesson. Import <a href="../../user-guide/first-game.sgf">first-game.sgf</a> and follow <a href="../../user-guide/#your-first-decision">the opening lesson</a> to reproduce the candidate, <a href="../../user-guide/analysis/#trying-two-lines">Pin A and Pin B</a>, bookmark and card examples. Use <strong>NeonGammon</strong> at 2-ply for the saved match and 3-ply for the reply comparison. For longer examples use the public <a href="https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures">match fixtures</a>: <code>WC2014.xg</code>, <code>WC1988-final.txt</code>, <code>tutorial.mat</code>, <code>game-results-match.sgf</code> and <code>hedgehog-cdf-analyzed.ogxm</code>.</p>
 <p>Capture the native window at 1800 × 1140 points on a display at 1× scale, for example with <code>screencapture -o -l &lt;window id&gt;</code>. Crop to the relevant controls, convert the captures to WebP and update the linked full-size views, image descriptions and nearby instructions when the controls move. Use the existing filenames so guide links stay valid, and change <code>SCREENSHOT_COUNT</code> in <code>tools/check_docs_site.py</code> when you add or remove an image. Run the <a href="#documentation-site">documentation site checks</a> after replacing images.</p>
 <h3 id="study-and-play-workspace-benchmarks">Study and Play workspace benchmarks</h3>
 <p>Run the desktop regressions and the opt-in microbenchmarks from the repository root.</p>
@@ -3115,6 +3357,12 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
         
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
       </main>
       
         <footer class="md-footer">
@@ -3148,7 +3396,7 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>

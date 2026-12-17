@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -57,6 +57,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -66,11 +68,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Settings, Engines &amp; Profiles – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/settings/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -120,9 +123,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -224,6 +225,153 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../development/architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -237,8 +385,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -304,6 +454,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -319,7 +472,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -335,7 +488,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -576,22 +729,28 @@
     
     
     
+      
+        
+        
+      
+      
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
             
   
   
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -607,7 +766,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -877,28 +1036,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#tachiai" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        TachiAI
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#tachiai-enhanced" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        TachiAI Enhanced
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#puretd" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1067,6 +1204,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1082,7 +1222,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -1098,7 +1238,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1202,6 +1342,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1217,7 +1360,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -1233,7 +1376,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1449,7 +1592,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1572,28 +1741,6 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Engines on this computer and CPU budget
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#tachiai" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        TachiAI
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#tachiai-enhanced" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        TachiAI Enhanced
       </span>
     </span>
   </a>
@@ -1826,26 +1973,6 @@ explains why the same search can have different depth labels.</p>
 <td>All-core stratified VR</td>
 <td>4 / 2 (fixed)</td>
 </tr>
-<tr>
-<td><strong>TachiAI</strong> <em>(optional)</em></td>
-<td><code>tachiai</code></td>
-<td>1–4 ply</td>
-<td>1–4 ply</td>
-<td>1–4 ply</td>
-<td>2-ply</td>
-<td>Bit-exact BGBlitz</td>
-<td>4 / 2 (fixed)</td>
-</tr>
-<tr>
-<td><strong><a href="#tachiai-enhanced">TachiAI Enhanced</a></strong> <em>(optional)</em></td>
-<td><code>tachiai_enhanced</code></td>
-<td>1–4 ply</td>
-<td>1–4 ply</td>
-<td>1–4 ply</td>
-<td>2-ply</td>
-<td>—</td>
-<td>4 / 2 (fixed)</td>
-</tr>
 </tbody>
 </table>
 <ul>
@@ -1894,30 +2021,12 @@ explains why the same search can have different depth labels.</p>
 <h3 id="engines-on-this-computer-and-cpu-budget">Engines on this computer and CPU budget</h3>
 <p><strong>Settings → Engines</strong> displays availability, the GNUbg executable path, per-engine thread limits, and <strong>Simultaneous analysis jobs</strong> (<code>1–8</code>, <strong>Default (1)</strong>, stored per Mac).</p>
 <ul>
-<li><strong>Thread budgets:</strong> GNUbg defaults to <strong>1</strong> thread (analysis and play); NeonGammon defaults to <strong>4</strong> threads (analysis/duels) and <strong>2</strong> threads (play), configurable from <code>2</code> up to detected logical CPUs. TachiAI and PureTD use 4 threads for analysis/duels and 2 for play (PureTD rollouts use all physical cores).</li>
+<li><strong>Thread budgets:</strong> GNUbg defaults to <strong>1</strong> thread (analysis and play); NeonGammon defaults to <strong>4</strong> threads (analysis/duels) and <strong>2</strong> threads (play), configurable from <code>2</code> up to detected logical CPUs. PureTD uses 4 threads for analysis/duels and 2 for play (PureTD rollouts use all physical cores).</li>
 <li><strong>Shared host CPU budget:</strong> All engines draw from a single CPU budget (performance-core count on Apple Silicon). Background work normally leaves two cores reserved for interactive playing, hints, Study practice, and installation checks (or one core for background work on smaller hosts). NeonGammon keeps separate locks for playing, interactive feedback/Study, and background analysis so foreground requests never wait for an entire game analysis.</li>
 <li><strong>Simultaneous jobs:</strong> Controls concurrent analysis jobs. NeonGammon analyses share one general worker and take turns between games/batches; duels and play sessions have dedicated workers and do not consume analysis job slots.</li>
 <li><strong>GNUbg executable resolution &amp; verification:</strong> Absolute paths resolve directly, paths with separators resolve from the working directory, and bare names resolve on <code>PATH</code> (the desktop app also probes <code>/opt/homebrew/bin</code> and <code>/usr/local/bin</code>). <strong>Check installation</strong> and path saves verify both version and a real position evaluation within a 10-second foreground limit using reserved foreground threads. Every job pins its executable SHA-256 and version; changing the binary mid-run fails the job rather than mixing results.</li>
 <li><strong>Revision-checked Apply:</strong> <strong>Apply</strong> saves configuration, engine installation settings, and <strong>My player profile</strong> sequentially with SQLite revision checks so self-saves never trigger spurious conflicts; if a later step fails, earlier saved steps stay committed and only the remaining draft stays unsaved.</li>
 </ul>
-<h3 id="tachiai">TachiAI</h3>
-<p><strong>TachiAI</strong> (<code>tachiai</code>) is NeonDojo's native Rust port of <a href="https://www.bgblitz.com/">BGBlitz</a>'s evaluator, built with its author's approval. NeonDojo never ships BGBlitz's weights: TachiAI reads eight files from a local BGBlitz installation (<code>/Applications/BGBlitz</code> by default, or <code>NEONDOJO_BGBLITZ_HOME</code>):</p>
-<ul>
-<li>The six <code>v6_192_nf</code> networks under <code>system/bot/tachiai/</code> (race, contact, crashed, backgame, prime-vs-prime, containment; 192 hidden units each)</li>
-<li>The Bebop bearoff database <code>system/bebop/bebop.dat</code></li>
-</ul>
-<p>NeonDojo computes BGBlitz's default match equity table internally (no <code>.met</code> file is read) and ignores BGBlitz's older <code>v5_192_nf</code>, <code>sen_180_f</code>, and <code>weak_16_nf</code> weight sets.</p>
-<ul>
-<li><strong>Capabilities:</strong> 1–4 ply analysis (positions, dice equity, matches, practice answers, play feedback), 1–4 ply bot play and engine duels, benchmarks, and bit-exact <a href="../analysis/#tachiai-rollouts">BGBlitz rollouts</a>. No difficulty presets or Top-2 search. Fixed 4 analysis / 2 play threads within the host CPU budget.</li>
-<li><strong>Bit-exact parity:</strong> Network evaluations, multi-ply search, candidate filters, match equity table, cube model, analysis values, and rollouts match BGBlitz bit for bit (with BGBlitz's cache off and noise 0), verified by <a href="../../development/testing/#tachiai-checks-against-bgblitz">TachiAI checks against BGBlitz</a>.</li>
-<li><strong>Analysis &amp; play details:</strong> Match search ranks by MWC; checker analyses list kept plays valued cubefully as BGBlitz's analyser does (adding any dropped played move evaluated alone at that depth; play feedback grades dropped moves at up to 2-ply, capped at the weakest kept move). As a bot, TachiAI makes BGBlitz's checker, cube, and resignation decisions (respecting Jacoby on centered-cube gammon resignations) while NeonDojo handles game rules.</li>
-<li><strong>Integrity:</strong> Selecting TachiAI or starting a job hashes the weight and bearoff files and checks the opening position; each job records install path, BGBlitz version, weight set, SHA-256 fingerprint, and port version, failing closed if files change on disk. <strong>About NeonDojo</strong> reports the detected BGBlitz version and weight set.</li>
-</ul>
-<h3 id="tachiai-enhanced">TachiAI Enhanced</h3>
-<p>Choose <strong>TachiAI Enhanced</strong> (<code>tachiai_enhanced</code>) for analysis or play at <strong>3-ply</strong> or <strong>4-ply</strong> to search the next cube opportunity explicitly. Both TachiAI modes read the same local BGBlitz installation and use the same checker search. You can save analyses from both modes side by side and select each one in <strong>Compare moves</strong>.</p>
-<p>The extra search applies when the player on roll can double, the opponent needs at most the current cube value, and the roller needs more than that value but at most twice as much. For example, at 2-away, 1-away after Crawford, a take puts the match at stake. Waiting lets the roller offer the cube next turn or play on for a gammon.</p>
-<p>Enhanced searches each player's 21 possible rolls, weighted by frequency. It chooses checker plays separately for waiting and for double/take. At the next cube opportunity it estimates the value of playing on from TachiAI's winning and gammon chances, discounting the chance to cash later in short bearoffs. At 4-ply it searches another roll on the best lines. The extra search can take longer and can change cube errors and performance ratings.</p>
-<p>Other scores, money games and depths below 3-ply use the original evaluation. For BGBlitz parity and <a href="../analysis/#tachiai-rollouts">position rollouts</a>, select <strong>TachiAI</strong>.</p>
 <h3 id="puretd">PureTD</h3>
 <p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.6</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
 <ul>
@@ -1925,9 +2034,11 @@ explains why the same search can have different depth labels.</p>
 <li><code>cubeless_prob5_768_768_512_256_256.bin</code> (BGNV v2 5L-Wide 5-outcome cubeless network)</li>
 <li><code>bg_bearoff_c.bin</code> (BGBO v1 one-sided and two-sided bearoff tables)</li>
 </ul>
-<p>NeonDojo looks for these files in order:
-1. <code>NEONDOJO_PURETD_HOME</code>
-2. <code>NeonDojo.app/Contents/Resources/puretd</code>, which the app bundle carries</p>
+<p>NeonDojo checks these locations in order.</p>
+<ol>
+<li><code>NEONDOJO_PURETD_HOME</code></li>
+<li><code>NeonDojo.app/Contents/Resources/puretd</code>, which the app bundle carries</li>
+</ol>
 <p>A packaged app looks nowhere else. Debug builds and tests also use <code>local-data/puretd</code> in the repository checkout, then a sibling <code>puretd/local-exports</code> directory.</p>
 <p><code>tools/package_macos_app.sh</code> copies the three files and PureTD's <code>LICENSE</code> into the bundle. It takes them from <code>--puretd-assets DIR</code>, then <code>NEONDOJO_PURETD_HOME</code>, then <code>local-data/puretd</code> in this checkout or a parent checkout, then a sibling <code>puretd/local-exports</code>, whose <code>LICENSE</code> is the one of that PureTD checkout. An incomplete set fails the build. Without any directory it prints a note and builds a bundle in which PureTD is unavailable; <code>tools/verify_local.sh --release</code> refuses to archive such a bundle.</p>
 <ul>
@@ -1993,6 +2104,12 @@ explains why the same search can have different depth labels.</p>
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
         
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
       </main>
       
         <footer class="md-footer">
@@ -2026,7 +2143,7 @@ explains why the same search can have different depth labels.</p>
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>

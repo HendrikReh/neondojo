@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -53,6 +53,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -62,11 +64,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Stage 12.6 checker and cube controls – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/stage126/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -116,9 +119,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -220,6 +221,151 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -233,8 +379,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -300,6 +448,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -315,7 +466,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -331,7 +482,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -570,6 +721,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -585,7 +739,7 @@
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -601,7 +755,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -813,6 +967,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -828,7 +985,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -844,7 +1001,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -948,6 +1105,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -963,7 +1123,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -979,7 +1139,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1195,7 +1355,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1415,7 +1601,7 @@
 <td style="text-align: right;">+0.0111 [+0.0006, +0.0223]</td>
 </tr>
 <tr>
-<td>GNUbg vs TachiAI</td>
+<td>GNUbg vs second referee</td>
 <td style="text-align: right;">1,024</td>
 <td style="text-align: right;">180</td>
 <td style="text-align: right;">1</td>
@@ -1429,7 +1615,7 @@
 <td style="text-align: right;">+0.3233 [+0.1255, +0.5444]</td>
 </tr>
 <tr>
-<td>12.5 vs TachiAI</td>
+<td>12.5 vs second referee</td>
 <td style="text-align: right;">1,024</td>
 <td style="text-align: right;">200</td>
 <td style="text-align: right;">5</td>
@@ -1440,8 +1626,8 @@
 <p>The full game comparison includes 18,884 identical choices against the parent. Agreements contribute exactly zero even when they were never exported. The referee comparison uses only the random control. The historical XG archive stays separate. Filtered alternatives support signed differences only. Stage 12.4 and 12.5 agreed throughout. In the exploratory breakdown, racing against racing <strong>with contact</strong> contributed +0.0102 of the +0.0201 loss, followed by anchoring against racing at +0.0053. These categories were inspected after scoring.</p>
 <h2 id="independent-checks">Independent checks</h2>
 <p>The game sample consists of 1,024 new GNUbg money games with Jacoby and cube play disabled. The generator and legal-play checks follow the <a href="../../neongammon-native/#stage-121-independent-checker-benchmark">independent checker protocol</a>. The prior archive includes Stage 12.5's protected positions, all its game turns and its additional Snake and priming reviews. Each run reserves the same new synthetic roots and alternatives before scoring. The game sample excludes known roots or successors in either orientation, repeated roots, passes and forced choices. This underrepresents common openings and endings. The parent's full historical self-play is unavailable.</p>
-<p>The reference grades every legal play at native GNUbg 2-ply. Each model picks at NeonDojo 1-ply (PureTD 0-ply) with no search, cube or bearoff lookup. TachiAI scores every alternative on a separate uniform sample of 2,048 of the same decisions. Absolute checker PR is half the mean loss in mEq. The 95% intervals use 10,000 paired bootstrap draws over games or independent specialist roots within each group. They describe sampling uncertainty with fixed models and referees.</p>
-<p>The specialist sample has 200 positions in each of four Snake groups and twelve backgame or containment groups. The previous selector replays only the Snake part of 12.3. The second review grades disagreements among the original Stage 12, the new rule and that selector on the bar and prime-holder groups. For natural games the third comparator is 12.4. Deeper GNUbg scores use native 3-ply. TachiAI rollouts use common dice, variance reduction, 1-ply checker play and no cube. They use 432 trials over 14 half-moves for the two Snake groups and 144 trials over six half-moves for games. Only the policies' selected moves are compared. Agreements remain in the denominator.</p>
+<p>The reference grades every legal play at native GNUbg 2-ply. Each model picks at NeonDojo 1-ply (PureTD 0-ply) with no search, cube or bearoff lookup. The <a href="../stage124/#frozen-protocol">second referee</a> scores every alternative on a separate uniform sample of 2,048 of the same decisions. Absolute checker PR is half the mean loss in mEq. The 95% intervals use 10,000 paired bootstrap draws over games or independent specialist roots within each group. They describe sampling uncertainty with fixed models and referees.</p>
+<p>The specialist sample has 200 positions in each of four Snake groups and twelve backgame or containment groups. The previous selector replays only the Snake part of 12.3. The second review grades disagreements among the original Stage 12, the new rule and that selector on the bar and prime-holder groups. For natural games the third comparator is 12.4. Deeper GNUbg scores use native 3-ply. Independent rollouts use common dice, variance reduction, 1-ply checker play and no cube. They use 432 trials over 14 half-moves for the two Snake groups and 144 trials over six half-moves for games. Only the policies' selected moves are compared. Agreements remain in the denominator.</p>
 <h2 id="december-16-2026-results">December 16, 2026 results</h2>
 <p>All 1,024 games contributed decisions. The new rule matched the original Stage 12 on all 38,343 retained turns. No natural Snake decisions survived the filters. This comparison checks the rest of the board distribution but cannot establish a gain from the new rule. The game manifest had SHA-256 <code>3c91f8d1b0671d69fba636b69cb0350d39f52b272082b95593249bb091b03ab1</code>.</p>
 <table>
@@ -1450,7 +1636,7 @@
 <th>Raw checker policy</th>
 <th style="text-align: right;">GNUbg, 38,343 decisions</th>
 <th style="text-align: right;">GNUbg, matched 2,048</th>
-<th style="text-align: right;">TachiAI, matched 2,048</th>
+<th style="text-align: right;">Second referee, matched 2,048</th>
 </tr>
 </thead>
 <tbody>
@@ -1486,7 +1672,7 @@
 </tr>
 </tbody>
 </table>
-<p>The trial met the checker target under GNUbg with a 95% interval of [0.6313, 0.6933]. Its TachiAI interval was [1.1294, 1.4981]. There were 1,153 natural backgame decisions in 142 games, including double anchors and massive backgames. Stage 12.6 scored 1.3574 [1.1262, 1.5886] against Stage 11R's 2.6264. On another 888 containment decisions in 160 games the scores were 0.9844 and 2.2333 respectively.</p>
+<p>The trial met the checker target under GNUbg with a 95% interval of [0.6313, 0.6933]. The second referee’s interval was [1.1294, 1.4981]. There were 1,153 natural backgame decisions in 142 games, including double anchors and massive backgames. Stage 12.6 scored 1.3574 [1.1262, 1.5886] against Stage 11R's 2.6264. On another 888 containment decisions in 160 games the scores were 0.9844 and 2.2333 respectively.</p>
 <p>Stage 12.4 changed 526 moves. Its difference against the original Stage 12 was −0.00862 [−0.01927, +0.00194] at native GNUbg 2-ply, −0.00381 [−0.01288, +0.00499] at 3-ply and −0.00813 [−0.01736, +0.00049] by paired rollout. All three intervals include zero.</p>
 <p>The supplementary Stage 11R screen covered 28,080,015 turns in 500,000 games. Six non-forced Snake decisions occurred in three games. Both bars were empty in all six. This small count cannot support a conclusion about the effect in human games.</p>
 <h3 id="synthetic-snake-positions">Synthetic Snake positions</h3>
@@ -1498,7 +1684,7 @@
 <th style="text-align: right;">Changed moves</th>
 <th style="text-align: right;">GNUbg 2-ply difference</th>
 <th style="text-align: right;">GNUbg 3-ply difference</th>
-<th style="text-align: right;">TachiAI rollout difference</th>
+<th style="text-align: right;">Independent rollout difference</th>
 </tr>
 </thead>
 <tbody>
@@ -1616,8 +1802,9 @@
 </tbody>
 </table>
 <p>Both depths found the same 46 improvements, 28 ties and zero losses among the 74 changed offers. At 3-ply the paired difference from Stage 11R was −0.3230 [−0.8234, +0.0316]. These data support improving Stage 12's centered offers. They do not establish superiority over Stage 11R. Both checks use the same positions and referee family. Independent cubeful rollouts and tests on real cube histories should precede an application change. The follow-up manifest had SHA-256 <code>0e5c1b77a05512413fe5dbe0f41d7c20ea539b29569b71ba0069d5c9d10becda</code>.</p>
-<p>The <a href="../stage12-centered/">centered-cube follow-up</a> matched the frozen choices against native PureTD and played out all 74 changes under TachiAI. The paired improvement persisted on these hypothetical roots. A separate <a href="../stage12-centered/#games-with-live-doubling">live cube study</a> confirmed the average gain on 4,289 centered offers in ordinary contact.</p>
+<p>The <a href="../stage12-centered/">centered-cube follow-up</a> matched the frozen choices against native PureTD and used the independent referee to play out all 74 changes. The paired improvement persisted on these hypothetical roots. A separate <a href="../stage12-centered/#games-with-live-doubling">live cube study</a> confirmed the average gain on 4,289 centered offers in ordinary contact.</p>
 <h3 id="isolated-latency">Isolated latency</h3>
+<p>The <a href="../stage12-latency/">4-ply follow-up</a> repeats the slow 3–3 position and compares all ranked plays and cube equities on 40 positions. The original measurements below remain the historical baseline.</p>
 <p>These are elapsed times on the M4 Pro with four search threads. The 4-ply checker and cube probes use the original Stage 12 engine. The offline rule only operates on raw 1-ply choices. Each sampled position was timed once, with model loading excluded.</p>
 <table>
 <thead>
@@ -1668,7 +1855,7 @@ mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span>
 <span class="w">  </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$NGPATH</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$NGPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage125_xg.py<span class="w"> </span>score-batch<span class="w"> </span><span class="s2">"</span><span class="nv">$OLD</span><span class="s2">"</span><span class="w"> </span>--analyzed<span class="w"> </span><span class="s2">"</span><span class="nv">$ANALYZED</span><span class="s2">"</span>
 <span class="k">fi</span>
 <span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$NGPATH</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$NGPY</span><span class="s2">"</span><span class="w"> </span>tools/neongammon/stage126_xg.py<span class="w"> </span><span class="s2">"</span><span class="nv">$OLD</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ANALYZED</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/xg.json"</span>
-cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo-tachiai<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span><span class="se">\</span>
+cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--example<span class="w"> </span>stage124_referee<span class="w"> </span>--example<span class="w"> </span>stage12<span class="w"> </span>--example<span class="w"> </span>stage126_latency<span class="w"> </span>--example<span class="w"> </span>stage126_screen
 <span class="nv">EXAMPLES</span><span class="o">=</span><span class="s2">"</span><span class="si">${</span><span class="nv">CARGO_TARGET_DIR</span><span class="k">:-</span><span class="nv">target</span><span class="si">}</span><span class="s2">/release/examples"</span>
 mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$DATA</span><span class="s2">/examples"</span>
@@ -1692,7 +1879,7 @@ python3<span class="w"> </span>tools/neongammon/generate_stage12.py<span class="
 <span class="k">done</span>
 </code></pre></div>
 <p>The scorer takes a private copy of the referee for each run. The long review saves groups of four comparisons under <code>long-rollouts/</code>. Repeating an interrupted step reuses only complete scores that match the binary, reference files, positions, move lists and seeds. The first run failed its end-of-run checksum check after Cargo replaced the executable. Its rollout scores were discarded.</p>
-<p>The repeat used the same TachiAI binary as the fresh game comparison, SHA-256 <code>53ca2925839c9ca04a6f5ada041184f230b44afda34102874760244ca761e899</code>. The specialist roots, choices and GNUbg 3-ply records matched the saved originals byte for byte. All 278 long comparisons passed the integrity checks. The audit found no shared root or legal successor between the specialist sample and the 38,343 retained game decisions.</p>
+<p>The repeat used the same referee binary as the fresh game comparison, SHA-256 <code>53ca2925839c9ca04a6f5ada041184f230b44afda34102874760244ca761e899</code>. The specialist roots, choices and GNUbg 3-ply records matched the saved originals byte for byte. All 278 long comparisons passed the integrity checks. The audit found no shared root or legal successor between the specialist sample and the 38,343 retained game decisions.</p>
 <p>The direct money check selects one random ordinary contact root after the opening per eligible game. It uses each root for two hypothetical cube states, centered at one and owned by the player at two. Both use uncapped Jacoby money play with beavers disabled. GNUbg grades the no-double, double/take and double/pass branches at native cubeful 2-ply and 3-ply. The offer compares no-double with the lesser of the two doubled values. Response loss uses the receiver's perspective and only reference offers. These are conditional diagnostics. The game stream did not generate actual cube histories.</p>
 <p>The supplementary screen plays Stage 11R against itself from the opening at raw 1-ply. Each game has a separate dice stream using seed 12620261217 plus the game index. It records non-forced Snake decisions before making each move. Only those roots go to the independent scorers, after the same overlap checks including all new GNUbg games. The screen grew from 50,000 to 500,000 games after the initial sample found no eligible decisions. The first 50,000 are included once. This exploratory sample describes one self-play policy.</p>
 <p>Run <a href="../../neongammon-native/#reproduce-the-stage-12-comparison">the application checks</a> separately. Keep the 4-ply timings isolated from compilation, rollouts and other jobs. The timing probe uses four search threads, the original Stage 12 search, a centered cube and Jacoby rules without beavers. It excludes model loading and records the checker search before the cube search.</p>
@@ -1733,6 +1920,12 @@ python3<span class="w"> </span>tools/neongammon/generate_stage12.py<span class="
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
         
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
       </main>
       
         <footer class="md-footer">
@@ -1766,7 +1959,7 @@ python3<span class="w"> </span>tools/neongammon/generate_stage12.py<span class="
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>

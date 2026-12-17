@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
       
       
       
@@ -57,6 +57,8 @@
       
     
     
+      <link rel="stylesheet" href="../../assets/handbook.css">
+    
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
@@ -66,11 +68,12 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Extras &amp; Backup – NeonDojo">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/extras/">
   
   <meta property="og:image" content="https://hendrikreh.github.io/neondojo/assets/github-social-preview.png">
-  <meta property="og:image:alt" content="NeonDojo — Backgammon for macOS">
+  <meta property="og:image:alt" content="NeonDojo — Backgammon study + play">
   <meta name="twitter:card" content="summary_large_image">
   <script>
     (() => {
@@ -120,9 +123,7 @@
     
       
 
-  
-
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -224,6 +225,153 @@
       
         
           
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../user-guide/" class="md-tabs__link">
+          
+  
+  Player guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../playing/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../testing/" class="md-tabs__link">
+          
+  
+  Testing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../development/architecture/" class="md-tabs__link">
+          
+  
+  Development
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-tabs__link">
+        
+  
+  NeonGammon
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
+        
+  
+  PureTD
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
         
       
       <main class="md-main" data-md-component="main">
@@ -237,8 +385,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
       
@@ -304,6 +454,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -319,7 +472,7 @@
   <span class="md-ellipsis">
     
   
-  For Players (User Guide)
+  Player guide
 
     
   </span>
@@ -335,7 +488,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Players (User Guide)
+  Player guide
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -576,22 +729,28 @@
     
     
     
+      
+        
+        
+      
+      
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
             
   
   
   <span class="md-ellipsis">
     
   
-  Feature Reference
+  Reference
 
     
   </span>
@@ -607,7 +766,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Feature Reference
+  Reference
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1007,6 +1166,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1022,7 +1184,7 @@
   <span class="md-ellipsis">
     
   
-  For Testers & QA
+  Testing
 
     
   </span>
@@ -1038,7 +1200,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Testers & QA
+  Testing
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1142,6 +1304,9 @@
     
     
     
+      
+      
+    
     
     <li class="md-nav__item md-nav__item--nested">
       
@@ -1157,7 +1322,7 @@
   <span class="md-ellipsis">
     
   
-  For Developers
+  Development
 
     
   </span>
@@ -1173,7 +1338,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  For Developers
+  Development
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -1389,7 +1554,33 @@
   <span class="md-ellipsis">
     
   
-  NeonGammon Manual
+  NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  PureTD
 
     
   </span>
@@ -1602,7 +1793,7 @@ runs, check the <a href="#version-information">engine versions</a> as well as th
 <ul>
 <li>The running NeonDojo release version and build commit (for example, <code>2.0.1 (f30295c)</code>)</li>
 <li>Copyright and noncommercial license summary</li>
-<li>Availability and versions of <strong>NeonGammon</strong>, <strong>PureTD</strong>, <strong>GNU Backgammon</strong>, and <strong>TachiAI</strong> (naming the detected BGBlitz version and weight set, such as <code>BGBlitz 3.4.2, v6_192_nf</code>)</li>
+<li>Availability and versions of <strong>NeonGammon</strong>, <strong>PureTD</strong>, and <strong>GNU Backgammon</strong></li>
 <li><strong>Technical details:</strong> Full commit hash, engine version output, and (when bundled NeonGammon assets match the pinned 5.0.0 fingerprint) a <strong>NeonGammon source</strong> link to the upstream commit</li>
 <li><strong>Copy version information:</strong> Copies the full diagnostic report for bug reports (<strong>Try again</strong> reloads any section that failed to load)</li>
 </ul>
@@ -1638,12 +1829,6 @@ runs, check the <a href="#version-information">engine versions</a> as well as th
 <td>1–3 ply</td>
 <td>4 / 2</td>
 </tr>
-<tr>
-<td><strong>TachiAI</strong></td>
-<td>1–4 ply</td>
-<td>1–4 ply</td>
-<td>4 / 2</td>
-</tr>
 </tbody>
 </table>
 <p>Reference benchmarks always use the fixed thread counts above regardless of thread overrides in Settings, so runs stay comparable across machines and releases.</p>
@@ -1654,13 +1839,12 @@ runs, check the <a href="#version-information">engine versions</a> as well as th
 <li><strong>Protocols:</strong></li>
 <li><strong>GNUbg:</strong> <code>gnubg-match-v4-2ply-top14</code> (3-ply), <code>gnubg-match-v4-4ply-top14</code> (5-ply), <code>gnubg-match-v4-unlimited</code> (other depths). GNUbg protocol IDs name GNUbg's native level (<a href="../settings/#ply-convention">ply convention</a>). Earlier v1–v3 runs remain in history without pooling with v4 or calibrating time estimates.</li>
 <li><strong>NeonGammon:</strong> <code>neongammon-match-v1-{depth}ply-4threads</code> (starts one fresh worker per run and also reports initialization time separately).</li>
-<li><strong>TachiAI:</strong> <code>tachiai-match-v1-{depth}ply-4threads</code> (weights loaded and verified before timing starts).</li>
 <li><strong>PureTD:</strong> Runs through its in-process <code>puretd-search</code> engine at the selected depth (4-ply uses 3-ply checker / 4-ply cube).</li>
 </ul>
 <h3 id="play-turn-latency-benchmark">Play-turn latency benchmark</h3>
 <ul>
 <li>Plays 11 fixed checker turns sampled from opening, contact, race, and bear-off positions in WC2014 (with dice already rolled) and reports the arithmetic mean in milliseconds.</li>
-<li>Each sample restores its SGF checkpoint through the Playing adapter, executes one bot turn (NeonDojo handles the rules for NeonGammon, TachiAI and PureTD), and reads the resulting snapshot. Queue wait, installation checks, database writes, and UI animation are outside the timer.</li>
+<li>Each sample restores its SGF checkpoint through the Playing adapter, executes one bot turn (NeonDojo handles the rules for NeonGammon and PureTD), and reads the resulting snapshot. Queue wait, installation checks, database writes, and UI animation are outside the timer.</li>
 <li>Play-turn measurements are independent of analysis time estimates and do not add matches to the library.</li>
 </ul>
 <h3 id="execution-comparison-and-history">Execution, comparison, and history</h3>
@@ -1672,7 +1856,7 @@ runs, check the <a href="#version-information">engine versions</a> as well as th
 </ul>
 <hr />
 <h2 id="engine-duels">Engine duels</h2>
-<p>In <strong>Extras → Engine duels</strong>, run multi-match or cubeless money-game series between any two supported engine configurations (<strong>NeonGammon</strong> 1–4 ply, <strong>GNUbg</strong> 1–5 ply, <strong>PureTD</strong> 1–3 ply, <strong>TachiAI</strong> 1–4 ply). NeonDojo handles the rules, scoring and Crawford state unless one side plays as GNUbg.</p>
+<p>In <strong>Extras → Engine duels</strong>, run multi-match or cubeless money-game series between any two supported engine configurations (<strong>NeonGammon</strong> 1–4 ply, <strong>GNUbg</strong> 1–5 ply, or <strong>PureTD</strong> 1–3 ply). NeonDojo handles the rules, scoring and Crawford state unless one side plays as GNUbg.</p>
 <h3 id="series-formats-and-dice-pairing">Series formats and dice pairing</h3>
 <ul>
 <li><strong>Point matches:</strong> 1–25 points, up to 1,000 matches or pairs.</li>
@@ -1685,7 +1869,7 @@ runs, check the <a href="#version-information">engine versions</a> as well as th
 <ul>
 <li><strong>Live progress &amp; resumption:</strong> Shows current match/block, game number, provisional A–B score, and remaining-time estimate (after the first completed match or money game). NeonDojo checkpoints after every verified game, so cancelled or interrupted series resume cleanly at the next game via <strong>Resume series</strong> (interrupted games restart with their original dice). <strong>Delete series</strong> removes a stopped series while keeping all archived and saved partial games in <strong>Match database → Engine Duels</strong>.</li>
 <li><strong>Archiving &amp; retained evaluations:</strong> Completed matches auto-archive under <strong>Match database → Engine Duels</strong> with an event label like <code>Duel GNUbg 3-ply vs. NeonGammon 3-ply</code>. Click <strong>Analysis</strong> on any result row to open that match directly (re-archiving it under Engine Duels if it was deleted from the library). NeonGammon duel games retain up to five playing candidates in the custom <code>BGTSC</code> SGF property alongside GNUbg's evaluations (these are each side's playing evaluations, not a full common-engine analysis).</li>
-<li><strong>CPU time per move:</strong> Reports each side's cumulative multi-thread CPU time (primary comparability metric) and wall-clock elapsed time per checker move (including forced moves, passes, and cube decisions, excluding process startup, SGF replay, and integrity checks). GNUbg times its <code>nextturn</code> calls (which include ~12 ms idle/move-execution overhead); NeonGammon times worker evaluations; TachiAI does not yet report engine cost. <a href="../../engine-duel-cpu-budget/">CPU budget concept</a></li>
+<li><strong>CPU time per move:</strong> Shows cumulative CPU time across threads when the engine reports it, along with wall-clock time per checker move (including forced moves, passes, and cube decisions, excluding process startup, SGF replay, and integrity checks). GNUbg times its <code>nextturn</code> calls (which include ~12 ms idle/move-execution overhead). NeonGammon times worker evaluations. <a href="../../engine-duel-cpu-budget/">CPU budget concept</a></li>
 </ul>
 <hr />
 <h2 id="database-backup">Database backup</h2>
@@ -1723,6 +1907,12 @@ runs, check the <a href="#version-information">engine versions</a> as well as th
 <script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
         </div>
         
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
       </main>
       
         <footer class="md-footer">
@@ -1756,7 +1946,7 @@ runs, check the <a href="#version-information">engine versions</a> as well as th
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.top","search.highlight","content.code.copy","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
