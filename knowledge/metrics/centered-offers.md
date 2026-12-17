@@ -1,14 +1,15 @@
 ---
 type: Metric
 title: "Centered Jacoby offers in Stage 12"
-description: "Separate offers from responses and distinguish the hypothetical rollout sample from the replay of recorded cube histories."
+description: "Distinguish the opt-in one-ply cash rule from standard Stage 12 and compare offer losses with whole-game results."
 tags: [metrics, neondojo, stage12, jacoby, cube]
-generated: { by: "codex/gpt-6", at: "2026-12-17T06:54:07Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T08:45:04Z" }
 status: stable
-stale_after: "2027-01-16T07:52:40Z"
+stale_after: "2027-01-16T09:34:09Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
 sources:
   - id: stage126
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/stage126.md#direct-money-cube"
@@ -55,6 +56,41 @@ sources:
     title: "Recorded cube replay and protected samples"
     author: "human:HendrikReh"
     last_modified: "2026-12-16T18:01:07Z"
+  - id: cash
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/neongammon-native.md#L47"
+    title: "Selecting the cash profile and checking its version"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T06:53:40Z"
+  - id: conditions
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/backend/src/engines/native.rs#L316-L348"
+    title: "Eligibility for the centered cash correction"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-16T19:05:58Z"
+  - id: analysis
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-centered.md#compare-bot-play-with-saved-analysis"
+    title: "Saved raw equities, bot play and review"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T06:54:07Z"
+  - id: histories
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-centered.md#games-with-live-doubling"
+    title: "Live cube histories and exclusions"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T06:54:07Z"
+  - id: live
+    resource: "https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#live-cube-histories"
+    title: "Paired offer loss in the live sample"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T07:49:24Z"
+  - id: games
+    resource: "https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#whole-game-strength"
+    title: "Paired scores by opponent and depth"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T07:49:24Z"
+  - id: wait
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-centered.md#does-the-correction-cash-too-early"
+    title: "Replaying the first cash on fresh dice"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T06:54:07Z"
 ---
 
 The Stage 12.6 money study examined [Stage 12](../suite/stage-12.md) with Jacoby on and beavers off. It sampled one ordinary contact position after the opening per game and assigned hypothetical cube states. The same 1,024 positions supplied both centered offers and owned redoubles. The scorer grades the receiver only when the referee recommends doubling. At native GNUbg 2-ply this yielded 292 centered responses and 150 owned responses. Offer and response loss use opposite perspectives.[^stage126][^offer][^controls]
@@ -73,7 +109,21 @@ An independent referee tested the 74 changed offers at 1-ply for both checker an
 
 # Which games count once?
 
-In a separate set of 512 engine games, the NeonDojo SGF replay reproduced all 40 offer changes across 6,689 centered decisions and checked 4,467 owned controls at cube value two. The replay checks import and ownership on those same games. Count them once. The register keeps play and analysis recommendations under review. Stage 11R remains the default.[^replay][^pilot][^rollout]
+In a separate set of 512 engine games, the NeonDojo SGF replay reproduced all 40 offer changes across 6,689 centered decisions and checked 4,467 owned controls at cube value two. The replay checks import and ownership on those same games. Count them once.[^replay][^histories]
+
+The study excluded 2,400 of those 6,689 opportunities because a root or a legal successor overlapped earlier positions. The remaining **4,289 offers in 474 games** include agreements. Corrected minus original Stage 12 was −0.429 offer PR (95% interval −0.607 to −0.265). The interval resamples games with rollout means held fixed.[^histories][^live]
+
+# Which profile applies the correction?
+
+Stage 11R remains the default. Set `NEONDOJO_NEONGAMMON_MODEL=stage12-cash` for the test process, check for `5.0.0+stage12.6.cash` and choose **1-ply** for play and analysis. Ordinary `stage12` keeps its original behavior. The cash profile uses the same weights.[^cash][^games]
+
+The correction applies only to a direct, post-opening ordinary contact offer with a centered unit cube in uncapped Jacoby money play without beavers. When the original policy waits, predicts a pass and values waiting at least as highly as passing, the adapter preserves the raw values in `jacoby_cash` and caps waiting at +1. It recommends double/pass and charges zero loss for either choice. Replies, checker play and deeper searches are unchanged.[^conditions][^analysis][^cash]
+
+# Does cashing win more points?
+
+In 65,536 new pairs against an equal mix of Stage 11R and original Stage 12 at 1 ply, the correction gained **4.21 points per 1,000 games** over original Stage 12 (95% interval +1.56 to +6.99). A separate study found +8.44 against an independent 1-ply opponent in 65,536 pairs (+5.51 to +11.38). Against the two equally weighted 2-ply opponents the estimate was +3.05 (−4.15 to +10.25). The deeper comparison remains inconclusive.[^games]
+
+The timing study measured a different quantity. On 64 selected offers from distinct streams, waiting once and then resuming the correction cost 0.0688 points per offer on average (95% interval 0.0241 to 0.1155). Keep this development sample separate from [whole-game strength](playing-strength.md).[^wait]
 
 [Metrics and evidence](index.md) · [All topics](../index.md)
 
@@ -86,3 +136,10 @@ In a separate set of 512 engine games, the NeonDojo SGF replay reproduced all 40
 [^rollout]: NeonDojo · [Paired cubeful rollouts and sampling limits](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage12-centered.md#independent-rollout-results) · `docs/development/stage12-centered.md`
 [^paired]: NeonDojo · [Signed offer loss and agreement handling](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/tools/neongammon/stage12_centered.py#L74) · `tools/neongammon/stage12_centered.py`
 [^replay]: PureTD · [Recorded cube replay and protected samples](https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#data-catalogue) · `experiments/suite/README.md`
+[^cash]: NeonDojo · [Selecting the cash profile and checking its version](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/neongammon-native.md#L47) · `docs/neongammon-native.md`
+[^conditions]: NeonDojo · [Eligibility for the centered cash correction](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/backend/src/engines/native.rs#L316-L348) · `backend/src/engines/native.rs`
+[^analysis]: NeonDojo · [Saved raw equities, bot play and review](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-centered.md#compare-bot-play-with-saved-analysis) · `docs/development/stage12-centered.md`
+[^histories]: NeonDojo · [Live cube histories and exclusions](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-centered.md#games-with-live-doubling) · `docs/development/stage12-centered.md`
+[^live]: PureTD · [Paired offer loss in the live sample](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#live-cube-histories) · `experiments/suite/README.md`
+[^games]: PureTD · [Paired scores by opponent and depth](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#whole-game-strength) · `experiments/suite/README.md`
+[^wait]: NeonDojo · [Replaying the first cash on fresh dice](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-centered.md#does-the-correction-cash-too-early) · `docs/development/stage12-centered.md`

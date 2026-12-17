@@ -12,13 +12,15 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | Question | Follow the evidence |
 | --- | --- |
 | Why is my match missing a rating? | [Analysis coverage](neondojo/analysis.md) → [Eligible sides](neondojo/play.md) → [PR denominator](metrics/performance-rating.md) |
-| How do I compare profiles on the same matches? | [Engine profiles](neondojo/engines.md) → [Shared matches and decision counts](metrics/performance-rating.md) |
+| How do I compare profiles on the same matches? | [Engine profiles](neondojo/engines.md) → [Common decisions and linked XG results](metrics/performance-rating.md) |
 | Why do two engines disagree on a move? | [Decision context](neondojo/positions.md) → [Ply conversion](suite/depth.md) → [Investigation steps](playbooks/disagreement.md) |
 | Which player does this board represent? | [NeonGammon board](neongammon/boards.md) → [PureTD successor](puretd/boards.md) → [Prob5 output](puretd/models.md) |
 | Which evaluator is running? | [Stage 11R routing](neongammon/routing.md) → [Stage 12](suite/stage-12.md) → [Python hybrid](neongammon/puretd-policy.md) |
 | When does Stage 12 use Snake? | [Prime, home board and bar](neongammon/routing.md) → [Contact search](suite/stage-12.md) → [Stage 12.6 experiment](suite/snake-study.md) |
 | What happened to my review date? | [Native cards](neondojo/study.md) → [Anki review exchange](neondojo/anki.md) |
 | Did Stage 12.6 change the app? | [Snake selection](suite/snake-study.md) → [Centered offers](metrics/centered-offers.md) → [Desktop profile](suite/stage-12.md) |
+| Why can four-ply analysis still be slow? | [Search depth](suite/depth.md) → [Checker latency](metrics/checker-latency.md) |
+| Which games can train the contact model? | [Contact study](suite/contact-study.md) → [Experiment protocol](playbooks/experiments.md) |
 | Does a result support adoption? | [Checker evidence](metrics/checker-benchmark.md) → [Strength gates](metrics/playing-strength.md) → [Suite protocol](playbooks/experiments.md) |
 
 ## Browse by topic
@@ -32,6 +34,6 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 
 ## Sources and review
 
-The [history](log.md) records all three source revisions for each update. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
+The [verification guide](playbooks/verification.md) explains how to check a committed bundle. The [history](log.md) records all three source revisions for each update. Each footnote links to a file at the cited commit. Opening private sources requires repository access. Use the paths in the footnotes to locate the same files in a local checkout.
 
 Check each concept’s `generated`, `verified`, `status` and `stale_after` fields. A review covers the current text only if it is at least as recent as the generation time. The recorded Codex reviews are automated source checks. OKF validation checks the bundle structure. Historical measurements are sourced reports, with no executable attestations.

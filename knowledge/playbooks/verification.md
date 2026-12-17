@@ -1,13 +1,14 @@
 ---
 type: Playbook
 title: "Choose local verification by project"
-description: "Match a change to the suite that exercises the affected implementation and identify checks that need assets."
+description: "Choose local tests for each project and check a committed knowledge revision before merging."
 tags: [suite, testing, neondojo, neongammon, puretd]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-17T08:45:04Z" }
 status: stable
-stale_after: "2027-01-15T22:00:50Z"
+stale_after: "2027-01-16T09:34:09Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
 sources:
   - id: methods
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/testing.md#local-verification"
@@ -59,6 +60,21 @@ sources:
     title: "NeonGammonSuite experiment register"
     author: "human:HendrikReh"
     last_modified: "2026-12-16T14:20:03Z"
+  - id: knowledge
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/testing.md#knowledge-changes"
+    title: "Required reviews for knowledge changes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T08:23:54Z"
+  - id: audit
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/tools/check_knowledge.sh#L1-L28"
+    title: "Resolve a commit and check its knowledge tree"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T08:23:54Z"
+  - id: merge
+    resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/tools/merge_local_pr.sh#L43-L53"
+    title: "Repeat the knowledge check around local verification"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-17T08:23:54Z"
 ---
 
 Run each command from its own repository root on the target Mac. Identify the revision, local changes and [assets](desktop-setup.md) first. A clean checkout of committed code can omit the change under investigation.[^methods][^release][^tdtests]
@@ -70,6 +86,14 @@ Run each command from its own repository root on the target Mac. Identify the re
 * **PureTD** — `.venv/bin/pytest` runs the default Python tier. `cargo test --release --manifest-path rust/Cargo.toml` checks the core Rust workspace. Test the optional [Python harness](../puretd/interfaces.md) separately in its own environment.[^tdtests][^manifest][^pybind]
 
 For [Stage 12](../suite/stage-12.md), set both engine asset paths and follow the dedicated engine and ignored facade scenarios. Verify that the asset-dependent cases ran. Stage 11R fixture parity and [strength qualification](../metrics/playing-strength.md) answer different questions.[^native][^register]
+
+For performance checks, see the [four-ply timing protocol](../metrics/checker-latency.md). For training data checks, see the [contact study’s split and label requirements](../suite/contact-study.md).
+
+# Check a knowledge change
+
+From NeonDojo, run `tools/check_knowledge.sh HEAD` after committing. Pass another commit to check that revision. The script audits its `knowledge/` tree using the local BundleWalker environment and sync helper. It leaves the live preview and review records untouched. Staged edits are outside this check.[^audit][^knowledge]
+
+The local merge script runs the audit before the build and again before its final branch checks when a PR changes the bundle. If a review is missing or expired, check the page against each pinned source, preserve previous verification events and record the findings for the exact revision. Rerun the audit after any correction.[^merge][^knowledge]
 
 [Playbooks](index.md) · [All topics](../index.md)
 
@@ -83,3 +107,6 @@ For [Stage 12](../suite/stage-12.md), set both engine asset paths and follow the
 [^pybind]: PureTD · [Optional puretd_rs Python harness](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-py/README.md) · `rust/puretd-py/README.md`
 [^native]: NeonDojo · [Native NeonGammon integration and experiments](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/neongammon-native.md#reproduce-the-stage-12-comparison) · `docs/neongammon-native.md`
 [^register]: PureTD · [NeonGammonSuite experiment register](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md#evaluation-and-release) · `experiments/suite/README.md`
+[^knowledge]: NeonDojo · [Required reviews for knowledge changes](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/testing.md#knowledge-changes) · `docs/development/testing.md`
+[^audit]: NeonDojo · [Resolve a commit and check its knowledge tree](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/tools/check_knowledge.sh#L1-L28) · `tools/check_knowledge.sh`
+[^merge]: NeonDojo · [Repeat the knowledge check around local verification](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/tools/merge_local_pr.sh#L43-L53) · `tools/merge_local_pr.sh`

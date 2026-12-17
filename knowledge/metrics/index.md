@@ -2,10 +2,11 @@
 
 Check units, denominators, uncertainty and the limits of historical measurements.
 
-* [Performance rating and decision counts](performance-rating.md) - Interpret Classic and XG-style PR and compare analysis profiles on the same rated player sides.
+* [Performance rating and decision counts](performance-rating.md) - Compare PR on shared matches or common decisions and interpret the depth of a linked XG analysis.
 * [Dice equity and historical luck](dice-equity.md) - Read the weighted roll distribution, the opening-roll exception and the stored luck measure.
 * [Reading the Stage 12 checker evidence](checker-benchmark.md) - Compare raw checker measurements across referees and distinguish matched comparisons from independent samples.
 * [Head-to-head strength and promotion gates](playing-strength.md) - Read a strength estimate in mEq per game and identify the additional evidence needed for promotion.
-* [Centered Jacoby offers in Stage 12](centered-offers.md) - Separate offers from responses and distinguish the hypothetical rollout sample from the replay of recorded cube histories.
+* [Centered Jacoby offers in Stage 12](centered-offers.md) - Distinguish the opt-in one-ply cash rule from standard Stage 12 and compare offer losses with whole-game results.
+* [Stage 12 checker latency](checker-latency.md) - Read the paired four-ply checker timings and see why double threes remains a regression case.
 
 [All topics](../index.md)
