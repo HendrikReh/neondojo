@@ -1,43 +1,73 @@
-# NeonDojo Documentation
+---
+hide:
+  - navigation
+  - toc
+---
 
-NeonDojo helps you play and study backgammon on an Apple Silicon Mac.
-Start with a single question. **Can your opponent hit a checker after your move?**
+<div class="handbook-hero" id="neondojo-documentation" markdown="1">
 
-## Getting started on macOS
+Player handbook
 
-[Open the illustrated user guide](user-guide/README.md) to choose your first
-profile and try a [short practice game](user-guide/README.md#your-first-decision).
-The example works with the built-in analysis engine and an empty library.
-Once you have tried the 3–1, use [Pin A, Pin B and Explore](user-guide/analysis.md#trying-two-lines)
-to see the opponent’s reply.
+# NeonDojo
+
+Play backgammon on your Mac, review tricky moves and make flashcards from your own matches.
+
+[Open the player guide](user-guide/README.md) [Try the opening 3–1](user-guide/README.md#your-first-decision)
+
+</div>
+
+<div class="paths" markdown="1">
 
 ## Choose your path
 
-| I want to… | Try this |
-| --- | --- |
-| Play against the computer | [Start a Tutor match](user-guide/playing.md#starting-a-match) and try a second move before asking for the solution. |
-| Understand my last game | [Open a match](user-guide/analysis.md#opening-a-match) and [compare two replies](user-guide/analysis.md#trying-two-lines). |
-| Remember an idea | [Make one card](user-guide/analysis.md#study-cards) and [answer it from memory](user-guide/study.md#studying-a-card). |
-| Find other examples | [Search analyzed decisions](user-guide/library.md#all-analyzed-decisions) or [look for similar boards](user-guide/library.md#similar-positions). |
-| Keep my work safe | [Export a library backup](user-guide/settings-and-extras.md#database-backup). |
-| Understand a number or a report | [Read real examples of equity, ratings, luck and practice results](user-guide/reading-results.md). |
-| Find a control or fix a problem | [Shortcuts, troubleshooting and glossary](user-guide/reference-and-help.md) |
+- [Play a match](user-guide/playing.md#starting-a-match) Start a Tutor match and try a second move before you reveal the best play.
+- [Review a decision](user-guide/analysis.md#opening-a-match) Open a match, compare two moves and see how your opponent could reply.
+- [Study with flashcards](user-guide/study.md#studying-a-card) Play a saved position from memory and rate how well you knew the answer.
+
+</div>
+
+<div class="directory" markdown="1">
+<div markdown="1">
+
+## Getting started on macOS
+
+Open NeonDojo on an Apple Silicon Mac with macOS 14 or later and
+[choose a profile](user-guide/README.md#first-launch).
+The practice game works with an empty library and the built-in NeonGammon engine.
+
+**Can your opponent hit a checker?** Play the [opening 3–1](user-guide/README.md#your-first-decision),
+then [give Black a 4–2](user-guide/analysis.md#trying-two-lines) on both boards.
+[Save the decision as a card](user-guide/analysis.md#study-cards) to try it again later.
+
+## Common tasks
+
+- [Set up a position without a match](user-guide/library.md#build-a-position-without-a-match)
+- [Search analyzed decisions](user-guide/library.md#all-analyzed-decisions) or [find similar boards](user-guide/library.md#similar-positions)
+- [Read equity, luck and player ratings](user-guide/reading-results.md)
+- [Back up your library](user-guide/settings-and-extras.md#database-backup)
+- [Find shortcuts, troubleshooting and the glossary](user-guide/reference-and-help.md)
+
+</div>
+<div markdown="1">
 
 ## Feature reference
 
-Use these pages for exact rules and exceptions after trying a task in the guide.
-
-| Question | Reference |
-| --- | --- |
-| What does each feedback mode reveal? | [Playing](reference/playing.md) |
-| How are moves, dice and cube decisions evaluated? | [Analysis](reference/analysis.md) |
-| Which files import and which matches count? | [Match library, positions and players](reference/library.md) |
-| What changes a review date or syncs with Anki? | [Study and Anki](reference/study.md) |
-| Which engines, depths and settings are available? | [Settings, engines and profiles](reference/settings.md) |
-| What happens during a backup, benchmark or duel? | [Extras](reference/extras.md) |
-| Where can I find a familiar HedgeHog workflow? | [HedgeHog comparison](reference/hedgehog-comparison.md) |
+- [Playing](reference/playing.md) covers feedback modes and match rules.
+- [Analysis](reference/analysis.md) explains move, dice and cube evaluations.
+- [Library and players](reference/library.md) lists import formats and rating rules.
+- [Study and Anki](reference/study.md) explains scheduling and sync.
+- [Settings and engines](reference/settings.md) compares profiles and search depths.
+- [Extras](reference/extras.md) covers backups, benchmarks and engine duels.
+- [HedgeHog comparison](reference/hedgehog-comparison.md) maps familiar workflows to NeonDojo.
 
 ## Testing & development
 
-- **Testers** can follow the [Tester & QA Guide](testing/README.md), [automated verification](development/testing.md) and [import corpus results](import-corpus-results.md).
-- **Developers** can start with [Architecture & Storage](development/architecture.md), [Backend Facade & API](development/api.md) and the [NeonGammon engine](neongammon-native.md). For desktop conventions see [UI navigation](ui-navigation.md), [typography](typography.md) and [action icons](design/action-icons-proposal.md).
+Start with the [QA guide](testing/README.md), [automated checks](development/testing.md)
+or [import results](import-corpus-results.md). For implementation details, see
+[architecture and storage](development/architecture.md), the [backend API](development/api.md)
+and [NeonGammon in NeonDojo](neongammon-native.md).
+
+[UI navigation](ui-navigation.md) · [Typography](typography.md) · [Action icons](design/action-icons-proposal.md)
+
+</div>
+</div>

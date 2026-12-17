@@ -1,7 +1,7 @@
 [project]
 site_name = "NeonDojo"
 site_url = "https://hendrikreh.github.io/neondojo/"
-site_description = "User guide, feature reference, and development documentation for NeonDojo."
+site_description = "Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac."
 repo_url = "https://github.com/HendrikReh/neondojo"
 repo_name = "HendrikReh/neondojo"
 edit_uri = "edit/main/docs/"
@@ -13,9 +13,11 @@ exclude_docs = """
 /reviews/
 /design/logo/
 """
+extra_css = ["assets/handbook.css"]
+
 nav = [
   { "Home" = "index.md" },
-  { "For Players (User Guide)" = [
+  { "Player guide" = [
     { "Overview & Quick Start" = "user-guide/README.md" },
     { "1. Playing" = "user-guide/playing.md" },
     { "2. Analysis" = "user-guide/analysis.md" },
@@ -25,7 +27,7 @@ nav = [
     { "6. Learning Paths, Shortcuts & Help" = "user-guide/reference-and-help.md" },
     { "7. Reading Numbers and Reports" = "user-guide/reading-results.md" },
   ] },
-  { "Feature Reference" = [
+  { "Reference" = [
     { "Playing" = "reference/playing.md" },
     { "Analysis" = "reference/analysis.md" },
     { "Match Library, Positions & Players" = "reference/library.md" },
@@ -34,12 +36,12 @@ nav = [
     { "Extras & Backup" = "reference/extras.md" },
     { "HedgeHog Comparison" = "reference/hedgehog-comparison.md" },
   ] },
-  { "For Testers & QA" = [
+  { "Testing" = [
     { "Tester & QA Guide" = "testing/README.md" },
     { "Automated Verification & Tests" = "development/testing.md" },
     { "Import Corpus Results" = "import-corpus-results.md" },
   ] },
-  { "For Developers" = [
+  { "Development" = [
     { "Architecture & Storage" = "development/architecture.md" },
     { "Backend Facade & API" = "development/api.md" },
     { "NeonGammon Engine" = "neongammon-native.md" },
@@ -48,7 +50,8 @@ nav = [
     { "Typography" = "typography.md" },
     { "Action Icons" = "design/action-icons-proposal.md" },
   ] },
-  { "NeonGammon Manual" = "https://hendrikreh.github.io/neongammon/" },
+  { "NeonGammon" = "https://hendrikreh.github.io/neongammon/" },
+  { "PureTD" = "https://hendrikreh.github.io/puretd/" },
 ]
 
 [project.theme]
@@ -57,6 +60,13 @@ custom_dir = "docs-theme"
 font = false
 logo = "assets/neondojo-logo.svg"
 favicon = "assets/favicon.svg"
+features = [
+  "navigation.tabs",
+  "navigation.top",
+  "search.highlight",
+  "content.code.copy",
+  "toc.follow",
+]
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
@@ -78,6 +88,7 @@ toggle.name = "Switch to light mode"
 anchors = "warn"
 unrecognized_links = "warn"
 
+[project.markdown_extensions.md_in_html]
 [project.markdown_extensions.tables]
 # Match the published GitHub-style heading IDs, including consecutive hyphens.
 [project.markdown_extensions.toc.slugify]
