@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "bgtutor",
+  "project_id": "abfa0a1d-e31b-48a8-b154-84d723e70f9d"
+}
