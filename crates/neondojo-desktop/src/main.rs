@@ -5,6 +5,10 @@ fn main() -> anyhow::Result<()> {
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"));
     match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("--library-schema") => {
+            println!("{}", neondojo::library::Library::schema_version());
+            return Ok(());
+        }
         Some("--sqlite-version") => {
             println!("{}", neondojo::sqlite_store::sqlite_version());
             return Ok(());

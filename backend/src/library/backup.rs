@@ -165,7 +165,7 @@ pub(super) fn export_snapshot_with_limit(
     destination: &Path,
     max_bytes: u64,
 ) -> Result<(), DomainError> {
-    if is_library_destination(library, destination).map_err(|error| {
+    if is_library_destination(library.root(), destination).map_err(|error| {
         DomainError::invalid(format!("Cannot check backup destination: {error}"))
     })? {
         return Err(DomainError::invalid(
@@ -211,13 +211,12 @@ fn file_identity(path: &Path) -> std::io::Result<Option<(u64, u64)>> {
     }
 }
 
-fn is_library_destination(library: &super::Library, destination: &Path) -> Result<bool> {
+pub(super) fn is_library_destination(root: &Path, destination: &Path) -> Result<bool> {
     use std::os::unix::ffi::OsStrExt;
 
     let folder = fs::canonicalize(parent(destination))?;
     let name = destination.file_name().context("Choose a backup file")?;
     let target = folder.join(name);
-    let root = library.root();
     let generations = sibling(root, ".generations");
     if let Some(tree) = file_identity(&generations)? {
         for ancestor in folder.ancestors() {
@@ -577,7 +576,7 @@ fn open_untrusted_main_snapshot(path: &Path) -> Result<Connection, DomainError> 
     Ok(db)
 }
 
-fn copy_and_verify_snapshot(from: Connection, dest: &Path) -> Result<()> {
+pub(super) fn copy_and_verify_snapshot(from: Connection, dest: &Path) -> Result<()> {
     let mut to = Connection::open(dest)?;
     functions::register(&to)?;
     to.execute_batch(&format!(
@@ -1220,7 +1219,7 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-fn sync_directory(path: &Path) -> Result<()> {
+pub(super) fn sync_directory(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     Ok(())
 }

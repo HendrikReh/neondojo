@@ -127,6 +127,12 @@ to quit it before replacing the signed bundle. For a debug launch, use
 `cargo run --locked -p neondojo-desktop`. Pass `--main-library <path>`
 to the executable to select a library for one launch.
 
+Local builds open [Choose Library](docs/reference/library.md#choosing-a-library)
+with the development library selected. Use **Open a Copy…** to test with your
+matches while keeping the main library usable in the installed app. A launch
+with `--main-library` skips the selector and can upgrade the named file.
+Use a disposable path for automated tests.
+
 ### Environment variables
 
 The [desktop startup code](crates/neondojo-desktop/src/app_context.rs) reads

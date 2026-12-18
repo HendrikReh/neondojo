@@ -12,6 +12,8 @@ pub enum Storage {
     Library(PathBuf),
     /// A library selected through the file picker. Never initialize a replacement.
     ExistingLibrary(PathBuf),
+    /// Interactive startup must never silently upgrade a saved path.
+    CurrentLibrary(PathBuf),
 }
 
 /// Configuration for the transport-agnostic NeonDojo core runtime (storage,
@@ -36,6 +38,10 @@ impl CoreConfig {
 
     pub fn on_existing_library(path: PathBuf) -> Self {
         Self::on(Storage::ExistingLibrary(path))
+    }
+
+    pub fn on_current_library(path: PathBuf) -> Self {
+        Self::on(Storage::CurrentLibrary(path))
     }
 
     fn on(storage: Storage) -> Self {
@@ -100,6 +106,7 @@ async fn open_storage(storage: Storage) -> Result<crate::library::Library> {
     crate::sqlite_store::ensure_supported_sqlite()?;
     let library = match storage {
         Storage::Library(path) => crate::library::Library::open(path).await?,
+        Storage::CurrentLibrary(path) => crate::library::Library::open_selected(path, None).await?,
         Storage::ExistingLibrary(path) => crate::library::Library::open_existing(path).await?,
     };
     // This process owns the library, so every running job was interrupted.

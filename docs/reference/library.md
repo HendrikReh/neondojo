@@ -19,6 +19,32 @@ Use **Rows per page** below the match table, Player Directory, player match list
 
 ---
 
+## Choosing a library
+
+An app in `/Applications` or `~/Applications` opens its saved library on startup.
+Use **File → Library File…** to change it. Other builds show **Choose Library**
+first, with **Development library** selected. Check the build and commit at
+the top of the dialog, then check the path and schema beside each library.
+
+- **Create and Open** creates a missing development library. **New Library…**
+  lets you choose a new file elsewhere.
+- **Open Other…** adds a file to the dialog for inspection. Select **Open** to
+  switch. A newer schema needs a newer build. If the file is in use, the row
+  shows the owning process ID. Quit that instance and choose **Refresh**.
+- **Open a Copy…** saves a separate, verified SQLite file and switches to it.
+  The copy includes committed changes in the active library, even when it is
+  open. Later edits in the two files stay separate.
+- **Remember my choice for this build** lets a local build reopen the selected
+  file next time. Clear the checkbox and select **Open** to ask again. Local
+  selections leave the installed app’s saved path alone. Each local build
+  remembers its own choice, so switching checkouts preserves both defaults.
+
+When a library needs a newer schema, **Upgrade and Open** changes the selected
+file after saving a snapshot. Older builds may then be unable to open it.
+Choose **Upgrade and Open Copy…** to change only a new copy. In automated
+runs, `--main-library` selects a path for one launch and permits upgrades
+without a prompt.
+
 ## Match databases
 
 **Match database** organizes named collections inside the active SQLite library in a resizable left sidebar (persisted in `ui-state.json`, resettable via **View → Reset Pane Widths**) grouped into **All databases**, **Smart collections**, **Collections**, and **System**. Use **Toggle collections** to hide the sidebar. The bar beside each collection shows the share of matches with imported analysis values or a completed whole-match job. **Analyze N unanalyzed…** counts eligible matches. It excludes paused and unfinished competition matches, matches with imported checker or cube values, and those with a queued, running or completed whole-match job for the current source revision. With filters applied, **Analyze eligible results…** prepares the distinct eligible matches across all pages. Confirm the count, engine and depth before starting. The **Into:** destination selector beside **Import match** defaults to the active collection if importable, otherwise **Unsorted** (up to 4 collections show as radio buttons; 5+ use a searchable dropdown).

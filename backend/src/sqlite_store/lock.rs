@@ -27,6 +27,40 @@ pub(crate) struct FileLock {
 }
 
 impl FileLock {
+    /// Query the kernel, never infer ownership from a leftover lock file.
+    /// Keep the registry locked through close. A second descriptor for our
+    /// own lock would release the process's record lock when dropped.
+    pub(crate) fn owner(path: &std::path::Path) -> Result<Option<u32>> {
+        use std::os::unix::{fs::MetadataExt, io::AsRawFd};
+        let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        if open.contains(path) {
+            return Ok(Some(std::process::id()));
+        }
+        let metadata = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        // Case-insensitive volumes may have several spellings for one file.
+        if open.iter().any(|entry| {
+            std::fs::metadata(entry)
+                .is_ok_and(|held| (metadata.dev(), metadata.ino()) == (held.dev(), held.ino()))
+        }) {
+            return Ok(Some(std::process::id()));
+        }
+        anyhow::ensure!(metadata.is_file(), "Invalid library lock file");
+        let file = File::open(path)?;
+        // SAFETY: the initialized range describes the whole file. F_GETLK
+        // writes the conflicting lock into it while the descriptor is live.
+        let mut range: libc::flock = unsafe { std::mem::zeroed() };
+        range.l_type = libc::F_WRLCK as libc::c_short;
+        range.l_whence = libc::SEEK_SET as libc::c_short;
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut range) } == -1 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok((range.l_type != libc::F_UNLCK as libc::c_short).then_some(range.l_pid as u32))
+    }
+
     /// Locks `path`, creating it if needed. `path` must be derived from the
     /// library's canonical path so every open of one library uses the same key.
     /// A lock that is already held fails with the error `already_open` makes,

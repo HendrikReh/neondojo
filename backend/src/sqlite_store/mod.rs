@@ -181,6 +181,11 @@ pub enum OpenError {
     },
     /// The file belongs to another application.
     NotALibrary,
+    /// The caller needs explicit consent before changing the library format.
+    UpgradeRequired {
+        found: i32,
+        supported: i32,
+    },
     /// A newer NeonDojo wrote the file.
     Newer {
         found: i32,
@@ -218,6 +223,10 @@ impl std::fmt::Display for OpenError {
             ),
             Self::AlreadyExists { path } => write!(f, "{} already exists", path.display()),
             Self::NotALibrary => f.write_str("This file is not a NeonDojo library"),
+            Self::UpgradeRequired { found, supported } => write!(
+                f,
+                "Upgrading library schema {found} to {supported} requires confirmation"
+            ),
             Self::Newer { found, supported } => write!(
                 f,
                 "This library was written by a newer NeonDojo (schema {found}, supported up to \
@@ -285,6 +294,45 @@ pub(crate) fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
 
 pub(crate) type BeforeUpgrade = Box<dyn FnOnce(i32, i32) -> Result<()> + Send>;
 
+/// Apply the same compatibility rules to a read-only preview and the locked writer.
+pub(crate) fn validated_identity(
+    db: &Connection,
+    schema: &Schema,
+    initialize: bool,
+) -> Result<(i32, i32, i64)> {
+    let latest = i32::try_from(schema.steps.len())?;
+    // Decide before any pragma that would rewrite a foreign or newer file.
+    let found = identity(db).map_err(|err| match err.sqlite_error_code() {
+        // Any file that is not SQLite at all.
+        Some(rusqlite::ErrorCode::NotADatabase) => OpenError::NotALibrary.into(),
+        _ => anyhow::Error::from(err),
+    })?;
+    if !initialize || found != (0, 0, 0) {
+        if found.0 != schema.application_id {
+            return Err(OpenError::NotALibrary.into());
+        }
+        if found.1 > latest {
+            return Err(OpenError::Newer {
+                found: found.1,
+                supported: latest,
+            }
+            .into());
+        }
+        if found.1 < 1 {
+            return Err(OpenError::Unsupported.into());
+        }
+        // Pre-release builds used user_version 1 for several incompatible drafts.
+        // Compare that version even after release, including before an upgrade.
+        if found.1 == 1
+            || schema.application_id == crate::library::APPLICATION_ID
+            || (schema.latest_unreleased && found.1 == latest)
+        {
+            ensure_schema_objects(db, schema, found.1 as usize)?;
+        }
+    }
+    Ok(found)
+}
+
 fn writer_for_open(
     path: &Path,
     schema: &Schema,
@@ -313,35 +361,7 @@ fn writer_for_open(
     ))?;
     (schema.functions)(&db)?;
     let latest = i32::try_from(schema.steps.len())?;
-    // Decide before any pragma that would rewrite a foreign or newer file.
-    let found = identity(&db).map_err(|err| match err.sqlite_error_code() {
-        // Any file that is not SQLite at all.
-        Some(rusqlite::ErrorCode::NotADatabase) => OpenError::NotALibrary.into(),
-        _ => anyhow::Error::from(err),
-    })?;
-    if !initialize || found != (0, 0, 0) {
-        if found.0 != schema.application_id {
-            return Err(OpenError::NotALibrary.into());
-        }
-        if found.1 > latest {
-            return Err(OpenError::Newer {
-                found: found.1,
-                supported: latest,
-            }
-            .into());
-        }
-        if found.1 < 1 {
-            return Err(OpenError::Unsupported.into());
-        }
-        // Pre-release builds used user_version 1 for several incompatible drafts.
-        // Compare that version even after release, including before an upgrade.
-        if found.1 == 1
-            || schema.application_id == crate::library::APPLICATION_ID
-            || (schema.latest_unreleased && found.1 == latest)
-        {
-            ensure_schema_objects(&db, schema, found.1 as usize)?;
-        }
-    }
+    let found = validated_identity(&db, schema, initialize)?;
     if (1..latest).contains(&found.1)
         && let Some(before_upgrade) = before_upgrade
     {

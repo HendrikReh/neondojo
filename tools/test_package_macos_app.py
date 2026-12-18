@@ -87,6 +87,23 @@ class PackageMacosAppGuardTest(unittest.TestCase):
         ]
         return subprocess.run(cmd, env=env, text=True, capture_output=True, check=False)
 
+    def test_bundle_exposes_library_schema_without_launching_it(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td).resolve()
+            binary = tmp / "neondojo-desktop"
+            binary.write_text("test binary", encoding="utf-8")
+            env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
+            app = tmp / "NeonDojo.app"
+            _write_puretd_assets(tmp / "puretd")
+            env["NEONDOJO_PURETD_HOME"] = str(tmp / "puretd")
+            res = self._run_packager(binary, app, env, ["--library-schema", "23"])
+            self.assertEqual(res.returncode, 0, res.stderr)
+            manifest = app / "Contents" / "Resources" / "library-schema"
+            self.assertEqual(manifest.read_text().strip(), "23")
+            res = self._run_packager(binary, app, env, ["--library-schema", "invalid"])
+            self.assertNotEqual(res.returncode, 0)
+            self.assertEqual(manifest.read_text().strip(), "23")
+
     def test_shell_syntax_is_valid(self) -> None:
         for script in (PACKAGE_SCRIPT, BUILD_SCRIPT, BUNDLE_CHECK_SCRIPT, VERIFY_SCRIPT):
             with self.subTest(script=script.name):

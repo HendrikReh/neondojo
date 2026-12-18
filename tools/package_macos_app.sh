@@ -10,11 +10,12 @@ cargo_toml="$root/crates/neondojo-desktop/Cargo.toml"
 app_name=NeonDojo
 bundle_id=dev.neondojo.desktop
 restart_running=false
+library_schema=""
 neongammon_assets="${NEONDOJO_NEONGAMMON_ASSETS:-}"
 puretd_assets="${NEONDOJO_PURETD_HOME:-}"
 
 usage() {
-    printf 'Usage: %s [--binary PATH] [--output PATH] [--neongammon-assets DIR] [--puretd-assets DIR] [--restart]\n' "$(basename -- "$0")" >&2
+    printf 'Usage: %s [--binary PATH] [--library-schema NUMBER] [--output PATH] [--neongammon-assets DIR] [--puretd-assets DIR] [--restart]\n' "$(basename -- "$0")" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -22,6 +23,11 @@ while [ "$#" -gt 0 ]; do
         --restart)
             restart_running=true
             shift
+            ;;
+        --library-schema)
+            [ "$#" -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || { usage; exit 1; }
+            library_schema="$2"
+            shift 2
             ;;
         --binary)
             [ "$#" -ge 2 ] || { usage; exit 1; }
@@ -312,6 +318,9 @@ macos_dir="$contents_dir/MacOS"
 resources_dir="$contents_dir/Resources"
 
 mkdir -p "$macos_dir" "$resources_dir"
+if [ -n "$library_schema" ]; then
+    printf '%s\n' "$library_schema" > "$resources_dir/library-schema"
+fi
 cp "$binary" "$macos_dir/neondojo-desktop"
 chmod 755 "$macos_dir/neondojo-desktop"
 cp "$logo_svg" "$resources_dir/neondojo-logo.svg"

@@ -34,6 +34,10 @@ pub struct BootstrapConfig {
     /// The main SQLite library file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_path: Option<PathBuf>,
+    /// Only written in bootstrap-local.json. One checkout must not clear
+    /// another checkout's startup preference when choosing a library.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    libraries_by_build: BTreeMap<String, PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gnubg_binary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,10 +118,40 @@ pub struct ResolvedBootstrap {
     pub custom_themes_dir: Option<PathBuf>,
     pub anki_connect_key: Option<String>,
     pub bootstrap_file: PathBuf,
+    pub(crate) main_library: Option<PathBuf>,
+    pub(crate) local_build: Option<String>,
+    pub(crate) recent: Option<PathBuf>,
+    pub(crate) remember: bool,
     pub(crate) bootstrap_problem: Option<String>,
 }
 
 impl ResolvedBootstrap {
+    /// Local runs may read the installed preference for display, but only
+    /// write to their own file. A new build always asks again.
+    pub(crate) fn for_local_build(mut self, key: String) -> Self {
+        self.bootstrap_file.set_file_name("bootstrap-local.json");
+        // Errors in the installed preference file do not apply to this path.
+        self.bootstrap_problem = None;
+        let local = match BootstrapConfig::read(&self.bootstrap_file) {
+            Ok(local) => local.unwrap_or_default(),
+            Err(error) => {
+                self.bootstrap_problem =
+                    Some(record_bootstrap_problem(&self.bootstrap_file, &error));
+                BootstrapConfig::default()
+            }
+        };
+        self.recent = local.library_path.filter(|p| !p.as_os_str().is_empty());
+        self.library = local
+            .libraries_by_build
+            .get(&key)
+            .filter(|path| !path.as_os_str().is_empty())
+            .cloned();
+        self.remember = self.library.is_some();
+        self.local_build = Some(key);
+        self.create_library_if_missing = false;
+        self
+    }
+
     pub(crate) fn problem_message(&self, locale: Locale) -> Option<String> {
         let reason = self.bootstrap_problem.as_deref()?;
         Some(I18n::format(
@@ -143,13 +177,15 @@ impl ResolvedBootstrap {
             {
                 fs::create_dir_all(parent)?;
             }
-            if path.try_exists()? {
+            if !path.try_exists()? {
+                CoreConfig::on_library(path.clone())
+            } else if MAIN_LIBRARY.get().is_some() {
                 CoreConfig::on_existing_library(path.clone())
             } else {
-                CoreConfig::on_library(path.clone())
+                CoreConfig::on_current_library(path.clone())
             }
         } else {
-            CoreConfig::on_existing_library(path.clone())
+            CoreConfig::on_current_library(path.clone())
         };
         config.gnubg_binary = self.gnubg_binary.clone();
         let app_support = LocalUiState::app_support_dir();
@@ -285,6 +321,15 @@ pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
             &[("folder", path(folder))],
         ),
         OpenError::NotALibrary => I18n::t(locale, "library-file", "notALibrary").to_owned(),
+        OpenError::UpgradeRequired { found, supported } => I18n::format(
+            locale,
+            "library-file",
+            "upgradeWarning",
+            &[
+                ("found", Param::from(*found)),
+                ("supported", Param::from(*supported)),
+            ],
+        ),
         OpenError::Newer { found, supported } => I18n::format(
             locale,
             "library-file",
@@ -389,7 +434,32 @@ fn default_gnubg_probe_dirs() -> Vec<PathBuf> {
 /// `.env` fallbacks, and standard macOS binary directories.
 pub fn resolve_bootstrap_config() -> ResolvedBootstrap {
     let bootstrap_file = BootstrapConfig::default_path();
-    resolve_bootstrap_from_path(&bootstrap_file, &default_gnubg_probe_dirs())
+    let bootstrap = resolve_bootstrap_from_path(&bootstrap_file, &default_gnubg_probe_dirs());
+    if MAIN_LIBRARY.get().is_some() {
+        return bootstrap;
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    if installed_executable(&exe, dirs::home_dir().as_deref()) {
+        return bootstrap;
+    }
+    // A rebuild can have the same commit, including uncommitted changes.
+    let stamp = fs::metadata(&exe)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|mtime| mtime.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|time| time.as_nanos())
+        .unwrap_or_default();
+    let commit = neondojo::api::version_info().commit;
+    bootstrap.for_local_build(format!("{}@{commit}-{stamp}", exe.display()))
+}
+
+fn installed_executable(exe: &Path, home: Option<&Path>) -> bool {
+    let Some(folder) = exe.ancestors().nth(4) else {
+        return false;
+    };
+    exe.ends_with("Contents/MacOS/neondojo-desktop")
+        && (folder == Path::new("/Applications")
+            || home.is_some_and(|home| folder == home.join("Applications")))
 }
 
 pub fn resolve_bootstrap_from_path(
@@ -450,6 +520,10 @@ fn resolve_bootstrap_with_lookups(
     ResolvedBootstrap {
         create_library_if_missing: MAIN_LIBRARY.get().is_some()
             || (saved.is_none() && library.is_some()),
+        main_library: saved.or_else(|| library.clone()),
+        local_build: None,
+        recent: None,
+        remember: false,
         library,
         gnubg_binary,
         custom_themes_dir,
@@ -800,7 +874,21 @@ impl DesktopAppContext {
     pub fn update_library_path(&mut self, library: PathBuf) -> io::Result<()> {
         let mut cfg = self.read_bootstrap_for_selection()?;
         cfg.library_path = Some(library.clone());
-        cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
+        if let Some(key) = &self.bootstrap.local_build {
+            if self.bootstrap.remember {
+                cfg.libraries_by_build.insert(key.clone(), library.clone());
+            } else {
+                cfg.libraries_by_build.remove(key);
+            }
+        }
+        if MAIN_LIBRARY.get().is_none() {
+            cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
+            if self.bootstrap.local_build.is_some() {
+                self.bootstrap.recent = Some(library.clone());
+            } else {
+                self.bootstrap.main_library = Some(library.clone());
+            }
+        }
         self.bootstrap.library = Some(library);
         self.bootstrap.create_library_if_missing = false;
         Ok(())
@@ -1101,6 +1189,64 @@ mod tests {
     }
 
     #[test]
+    fn selector_identifies_the_running_bundle_even_after_copying_a_local_build() {
+        let home = Path::new("/Users/example");
+        let binary = Path::new("NeonDojo.app/Contents/MacOS/neondojo-desktop");
+        assert!(installed_executable(
+            &Path::new("/Applications").join(binary),
+            Some(home)
+        ));
+        assert!(installed_executable(
+            &home.join("Applications").join(binary),
+            Some(home)
+        ));
+        assert!(!installed_executable(
+            &home.join("target/local-desktop").join(binary),
+            Some(home)
+        ));
+        assert!(!installed_executable(
+            Path::new("/tmp/target/debug/neondojo-desktop"),
+            Some(home)
+        ));
+    }
+
+    #[test]
+    fn selector_local_launch_keeps_the_installed_default_and_remembers_only_this_build() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("bootstrap.json");
+        let main = dir.path().join("my-library.sqlite3");
+        let dev = dir.path().join("development.sqlite3");
+        BootstrapConfig {
+            library_path: Some(main.clone()),
+            ..Default::default()
+        }
+        .save_atomic(&file)
+        .unwrap();
+        let original = fs::read(&file).unwrap();
+        let launch =
+            |key: &str| resolve_bootstrap_from_path(&file, &[]).for_local_build(key.to_string());
+        let mut ctx = DesktopAppContext::new(launch("first"));
+        assert_eq!(ctx.bootstrap.library, None);
+        assert_eq!(ctx.bootstrap.main_library, Some(main.clone()));
+        ctx.bootstrap.remember = true;
+        ctx.select_library(dev.clone()).unwrap();
+        assert_eq!(launch("first").library, Some(dev.clone()));
+        assert_eq!(launch("second").library, None);
+        let other_path = dir.path().join("experiment.sqlite3");
+        let mut other = DesktopAppContext::new(launch("second"));
+        other.bootstrap.remember = true;
+        other.select_library(other_path.clone()).unwrap();
+        assert_eq!(launch("first").library, Some(dev.clone()));
+        assert_eq!(launch("second").library, Some(other_path.clone()));
+        ctx.bootstrap.remember = false;
+        ctx.select_library(dev).unwrap();
+        assert_eq!(launch("first").library, None);
+        assert_eq!(launch("second").library, Some(other_path));
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(resolve_bootstrap_from_path(&file, &[]).library, Some(main));
+    }
+
+    #[test]
     fn bootstrap_opens_the_library_it_names() {
         let dir = tempdir().unwrap();
         let cfg_path = dir.path().join("bootstrap.json");
@@ -1130,7 +1276,7 @@ mod tests {
         );
         let config = resolved.to_core_config().unwrap();
         assert!(
-            matches!(&config.storage, neondojo::runtime::Storage::ExistingLibrary(path) if path == &library)
+            matches!(&config.storage, neondojo::runtime::Storage::CurrentLibrary(path) if path == &library)
         );
         // Settings without a selected file prompt for a library.
         cfg.library_path = Some(PathBuf::new());

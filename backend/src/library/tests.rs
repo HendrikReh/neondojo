@@ -1340,3 +1340,124 @@ async fn upgrading_v19_keeps_assessments_and_pending_instructions_without_guessi
     }).await?;
     upgraded.close().await
 }
+
+#[tokio::test]
+async fn selector_inspection_does_not_upgrade_and_needs_matching_consent() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+    static V20: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(20).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let path = fixture.path;
+    Store::open(path.clone(), &V20).await?.close().await?;
+    let before = std::fs::read(&path)?;
+    let preview = Library::inspect(path.clone()).await?;
+    assert_eq!(preview.version, 20);
+    assert_eq!(preview.owner, None);
+    assert!(!path.with_extension("sqlite3.lock").exists());
+    for consent in [None, Some(19)] {
+        let error = Library::open_selected(path.clone(), consent)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(super::OpenError::UpgradeRequired { found: 20, .. })
+        ));
+        assert_eq!(std::fs::read(&path)?, before);
+    }
+    let copy = path.with_file_name("test-copy.sqlite3");
+    Library::copy_for_open(path.clone(), copy.clone()).await?;
+    assert!(
+        Library::copy_for_open(path.clone(), copy.clone())
+            .await
+            .is_err()
+    );
+    let active = Library::open_selected(copy.clone(), Some(20)).await?;
+    let preview = Library::inspect(copy.clone()).await?;
+    assert_eq!(preview.version, Library::schema_version());
+    assert_eq!(preview.owner, Some(std::process::id()));
+    assert_eq!(std::fs::read(&path)?, before);
+    active.close().await?;
+    assert_eq!(Library::inspect(copy).await?.owner, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn selector_copy_reads_the_active_generation_and_its_live_wal() -> Result<()> {
+    use super::backup;
+    let fixture = fixture();
+    let root = fixture.path;
+    Library::create_new(root.clone()).await?.close().await?;
+    let folder = backup::sibling(&root, ".generations").join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&folder)?;
+    let active = folder.join("library.sqlite3");
+    Library::create_new(active.clone()).await?.close().await?;
+    backup::publish_selection(&root, &active, &root, &folder)?;
+    let library = Library::open_selected(root.clone(), None).await?;
+    library
+        .store()
+        .write(|tx| -> Result<()> {
+            tx.execute(
+                "INSERT INTO app_settings(singleton, version, gnubg_path) VALUES (1, 41, 'test')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await?;
+    assert_eq!(
+        Library::inspect(root.clone()).await?.owner,
+        Some(std::process::id())
+    );
+    assert!(
+        Library::copy_for_open(root.clone(), folder.join("new.sqlite3"))
+            .await
+            .is_err()
+    );
+    let copy = root.with_file_name("test-copy.sqlite3");
+    Library::copy_for_open(root.clone(), copy.clone()).await?;
+    let copied = Library::open_selected(copy, None).await?;
+    let version = copied
+        .store()
+        .read(|db| -> Result<i32> {
+            Ok(db.query_row(
+                "SELECT version FROM app_settings WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await?;
+    assert_eq!(version, 41);
+    copied.close().await?;
+    assert!(Library::open_existing(root).await.is_err());
+    library.close().await
+}
+
+#[tokio::test]
+async fn selector_refuses_newer_foreign_and_missing_files_without_replacing_them() -> Result<()> {
+    use super::OpenError;
+    let fixture = fixture();
+    let path = fixture.path;
+    let error = Library::inspect(path.clone()).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(OpenError::Missing { .. })
+    ));
+    assert!(!path.exists());
+    std::fs::write(&path, "other file")?;
+    let error = Library::inspect(path.clone()).await.unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&OpenError::NotALibrary));
+    assert_eq!(std::fs::read(&path)?, b"other file");
+    let newer = path.with_file_name("newer.sqlite3");
+    let db = rusqlite::Connection::open(&newer)?;
+    db.pragma_update(None, "application_id", super::APPLICATION_ID)?;
+    db.pragma_update(None, "user_version", Library::schema_version() + 1)?;
+    drop(db);
+    let error = Library::inspect(newer).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(OpenError::Newer { .. })
+    ));
+    Ok(())
+}

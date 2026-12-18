@@ -46,7 +46,9 @@ The native GPUI app is NeonDojo’s only user interface. The React browser clien
 
 ## Library storage
 
-The desktop stores matches, analyses, practice history, play sessions and settings in the main SQLite library. `BackendFacade` runs in process. **File → Library File…** creates a library or opens an existing file. The chosen path is saved as `library_path` in the desktop bootstrap settings. `--main-library` selects a file for a single launch.
+The desktop stores matches, analyses, practice history, play sessions and settings in the main SQLite library. `BackendFacade` runs in process. **File → Library File…** creates a library or opens an existing file. The installed app saves `library_path` in `bootstrap.json`. Local builds read that path for the [library selector](../reference/library.md#choosing-a-library) and save their own choice in `bootstrap-local.json`. The executable path, commit and modification time identify a remembered build. The packaged app advertises its schema in `Contents/Resources/library-schema` so a local build can warn about a downgrade without launching the installed app. An explicit `--main-library` launch bypasses both defaults for one run and retains automatic migration for automation.
+
+Before the backend starts, the selector reads the active generation through a read-only SQLite connection and checks the library lock. Copying pins a read transaction, includes committed WAL frames and verifies a temporary snapshot before publishing it at a new path. Interactive opens recheck the schema under the library lock. An upgrade requires consent for the displayed source version and the usual pre-upgrade snapshot.
 
 A fresh installation creates `library.sqlite3` under the NeonDojo Application Support directory. Once a library path has been saved, a missing file produces an error. Existing bootstrap settings without a selected library prompt for a file.
 

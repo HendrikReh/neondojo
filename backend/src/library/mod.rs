@@ -5,6 +5,8 @@
 pub(crate) mod backup;
 pub(crate) mod derived;
 pub mod functions;
+mod selector;
+pub use selector::LibraryPreview;
 
 #[cfg(test)]
 mod actions_tests;
@@ -290,6 +292,7 @@ pub struct Library {
 enum OpenMode {
     OpenOrCreate,
     Existing,
+    Selected(Option<i32>),
     CreateNew,
 }
 
@@ -342,8 +345,17 @@ impl Library {
         let store = Store::open_with(
             selection.current,
             &SCHEMA,
-            mode != OpenMode::Existing,
+            matches!(mode, OpenMode::OpenOrCreate | OpenMode::CreateNew),
             Some(Box::new(move |from, to| {
+                if let OpenMode::Selected(consent) = mode
+                    && consent != Some(from)
+                {
+                    return Err(OpenError::UpgradeRequired {
+                        found: from,
+                        supported: to,
+                    }
+                    .into());
+                }
                 backup::snapshot_before_upgrade(&backup_root, &backup_source, from, to)
             })),
         )
@@ -551,8 +563,7 @@ impl Library {
     }
 }
 
-/// Resolve `path`, check its volume, and take the library lock.
-fn claim(path: &Path) -> Result<(PathBuf, FileLock)> {
+fn library_root(path: &Path) -> Result<PathBuf> {
     let name = path.file_name().context("Choose a library file")?;
     let folder = match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
@@ -562,10 +573,13 @@ fn claim(path: &Path) -> Result<(PathBuf, FileLock)> {
         .with_context(|| format!("Open the library folder {}", folder.display()))
         .map_err(|error| OpenError::missing_if_not_found(path, error))?;
     ensure_local_volume(&folder).map_err(|error| OpenError::missing_if_not_found(path, error))?;
-    let path = folder.join(name);
-    let mut lock_name = name.to_owned();
-    lock_name.push(".lock");
-    let lock = FileLock::acquire_or(folder.join(lock_name), || OpenError::AlreadyOpen {
+    Ok(folder.join(name))
+}
+
+/// Resolve the path, check its volume and take the library lock.
+fn claim(path: &Path) -> Result<(PathBuf, FileLock)> {
+    let path = library_root(path)?;
+    let lock = FileLock::acquire_or(backup::sibling(&path, ".lock"), || OpenError::AlreadyOpen {
         path: path.clone(),
     })?;
     Ok((path, lock))

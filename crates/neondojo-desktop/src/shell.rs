@@ -1263,6 +1263,9 @@ impl AppShell {
                             shell.awaiting_startup_profile = false;
                             app_ctx.set_failed_error(&err);
                             cx.set_global(app_ctx);
+                            if err.downcast_ref::<neondojo::library::OpenError>().is_some() {
+                                shell.open_library_file_dialog(window, cx);
+                            }
                             shell.set_engine_status(
                                 FooterEngineStatus::all(EngineHealth::Unavailable),
                                 cx,

@@ -86,7 +86,8 @@ binary="$target/release/neondojo-desktop"
 app_out="$target/$app_name.app"
 [[ $("$binary" --sqlite-version) == 3.51.3 ]] || { echo "$app_name SQLite linkage mismatch" >&2; exit 1; }
 
-"$root/tools/package_macos_app.sh" --binary "$binary" --output "$app_out" ${package_options[@]+"${package_options[@]}"}
+schema=$("$binary" --library-schema)
+"$root/tools/package_macos_app.sh" --binary "$binary" --output "$app_out" --library-schema "$schema" ${package_options[@]+"${package_options[@]}"}
 
 printf 'Local desktop binary: %s\n' "$binary"
 printf 'Local macOS app bundle: %s\n' "$app_out"

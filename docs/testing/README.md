@@ -31,6 +31,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 ### 1. Launch, libraries, and upgrade safety
 
 - [ ] **Fresh library:** Launch against a new `--main-library` path; verify **Home** loads cleanly and `library.sqlite3` initializes without errors.
+- [ ] **Library selector:** Use a disposable macOS profile. Start a local build without arguments, check that **Development library** is selected and open a copy of the main file. Check that the installed build still opens the original. Verify the PID, **Refresh**, the remember checkbox, and the upgrade warning in both languages.
 - [ ] **Upgrade snapshot:** Open a copy of an older main library; confirm NeonDojo writes a `NeonDojo-before-v…-to-v…-….neondojo-sqlite` snapshot beside the library before migrating.
 - [ ] **Missing library & bootstrap errors:** Point `bootstrap.json` to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable `bootstrap.json`, and allows picking a valid library for this session. Recheck the file bytes after quitting.
 - [ ] **Quit confirmation:** Press **⌘Q** and **⌘W** with and without unsaved notes or active analysis jobs; verify unsaved-note prompts (**Save**, **Don't Save**, **Cancel**) and quit confirmation appear as expected.
