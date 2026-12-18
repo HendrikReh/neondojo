@@ -2,7 +2,7 @@
   <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study + play" width="100%">
 </h1>
 
-**[Download NeonDojo 2.11.0](https://github.com/HendrikReh/neondojo/releases/tag/v2.11.0)** ·
+**[Download NeonDojo 2.12.0](https://github.com/HendrikReh/neondojo/releases/tag/v2.12.0)** ·
 [Player handbook](https://hendrikreh.github.io/neondojo/) ·
 [Try the opening 3–1](#analyze-your-first-match) ·
 [What’s new](CHANGELOG.md) ·
@@ -23,7 +23,8 @@ two moves side by side and give your opponent the same roll on both boards.
 
 Download the **arm64 ZIP**
 from [Releases](https://github.com/HendrikReh/neondojo/releases/latest).
-Unzip it, open **NeonDojo.app**, keep **Standard** selected and click **Continue**.
+Unzip it and move **NeonDojo.app** to **Applications** before opening it.
+On first launch, keep **Standard** selected and click **Continue**.
 The app includes NeonGammon and PureTD. You can play and analyze locally
 without installing Python or downloading weights.
 
@@ -85,7 +86,9 @@ NeonDojo counts a raw network evaluation as **1-ply**. For GNUbg, use
 Matches, analyses, notes and study history live in
 `~/Library/Application Support/NeonDojo/library.sqlite3` by default.
 Choose **File → Library File…** to switch libraries or create one for practice.
-Before upgrading an older library, NeonDojo saves a snapshot beside it.
+When upgrading an older library, choose **Upgrade and Open Copy…** to keep
+the original usable in earlier versions. **Upgrade and Open** saves a snapshot
+beside the original before upgrading it in place.
 [Back up or restore a library](docs/reference/extras.md#database-backup)
 
 ### Board artwork and appearance

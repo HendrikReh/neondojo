@@ -1,10 +1,29 @@
 # Changelog
 
-All notable changes to NeonDojo are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release is tagged as `v<version>` matching the Rust workspace packages. Pending library migrations run automatically when a library is opened.
+All notable changes to NeonDojo are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release is tagged as `v<version>` matching the Rust workspace packages. The app asks before upgrading a library and saves a snapshot before applying migrations.
 
 NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are its predecessors. From 1.0.0 on, a new major version marks changes that require user action: library or backup formats that are not migrated automatically, renamed or removed configuration such as environment variables, removed interfaces, or dropped engine support. New backward-compatible features raise the minor version, and fixes raise the patch version.
 
 ## [Unreleased]
+
+## [2.12.0] - 2026-12-18
+
+### Added
+
+- **Choose Library.** Open **File → Library File…** to see each library’s path, schema version and whether another process is using it. **Open a Copy…** creates a verified, independent copy, including changes already saved in an open library. Builds outside the Applications folders start with **Development library** selected and can remember a choice for each build. [Choosing a library](docs/reference/library.md#choosing-a-library)
+- **Player comparisons.** Choose **Shared matches** in a player profile to compare analysis profiles on the same matches. With **XG-style** performance ratings, **Only common decisions** narrows the comparison to checker plays and cube decisions that every selected profile counts. **Link XG folder…** adds ratings from matching XG files. [Player database](docs/reference/library.md#player-database)
+- **Performance ratings.** Switch between **Classic** and **XG-style** in **Settings → Analysis → PR calculation**. NeonDojo recalculates ratings from saved evaluations. Classic remains the default. [PR calculation](docs/reference/settings.md#pr-calculation)
+- **Sounds.** Preview the original dice and checker sounds or ten alternative pairs in **Settings → Sounds**. [Sound settings](docs/reference/settings.md#sounds)
+
+### Changed
+
+- **Library schema 21.** NeonDojo asks before upgrading a library in the app. **Upgrade and Open** saves a snapshot beside the library before updating it. **NeonDojo 2.11.0 cannot open a schema 21 library.** Choose **Upgrade and Open Copy…** to keep using the original in 2.11.0. Automated launches with `--main-library` still permit upgrades without prompting. [Database backup](docs/reference/extras.md#database-backup)
+- **Engine availability.** Play, import matches and calculate performance ratings without installing GNU Backgammon. The footer shows available engines.
+
+### Fixed
+
+- **PureTD match analysis** evaluates the played move and the best move at the same depth.
+- **XG imports and player profiles** use the cube depth recorded for each evaluation, including 2-ply decisions in a match analyzed at a requested depth of 3-ply.
 
 ## [2.11.0] - 2026-12-14
 

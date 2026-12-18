@@ -18,8 +18,8 @@ You can do this with the practice game below, even with an empty library.
 
 ## First launch
 
-1. On an Apple Silicon Mac running macOS 14 or later, open **NeonDojo.app**
-   in Finder. If you have the release ZIP, double-click it to unpack the app first.
+1. On an Apple Silicon Mac running macOS 14 or later, double-click the release ZIP
+   in Finder. Move **NeonDojo.app** to **Applications** and open it there.
    In **Choose a profile**, keep **Standard** and click **Continue**.
    A profile here is a group of settings. You can play and study before setting up a player identity.
 2. On **Home**, look for the workspace names across the top. Click the NeonDojo
@@ -35,6 +35,11 @@ notes and cards. The default file is
 `~/Library/Application Support/NeonDojo/library.sqlite3`.
 To keep exercises separate, use **File → Library File…** to create a practice
 library. You can return to your original library from the same menu.
+
+If you open the app from Downloads or a build folder, [Choose Library](../reference/library.md#choosing-a-library)
+starts with **Development library** selected. To try the new version with your
+matches and keep your original library usable in an older version, select
+**Main library** and choose **Open a Copy…** or **Upgrade and Open Copy…**.
 
 ## Your first decision
 
