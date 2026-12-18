@@ -384,8 +384,9 @@ class PackageMacosAppGuardTest(unittest.TestCase):
         archive = archive[: archive.index("\n)\n")]
         self.assertLess(
             archive.index('"$root/tools/check_release_bundle.sh" "$standard"'),
-            archive.index("ditto -c -k"),
+            archive.index('tools/macos_release.py" "$standard"'),
         )
+        self.assertLess(archive.index("tools/macos_release.py"), archive.index("> SHA256SUMS"))
         self.assertIn('shasum -a 256 -c "$root/tools/puretd/assets.sha256"', archive)
         self.assertIn("engine_installation::release_without_bundled_assets_reports_both_engines_unavailable", archive)
         self.assertEqual(archive.count("| require_one_probe"), 2)
@@ -393,7 +394,7 @@ class PackageMacosAppGuardTest(unittest.TestCase):
         self.assertIn('NEONDOJO_NEONGAMMON_ASSETS="$resources/neongammon"', archive)
         self.assertLess(
             archive.index("engine_installation::bundled_engines_report_release_versions"),
-            archive.index("ditto -c -k"),
+            archive.index('tools/macos_release.py" "$standard"'),
         )
 
     def test_ps_failure_degrades_gracefully_without_restart_and_errors_with_restart(self) -> None:

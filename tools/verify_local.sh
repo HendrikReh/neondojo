@@ -255,7 +255,7 @@ archive_release() (
     engine_installation::bundled_engines_report_release_versions --exact --ignored --test-threads=1 | require_one_probe
   lipo -verify_arch arm64 "$standard/Contents/MacOS/neondojo-desktop"
   test "$("$standard/Contents/MacOS/neondojo-desktop" --sqlite-version)" = 3.51.3
-  ditto -c -k --sequesterRsrc --keepParent "$standard" "$scratch/NeonDojo-$version-$short-arm64.zip"
+  python3 "$root/tools/macos_release.py" "$standard" "$scratch/NeonDojo-$version-$short-arm64.zip"
   ditto -c -k "$root/target/docs-site" "$scratch/NeonDojo-Handbook-$version-$short.zip"
   printf '%s\n' "$commit" > "$scratch/COMMIT"
   (cd "$scratch" && shasum -a 256 ./*.zip > SHA256SUMS)

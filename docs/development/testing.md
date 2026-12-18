@@ -79,6 +79,15 @@ git pull --ff-only
 tools/verify_local.sh --release
 ```
 
+Only `--release` submits software to Apple. Ordinary local builds stay ad hoc.
+Configure the Mac once with the [shared signing setup](https://github.com/HendrikReh/Folio/blob/main/docs/DeveloperGuide.md#configure-developer-id-once)
+or set `MACOS_TEAM_ID` and install the matching Developer ID Application
+identity and `HendrikReh-Notary` Keychain profile. An unconfigured Mac keeps
+ad hoc signing. After the engine checks, a configured release requires
+hardened runtime, a timestamp, Apple acceptance and a stapled ticket.
+The script verifies the extracted app with Gatekeeper before writing
+checksums. Any failure stops the release. The handbook stays separate.
+
 Release verification includes `--docs`, `--neongammon` and the full [engine parity checks](#engine-parity-checks). Prepare the licensed reference installation and local results before running it. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, `tools/check_release_bundle.sh` requires 21 NeonGammon networks, both engines’ bearoff tables and the [PureTD](../reference/settings.md#puretd) networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against `tools/puretd/assets.sha256`. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, `engine_installation::bundled_engines_report_release_versions` probes both bundled engines through the same facade as **About NeonDojo**. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed `target/local-release/` directory and verify the checksums in it.
 
 ```sh
