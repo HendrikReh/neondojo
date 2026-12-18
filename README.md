@@ -21,8 +21,9 @@ two moves side by side and give your opponent the same roll on both boards.
 
 ## Quick start
 
-Download the **arm64 ZIP**
-from [Releases](https://github.com/HendrikReh/neondojo/releases/latest).
+[Download the Apple Silicon ZIP](https://github.com/HendrikReh/neondojo/releases/download/v2.12.0/NeonDojo-2.12.0-3ac2c3c6c745-arm64.zip) · [SHA-256 checksums](https://github.com/HendrikReh/neondojo/releases/download/v2.12.0/SHA256SUMS)
+
+NeonDojo 2.12.0 is signed with Developer ID and notarized by Apple.
 Unzip it and move **NeonDojo.app** to **Applications** before opening it.
 On first launch, keep **Standard** selected and click **Continue**.
 The app includes NeonGammon and PureTD. You can play and analyze locally

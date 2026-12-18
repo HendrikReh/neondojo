@@ -31,8 +31,10 @@ Play backgammon on your Mac, review tricky moves and make flashcards from your o
 
 ## Getting started on macOS
 
-Open NeonDojo on an Apple Silicon Mac with macOS 14 or later and
-[choose a profile](user-guide/README.md#first-launch).
+[Download NeonDojo 2.12.0](https://github.com/HendrikReh/neondojo/releases/download/v2.12.0/NeonDojo-2.12.0-3ac2c3c6c745-arm64.zip)
+for Apple Silicon and macOS 14 or later. The app is signed with Developer ID
+and notarized by Apple. [Check the SHA-256 sums](https://github.com/HendrikReh/neondojo/releases/download/v2.12.0/SHA256SUMS)
+or [follow the first-launch guide](user-guide/README.md#first-launch).
 The practice game works with an empty library and the built-in NeonGammon engine.
 
 **Can your opponent hit a checker?** Play the [opening 3–1](user-guide/README.md#your-first-decision),
