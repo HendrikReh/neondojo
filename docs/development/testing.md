@@ -82,8 +82,8 @@ tools/verify_local.sh --release
 Only `--release` submits software to Apple. Ordinary local builds stay ad hoc.
 Configure the Mac once with the [shared signing setup](https://github.com/HendrikReh/Folio/blob/main/docs/DeveloperGuide.md#configure-developer-id-once)
 or set `MACOS_TEAM_ID` and install the matching Developer ID Application
-identity and `HendrikReh-Notary` Keychain profile. An unconfigured Mac keeps
-ad hoc signing. After the engine checks, a configured release requires
+identity and `HendrikReh-Notary` Keychain profile. An unconfigured Mac can still
+build for development. After the engine checks, a release requires
 hardened runtime, a timestamp, Apple acceptance and a stapled ticket.
 The script verifies the extracted app with Gatekeeper before writing
 checksums. Any failure stops the release. The handbook stays separate.
