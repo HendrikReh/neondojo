@@ -1,5 +1,17 @@
 # Bundle history
 
+## 2026-12-18
+
+### Separate citations for the contact studies
+
+* Split [Contact 02](suite/contact-02.md) and [Contact 03](suite/contact-03.md) into individual references. [Contact 01](suite/contact-study.md) keeps its existing section links working. Each study keeps its own pinned evidence.
+
+### Source snapshots
+
+* [NeonDojo at `ad3fcda8da3f`](https://github.com/HendrikReh/neondojo/tree/ad3fcda8da3f58d8b269f9ff6946e0c7ffffd0bb)
+* [NeonGammon at `7ffeac9c980c`](https://github.com/HendrikReh/neongammon/tree/7ffeac9c980c6970dabaf26dc79e05a0ef14a18c)
+* [PureTD at `a9115ba09af6`](https://github.com/HendrikReh/puretd/tree/a9115ba09af6918447adff1185d37acc416e4394)
+
 ## 2026-12-17
 
 ### Contact 03 development games and replay
