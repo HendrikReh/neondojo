@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -1916,6 +1916,7 @@
 <h3 id="1-launch-libraries-and-upgrade-safety">1. Launch, libraries, and upgrade safety</h3>
 <ul>
 <li>[ ] <strong>Fresh library:</strong> Launch against a new <code>--main-library</code> path; verify <strong>Home</strong> loads cleanly and <code>library.sqlite3</code> initializes without errors.</li>
+<li>[ ] <strong>Library selector:</strong> Use a disposable macOS profile. Start a local build without arguments, check that <strong>Development library</strong> is selected and open a copy of the main file. Check that the installed build still opens the original. Verify the PID, <strong>Refresh</strong>, the remember checkbox, and the upgrade warning in both languages.</li>
 <li>[ ] <strong>Upgrade snapshot:</strong> Open a copy of an older main library; confirm NeonDojo writes a <code>NeonDojo-before-v…-to-v…-….neondojo-sqlite</code> snapshot beside the library before migrating.</li>
 <li>[ ] <strong>Missing library &amp; bootstrap errors:</strong> Point <code>bootstrap.json</code> to a missing path or unreadable JSON in a scratch profile; verify NeonDojo reports a clear error, preserves the unreadable <code>bootstrap.json</code>, and allows picking a valid library for this session. Recheck the file bytes after quitting.</li>
 <li>[ ] <strong>Quit confirmation:</strong> Press <strong>⌘Q</strong> and <strong>⌘W</strong> with and without unsaved notes or active analysis jobs; verify unsaved-note prompts (<strong>Save</strong>, <strong>Don't Save</strong>, <strong>Cancel</strong>) and quit confirmation appear as expected.</li>

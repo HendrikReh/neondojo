@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -895,6 +895,17 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-a-library" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing a library
+      </span>
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#match-databases" class="md-nav__link">
@@ -1725,6 +1736,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choosing-a-library" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing a library
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#match-databases" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2014,6 +2036,30 @@ games appear under several names, <a href="#virtual-player-profiles">combine the
 <p>Click a sortable column heading to sort, then click again to reverse the order. Drag the right edge of a heading to resize the column. Where available, use <strong>Columns</strong> to choose which columns to show. NeonDojo remembers column widths and sort orders locally on this Mac.</p>
 <p>Use <strong>Rows per page</strong> below the match table, Player Directory, player match list, Saved Positions, or analyzed-decision results to choose <strong>50</strong>, <strong>75</strong>, or <strong>100</strong>. Each table starts at <strong>50</strong> and remembers its own setting on this Mac. Changing the size returns to page 1 with the current filters and any checked rows still selected.</p>
 <hr />
+<h2 id="choosing-a-library">Choosing a library</h2>
+<p>An app in <code>/Applications</code> or <code>~/Applications</code> opens its saved library on startup.
+Use <strong>File → Library File…</strong> to change it. Other builds show <strong>Choose Library</strong>
+first, with <strong>Development library</strong> selected. Check the build and commit at
+the top of the dialog, then check the path and schema beside each library.</p>
+<ul>
+<li><strong>Create and Open</strong> creates a missing development library. <strong>New Library…</strong>
+  lets you choose a new file elsewhere.</li>
+<li><strong>Open Other…</strong> adds a file to the dialog for inspection. Select <strong>Open</strong> to
+  switch. A newer schema needs a newer build. If the file is in use, the row
+  shows the owning process ID. Quit that instance and choose <strong>Refresh</strong>.</li>
+<li><strong>Open a Copy…</strong> saves a separate, verified SQLite file and switches to it.
+  The copy includes committed changes in the active library, even when it is
+  open. Later edits in the two files stay separate.</li>
+<li><strong>Remember my choice for this build</strong> lets a local build reopen the selected
+  file next time. Clear the checkbox and select <strong>Open</strong> to ask again. Local
+  selections leave the installed app’s saved path alone. Each local build
+  remembers its own choice, so switching checkouts preserves both defaults.</li>
+</ul>
+<p>When a library needs a newer schema, <strong>Upgrade and Open</strong> changes the selected
+file after saving a snapshot. Older builds may then be unable to open it.
+Choose <strong>Upgrade and Open Copy…</strong> to change only a new copy. In automated
+runs, <code>--main-library</code> selects a path for one launch and permits upgrades
+without a prompt.</p>
 <h2 id="match-databases">Match databases</h2>
 <p><strong>Match database</strong> organizes named collections inside the active SQLite library in a resizable left sidebar (persisted in <code>ui-state.json</code>, resettable via <strong>View → Reset Pane Widths</strong>) grouped into <strong>All databases</strong>, <strong>Smart collections</strong>, <strong>Collections</strong>, and <strong>System</strong>. Use <strong>Toggle collections</strong> to hide the sidebar. The bar beside each collection shows the share of matches with imported analysis values or a completed whole-match job. <strong>Analyze N unanalyzed…</strong> counts eligible matches. It excludes paused and unfinished competition matches, matches with imported checker or cube values, and those with a queued, running or completed whole-match job for the current source revision. With filters applied, <strong>Analyze eligible results…</strong> prepares the distinct eligible matches across all pages. Confirm the count, engine and depth before starting. The <strong>Into:</strong> destination selector beside <strong>Import match</strong> defaults to the active collection if importable, otherwise <strong>Unsorted</strong> (up to 4 collections show as radio buttons; 5+ use a searchable dropdown).</p>
 <ul>

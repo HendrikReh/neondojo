@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -2381,6 +2381,14 @@ tools/verify_local.sh<span class="w"> </span>--in-place
 git<span class="w"> </span>pull<span class="w"> </span>--ff-only
 tools/verify_local.sh<span class="w"> </span>--release
 </code></pre></div>
+<p>Only <code>--release</code> submits software to Apple. Ordinary local builds stay ad hoc.
+Configure the Mac once with the <a href="https://github.com/HendrikReh/Folio/blob/main/docs/DeveloperGuide.md#configure-developer-id-once">shared signing setup</a>
+or set <code>MACOS_TEAM_ID</code> and install the matching Developer ID Application
+identity and <code>HendrikReh-Notary</code> Keychain profile. An unconfigured Mac can still
+build for development. After the engine checks, a release requires
+hardened runtime, a timestamp, Apple acceptance and a stapled ticket.
+The script verifies the extracted app with Gatekeeper before writing
+checksums. Any failure stops the release. The handbook stays separate.</p>
 <p>Release verification includes <code>--docs</code>, <code>--neongammon</code> and the full <a href="#engine-parity-checks">engine parity checks</a>. Prepare the licensed reference installation and local results before running it. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires 21 NeonGammon networks, both engines’ bearoff tables and the <a href="../../reference/settings/#puretd">PureTD</a> networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span><span class="s2">"/path/to/printed-release-directory"</span>
 shasum<span class="w"> </span>-a<span class="w"> </span><span class="m">256</span><span class="w"> </span>-c<span class="w"> </span>SHA256SUMS

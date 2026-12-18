@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.11.0</li>
+        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
       </ul>
     
   </div>
@@ -1903,7 +1903,8 @@
 <h3 id="retired-react-client">Retired React client</h3>
 <p>The native GPUI app is NeonDojo’s only user interface. The React browser client, its Playwright suite, and the theme preparation for its build (<code>tools/prepare_themes.py</code>) were removed after commit <a href="https://github.com/HendrikReh/neondojo/tree/861fe78f4d62c212c29fe562d4a252c84b8e8836/web"><code>861fe78f</code></a>. Many doc comments in the Rust crates still name the <code>web/src/…</code> module or the tool a native implementation was ported from; read those files at that commit.</p>
 <h2 id="library-storage">Library storage</h2>
-<p>The desktop stores matches, analyses, practice history, play sessions and settings in the main SQLite library. <code>BackendFacade</code> runs in process. <strong>File → Library File…</strong> creates a library or opens an existing file. The chosen path is saved as <code>library_path</code> in the desktop bootstrap settings. <code>--main-library</code> selects a file for a single launch.</p>
+<p>The desktop stores matches, analyses, practice history, play sessions and settings in the main SQLite library. <code>BackendFacade</code> runs in process. <strong>File → Library File…</strong> creates a library or opens an existing file. The installed app saves <code>library_path</code> in <code>bootstrap.json</code>. Local builds read that path for the <a href="../../reference/library/#choosing-a-library">library selector</a> and save their own choice in <code>bootstrap-local.json</code>. The executable path, commit and modification time identify a remembered build. The packaged app advertises its schema in <code>Contents/Resources/library-schema</code> so a local build can warn about a downgrade without launching the installed app. An explicit <code>--main-library</code> launch bypasses both defaults for one run and retains automatic migration for automation.</p>
+<p>Before the backend starts, the selector reads the active generation through a read-only SQLite connection and checks the library lock. Copying pins a read transaction, includes committed WAL frames and verifies a temporary snapshot before publishing it at a new path. Interactive opens recheck the schema under the library lock. An upgrade requires consent for the displayed source version and the usual pre-upgrade snapshot.</p>
 <p>A fresh installation creates <code>library.sqlite3</code> under the NeonDojo Application Support directory. Once a library path has been saved, a missing file produces an error. Existing bootstrap settings without a selected library prompt for a file.</p>
 <h3 id="main-app-sqlite-store">Main-app SQLite store</h3>
 <p><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/mod.rs"><code>sqlite_store</code></a> provides transactions, readers and a writer for the main application. <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/mod.rs"><code>library</code></a> defines the schema, opens and locks the library file, and handles backups.</p>
