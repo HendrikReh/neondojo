@@ -3,11 +3,12 @@ type: Reference
 title: "Contact 03 stopped after training"
 description: "Compare PureTD’s Contact 03 training weights, development scores and replay with the requirements for independent qualification."
 tags: [suite, puretd, neondojo, neongammon, contact]
-generated: { by: "codex/gpt-6", at: "2026-12-18T06:39:18Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-18T07:46:57Z" }
 status: stable
-stale_after: "2027-01-17T06:40:59Z"
+stale_after: "2027-01-17T07:47:55Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-18T06:40:59Z" }
+  - { by: "codex/gpt-6", at: "2026-12-18T07:47:55Z" }
 sources:
   - id: proposal03
     resource: "https://github.com/HendrikReh/puretd/blob/135fa130a155e9061592db3f5ffa0477c79b988b/experiments/suite/suite-contact-03.md"
@@ -92,7 +93,7 @@ Most of the loss on the original dice came from ordinary contact. Eight addition
 
 Reserve the Contact 03 raw positions, review continuations, development dice streams and diagnostic records for future exclusion checks. Include both orientations and every legal successor.[^run03][^archive03][^diagnosis03]
 
-[Across the suite](index.md) · [All topics](../index.md)
+[Next study, Contact 04](contact-04.md) · [Across the suite](index.md) · [All topics](../index.md)
 
 [^proposal03]: PureTD · [Proposed fresh games, review budget and stopping rule](https://github.com/HendrikReh/puretd/blob/135fa130a155e9061592db3f5ffa0477c79b988b/experiments/suite/suite-contact-03.md) · `experiments/suite/suite-contact-03.md`
 [^estimate03]: PureTD · [Contact 03 estimates at 64 trials per choice](https://github.com/HendrikReh/puretd/blob/135fa130a155e9061592db3f5ffa0477c79b988b/experiments/suite/suite-contact-sizing-03.json#L74-L93) · `experiments/suite/suite-contact-sizing-03.json`

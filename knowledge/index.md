@@ -24,6 +24,7 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | Why did both Contact 01 candidates stop? | [Held-out results](suite/contact-study.md#why-did-both-candidates-stop) → [Playing strength](metrics/playing-strength.md) |
 | Why did Contact 02 stop before training? | [Review results and weight limit](suite/contact-02.md#why-did-contact-02-stop-before-training) → [Contact 03 budget](suite/contact-03.md#what-would-contact-03-test) |
 | Why did Contact 03 stop after training? | [Development games](suite/contact-03.md#why-did-contact-03-stop-after-training) → [Replay](suite/contact-03.md#what-did-the-contact-03-replay-show) |
+| What did Contact 04 establish before training? | [Training targets](suite/contact-04.md#how-do-the-three-targets-differ) → [Paired loss checks](suite/contact-04.md#why-could-training-proceed) → [Pending games](suite/contact-04.md#what-remains-untested) |
 | Does a result support adoption? | [Checker evidence](metrics/checker-benchmark.md) → [Strength gates](metrics/playing-strength.md) → [Suite protocol](playbooks/experiments.md) |
 
 ## Browse by topic

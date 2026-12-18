@@ -2,6 +2,16 @@
 
 ## 2026-12-18
 
+### Contact 04 paired review
+
+* Added [Contact 04](suite/contact-04.md) with the three target rules, the two completed checks and the planned strength comparisons. Linked the [Contact 03 development results](suite/contact-03.md#why-did-contact-03-stop-after-training) to the new study.
+
+### Source snapshots
+
+* [NeonDojo at `bf5eae5c98a1`](https://github.com/HendrikReh/neondojo/tree/bf5eae5c98a197821cebb46c7e8c2c315c84819c)
+* [NeonGammon at `7ffeac9c980c`](https://github.com/HendrikReh/neongammon/tree/7ffeac9c980c6970dabaf26dc79e05a0ef14a18c)
+* [PureTD at `bd671491ac1f`](https://github.com/HendrikReh/puretd/tree/bd671491ac1f523a37fe382b68950778d7c9ae57)
+
 ### Separate citations for the contact studies
 
 * Split [Contact 02](suite/contact-02.md) and [Contact 03](suite/contact-03.md) into individual references. [Contact 01](suite/contact-study.md) keeps its existing section links working. Each study keeps its own pinned evidence.
