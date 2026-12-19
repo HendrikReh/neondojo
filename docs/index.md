@@ -66,8 +66,10 @@ then [give Black a 4–2](user-guide/analysis.md#trying-two-lines) on both board
 
 Start with the [QA guide](testing/README.md), [automated checks](development/testing.md)
 or [import results](import-corpus-results.md). For implementation details, see
-[architecture and storage](development/architecture.md), the [backend API](development/api.md)
-and [NeonGammon in NeonDojo](neongammon-native.md).
+[architecture and storage](development/architecture.md), the
+[AI Assessment Prompt Pipeline](development/ai-assessment-prompt-pipeline.md),
+the [backend API](development/api.md) and
+[NeonGammon in NeonDojo](neongammon-native.md).
 
 [UI navigation](ui-navigation.md) · [Typography](typography.md) · [Action icons](design/action-icons-proposal.md)
 

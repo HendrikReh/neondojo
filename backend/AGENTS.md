@@ -5,7 +5,7 @@ Apply the [root guidance](../AGENTS.md) as well. Run commands from the repositor
 ## Contracts and runtime
 
 - Expose desktop operations through the [in-process facade](src/facade/mod.rs). Preserve the shared database access guard for normal requests and exclusive access for restore. Map errors to [DomainError](src/domain_error.rs) with structured conflicts intact. Propagate input and resource errors with context. Avoid `unwrap()` and `expect()` on fallible runtime paths.
-- For existing Axum handlers, use `Json`, `Query` and `Path` from [crate::json_errors](src/json_errors.rs) to preserve `ErrorBody` rejections. Keep blocking I/O and CPU-heavy work off Tokio worker threads.
+- NeonDojo ships no HTTP server (the desktop talks solely to the in-process `BackendFacade`). For remaining internal `ApiError`/Axum request/response types, use `Json`, `Query` and `Path` from [crate::json_errors](src/json_errors.rs) to preserve `ErrorBody` rejections. Keep blocking I/O and CPU-heavy work off Tokio worker threads.
 - Keep answer validation and equity evaluation in [practice.rs](src/practice.rs). Register new facade scenarios in [tests/native/main.rs](tests/native/main.rs) because [Cargo](Cargo.toml) disables automatic test discovery.
 - Start the core with `CoreConfig::on_library(path)` on a local volume. Each process owns its library through the sibling `<library>.lock`. Call `CoreRuntime::shutdown()` to close connections and release the lock. Test backup, restore and recovery across library generations.
 
@@ -55,6 +55,12 @@ Use temporary SQLite libraries. Append `-- --test-threads=1` to Cargo test comma
 cargo test --locked -p neondojo --lib sqlite_store::
 cargo test --locked -p neondojo --lib library::
 cargo test --locked -p neondojo --test library_facade
+cargo test --locked -p neondojo --lib position_facts::
+cargo test --locked -p neondojo --lib match_assessment::
+cargo test --locked -p neondojo --lib position_explainer::
+cargo test --locked -p neondojo --lib neonjudge_trace::
 ```
+
+For end-to-end NeonJudge benchmark trace generation against local oMLX, run `cargo run --locked -p neondojo --bin neonjudge_eval -- ...` (see [AI Assessment Prompt Pipeline](../docs/development/ai-assessment-prompt-pipeline.md#phase-6--tester-guide--neonjudge-evaluation-loop)).
 
 For performance changes, use the relevant [report and live-save](../docs/development/testing.md#scoped-player-statistics-and-live-match-saves), [writer scheduling](../docs/development/testing.md#writer-scheduling-under-contention) or [query plan](../docs/development/testing.md#decision-index-job-polling-and-bookmark-query-plans) fixtures. Set `NEONDOJO_SQLITE_BENCH=1` to print measurements.

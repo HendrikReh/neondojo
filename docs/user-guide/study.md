@@ -210,8 +210,10 @@ what **Pass → Take**, first-attempt loss and the retry count mean.
 ### Choosing an AI assessment
 
 Open a point-match report with at least one evaluated decision of your own.
-Select **AI assessment**. Before you start, check
-[what leaves your Mac](settings-and-extras.md#ai-provider).
+Select **AI assessment**. With the default local **oMLX** provider, match data
+stays on your Mac; if you configure a remote HTTPS provider, it receives your
+prompt and anonymized match data. Check your
+[provider settings](settings-and-extras.md#ai-provider) before you start.
 
 1. Click **Create AI assessment** to see your prompts. Opening the menu sends
    nothing. The default from Settings appears first.
@@ -226,7 +228,8 @@ Select **AI assessment**. Before you start, check
 
 NeonDojo keeps one result per prompt for each report version and interface
 language. Editing or renaming a prompt leaves its saved result unchanged.
-To try a variation on the same report, go to
+To inspect the immutable grounding rules (**Show base prompt**) or try a
+variation on the same report, go to
 [**Settings → AI provider → Assessment prompt**](../reference/settings.md#ai-provider),
 choose **Duplicate**, edit the copy and click **Apply**. Then choose the copy
 from **Create AI assessment**.

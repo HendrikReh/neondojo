@@ -15,7 +15,7 @@ runs, check the [engine versions](#version-information) as well as the depth.
 
 Open **NeonDojo → About NeonDojo** in the macOS menu bar to inspect:
 
-- The running NeonDojo release version and build commit (for example, `2.0.1 (f30295c)`)
+- The running NeonDojo release version and build commit (for example, `3.0.0 (696d2f4)`)
 - Copyright and noncommercial license summary
 - Availability and versions of **NeonGammon**, **PureTD**, and **GNU Backgammon**
 - **Technical details:** Full commit hash, engine version output, and (when the bundled NeonGammon Stage 13 model matches the pinned 6.0.0 fingerprint) a **NeonGammon source** link to the upstream commit

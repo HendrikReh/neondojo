@@ -64,7 +64,7 @@ list of games that need attention, [save a filter](#search-and-filters).
 | `.bgf` | BGBlitz 1.0, including supported saved evaluations. |
 | `.ogxm` | HedgeHog v2. Stream files with the `.ogxms` extension are unsupported. |
 
-The file limit is 16 MiB per match. A byte-for-byte repeat in the same
+The file limit is 32 MiB per match. A byte-for-byte repeat in the same
 collection opens the existing match on single import. Different exports of
 the same game can still create copies. [Formats and recoverable errors](../reference/library.md#import-formats)
 

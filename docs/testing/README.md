@@ -70,6 +70,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 ### 6. Study, flashcards, and Anki
 
 - [ ] With a test provider (or local oMLX `http://127.0.0.1:8000/v1` · `Qwen4-35B-A3B-4bit`) and a disposable point-match report, open **Create AI assessment** and dismiss it. Confirm no request was sent. Run each starter prompt once, reopen the report and switch between all three results without sending another request.
+- [ ] In **Settings → AI provider → Connection**, confirm loopback `http://127.0.0.1:8000/v1` saves without an API key while non-loopback `http://` is rejected.
 - [ ] In **Settings → AI provider → Assessment prompt**, click **Show base prompt** to inspect the immutable grounding layer, edit a used prompt, confirm its saved assessment remains available under its original name, choose **Duplicate**, edit the copy, apply the changes and verify that the copy can run independently. See the [AI Assessment Prompt Pipeline](../development/ai-assessment-prompt-pipeline.md#phase-6--tester-guide--neonjudge-evaluation-loop) for the full 6-phase QA checklist and `neonjudge_eval` benchmark workflow.
 - [ ] Create a deck in **Analysis → Study cards**, add a checker and cube decision, and review due cards in **Study → Flashcards & Anki** (check that losses below the configured **Error** threshold `0.020` grade as playable, and losses ≥ `0.020` grade as errors).
 - [ ] Export a deck as `.ndeck` (with progress) and reimport into a second disposable library; confirm cards, media, and FSRS schedules survive.

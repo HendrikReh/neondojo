@@ -139,6 +139,6 @@ position later. If the answer feels familiar, [test it on a similar board](libra
 The [feature reference](../index.md#feature-reference) explains exact limits,
 calculations and exceptions. The exercises work locally. An optional
 [AI assessment](study.md#choosing-an-ai-assessment) sends your instructions and game data to
-the provider you choose.
+the provider you choose (local oMLX on this Mac by default, or a remote HTTPS provider).
 
 [Next → Play a short match](playing.md)

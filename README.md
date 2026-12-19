@@ -103,9 +103,17 @@ BGBlitz artwork. [Board and interface themes](docs/reference/settings.md#board-a
 ### Optional AI assessments
 
 In a point-match report, **Create AI assessment** offers **Quick review**,
-**Match coach** and **Practice plan**. Choosing a prompt sends a request to
-the provider configured under **Settings → AI provider**. Reopening a saved
-result sends no new request. [What data is shared](docs/reference/study.md#ai-assessment)
+**Match coach** and **Practice plan**. NeonDojo defaults to local Apple Silicon
+**oMLX + Splash + DFlash2 + Qwen4** (`http://127.0.0.1:8000/v1`,
+`Qwen4-35B-A3B-4bit`, no API key required on loopback, keeping match data on
+this Mac), while also supporting OpenAI and HTTPS OpenAI-compatible providers
+configured under **Settings → AI provider**. Every default and custom prompt
+prepends the immutable grounding layer (`BASE_SYSTEM_PROMPT`, inspectable via
+**Show base prompt**) alongside deterministic player-relative position facts.
+Reopening a saved result sends no new request.
+[AI provider settings](docs/reference/settings.md#ai-provider) ·
+[What data is shared](docs/reference/study.md#ai-assessment) ·
+[AI assessment pipeline](docs/development/ai-assessment-prompt-pipeline.md)
 
 ### Supported desktop resolutions
 
@@ -152,12 +160,14 @@ Development launches can also use a checkout `.env`.
 | `NEONDOJO_PURETD_HOME` | Point to the two 5L-Wide networks and `bg_bearoff_c.bin`. |
 | `GNUBG_BIN` | Set a fallback GNUbg executable until a path is saved in Settings. |
 | `NEONDOJO_ANKI_CONNECT_KEY` | Provide the local AnkiConnect key if required. |
-| `OPENAI_API_KEY`<br>`NEONDOJO_ASSESSMENT_MODEL`<br>`NEONDOJO_ASSESSMENT_REASONING_EFFORT` | Supply fallback [AI provider settings](docs/reference/settings.md#ai-provider). |
+| `OMLX_BASE_URL`<br>`OMLX_API_KEY` | Configure local Apple Silicon oMLX (default `http://127.0.0.1:8000/v1`; API key optional on loopback). Checked before `OPENAI_API_KEY`. |
+| `OPENAI_API_KEY`<br>`NEONDOJO_ASSESSMENT_MODEL`<br>`NEONDOJO_ASSESSMENT_REASONING_EFFORT` | Supply fallback [AI provider settings](docs/reference/settings.md#ai-provider) (`NEONDOJO_ASSESSMENT_MODEL` also overrides the oMLX model). |
 
 ### NeonGammonSuite
 
 [PureTD](https://hendrikreh.github.io/puretd/) trains neural networks.
 [NeonGammon](https://hendrikreh.github.io/neongammon/) (`v6.0.0`, Stage 13 `DCFN v6.3`) supplies the built-in direct-cubeful engine. NeonDojo integrates both for play, analysis, and study on Apple Silicon M2+.
+[NeonJudge](https://hendrikreh.github.io/NeonJudge/) is the companion LLM evaluation studio: **NeonDojo** is the single source of truth for production AI prompts and deterministic position facts (`position_facts.rs`, `BASE_SYSTEM_PROMPT`), while **NeonJudge** owns canonical benchmarks, 6 deterministic code checks, blinded Open → Axial Coding, Pass-All analytics, and Binary LLM-as-Judge.
 Use the [shared experiment register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md)
 and [reserve the Mac](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac)
 before a heavy training or benchmark run.
@@ -168,7 +178,7 @@ before a heavy training or benchmark run.
 
 - **Players** · [Illustrated handbook](https://hendrikreh.github.io/neondojo/) · [Shortcuts and help](docs/user-guide/reference-and-help.md) · [Feature reference](docs/index.md#feature-reference)
 - **Testers** · [Manual checks](docs/testing/README.md) · [Automated tests and packaging](docs/development/testing.md) · [Import checks](docs/import-corpus-results.md)
-- **Developers** · [Architecture and storage](docs/development/architecture.md) · [Backend API](docs/development/api.md) · [Native engine](docs/neongammon-native.md) · [Contributor guidance](AGENTS.md)
+- **Developers** · [Architecture and storage](docs/development/architecture.md) · [AI assessment pipeline](docs/development/ai-assessment-prompt-pipeline.md) · [Backend API](docs/development/api.md) · [Native engine](docs/neongammon-native.md) · [Contributor guidance](AGENTS.md)
 - **Researchers** · [Suite knowledge base](knowledge/index.md) · [Engine duels](docs/engine-duel-cpu-budget.md) · [NeonGammon 6.0.0 engine](docs/neongammon-native.md)
 
 ## License

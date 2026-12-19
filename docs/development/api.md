@@ -30,8 +30,10 @@ Inside `crates/neondojo-desktop/`, `TokioBridge` drives `BackendFacade` futures 
 | [`play.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/play.rs) | Live play sessions (vs Bot, Two Humans, manual dice, take back), actions, feedback modes, hints, SGF export, and learning reviews |
 | [`players.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/players.rs) | Player directory search, aliases, merges, unrated-match discovery, and virtual player profiles |
 | [`positions.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/positions.rs) | Saved positions, saved searches, all-analyzed-decisions query, similar positions, and similar-position practice |
-| [`settings.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/settings.rs) | Settings, configuration profiles, engine installation probes, opening books, and AI provider credentials |
-| [`study.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/study.rs) | Study overview, FSRS flashcards, decks, `.ndeck`/`.apkg`/`.colpkg` import & export, AnkiConnect sync, reports, AI assessments, and recurring mistakes |
+| [`settings.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/settings.rs) | Settings, configuration profiles, engine installation probes, and opening books |
+| [`study.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/study.rs) | Study overview, FSRS flashcards, decks, `.ndeck`/`.apkg`/`.colpkg` import & export, AnkiConnect sync, reports, AI assessments (`get_match_assessment`, `start_match_assessment`), and recurring mistakes |
+
+AI provider credentials (`assessment-provider.json`) and the prompt library (`assessment-prompts.json`) are managed locally by the desktop client ([`provider.rs`](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/settings/provider.rs), [`prompts.rs`](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/settings/prompts.rs)) and published into `AppState` (`set_desktop_assessment_provider`, `set_assessment_prompts`). Standalone benchmark evaluation via [`neonjudge_eval`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/bin/neonjudge_eval.rs) calls [`position_explainer.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/position_explainer.rs) directly without opening a SQLite library; see [AI Assessment Prompt Pipeline](ai-assessment-prompt-pipeline.md).
 
 ---
 

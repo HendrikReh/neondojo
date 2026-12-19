@@ -125,7 +125,7 @@ Search the tag cloud by name, sort by usage, or show unused tags. The number bes
 
 ## Import formats
 
-Each uploaded/imported file has a **16 MiB** size limit and is deduplicated within a database by SHA-256 hash. Original file, canonical SGF, resolved import warnings, and normalized positions commit atomically in one SQLite write transaction.
+Each imported file has a **32 MiB** size limit and is deduplicated within a database by SHA-256 hash. Original file, canonical SGF, resolved import warnings, and normalized positions commit atomically in one SQLite write transaction.
 
 | Format | Support |
 | --- | --- |

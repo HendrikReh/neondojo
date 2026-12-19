@@ -52,6 +52,7 @@ nav = [
     { "Action Icons" = "design/action-icons-proposal.md" },
   ] },
   { "NeonGammon" = "https://hendrikreh.github.io/neongammon/" },
+  { "NeonJudge" = "https://hendrikreh.github.io/NeonJudge/" },
   { "PureTD" = "https://hendrikreh.github.io/puretd/" },
 ]
 

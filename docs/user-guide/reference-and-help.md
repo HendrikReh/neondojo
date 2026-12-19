@@ -106,7 +106,7 @@ first. A focused button can take Enter and a focused table can take the arrows.
 | **Cannot open SQLite library** | Reconnect the local drive and close any second copy of NeonDojo using that file. Reopen the existing library from **File → Library File…**. Keep the original file safe. |
 | **Could not read bootstrap.json** | Choose the library for this session with **File → Library File…**. NeonDojo keeps the damaged settings file. Once file access or the malformed settings file has been repaired, choose the library again to save your choice. |
 | The example opens as text in a browser | Go back and save [first-game.sgf](first-game.sgf) using the link’s context menu. Keep the `.sgf` extension. Open it in NeonDojo with **⌘O**. |
-| An import is rejected | Read the file name and reason in the import result. Check the [format and 16 MiB per-file limit](library.md#importing). A duplicate may already be in the collection. |
+| An import is rejected | Read the file name and reason in the import result. Check the [format and 32 MiB per-file limit](library.md#importing). A duplicate may already be in the collection. |
 | A board looks frozen | In Playing, press **Escape** to leave history. Check whose turn it is and whether a checker must enter from the bar. [When a checker will not move](playing.md#when-a-checker-will-not-move) |
 | The settings changed elsewhere | Note the changes you want to keep, reload the latest settings, reapply those edits and click **Apply**. |
 

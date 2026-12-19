@@ -225,11 +225,15 @@ check **NeonDojo → About NeonDojo** and [its installation requirements](#engin
 #### AI provider
 
 You can read reports and practice locally without setting this up. For an
-optional assessment, read [what gets sent](../reference/study.md#ai-assessment)
-first. Enter your [provider details](../reference/settings.md#ai-provider)
-in **Connection**. Under **Assessment prompt**, edit the instructions and
-choose the default for all libraries on this Mac. Keep passwords and private
-notes out of your prompts. In a report, [choose a prompt](study.md#choosing-an-ai-assessment)
+optional assessment, NeonDojo defaults to local **oMLX** on this Mac
+(`http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`), which needs no API key on
+loopback and keeps match data local. If you prefer a remote HTTPS provider
+(such as OpenAI), read [what gets sent](../reference/study.md#ai-assessment)
+first and enter your [provider details](../reference/settings.md#ai-provider)
+in **Connection**. Under **Assessment prompt**, expand **Show base prompt** to
+view the immutable grounding rules, edit coaching instructions, and choose the
+default for all libraries on this Mac. Keep passwords and private notes out of
+your prompts. In a report, [choose a prompt](study.md#choosing-an-ai-assessment)
 each time you use **Create AI assessment**.
 
 #### Profiles
