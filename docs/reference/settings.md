@@ -32,9 +32,10 @@ Select **Original** or one of ten numbered pairs and click **Apply**. The pair i
 
 ### AI provider
 
-Under **Settings → AI provider → Connection**, save your endpoint, model, reasoning effort and key. **Assessment prompt** manages your prompt library and the default shown first in **Create AI assessment**. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.
+Under **Settings → AI provider → Connection**, NeonDojo defaults to local **oMLX + Splash + DFlash2 + Qwen4** (`http://127.0.0.1:8000/v1`, model `Qwen4-35B-A3B-4bit`, with `OMLX_BASE_URL` and optional `OMLX_API_KEY` loaded from `.env`), while continuing to support OpenAI (`https://api.openai.com/v1`) and any HTTPS OpenAI-compatible provider. Plain `http://` and empty API keys are permitted exclusively on loopback hosts (`127.0.0.1`, `localhost`, `::1`). **Assessment prompt** manages your prompt library and the default shown first in **Create AI assessment**. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.
 
 1. Choose **Match coach** for the original detailed assessment, **Quick review** for a short debrief, or **Practice plan** for drills. Type in the picker to search by name.
+2. Expand **Show base prompt** to inspect the immutable grounding system prompt (`BASE_SYSTEM_PROMPT`) that NeonDojo always prepends to every default and custom prompt alongside canonical player-perspective position, pip, move-delta, and match facts. See the [AI Assessment Prompt Pipeline](../development/ai-assessment-prompt-pipeline.md) for all six assembly phases and the NeonJudge evaluation workflow.
 2. Edit the selected name and text directly, choose **Duplicate** to keep the original, or choose **New** to start with a blank prompt. Each name must be unique (up to 80 characters). The instructions can span multiple lines (up to 16,000 characters).
 3. Use **Apply** to save all edits and make the displayed prompt the default. Switching tabs keeps the draft. Closing Settings lets you discard it.
 4. **Delete…** asks for confirmation. Deleting the last prompt disables new assessments after you apply the change. **Restore missing examples** adds missing starter texts and keeps your edited versions.

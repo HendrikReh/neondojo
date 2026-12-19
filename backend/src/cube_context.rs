@@ -111,6 +111,26 @@ fn match_gammon_values(away: [i32; 2], stake: i32, post_crawford: bool) -> Optio
     })
 }
 
+/// Player and opponent Gammon Values at the current live cube stake (`cube_value`).
+/// Returns `0.5 / 0.5` for money play (`match_length <= 0`) and Kazaross-XG2 MET
+/// values for point matches up to 25-away.
+pub(crate) fn current_stake_gammon_values(
+    match_length: i32,
+    away_player: Option<i32>,
+    away_opponent: Option<i32>,
+    cube_value: i32,
+    post_crawford: bool,
+) -> Option<GammonValues> {
+    if match_length <= 0 {
+        return Some(GammonValues {
+            doubler: 0.5,
+            taker: 0.5,
+        });
+    }
+    let (own, opp) = (away_player?, away_opponent?);
+    match_gammon_values([opp, own], cube_value.max(1), post_crawford)
+}
+
 /// Linear conversion between normalized Equivalent Money Game (EMG) equity
 /// (`+1.0` = single win at current cube, `-1.0` = single loss at current cube)
 /// and Match Winning Chance (MWC ∈ `[0, 1]`) using the embedded Kazaross-XG2

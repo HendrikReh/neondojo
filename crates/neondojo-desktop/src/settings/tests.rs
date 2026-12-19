@@ -1103,10 +1103,12 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     cx.run_until_parked();
     let saved = facade.state().desktop_assessment_provider().unwrap();
     assert!(saved.configured());
+    assert_eq!(saved.base_url(), neondojo::match_assessment::OMLX_BASE_URL);
     assert_eq!(saved.model(), "my-assessment-model");
+    assert_eq!(saved.reasoning_effort(), None);
     assert_eq!(
-        saved.reasoning_effort(),
-        Some(neondojo::match_assessment::ReasoningEffort::Xhigh)
+        saved.configured_reasoning_effort(),
+        neondojo::match_assessment::ReasoningEffort::Xhigh
     );
     assert_eq!(facade.state().assessment_model(), saved.model());
     let restored = super::provider::load_credentials(&credential_path)

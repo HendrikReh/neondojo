@@ -4,6 +4,7 @@ use crate::{
     game_plan::{self, GamePlan},
     match_analysis::{Decision, evaluated_equities},
     play::{PlayDecision, PlayHistorySnapshot, PlaySession},
+    position_facts::{self, GameContextFacts, MatchContextInput},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -115,7 +116,8 @@ pub(super) fn build(session: &PlaySession, sgf: &str, language: &str) -> Result<
             "backgame_membership": "candidate only: two or more anchors in the opponent home board while behind in pips",
             "hit_membership": "only known when saved best and played differ in hit notation; no denominator for all hit choices",
             "opening_membership": "first three checker plies of the game",
-            "board_convention": "absolute, white positive moves 24 to 1, black negative moves 1 to 24; bars 25 and 0",
+            "board_convention": "player_on_roll_moves_24_to_1 (canonical_facts; never mirror)",
+            "facts_schema_version": position_facts::FACTS_SCHEMA_VERSION,
         },
         "assessment_basis": "played choices; separately labeled recorded first attempts",
         "category_summaries": category,
@@ -260,20 +262,69 @@ fn decision_context<'a>(
             topics.push("hit");
         }
     }
-    let owner = match match_id.get(Field::CUBE_OWNER) {
+    let owner_raw = match_id.get(Field::CUBE_OWNER);
+    let owner = match owner_raw {
         0 => "white",
         1 => "black",
         _ => "centered",
     };
+    let cube_owner_relative = match owner_raw {
+        0 if decision.player == 0 => 1,
+        1 if decision.player == 1 => 1,
+        0 | 1 => -1,
+        _ => 0,
+    };
     let cube = 1 << match_id.get(Field::CUBE_LOG2);
+    let match_length = match_id.get(Field::LENGTH);
+    let scores = [match_id.get(Field::SCORE_0), match_id.get(Field::SCORE_1)];
+    let (away_player, away_opponent) = if match_length > 0 {
+        let p_idx = usize::try_from(decision.player).unwrap_or(0);
+        (
+            Some((match_length - scores[p_idx]).max(0)),
+            Some((match_length - scores[1 - p_idx]).max(0)),
+        )
+    } else {
+        (None, None)
+    };
+    let crawford = match_id.get(Field::CRAWFORD) == 1;
+    let checker_dice = decision.dice.filter(|_| decision.kind == "checker");
+    let mut labeled_moves: Vec<(&str, &str)> = Vec::new();
+    if decision.kind == "checker" {
+        if !decision.best.trim().is_empty() {
+            labeled_moves.push(("best", &decision.best));
+        }
+        if !decision.played.trim().is_empty() && decision.played != decision.best {
+            labeled_moves.push(("played", &decision.played));
+        }
+    }
+    let canonical_facts = position_facts::build_from_absolute(
+        board,
+        decision.player,
+        checker_dice,
+        MatchContextInput {
+            match_length,
+            away_player,
+            away_opponent,
+            crawford,
+            cube_value: cube,
+            cube_owner_relative,
+        },
+        Some(GameContextFacts {
+            game_no: Some(game_no),
+            decision_no: Some(decision.decision_no),
+            checker_no: decision.checker_no,
+            previous_cube_action: None,
+        }),
+        &labeled_moves,
+    )?;
     let response = matches!(decision.played.as_str(), "take" | "drop");
     let context = json!({
-        "score_white_black": [match_id.get(Field::SCORE_0), match_id.get(Field::SCORE_1)],
-        "crawford": match_id.get(Field::CRAWFORD) == 1,
+        "score_white_black": scores,
+        "crawford": crawford,
         "cube_value_before_offer": cube, "cube_owner": owner,
         "offered_cube": response.then_some(cube * 2),
-        "dice": decision.dice.filter(|_| decision.kind == "checker"),
-        "absolute_board": board.as_slice(), "pips_white_black": pips,
+        "dice": checker_dice,
+        "canonical_facts": canonical_facts,
         "game_plan": plan, "opponent_plan": opponent_plan, "contact": contact,
         "can_bear_off": home, "checker_no": decision.checker_no,
         "player_backgame_candidate": contact && player_backgame,
@@ -515,6 +566,26 @@ mod tests {
         assert!(cube["context"]["dice"].is_null());
         assert!(cube["first_attempt"].is_null());
         assert_eq!(checker["context"]["dice"], json!([5, 1]));
+        assert!(checker["context"]["absolute_board"].is_null());
+        assert!(checker["context"]["pips_white_black"].is_null());
+        assert_eq!(
+            checker["context"]["canonical_facts"]["facts_schema_version"],
+            "1.0"
+        );
+        assert_eq!(
+            checker["context"]["canonical_facts"]["before"]["player_pips"],
+            167
+        );
+        assert_eq!(
+            checker["context"]["canonical_facts"]["match_context"]["away_player"],
+            7
+        );
+        assert!(
+            !checker["context"]["canonical_facts"]["move_deltas"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(checker["first_attempt"]["loss"], 0.2);
         assert!(!input.to_string().contains("Private player"));
 

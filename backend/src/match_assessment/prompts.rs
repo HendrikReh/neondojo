@@ -4,6 +4,29 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+/// Immutable grounding rules prepended to every AI assessment prompt (default
+/// and user-defined). Kept static at byte 0 of the system prompt so Splash's
+/// KV prefix cache reuses it across every decision and match.
+pub const BASE_SYSTEM_PROMPT: &str = include_str!("base_system_prompt.txt");
+
+/// Version tag identifying the immutable base grounding layer.
+pub const BASE_SYSTEM_PROMPT_VERSION: &str = "base-v1";
+
+/// Combine the immutable [`BASE_SYSTEM_PROMPT`] prefix with a default or
+/// user-defined coaching prompt.
+pub fn compose_system_prompt(coaching_prompt: &str) -> String {
+    let coaching = coaching_prompt.trim();
+    if coaching.is_empty() {
+        BASE_SYSTEM_PROMPT.trim().to_owned()
+    } else {
+        format!(
+            "{}\n\n[COACHING_INSTRUCTIONS]\n{}",
+            BASE_SYSTEM_PROMPT.trim(),
+            coaching
+        )
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "StoredPrompt")]
 pub struct AssessmentPrompt {

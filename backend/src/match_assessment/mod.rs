@@ -4,9 +4,13 @@ mod openai;
 mod prompts;
 mod sqlite;
 pub use openai::{
-    AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL, ReasoningEffort,
+    AssessmentProvider, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_REASONING_EFFORT,
+    GenerationTelemetry, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort, is_loopback_url,
 };
-pub use prompts::{AssessmentPrompt, AssessmentPrompts};
+pub use prompts::{
+    AssessmentPrompt, AssessmentPrompts, BASE_SYSTEM_PROMPT, BASE_SYSTEM_PROMPT_VERSION,
+    compose_system_prompt,
+};
 
 use crate::domain_error::DomainError;
 use crate::{
@@ -17,9 +21,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-// The structured report contract controls reuse, so changing coaching
-// instructions never hides a completed assessment or starts a paid request.
-const PROMPT_VERSION: i32 = 1;
+// Bumped to v2 with deterministic player-relative canonical_facts and the
+// immutable BASE_SYSTEM_PROMPT grounding layer.
+const PROMPT_VERSION: i32 = 2;
 /// A running job's lease outlasts the provider request, so a slow but valid
 /// report is still saved and only a stopped worker's job is marked interrupted.
 const LEASE_SECONDS: i32 = 660;
@@ -417,8 +421,9 @@ async fn execute(
         .await
         .map_err(|_| "source_unavailable")?
         .map_err(|_| "source_unavailable")?;
+    let full_prompt = compose_system_prompt(&job.prompt);
     let output = provider
-        .generate(&job.model, job.reasoning_effort, &job.prompt, &input)
+        .generate(&job.model, job.reasoning_effort, &full_prompt, &input)
         .await?;
     evidence::validate(&output, &input)
         .then_some(output)

@@ -2,7 +2,7 @@
 
 Automated verification suites, release packaging, handbook checks, SQLite query plans, engine parity oracles, and Anki fidelity checks for NeonDojo.
 
-> **Looking for manual release smoke checklists or disposable QA setup?** See the [Tester & QA Guide](../testing/README.md).
+> **Looking for manual release smoke checklists or disposable QA setup?** See the [Tester & QA Guide](../testing/README.md). For AI assessment prompt assembly phases, deterministic facts unit tests, oMLX+DFlash2+Qwen4 verification, and the NeonJudge benchmark loop, see the [AI Assessment Prompt Pipeline](ai-assessment-prompt-pipeline.md).
 
 ## Verification
 

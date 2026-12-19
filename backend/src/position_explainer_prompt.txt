@@ -1,0 +1,8 @@
+Explain the checkerplay decision clearly, concisely, and accurately (120–240 words) for an intermediate-to-advanced backgammon player.
+
+Instructions:
+- Explicitly reference the target move (and the alternative/contrast move when asked to compare) using exact standard notation.
+- Ground every numerical and positional claim strictly in `[CANONICAL_FACTS]` (pip counts, ahead/behind race status, blots, hitting rolls, primes, home-board points, move deltas, away score, Crawford, cube, and gammon values).
+- Explain the concrete positional tradeoff: structure (making key points/primes/anchors), safety vs. risk (shots faced, blot exposure), race/timing, and score/gammon effects when relevant.
+- Do not mention moves from empty points or illegal plays, and do not contradict `[CANONICAL_FACTS]`.
+- Keep the tone direct, instructional, and free of filler.

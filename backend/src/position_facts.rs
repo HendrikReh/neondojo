@@ -1,0 +1,755 @@
+//! Deterministic, player-on-roll position, move-delta, and match-context facts.
+//!
+//! Single source of truth for AI Assessment grounding (both match-level assessments
+//! and single-position checkerplay explanations). All board coordinates, pip counts,
+//! race deltas, structural features, move deltas, and Kazaross-XG2 gammon values are
+//! computed deterministically in Rust so LLMs never have to count pips or mentally
+//! flip board orientations.
+
+use crate::{
+    backgammon::board::{has_contact, local_board, validate},
+    cube_context,
+    game_plan::{self, GamePlan},
+    move_assessments::after_checker_play,
+    move_explanation,
+    player_insights::ScoreSituation,
+};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+/// Schema version emitted in `[CANONICAL_FACTS]` and NeonJudge trace metadata.
+pub const FACTS_SCHEMA_VERSION: &str = "1.0";
+
+/// One occupied point in player-on-roll numbering (`24` = player's ace/far point,
+/// `1` = player's home 1-point; player moves `24 -> 1`, opponent moves `1 -> 24`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PointOccupancy {
+    pub point: i32,
+    pub checkers: i32,
+}
+
+/// Deterministic facts for a single board snapshot in player-on-roll orientation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PositionSnapshotFacts {
+    pub player_points: Vec<PointOccupancy>,
+    pub opponent_points_in_player_numbering: Vec<PointOccupancy>,
+    pub player_bar: i32,
+    pub opponent_bar: i32,
+    pub player_borne_off: i32,
+    pub opponent_borne_off: i32,
+    pub player_pips: i32,
+    pub opponent_pips: i32,
+    /// Signed `player_pips - opponent_pips` (negative = player ahead in the race).
+    pub pip_diff: i32,
+    /// Explicit natural-language label (`"ahead by N pips"`, `"behind by N pips"`, or `"tied"`).
+    pub race_status: String,
+    pub game_plan: GamePlan,
+    pub opponent_plan: GamePlan,
+    pub contact: bool,
+    pub can_bear_off: bool,
+    pub opponent_can_bear_off: bool,
+    pub player_blots: Vec<i32>,
+    pub opponent_blots: Vec<i32>,
+    pub player_made_points: Vec<i32>,
+    pub player_home_points_made: i32,
+    pub opponent_home_points_made: i32,
+    pub player_anchors: Vec<i32>,
+    pub opponent_anchors: Vec<i32>,
+    pub longest_prime: i32,
+    pub longest_prime_range: Option<[i32; 2]>,
+    /// Exact number of opponent rolls out of 36 that can hit a player blot.
+    pub hitting_rolls_faced: i32,
+    /// Total pips lost across all 36 opponent rolls (divide by 36 for average).
+    pub hit_pips_faced: i32,
+    pub deep_checkers: i32,
+    pub stacked_checkers: i32,
+    pub player_backgame_candidate: bool,
+    pub opponent_backgame_candidate: bool,
+}
+
+/// Deterministic before -> after consequences of one legal checker play.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveDeltaFacts {
+    pub notation: String,
+    pub after_player_pips: i32,
+    pub after_opponent_pips: i32,
+    pub after_pip_diff: i32,
+    pub after_race_status: String,
+    /// Points (in player numbering) where an opponent blot was hit.
+    pub hits_opponent_on: Vec<i32>,
+    pub opponent_on_bar_after: i32,
+    pub entered_from_bar_count: i32,
+    pub borne_off_count: i32,
+    pub points_made: Vec<i32>,
+    pub points_broken: Vec<i32>,
+    pub blots_after: Vec<i32>,
+    pub blots_delta: i32,
+    pub hitting_rolls_faced_after: i32,
+    pub hit_pips_faced_after: i32,
+    pub longest_prime_after: i32,
+    pub home_points_made_after: i32,
+    pub contact_after: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabeledMoveDelta {
+    pub label: String,
+    #[serde(flatten)]
+    pub delta: MoveDeltaFacts,
+}
+
+/// Match, cube, and Kazaross-XG2 score/gammon facts from the player-on-roll perspective.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchContextFacts {
+    pub match_length: i32,
+    pub is_money_game: bool,
+    pub away_player: Option<i32>,
+    pub away_opponent: Option<i32>,
+    pub crawford: bool,
+    pub post_crawford: bool,
+    pub cube_value: i32,
+    /// `"centered"`, `"player"`, or `"opponent"`.
+    pub cube_owner: String,
+    pub dead_cube: bool,
+    pub score_situation: String,
+    pub gammon_value_player: Option<f64>,
+    pub gammon_value_opponent: Option<f64>,
+}
+
+/// Optional compact game-level context (omitted on standalone benchmark positions).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameContextFacts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_no: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision_no: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checker_no: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_cube_action: Option<String>,
+}
+
+/// Input parameters for constructing [`MatchContextFacts`].
+#[derive(Debug, Clone, Copy)]
+pub struct MatchContextInput {
+    pub match_length: i32,
+    pub away_player: Option<i32>,
+    pub away_opponent: Option<i32>,
+    pub crawford: bool,
+    pub cube_value: i32,
+    /// `0` = centered, `1` = owned by player on roll, `-1` = owned by opponent.
+    pub cube_owner_relative: i32,
+}
+
+/// Complete deterministic facts bundle injected into prompts via `[CANONICAL_FACTS]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CanonicalPositionFacts {
+    pub facts_schema_version: String,
+    pub perspective: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dice: Option<[i32; 2]>,
+    pub before: PositionSnapshotFacts,
+    pub match_context: MatchContextFacts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_context: Option<GameContextFacts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub move_deltas: Vec<LabeledMoveDelta>,
+}
+
+/// Explicit natural-language race label so LLMs never invert lower-is-ahead pip math.
+pub fn format_race_status(player_pips: i32, opponent_pips: i32) -> String {
+    let diff = player_pips - opponent_pips;
+    if diff < 0 {
+        format!("ahead by {} pips", -diff)
+    } else if diff > 0 {
+        format!("behind by {} pips", diff)
+    } else {
+        "tied".into()
+    }
+}
+
+/// Build [`PositionSnapshotFacts`] from a player-on-roll `local_board`
+/// (`local[0] <= 0` opponent bar, `local[1..=24]` positive = player moving `24 -> 1`,
+/// negative = opponent moving `1 -> 24`, `local[25] >= 0` player bar).
+pub fn snapshot_from_local(local: &[i32; 26]) -> Result<PositionSnapshotFacts> {
+    validate(local)?;
+    let play_facts = move_explanation::facts(local, 0);
+    let plans = game_plan::classify(local).map_err(anyhow::Error::msg)?;
+
+    let mut player_points = Vec::new();
+    let mut opponent_points = Vec::new();
+    let mut opponent_blots = Vec::new();
+    let mut player_on_board = local[25].max(0);
+    let mut opponent_on_board = (-local[0]).max(0);
+
+    for point in (1..=24usize).rev() {
+        let count = local[point];
+        if count > 0 {
+            player_points.push(PointOccupancy {
+                point: point as i32,
+                checkers: count,
+            });
+            player_on_board += count;
+        } else if count < 0 {
+            let opp_count = -count;
+            opponent_points.push(PointOccupancy {
+                point: point as i32,
+                checkers: opp_count,
+            });
+            if opp_count == 1 {
+                opponent_blots.push(point as i32);
+            }
+            opponent_on_board += opp_count;
+        }
+    }
+    opponent_blots.sort_unstable();
+
+    let player_borne_off = (15 - player_on_board).max(0);
+    let opponent_borne_off = (15 - opponent_on_board).max(0);
+
+    let can_bear_off = local[7..=25].iter().all(|&n| n <= 0);
+    let opponent_can_bear_off = local[0..=18].iter().all(|&n| n >= 0);
+    let opponent_home_points_made = (19..=24).filter(|&p| local[p] <= -2).count() as i32;
+
+    let player_anchors: Vec<i32> = (19..=24)
+        .filter(|&p| local[p] >= 2)
+        .map(|p| p as i32)
+        .collect();
+    let opponent_anchors: Vec<i32> = (1..=6)
+        .filter(|&p| local[p] <= -2)
+        .map(|p| p as i32)
+        .collect();
+
+    let (longest_prime, longest_prime_range) = longest_prime_span(local);
+    let contact = has_contact(local);
+    let pip_diff = play_facts.pips - play_facts.opponent_pips;
+    let player_backgame_candidate = contact && pip_diff > 0 && player_anchors.len() >= 2;
+    let opponent_backgame_candidate = contact && pip_diff < 0 && opponent_anchors.len() >= 2;
+
+    Ok(PositionSnapshotFacts {
+        player_points,
+        opponent_points_in_player_numbering: opponent_points,
+        player_bar: local[25].max(0),
+        opponent_bar: (-local[0]).max(0),
+        player_borne_off,
+        opponent_borne_off,
+        player_pips: play_facts.pips,
+        opponent_pips: play_facts.opponent_pips,
+        pip_diff,
+        race_status: format_race_status(play_facts.pips, play_facts.opponent_pips),
+        game_plan: plans.white,
+        opponent_plan: plans.black,
+        contact,
+        can_bear_off,
+        opponent_can_bear_off,
+        player_blots: play_facts.blots,
+        opponent_blots,
+        player_made_points: play_facts.points,
+        player_home_points_made: play_facts.home_points,
+        opponent_home_points_made,
+        player_anchors,
+        opponent_anchors,
+        longest_prime,
+        longest_prime_range,
+        hitting_rolls_faced: play_facts.hitting_rolls,
+        hit_pips_faced: play_facts.hit_pips,
+        deep_checkers: play_facts.deep_checkers,
+        stacked_checkers: play_facts.stacked_checkers,
+        player_backgame_candidate,
+        opponent_backgame_candidate,
+    })
+}
+
+/// Build [`PositionSnapshotFacts`] from NeonDojo's absolute board (`player`: `0` White, `1` Black).
+pub fn snapshot_from_absolute(board: &[i32; 26], player: i32) -> Result<PositionSnapshotFacts> {
+    ensure!((0..=1).contains(&player), "player must be 0 or 1");
+    let local = local_board(board, player);
+    snapshot_from_local(&local)
+}
+
+/// Build deterministic before -> after move delta facts on a player-on-roll `local_board`.
+pub fn move_delta_from_local(
+    local_before: &[i32; 26],
+    dice: [i32; 2],
+    notation: &str,
+) -> Option<MoveDeltaFacts> {
+    let before = move_explanation::facts(local_before, 0);
+    let local_after = after_checker_play(*local_before, 0, dice, notation)?;
+    let after = move_explanation::facts(&local_after, 0);
+
+    let before_points: BTreeSet<i32> = before.points.iter().copied().collect();
+    let after_points: BTreeSet<i32> = after.points.iter().copied().collect();
+    let points_made: Vec<i32> = after_points.difference(&before_points).copied().collect();
+    let points_broken: Vec<i32> = before_points.difference(&after_points).copied().collect();
+
+    let hits_opponent_on: Vec<i32> = (1..=24usize)
+        .filter(|&p| local_before[p] == -1 && local_after[p] > 0)
+        .map(|p| p as i32)
+        .collect();
+
+    let before_on_board: i32 = local_before.iter().map(|&c| c.max(0)).sum();
+    let after_on_board: i32 = local_after.iter().map(|&c| c.max(0)).sum();
+    let borne_off_count = (before_on_board - after_on_board).max(0);
+    let entered_from_bar_count = (local_before[25].max(0) - local_after[25].max(0)).max(0);
+
+    let after_pip_diff = after.pips - after.opponent_pips;
+    let blots_delta = after.blots.len() as i32 - before.blots.len() as i32;
+
+    Some(MoveDeltaFacts {
+        notation: notation.trim().to_owned(),
+        after_player_pips: after.pips,
+        after_opponent_pips: after.opponent_pips,
+        after_pip_diff,
+        after_race_status: format_race_status(after.pips, after.opponent_pips),
+        hits_opponent_on,
+        opponent_on_bar_after: after.opponent_on_bar,
+        entered_from_bar_count,
+        borne_off_count,
+        points_made,
+        points_broken,
+        blots_after: after.blots,
+        blots_delta,
+        hitting_rolls_faced_after: after.hitting_rolls,
+        hit_pips_faced_after: after.hit_pips,
+        longest_prime_after: after.longest_prime,
+        home_points_made_after: after.home_points,
+        contact_after: has_contact(&local_after),
+    })
+}
+
+/// Build [`MatchContextFacts`] using NeonDojo's embedded Kazaross-XG2 match equity table.
+pub fn build_match_context(input: MatchContextInput) -> MatchContextFacts {
+    let is_money_game = input.match_length <= 0;
+    let away_player = (!is_money_game).then_some(input.away_player).flatten();
+    let away_opponent = (!is_money_game).then_some(input.away_opponent).flatten();
+    let post_crawford =
+        !is_money_game && !input.crawford && (away_player == Some(1) || away_opponent == Some(1));
+    let cube_value = input.cube_value.max(1);
+    let cube_owner = match input.cube_owner_relative {
+        1 => "player",
+        -1 => "opponent",
+        _ => "centered",
+    }
+    .to_owned();
+
+    let dead_cube = !is_money_game
+        && (input.crawford
+            || away_player.is_some_and(|a| cube_value >= a)
+                && away_opponent.is_some_and(|o| cube_value >= o)
+            || (input.cube_owner_relative == 1 && away_player.is_some_and(|a| cube_value >= a))
+            || (input.cube_owner_relative == -1 && away_opponent.is_some_and(|o| cube_value >= o)));
+
+    let score_situation = if is_money_game {
+        "money".to_owned()
+    } else if input.crawford {
+        "crawford".to_owned()
+    } else if post_crawford {
+        "post_crawford".to_owned()
+    } else {
+        ScoreSituation::classify(input.match_length, away_player, away_opponent)
+            .map(|s| format!("{s:?}").to_lowercase())
+            .unwrap_or_else(|| "match".to_owned())
+    };
+
+    let gvs = cube_context::current_stake_gammon_values(
+        input.match_length,
+        away_player,
+        away_opponent,
+        cube_value,
+        post_crawford,
+    );
+
+    MatchContextFacts {
+        match_length: input.match_length.max(0),
+        is_money_game,
+        away_player,
+        away_opponent,
+        crawford: input.crawford,
+        post_crawford,
+        cube_value,
+        cube_owner,
+        dead_cube,
+        score_situation,
+        gammon_value_player: gvs.map(|g| round3(g.doubler)),
+        gammon_value_opponent: gvs.map(|g| round3(g.taker)),
+    }
+}
+
+/// Build a full [`CanonicalPositionFacts`] bundle from a player-on-roll `local_board`.
+pub fn build_from_local(
+    local: &[i32; 26],
+    dice: Option<[i32; 2]>,
+    match_ctx: MatchContextInput,
+    game_ctx: Option<GameContextFacts>,
+    labeled_moves: &[(&str, &str)],
+) -> Result<CanonicalPositionFacts> {
+    let before = snapshot_from_local(local)?;
+    let match_context = build_match_context(match_ctx);
+    let mut move_deltas = Vec::new();
+    if let Some(roll) = dice {
+        for &(label, notation) in labeled_moves {
+            let trimmed = notation.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(delta) = move_delta_from_local(local, roll, trimmed) {
+                move_deltas.push(LabeledMoveDelta {
+                    label: label.to_owned(),
+                    delta,
+                });
+            }
+        }
+    }
+    Ok(CanonicalPositionFacts {
+        facts_schema_version: FACTS_SCHEMA_VERSION.to_owned(),
+        perspective: "player_on_roll_moves_24_to_1".to_owned(),
+        dice,
+        before,
+        match_context,
+        game_context: game_ctx,
+        move_deltas,
+    })
+}
+
+/// Build a full [`CanonicalPositionFacts`] bundle from NeonDojo's absolute board.
+pub fn build_from_absolute(
+    board: &[i32; 26],
+    player: i32,
+    dice: Option<[i32; 2]>,
+    match_ctx: MatchContextInput,
+    game_ctx: Option<GameContextFacts>,
+    labeled_moves: &[(&str, &str)],
+) -> Result<CanonicalPositionFacts> {
+    ensure!((0..=1).contains(&player), "player must be 0 or 1");
+    let local = local_board(board, player);
+    build_from_local(&local, dice, match_ctx, game_ctx, labeled_moves)
+}
+
+impl CanonicalPositionFacts {
+    /// Render a compact, unambiguous `[CANONICAL_FACTS]` section meant to be
+    /// prepended automatically to every user prompt (default or custom).
+    pub fn render_canonical_block(&self) -> String {
+        let mut out = String::new();
+        let _ = writeln!(out, "[CANONICAL_FACTS v{}]", self.facts_schema_version);
+        let _ = writeln!(
+            out,
+            "Perspective: Player on roll moves 24 -> 1 (home board 1-6). Opponent moves 1 -> 24 (opponent home board 19-24)."
+        );
+
+        let mc = &self.match_context;
+        if mc.is_money_game {
+            let _ = writeln!(
+                out,
+                "Match: Money Game | Cube: {} (owner: {}) | Gammon values: player={}, opponent={}",
+                mc.cube_value,
+                mc.cube_owner,
+                fmt_opt_f64(mc.gammon_value_player),
+                fmt_opt_f64(mc.gammon_value_opponent),
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "Match: {}-pt | Away: player {}-away vs opponent {}-away | Situation: {} | Crawford: {} | Post-Crawford: {} | Cube: {} (owner: {}, dead: {}) | Gammon values: player={}, opponent={}",
+                mc.match_length,
+                fmt_opt_i32(mc.away_player),
+                fmt_opt_i32(mc.away_opponent),
+                mc.score_situation,
+                mc.crawford,
+                mc.post_crawford,
+                mc.cube_value,
+                mc.cube_owner,
+                mc.dead_cube,
+                fmt_opt_f64(mc.gammon_value_player),
+                fmt_opt_f64(mc.gammon_value_opponent),
+            );
+        }
+
+        if let Some(gc) = &self.game_context {
+            let mut parts = Vec::new();
+            if let Some(g) = gc.game_no {
+                parts.push(format!("game {g}"));
+            }
+            if let Some(d) = gc.decision_no {
+                parts.push(format!("decision {d}"));
+            }
+            if let Some(c) = gc.checker_no {
+                parts.push(format!("checker ply {c}"));
+            }
+            if let Some(prev) = &gc.previous_cube_action {
+                parts.push(format!("previous cube: {prev}"));
+            }
+            if !parts.is_empty() {
+                let _ = writeln!(out, "Game: {}", parts.join(" | "));
+            }
+        }
+
+        if let Some([d1, d2]) = self.dice {
+            let _ = writeln!(out, "Dice to play: {d1}-{d2}");
+        }
+
+        let b = &self.before;
+        let _ = writeln!(
+            out,
+            "Before-move Pips: Player {} vs Opponent {} (diff {:+}, Player is {})",
+            b.player_pips, b.opponent_pips, b.pip_diff, b.race_status
+        );
+        let _ = writeln!(
+            out,
+            "Player Checkers (24->1): {} | Bar: {} | Borne off: {}",
+            fmt_points(&b.player_points),
+            b.player_bar,
+            b.player_borne_off
+        );
+        let _ = writeln!(
+            out,
+            "Opponent Checkers (in player numbering 24->1): {} | Bar: {} | Borne off: {}",
+            fmt_points(&b.opponent_points_in_player_numbering),
+            b.opponent_bar,
+            b.opponent_borne_off
+        );
+        let _ = writeln!(
+            out,
+            "Structure: plan={:?}, opponent_plan={:?}, contact={}, can_bear_off={}, home_points={}/6 (opp {}/6), longest_prime={}, anchors={:?}, blots={:?}, opponent_blots={:?}, hitting_rolls_faced={}/36 (avg_hit_pips={:.2})",
+            b.game_plan,
+            b.opponent_plan,
+            b.contact,
+            b.can_bear_off,
+            b.player_home_points_made,
+            b.opponent_home_points_made,
+            b.longest_prime,
+            b.player_anchors,
+            b.player_blots,
+            b.opponent_blots,
+            b.hitting_rolls_faced,
+            f64::from(b.hit_pips_faced) / 36.0,
+        );
+
+        if !self.move_deltas.is_empty() {
+            let _ = writeln!(out, "Move Deltas (authoritative before -> after):");
+            for md in &self.move_deltas {
+                let d = &md.delta;
+                let _ = writeln!(
+                    out,
+                    "  - [{}] `{}`: after pips Player {} vs Opponent {} (diff {:+}, Player is {}) | hits={:?} | made={:?} | broken={:?} | blots_after={:?} (delta {:+}) | hitting_rolls_after={}/36 | prime={} | home_pts={}/6 | contact_after={}",
+                    md.label,
+                    d.notation,
+                    d.after_player_pips,
+                    d.after_opponent_pips,
+                    d.after_pip_diff,
+                    d.after_race_status,
+                    d.hits_opponent_on,
+                    d.points_made,
+                    d.points_broken,
+                    d.blots_after,
+                    d.blots_delta,
+                    d.hitting_rolls_faced_after,
+                    d.longest_prime_after,
+                    d.home_points_made_after,
+                    d.contact_after,
+                );
+            }
+        }
+        let _ = writeln!(out, "[/CANONICAL_FACTS]");
+        out
+    }
+}
+
+fn longest_prime_span(local: &[i32; 26]) -> (i32, Option<[i32; 2]>) {
+    let mut best_len = 0i32;
+    let mut best_range = None;
+    let mut cur_len = 0i32;
+    let mut cur_start = 0i32;
+    for (p, &count) in local.iter().enumerate().take(25).skip(1) {
+        if count >= 2 {
+            if cur_len == 0 {
+                cur_start = p as i32;
+            }
+            cur_len += 1;
+            if cur_len > best_len {
+                best_len = cur_len;
+                best_range = Some([cur_start, p as i32]);
+            }
+        } else {
+            cur_len = 0;
+        }
+    }
+    (best_len, best_range)
+}
+
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+fn fmt_points(points: &[PointOccupancy]) -> String {
+    if points.is_empty() {
+        return "none".into();
+    }
+    points
+        .iter()
+        .map(|p| format!("{}-pt: {}", p.point, p.checkers))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn fmt_opt_i32(value: Option<i32>) -> String {
+    value.map_or_else(|| "n/a".into(), |v| v.to_string())
+}
+
+fn fmt_opt_f64(value: Option<f64>) -> String {
+    value.map_or_else(|| "n/a".into(), |v| format!("{v:.3}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backgammon::initial_board;
+
+    #[test]
+    fn opening_position_is_symmetric_for_white_and_black() {
+        let board = initial_board();
+        let white = build_from_absolute(
+            &board,
+            0,
+            Some([3, 1]),
+            MatchContextInput {
+                match_length: 7,
+                away_player: Some(7),
+                away_opponent: Some(7),
+                crawford: false,
+                cube_value: 1,
+                cube_owner_relative: 0,
+            },
+            None,
+            &[("best", "8/5 6/5"), ("contrast", "13/10 24/23")],
+        )
+        .unwrap();
+        let black = build_from_absolute(
+            &board,
+            1,
+            Some([3, 1]),
+            MatchContextInput {
+                match_length: 7,
+                away_player: Some(7),
+                away_opponent: Some(7),
+                crawford: false,
+                cube_value: 1,
+                cube_owner_relative: 0,
+            },
+            None,
+            &[("best", "8/5 6/5"), ("contrast", "13/10 24/23")],
+        )
+        .unwrap();
+
+        assert_eq!(white.before, black.before);
+        assert_eq!(white.before.player_pips, 167);
+        assert_eq!(white.before.opponent_pips, 167);
+        assert_eq!(white.before.pip_diff, 0);
+        assert_eq!(white.before.race_status, "tied");
+        assert_eq!(white.move_deltas.len(), 2);
+        assert_eq!(white.move_deltas[0].delta.points_made, vec![5]);
+        assert_eq!(white.move_deltas[0].delta.after_player_pips, 163);
+        assert_eq!(
+            white.move_deltas[0].delta.after_race_status,
+            "ahead by 4 pips"
+        );
+    }
+
+    #[test]
+    fn black_perspective_flips_pips_and_detects_hit_and_race_ahead() {
+        // White has 15 checkers deep on 24..20 (high pips), Black has checkers close to bearing off (low pips).
+        let mut abs = [0i32; 26];
+        abs[24] = 5;
+        abs[20] = 5;
+        abs[13] = 4;
+        abs[21] = 1; // White blot on absolute 21 == Black's 4-point!
+        // Black moves 1 -> 24 in absolute coords; home board is 19..24 (Black's 6..1 points).
+        abs[18] = -2; // Black's 7-point
+        abs[19] = -5; // Black's 6-point
+        abs[20] = 5; // keep White's 5 checkers on 20
+        abs[22] = -4; // Black's 3-point
+        abs[23] = -4; // Black's 2-point
+
+        let facts = build_from_absolute(
+            &abs,
+            1,
+            Some([3, 2]),
+            MatchContextInput {
+                match_length: 5,
+                away_player: Some(1),
+                away_opponent: Some(1),
+                crawford: false,
+                cube_value: 1,
+                cube_owner_relative: 0,
+            },
+            Some(GameContextFacts {
+                game_no: Some(3),
+                decision_no: Some(12),
+                checker_no: Some(11),
+                previous_cube_action: None,
+            }),
+            &[("best", "7/4* 6/4")],
+        )
+        .unwrap();
+
+        assert!(facts.before.player_pips < facts.before.opponent_pips);
+        assert!(facts.before.pip_diff < 0);
+        assert!(facts.before.race_status.starts_with("ahead by "));
+        assert_eq!(facts.match_context.gammon_value_player, Some(0.0));
+        assert_eq!(facts.match_context.gammon_value_opponent, Some(0.0));
+        assert!(facts.match_context.dead_cube);
+
+        assert_eq!(facts.move_deltas.len(), 1);
+        let d = &facts.move_deltas[0].delta;
+        assert_eq!(d.hits_opponent_on, vec![4]);
+        assert_eq!(d.points_made, vec![4]);
+        assert_eq!(d.opponent_on_bar_after, 1);
+
+        let rendered = facts.render_canonical_block();
+        assert!(rendered.contains("[CANONICAL_FACTS v1.0]"));
+        assert!(rendered.contains("Player is ahead by"));
+        assert!(rendered.contains("`7/4* 6/4`"));
+        assert!(!rendered.contains("XGID="));
+    }
+
+    #[test]
+    fn crawford_and_money_match_context_compute_kazaross_gammon_values() {
+        let money = build_match_context(MatchContextInput {
+            match_length: 0,
+            away_player: None,
+            away_opponent: None,
+            crawford: false,
+            cube_value: 1,
+            cube_owner_relative: 0,
+        });
+        assert!(money.is_money_game);
+        assert_eq!(money.gammon_value_player, Some(0.5));
+        assert_eq!(money.gammon_value_opponent, Some(0.5));
+        assert!(!money.dead_cube);
+
+        let two_away = build_match_context(MatchContextInput {
+            match_length: 5,
+            away_player: Some(2),
+            away_opponent: Some(2),
+            crawford: false,
+            cube_value: 1,
+            cube_owner_relative: 0,
+        });
+        // 2-away/2-away Kazaross-XG2 gammon value at cube=1 is symmetric and strongly elevated (> 0.8).
+        assert_eq!(two_away.gammon_value_player, two_away.gammon_value_opponent);
+        assert!(two_away.gammon_value_player.unwrap() > 0.8);
+
+        let crawford = build_match_context(MatchContextInput {
+            match_length: 7,
+            away_player: Some(1),
+            away_opponent: Some(3),
+            crawford: true,
+            cube_value: 1,
+            cube_owner_relative: 0,
+        });
+        assert!(crawford.crawford);
+        assert!(crawford.dead_cube);
+        assert_eq!(crawford.score_situation, "crawford");
+    }
+}

@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 use neondojo::{
     facade::BackendFacade,
-    match_assessment::{AssessmentPrompt, AssessmentPrompts},
+    match_assessment::{AssessmentPrompt, AssessmentPrompts, BASE_SYSTEM_PROMPT},
 };
 use neondojo_i18n::{I18n, Param, format_uint};
 use uuid::Uuid;
@@ -80,6 +80,7 @@ impl PromptDraft {
 
 pub(super) struct PromptInputs {
     show_prompts: bool,
+    show_base_prompt: bool,
     name: Entity<InputState>,
     text: Entity<TextareaState>,
 }
@@ -119,6 +120,7 @@ impl PromptInputs {
         }));
         Self {
             show_prompts: false,
+            show_base_prompt: false,
             name,
             text,
         }
@@ -507,6 +509,63 @@ impl SettingsDialogView {
                 },
             )
             .child(div().text_meta().text_color(p.muted).child(t("promptHint")))
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(6.0))
+                    .p(px(10.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface_alt)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .text_color(p.text)
+                                    .child(t("promptBaseHeading")),
+                            )
+                            .child(
+                                ActionButton::new("assessment-base-prompt-toggle")
+                                    .label(if self.prompt_inputs.show_base_prompt {
+                                        t("promptBaseToggleHide")
+                                    } else {
+                                        t("promptBaseToggleShow")
+                                    })
+                                    .palette(p)
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.prompt_inputs.show_base_prompt =
+                                            !view.prompt_inputs.show_base_prompt;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(t("promptBaseHint")),
+                    )
+                    .when(self.prompt_inputs.show_base_prompt, |box_el| {
+                        box_el.child(
+                            div()
+                                .id("assessment-base-prompt-preview")
+                                .p(px(8.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.surface)
+                                .text_micro()
+                                .text_color(p.muted)
+                                .child(BASE_SYSTEM_PROMPT.trim()),
+                        )
+                    }),
+            )
             .child(
                 div().h_flex().child(
                     ActionButton::new("assessment-prompt-restore")

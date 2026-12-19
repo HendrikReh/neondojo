@@ -43,6 +43,7 @@ nav = [
   ] },
   { "Development" = [
     { "Architecture & Storage" = "development/architecture.md" },
+    { "AI Assessment Prompt Pipeline" = "development/ai-assessment-prompt-pipeline.md" },
     { "Backend Facade & API" = "development/api.md" },
     { "NeonGammon Engine" = "neongammon-native.md" },
     { "Engine Duel CPU Budget" = "engine-duel-cpu-budget.md" },

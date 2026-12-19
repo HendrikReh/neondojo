@@ -18,7 +18,7 @@ use neondojo::{
     facade::BackendFacade,
     match_assessment::{
         AssessmentPrompts, AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT,
-        OPENAI_BASE_URL, ReasoningEffort,
+        OMLX_BASE_URL, ReasoningEffort, is_loopback_url,
     },
 };
 use neondojo_i18n::I18n;
@@ -115,14 +115,23 @@ fn save_provider(
     entered_key: String,
 ) -> Result<Option<AssessmentProvider>, &'static str> {
     let key = if entered_key.is_empty() {
-        let saved = read_saved_credentials(path)
-            .map_err(|_| "providerStorageError")?
-            .ok_or("providerInvalid")?;
-        // Reuse a key only for its original provider, including the base path.
-        if saved.base_url != base_url.trim().trim_end_matches('/') {
-            return Err("providerNeedsKey");
+        let normalized = base_url.trim().trim_end_matches('/');
+        if is_loopback_url(base_url) {
+            match read_saved_credentials(path) {
+                Ok(Some(saved)) if saved.base_url == normalized => saved.key,
+                Ok(_) => String::new(),
+                Err(_) => return Err("providerStorageError"),
+            }
+        } else {
+            let saved = read_saved_credentials(path)
+                .map_err(|_| "providerStorageError")?
+                .ok_or("providerInvalid")?;
+            // Reuse a key only for its original provider, including the base path.
+            if saved.base_url != normalized {
+                return Err("providerNeedsKey");
+            }
+            saved.key
         }
-        saved.key
     } else {
         entered_key
     };
@@ -170,7 +179,7 @@ impl ProviderInputs {
                 InputState::new(window, cx).default_value(
                     provider
                         .as_ref()
-                        .map_or(OPENAI_BASE_URL, |p| p.base_url())
+                        .map_or(OMLX_BASE_URL, |p| p.base_url())
                         .to_owned(),
                 )
             }),
@@ -368,7 +377,7 @@ impl SettingsDialogView {
                     let provider = facade.state().desktop_assessment_provider();
                     let base = provider
                         .as_ref()
-                        .map_or(OPENAI_BASE_URL, |p| p.base_url())
+                        .map_or(OMLX_BASE_URL, |p| p.base_url())
                         .to_owned();
                     view.provider
                         .endpoint
@@ -398,6 +407,7 @@ fn effort_label(effort: ReasoningEffort) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use neondojo::match_assessment::OPENAI_BASE_URL;
 
     #[test]
     fn model_changes_keep_the_key_only_on_the_saved_base_url() {
@@ -507,5 +517,26 @@ mod tests {
         let link = tmp.path().join("link.json");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(load_credentials(&link).is_err());
+    }
+
+    #[test]
+    fn local_omlx_loopback_saves_without_requiring_an_api_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("assessment-provider.json");
+        let saved = save_provider(
+            &path,
+            OMLX_BASE_URL,
+            DEFAULT_MODEL,
+            DEFAULT_REASONING_EFFORT,
+            String::new(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(saved.configured());
+        assert_eq!(saved.base_url(), OMLX_BASE_URL);
+        assert_eq!(saved.model(), DEFAULT_MODEL);
+        let loaded = load_credentials(&path).unwrap().unwrap();
+        assert_eq!(loaded.base_url(), OMLX_BASE_URL);
+        assert_eq!(loaded.model(), DEFAULT_MODEL);
     }
 }

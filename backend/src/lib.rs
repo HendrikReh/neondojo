@@ -58,6 +58,9 @@ mod game_result;
 pub mod benchmarks;
 
 pub mod match_assessment;
+pub mod neonjudge_trace;
+pub mod position_explainer;
+pub mod position_facts;
 pub mod study;
 
 pub mod recurring_mistakes;

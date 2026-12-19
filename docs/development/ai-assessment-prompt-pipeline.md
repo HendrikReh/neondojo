@@ -1,0 +1,216 @@
+# AI Assessment Prompt Pipeline (Developer & Tester Reference)
+
+This document specifies every phase of NeonDojo's AI assessment prompt generation, deterministic position-facts computation, local **oMLX + Splash + DFlash2 + Qwen4** transport, and **NeonJudge** trace export/verification loop.
+
+Both AI workflows share one deterministic grounding kernel and one immutable system-prompt layer:
+
+- **Match-level AI Assessment** (`backend/src/match_assessment/`): produces a structured JSON coaching report (`Assessment`) for a saved match report (`PlaySession`).
+- **Single-position Checkerplay Explainer** (`backend/src/position_explainer.rs` + `backend/src/bin/neonjudge_eval.rs`): explains individual checkerplay decisions (and runs blind `choose_move` tests) against **NeonJudge** benchmarks using the exact same Rust facts and grounding code.
+
+---
+
+## End-to-End 6-Phase Pipeline
+
+```mermaid
+flowchart TD
+    P1["Phase 1: Raw Data Extraction\n(Board, MatchId, SGF History, Engine Candidates)"]
+    P2["Phase 2: Deterministic Facts Kernel\n(backend/src/position_facts.rs · v1.0)"]
+    P3["Phase 3: System Prompt Composition\n(BASE_SYSTEM_PROMPT + Coaching Instructions)"]
+    P4["Phase 4: User Payload Assembly\n([CANONICAL_FACTS] + Optional Engine Data + Task)"]
+    P5["Phase 5: Provider Transport & Parsing\n(oMLX + Splash + DFlash2 + Qwen4 · Telemetry)"]
+    P6["Phase 6: Validation & NeonJudge Trace Export\n(evidence::validate / POST /api/experiments/import-traces)"]
+
+    P1 --> P2 --> P4
+    P3 --> P5
+    P4 --> P5 --> P6
+```
+
+---
+
+## Phase 1 — Raw Data Extraction & Coordinate Normalization
+
+| Source | Module | Data Extracted |
+| :--- | :--- | :--- |
+| **Saved Match Report (`PlaySession` + SGF)** | `backend/src/match_assessment/evidence.rs` | Aligned pre-action `Position`, `MatchId` (length, scores, Crawford, cube log2, cube owner), dice, played vs. best move, equity loss, severity, recorded first attempts |
+| **Standalone Benchmark Position (`NeonJudge`)** | `backend/src/neonjudge_trace.rs` | `NeonJudgeExportManifest` (`schema_version: "1.0"`): `benchmark_item_id`, `dataset_split`, `framing_mode`, `xgid`, `dice`, `match_length`, `away_player`, `away_opp`, `crawford`, `cube_value`, `cube_owner`, `target_move`, `contrast_move`, canonical 26-slot `board.points`, expanded `candidates` |
+
+### Canonical Orientation Invariant
+
+Before entering Phase 2, every board is normalized to **player-on-roll coordinates** via `backgammon::board::local_board(board, player)`:
+
+- `local[0] <= 0`: opponent checkers on the bar.
+- `local[1..=24]`: positive counts belong to the **player on roll** (moving `24 -> 1`, home board `1..=6`); negative counts belong to the **opponent** (moving `1 -> 24`, opponent home board `19..=24`).
+- `local[25] >= 0`: player checkers on the bar.
+
+Because `NeonDojo` never sends raw `absolute_board` arrays or raw `XGID=` strings to the LLM, models never need to mentally mirror coordinates when Black is on roll and reasoning models never waste thinking tokens decoding XGID characters.
+
+---
+
+## Phase 2 — Deterministic Facts Computation (`backend/src/position_facts.rs`)
+
+`position_facts.rs` (`FACTS_SCHEMA_VERSION = "1.0"`) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing `move_explanation::facts`, `game_plan::classify`, `after_checker_play`, and `cube_context::current_stake_gammon_values` (Kazaross-XG2 MET):
+
+### Layer 1: Pre-Move Board Snapshot (`PositionSnapshotFacts`)
+
+| Field | Deterministic Computation | Failure Mode Prevented |
+| :--- | :--- | :--- |
+| `player_points`, `opponent_points_in_player_numbering` | Exact non-zero points in `24 -> 1` order | `CODE_NO_GHOST_CHECKER`, `BOARD_HALLUC` |
+| `player_bar`, `opponent_bar`, `player_borne_off`, `opponent_borne_off` | Derived from `local[25]`, `-local[0]`, and `15 - on_board` | Bar/bear-off hallucinations |
+| `player_pips`, `opponent_pips`, `pip_diff` | Exact `backgammon::board::pip_counts(&local)`; `pip_diff = player_pips - opponent_pips` | `CODE_PIP_MATH_OK` |
+| `race_status` | `"ahead by N pips"` (`pip_diff < 0`), `"behind by N pips"` (`pip_diff > 0`), or `"tied"` | `CODE_PIP_DIRECTION_OK` (`PIP_RACE_FLIP`) |
+| `game_plan`, `opponent_plan`, `contact`, `can_bear_off` | Open Sage rules (`game_plan::classify`) + `has_contact` | Race vs. contact confusion |
+| `player_blots`, `opponent_blots`, `player_made_points`, `player_anchors`, `longest_prime` | Point-level structural scan on `local` | Structural hallucinations |
+| `hitting_rolls_faced`, `hit_pips_faced` | Exhaustive 36-roll opponent hit enumeration via `move_explanation::facts` | Shot-count errors |
+| `player_backgame_candidate`, `opponent_backgame_candidate` | `contact && behind_in_pips && anchors >= 2` | False backgame claims |
+
+### Layer 2: Before → After Move Deltas (`MoveDeltaFacts`)
+
+Computed via `position_facts::move_delta_from_local(local_before, dice, notation)` for each legal move under discussion (e.g., `best` and `played`/`contrast`; **empty in blind `choose_move` mode**):
+
+- `after_player_pips`, `after_opponent_pips`, `after_pip_diff`, `after_race_status`
+- `hits_opponent_on`, `opponent_on_bar_after`, `entered_from_bar_count`, `borne_off_count`
+- `points_made`, `points_broken`, `blots_after`, `blots_delta`
+- `hitting_rolls_faced_after`, `hit_pips_faced_after`, `longest_prime_after`, `home_points_made_after`, `contact_after`
+
+### Layer 3: Match, Cube & Score Context (`MatchContextFacts`) + Optional Game Context
+
+- `match_length`, `is_money_game`, `away_player`, `away_opponent`, `crawford`, `post_crawford`
+- `cube_value`, `cube_owner` (`"centered"` | `"player"` | `"opponent"`), `dead_cube`
+- `score_situation` (`money`, `crawford`, `post_crawford`, `dmp`, `gammon_go`, `gammon_save`, etc.)
+- `gammon_value_player`, `gammon_value_opponent` from the embedded **Kazaross-XG2** match equity table at the current live cube stake (`0.5 / 0.5` in money play)
+- Optional `GameContextFacts` (`game_no`, `decision_no`, `checker_no`, `previous_cube_action`) — populated for match reports and omitted cleanly on standalone benchmark positions so live and benchmark prompt distributions stay aligned.
+
+---
+
+## Phase 3 — System Prompt Composition (KV-Cache-Stable Layering)
+
+Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt`):
+
+```text
+[NEONDOJO_CANONICAL_GROUNDING v1.0]        <-- Immutable BASE_SYSTEM_PROMPT (byte 0, always present)
+...perspective, authoritative facts, pip-direction & domain rules...
+
+[COACHING_INSTRUCTIONS]                    <-- Selected default or user-custom prompt
+...coaching tone, report structure, length, focus...
+```
+
+### Why This Split Matters
+
+1. **Mandatory Guardrails on User-Custom Prompts:** Even if a user writes a 2-line custom prompt in **Settings → AI provider → Assessment prompt**, `BASE_SYSTEM_PROMPT` is always prepended at execution time (and displayed read-only in Settings). Custom prompts control coaching style and focus without losing factual grounding.
+2. **Maximum Splash Prefix-Cache Reuse:** Because dynamic position facts never enter the `system` message, every byte of `system_prompt` stays identical across every position in a match or benchmark run. Splash reuses its cached KV pages (up to 24 GiB SSD cache + RAM) and skips prefilling the system prefix on subsequent calls.
+
+---
+
+## Phase 4 — User Payload Assembly & Mode Isolation
+
+### Single-Position Checkerplay Explainer (`backend/src/position_explainer.rs`)
+
+The `user` message is assembled in strict order:
+
+1. **`[CANONICAL_FACTS v1.0] ... [/CANONICAL_FACTS]`** (always first, non-removable, rendered by `CanonicalPositionFacts::render_canonical_block()`).
+2. **Optional `Output language: <lang>`**.
+3. **`[ENGINE_EVALUATION] ... [/ENGINE_EVALUATION]`** — included **only** when `prompt_mode == engine_grounded`. Lists top candidate moves, equities, diffs, and win/gammon/BG percentages.
+4. **`[TASK]`** — framing-specific instruction (`single_best`, `contrast`, or blind `choose_move`).
+
+### Isolation Invariants
+
+| Mode / Framing | `[CANONICAL_FACTS]` | `move_deltas` | `[ENGINE_EVALUATION]` | Target/Contrast Named |
+| :--- | :---: | :---: | :---: | :---: |
+| `engine_grounded` + `single_best`/`contrast` | Yes | Yes | Yes | Yes |
+| `position_only` + `single_best`/`contrast` | Yes | Yes | **No (stripped)** | Yes |
+| `position_only` + `choose_move` | Yes | **No (stripped)** | **No (stripped)** | **No (blind)** |
+| `engine_grounded` + `choose_move` | **Rejected (`Err`)** | — | — | — |
+
+### Match-Level Assessment (`backend/src/match_assessment/evidence.rs`)
+
+The `user` message is the compact JSON snapshot containing `match_context`, `analysis`, `coverage`, `category_summaries`, and up to 24 `decision_evidence` entries—each embedding `context.canonical_facts` (player-relative `CanonicalPositionFacts`) with raw `absolute_board` and `pips_white_black` removed. `PROMPT_VERSION` is bumped to `2`.
+
+---
+
+## Phase 5 — Provider Transport (`oMLX + Splash + DFlash2 + Qwen4`)
+
+Implemented in `backend/src/match_assessment/openai.rs`:
+
+### Default Provider Resolution Order
+
+1. **Desktop saved settings** (`~/Library/Application Support/NeonDojo/assessment-provider.json`) if present.
+2. **Environment / `.env` oMLX settings:** `OMLX_BASE_URL` (default `http://127.0.0.1:8000/v1`) and optional `OMLX_API_KEY` + `NEONDOJO_ASSESSMENT_MODEL` (default `Qwen4-35B-A3B-4bit`).
+3. **Environment / `.env` OpenAI cloud:** `OPENAI_API_KEY` → `https://api.openai.com/v1` (`gpt-6.2-sol`, Responses API).
+4. **Zero-config local fallback:** `AssessmentProvider::local_omlx_default()` → `http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`, empty key.
+
+### Transport & Parsing Rules for oMLX + Splash + DFlash2
+
+- **Loopback security:** `http://` and empty API keys are allowed **only** for `127.0.0.1`, `localhost`, and `::1` (invoked with `curl --proto =http,https --noproxy '*'`). Any non-loopback host requires `https://` and a non-empty API key (`curl --proto =https`).
+- **DFlash2 & Thinking Budget:** NeonDojo targets `Qwen4-35B-A3B-4bit` (never the helper drafter `Qwen4-35B-A3B-Dflash2`) and sends **no per-request thinking override** so oMLX's `model_settings.json` (`external_engine: "splash"`, `thinking_budget_enabled: true`, `thinking_budget_tokens: 1536`, `reasoning_effort: "low"`) governs reasoning cleanly.
+- **Token Budgets:** `max_tokens: 4096` for single-position explanations and `max_tokens: 6144` for full match assessments (`temperature: 0.2`), leaving ample visible-output headroom above the 1,536-token thinking cap.
+- **Output Cleaning & Telemetry (`GenerationTelemetry`):**
+  - `extract_think_tags` splits `message.reasoning_content` and inline `<think>...</think>` blocks into `thinking_trace`.
+  - `strip_markdown_json_fence` strips optional ```` ```json ... ``` ```` wrappers before strict `serde_json::from_str` + `evidence::validate`.
+  - Captures `latency_ms`, `input_tokens`, `output_tokens`, `thinking_tokens`, and `tokens_per_sec` (reading oMLX's `usage.generation_tokens_per_second` when present).
+
+---
+
+## Phase 6 — Tester Guide & NeonJudge Evaluation Loop
+
+### 1. Automated Unit & Contract Tests (No Network Required)
+
+Run focused tests for every phase from the NeonDojo repo root:
+
+```sh
+# Phase 2: Deterministic position facts (White/Black symmetry, hits, race direction, Kazaross-XG2 gammon values)
+cargo test --locked -p neondojo --lib position_facts::
+
+# Phases 3, 4 & 5: Base system prompt, match evidence, oMLX loopback/env defaults, <think> + fence + telemetry parsing
+cargo test --locked -p neondojo --lib match_assessment::
+
+# Phase 4: Single-position prompt assembly & strict position_only / choose_move isolation
+cargo test --locked -p neondojo --lib position_explainer::
+
+# Phase 6: NeonJudge export-inputs deserialization & import-traces contract serialization
+cargo test --locked -p neondojo --lib neonjudge_trace::
+
+# Desktop Settings UI: local oMLX loopback save & prompt library tests
+cargo test --locked -p neondojo-desktop settings::
+```
+
+### 2. Verifying Local oMLX + Splash + DFlash2 Readiness
+
+Before running live evaluations, verify oMLX and Splash/DFlash2 on port `8000`:
+
+```sh
+curl -sS --noproxy '*' http://127.0.0.1:8000/health
+pgrep -fal splash
+grep 'Done · request' "$HOME/.omlx/logs/splash/omlx--Qwen4-35B-A3B-4bit-"*.log | tail -n 5
+```
+
+Confirm `tok/cycle > 1.0` (typically `2`–`5+`) on multi-sentence completions to verify active DFlash2 speculative decoding.
+
+### 3. End-to-End `NeonDojo` → `NeonJudge` Benchmark Run
+
+With `NeonJudge` running locally (e.g., `http://127.0.0.1:8001`) and `OMLX_BASE_URL` / `OMLX_API_KEY` configured in `NeonDojo/.env`:
+
+```sh
+# Option A: Fetch benchmark #5 directly, run NeonDojo's production explainer, save traces.json, and push to NeonJudge
+cargo run --locked -p neondojo --bin neonjudge_eval -- \
+  --fetch http://127.0.0.1:8001 \
+  --benchmark-id 5 \
+  --prompt-mode engine_grounded \
+  --out /tmp/neondojo_bm5_traces.json \
+  --push http://127.0.0.1:8001
+
+# Option B: Offline file round-trip (export via NeonJudge UI/API -> run -> import via UI/API)
+curl -sS http://127.0.0.1:8001/api/benchmarks/5/export-inputs -o /tmp/benchmark_5_inputs.json
+cargo run --locked -p neondojo --bin neonjudge_eval -- \
+  --inputs /tmp/benchmark_5_inputs.json \
+  --prompt-mode engine_grounded \
+  --prompt-label neondojo-checker-explainer-v1+facts-v1 \
+  --out /tmp/neondojo_bm5_traces.json
+```
+
+### 4. QA Verification Checklist for Testers
+
+- [ ] **No raw coordinates leaked:** Inspect `rendered_prompt_text` in NeonJudge (`Inspect LLM Input`) and verify `[NEONDOJO_CANONICAL_GROUNDING v1.0]` starts the system prompt, `[CANONICAL_FACTS v1.0]` starts the user prompt, and neither `XGID=` nor raw `absolute_board` appears.
+- [ ] **All 6 NeonJudge deterministic code checks:** Confirm `CODE_NON_EMPTY`, `CODE_NO_ILLEGAL_MOVE`, `CODE_NO_GHOST_CHECKER`, `CODE_TARGET_MENTIONED`, `CODE_PIP_MATH_OK`, and `CODE_PIP_DIRECTION_OK` run automatically on every imported trace.
+- [ ] **Custom prompt protection in Desktop UI:** Open **Settings → AI provider → Assessment prompt**, expand **Show base prompt** to confirm the read-only grounding layer is visible, create a short custom prompt, and verify the backend still prepends `BASE_SYSTEM_PROMPT`.
+- [ ] **Loopback vs. Remote safety:** Confirm `http://127.0.0.1:8000/v1` saves with or without an API key, while `http://example.org/v1` is rejected with `providerInvalid`.
+- [ ] **Prompt ablation tracking:** Compare `neondojo-checker-explainer-v1+facts-v1` against NeonJudge baseline runs in a **Blinded Open Coding Review** session and verify `prompt_label` stays hidden until finalize and groups cleanly in **Analytics → Prompt Version Ablation**.

@@ -1,26 +1,61 @@
 //! The browser never receives the API key or the upstream response body.
+//!
+//! Default local setup targets Apple Silicon **oMLX + Splash + DFlash2 + Qwen4**
+//! at `http://127.0.0.1:8000/v1` (`Qwen4-35B-A3B-4bit`). Remote endpoints remain
+//! strictly HTTPS; plain HTTP is permitted solely for loopback hosts
+//! (`127.0.0.1`, `localhost`, `::1`).
 use super::{Assessment, TopicName};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+use std::{
+    process::Stdio,
+    time::{Duration, Instant},
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+pub const OMLX_BASE_URL: &str = "http://127.0.0.1:8000/v1";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-pub const DEFAULT_MODEL: &str = "gpt-6.2-sol";
+pub const DEFAULT_MODEL: &str = "Qwen4-35B-A3B-4bit";
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6.2-sol";
 pub const DEFAULT_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::High;
-/// Reasoning tokens count toward this limit. With gpt-6.2-sol on a 24-decision
-/// payload, reports used about 3,100 (high), 6,400 (xhigh) and 14,200 (max).
+
+/// Reasoning tokens count toward this limit on OpenAI Responses API.
 const MAX_OUTPUT_TOKENS: u32 = 40_000;
-/// curl's transfer limit. The same reports took about 80 s (high), 145 s
-/// (xhigh) and 306 s (max).
+/// Token budget for full match assessments on Chat Completions (oMLX/Qwen4):
+/// comfortably above the server-side 1,536-token thinking cap plus a 650-word JSON report.
+const MATCH_CHAT_MAX_TOKENS: u32 = 6_144;
+/// Default token budget for single-position checkerplay explanations on oMLX/Qwen4.
+pub const POSITION_CHAT_MAX_TOKENS: u32 = 4_096;
+const CHAT_TEMPERATURE: f64 = 0.2;
+
+/// curl's transfer limit.
 const TRANSFER_SECONDS: u64 = 600;
 /// The overall request deadline, which must end before the job lease expires.
 pub(super) const REQUEST_DEADLINE_SECONDS: u64 = TRANSFER_SECONDS + 5;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const HTTP_STATUS_BYTES: usize = 4;
 
+/// Telemetry captured alongside an LLM response (used for NeonJudge trace exports).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GenerationTelemetry {
+    pub thinking_trace: Option<String>,
+    pub latency_ms: u64,
+    pub tokens_per_sec: f64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub thinking_tokens: u64,
+}
+
+/// Plain text / Markdown completion with captured telemetry.
+#[derive(Debug, Clone)]
+pub struct TextCompletion {
+    pub text: String,
+    pub telemetry: GenerationTelemetry,
+}
+
 /// Reasoning effort for the OpenAI Responses API. Compatible Chat Completions
-/// providers receive no reasoning setting.
+/// providers (such as local oMLX) receive no per-request reasoning override so
+/// server-side `model_settings.json` (Splash + DFlash2 + thinking budget) applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningEffort {
@@ -52,6 +87,25 @@ impl ReasoningEffort {
     }
 }
 
+/// True only for loopback hosts where local unencrypted HTTP (e.g. oMLX) is allowed.
+pub fn is_loopback_url(base_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    is_loopback_host(&parsed)
+}
+
+fn is_loopback_host(url: &url::Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+    )
+}
+
+fn valid_api_key_bytes(key: &str) -> bool {
+    key.len() <= 8192 && key.bytes().all(|c| c.is_ascii_graphic())
+}
+
 /// An immutable assessment destination and the credential associated with it.
 /// The key has no `Debug` output, so it cannot reach a log.
 #[derive(Clone)]
@@ -64,6 +118,8 @@ pub struct AssessmentProvider {
 
 impl AssessmentProvider {
     /// Validates the complete credential before it is stored or used for requests.
+    /// Remote endpoints require `https://` and a non-empty key; loopback endpoints
+    /// (`127.0.0.1`, `localhost`, `::1`) also permit `http://` and an empty key.
     pub fn from_settings(
         base_url: &str,
         model: &str,
@@ -71,7 +127,14 @@ impl AssessmentProvider {
         key: String,
     ) -> Option<Self> {
         let base = url::Url::parse(base_url.trim()).ok()?;
-        if base.scheme() != "https"
+        let loopback = is_loopback_host(&base);
+        let scheme_ok = base.scheme() == "https" || (base.scheme() == "http" && loopback);
+        let key_ok = if loopback {
+            valid_api_key_bytes(&key)
+        } else {
+            !key.is_empty() && valid_api_key_bytes(&key)
+        };
+        if !scheme_ok
             || base.host_str().is_none()
             || !base.username().is_empty()
             || base.password().is_some()
@@ -80,9 +143,7 @@ impl AssessmentProvider {
             || model.trim().is_empty()
             || model.len() > 256
             || model.chars().any(char::is_control)
-            || key.is_empty()
-            || key.len() > 8192
-            || !key.bytes().all(|c| c.is_ascii_graphic())
+            || !key_ok
         {
             return None;
         }
@@ -94,16 +155,47 @@ impl AssessmentProvider {
         })
     }
 
+    /// Zero-config default provider targeting local Apple Silicon oMLX + Splash + DFlash2 + Qwen4.
+    pub fn local_omlx_default() -> Self {
+        Self {
+            base_url: OMLX_BASE_URL.into(),
+            key: Some(String::new()),
+            model: DEFAULT_MODEL.into(),
+            reasoning_effort: DEFAULT_REASONING_EFFORT,
+        }
+    }
+
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
 
-    pub fn unavailable() -> Self {
-        Self::new(None, None, None)
+    pub fn is_loopback(&self) -> bool {
+        is_loopback_url(&self.base_url)
     }
 
-    pub(crate) fn from_env_layers<B: AsRef<[u8]>>(dotenvs: &[B]) -> Self {
+    pub fn provider_kind(&self) -> &'static str {
+        if self.is_loopback() {
+            "omlx"
+        } else if self.base_url == OPENAI_BASE_URL {
+            "openai"
+        } else {
+            "openai_compatible"
+        }
+    }
+
+    pub fn unavailable() -> Self {
+        Self {
+            base_url: OMLX_BASE_URL.into(),
+            key: None,
+            model: DEFAULT_MODEL.into(),
+            reasoning_effort: DEFAULT_REASONING_EFFORT,
+        }
+    }
+
+    pub fn from_env_layers<B: AsRef<[u8]>>(dotenvs: &[B]) -> Self {
         Self::from_env_values_layers(
+            std::env::var("OMLX_BASE_URL").ok(),
+            std::env::var("OMLX_API_KEY").ok(),
             std::env::var("OPENAI_API_KEY").ok(),
             std::env::var("NEONDOJO_ASSESSMENT_MODEL").ok(),
             std::env::var("NEONDOJO_ASSESSMENT_REASONING_EFFORT").ok(),
@@ -113,26 +205,37 @@ impl AssessmentProvider {
 
     #[cfg(test)]
     fn from_env_values(key: Option<String>, model: Option<String>, dotenv: &[u8]) -> Self {
-        Self::from_env_values_layers(key, model, None, &[dotenv])
+        Self::from_env_values_layers(None, None, key, model, None, &[dotenv])
     }
 
     /// Process values win over dotenv layers; an unknown effort counts as unset.
+    /// Resolution order:
+    /// 1. `OMLX_BASE_URL` or `OMLX_API_KEY` -> local oMLX (default `http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`).
+    /// 2. `OPENAI_API_KEY` -> OpenAI cloud (`https://api.openai.com/v1`, `gpt-6.2-sol`).
+    /// 3. Neither set -> zero-config local oMLX default (`http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`).
     fn from_env_values_layers<B: AsRef<[u8]>>(
-        key: Option<String>,
+        omlx_url: Option<String>,
+        omlx_key: Option<String>,
+        openai_key: Option<String>,
         model: Option<String>,
         effort: Option<String>,
         dotenvs: &[B],
     ) -> Self {
-        let mut key = key.filter(|value| !value.trim().is_empty());
+        let mut omlx_url = omlx_url.filter(|value| !value.trim().is_empty());
+        let mut omlx_key = omlx_key.filter(|value| !value.trim().is_empty());
+        let mut openai_key = openai_key.filter(|value| !value.trim().is_empty());
         let mut model = model.filter(|value| !value.trim().is_empty());
         let mut effort = effort.as_deref().and_then(ReasoningEffort::parse);
+
         for dotenv in dotenvs {
             for (name, value) in dotenvy::from_read_iter(dotenv.as_ref()).flatten() {
                 if value.trim().is_empty() {
                     continue;
                 }
                 match name.as_str() {
-                    "OPENAI_API_KEY" if key.is_none() => key = Some(value),
+                    "OMLX_BASE_URL" if omlx_url.is_none() => omlx_url = Some(value),
+                    "OMLX_API_KEY" if omlx_key.is_none() => omlx_key = Some(value),
+                    "OPENAI_API_KEY" if openai_key.is_none() => openai_key = Some(value),
                     "NEONDOJO_ASSESSMENT_MODEL" if model.is_none() => model = Some(value),
                     "NEONDOJO_ASSESSMENT_REASONING_EFFORT" if effort.is_none() => {
                         effort = ReasoningEffort::parse(&value);
@@ -141,10 +244,38 @@ impl AssessmentProvider {
                 }
             }
         }
-        Self::new(key, model, effort)
+
+        let resolved_effort = effort.unwrap_or(DEFAULT_REASONING_EFFORT);
+
+        if omlx_url.is_some() || omlx_key.is_some() {
+            let base = omlx_url.unwrap_or_else(|| OMLX_BASE_URL.into());
+            let resolved_model = model.unwrap_or_else(|| DEFAULT_MODEL.into());
+            let key = omlx_key.unwrap_or_default();
+            return Self::from_settings(&base, &resolved_model, resolved_effort, key)
+                .unwrap_or_else(Self::unavailable);
+        }
+
+        if let Some(key) = openai_key {
+            let resolved_model = model.unwrap_or_else(|| DEFAULT_OPENAI_MODEL.into());
+            return Self::new_openai(Some(key), Some(resolved_model), Some(resolved_effort));
+        }
+
+        // Zero-config local oMLX + Splash + DFlash2 + Qwen4 default.
+        let resolved_model = model.unwrap_or_else(|| DEFAULT_MODEL.into());
+        Self::from_settings(
+            OMLX_BASE_URL,
+            &resolved_model,
+            resolved_effort,
+            String::new(),
+        )
+        .unwrap_or_else(Self::unavailable)
     }
 
-    fn new(key: Option<String>, model: Option<String>, effort: Option<ReasoningEffort>) -> Self {
+    fn new_openai(
+        key: Option<String>,
+        model: Option<String>,
+        effort: Option<ReasoningEffort>,
+    ) -> Self {
         Self {
             base_url: OPENAI_BASE_URL.into(),
             key: key.filter(|value| {
@@ -155,17 +286,31 @@ impl AssessmentProvider {
             }),
             model: model
                 .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| DEFAULT_MODEL.into()),
+                .unwrap_or_else(|| DEFAULT_OPENAI_MODEL.into()),
             reasoning_effort: effort.unwrap_or(DEFAULT_REASONING_EFFORT),
         }
     }
 
     pub(crate) fn with_key(key: &str) -> Self {
-        Self::new(Some(key.into()), None, None)
+        Self::new_openai(Some(key.into()), None, None)
     }
 
     pub fn configured(&self) -> bool {
         self.key.is_some()
+    }
+
+    /// Return a new validated provider applying optional CLI/runtime overrides while
+    /// preserving the existing API key when `api_key` is `None`.
+    pub fn with_overrides(
+        &self,
+        base_url: Option<&str>,
+        model: Option<&str>,
+        api_key: Option<String>,
+    ) -> Option<Self> {
+        let url = base_url.unwrap_or(&self.base_url);
+        let model = model.unwrap_or(&self.model);
+        let key = api_key.unwrap_or_else(|| self.key.clone().unwrap_or_default());
+        Self::from_settings(url, model, self.reasoning_effort, key)
     }
 
     pub fn model(&self) -> &str {
@@ -190,7 +335,73 @@ impl AssessmentProvider {
         input: &Value,
     ) -> Result<Assessment, &'static str> {
         let secret = self.key.as_deref().ok_or("not_configured")?;
-        generate(secret, &self.base_url, model, effort, prompt, input).await
+        let (assessment, _telemetry) =
+            generate(secret, &self.base_url, model, effort, prompt, input).await?;
+        Ok(assessment)
+    }
+
+    /// Generate a plain text / Markdown completion (used by the single-position
+    /// checkerplay explainer and the NeonJudge batch runner) with full telemetry.
+    pub async fn generate_text(
+        &self,
+        system_prompt: &str,
+        user_prompt: &str,
+        max_tokens: Option<u32>,
+    ) -> Result<TextCompletion, String> {
+        let secret = self
+            .key
+            .as_deref()
+            .ok_or_else(|| "AI provider is not configured".to_owned())?;
+        let responses = self.base_url == OPENAI_BASE_URL;
+        let endpoint = format!(
+            "{}/{}",
+            self.base_url,
+            if responses {
+                "responses"
+            } else {
+                "chat/completions"
+            }
+        );
+        let budget = max_tokens.unwrap_or(POSITION_CHAT_MAX_TOKENS);
+        let payload = if responses {
+            json!({
+                "model": self.model,
+                "reasoning": {"effort": self.reasoning_effort.as_str()},
+                "store": false,
+                "max_output_tokens": budget.max(POSITION_CHAT_MAX_TOKENS),
+                "instructions": system_prompt,
+                "input": user_prompt,
+            })
+        } else {
+            json!({
+                "model": self.model,
+                "temperature": CHAT_TEMPERATURE,
+                "max_tokens": budget,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ]
+            })
+        };
+        let body = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+        let config = build_curl_config(secret, &body).map_err(|e| e.to_owned())?;
+        let loopback = self.is_loopback();
+        let started = Instant::now();
+        let raw_body = tokio::time::timeout(
+            Duration::from_secs(REQUEST_DEADLINE_SECONDS),
+            send_raw(config, &endpoint, loopback),
+        )
+        .await
+        .map_err(|_| "AI request timed out".to_owned())?
+        .map_err(|code| format!("Provider request failed ({code})"))?;
+        let latency_ms = started.elapsed().as_millis() as u64;
+        if responses {
+            parse_responses_text(&raw_body, latency_ms)
+                .map_err(|code| format!("Invalid Responses payload ({code})"))
+        } else {
+            parse_chat_text(&raw_body, latency_ms)
+                .map_err(|code| format!("Invalid Chat Completions payload ({code})"))
+        }
     }
 }
 
@@ -202,8 +413,6 @@ fn report_schema() -> Value {
             .map(|map| map.keys().cloned().collect::<Vec<_>>());
         json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
     };
-    // Describe the constraints enforced by evidence::validate even when the
-    // user writes just a few words. Keep the schema usable by fine-tuned models.
     let list =
         |items, description: &str| json!({"type":"array","items":items,"description":description});
     let reference =
@@ -242,6 +451,18 @@ fn request(model: &str, effort: ReasoningEffort, prompt: &str, input: &Value) ->
     })
 }
 
+fn build_curl_config(secret: &str, body: &str) -> Result<String, &'static str> {
+    let mut cfg = String::new();
+    if !secret.is_empty() {
+        let auth = serde_json::to_string(&format!("Authorization: Bearer {secret}"))
+            .map_err(|_| "not_configured")?;
+        cfg.push_str(&format!("header = {auth}\n"));
+    }
+    let data = serde_json::to_string(body).map_err(|_| "invalid_report")?;
+    cfg.push_str(&format!("data-binary = {data}\n"));
+    Ok(cfg)
+}
+
 async fn generate(
     secret: &str,
     base_url: &str,
@@ -249,7 +470,7 @@ async fn generate(
     effort: Option<ReasoningEffort>,
     prompt: &str,
     input: &Value,
-) -> Result<Assessment, &'static str> {
+) -> Result<(Assessment, GenerationTelemetry), &'static str> {
     let responses = base_url == OPENAI_BASE_URL;
     let endpoint = format!(
         "{base_url}/{}",
@@ -260,34 +481,42 @@ async fn generate(
         }
     );
     let payload = if responses {
-        // Every OpenAI job records its effort; migration 0108 backfilled `low`.
         request(model, effort.unwrap_or(ReasoningEffort::Low), prompt, input)
     } else {
         chat_request(model, prompt, input)
     };
     let body = serde_json::to_string(&payload).map_err(|_| "invalid_report")?;
-    // Pass the header and body via stdin, away from process arguments and logs.
-    // Ignore curlrc, enforce TLS, and do not follow redirects to other hosts.
-    let config = format!(
-        "header = {}\ndata-binary = {}\n",
-        serde_json::to_string(&format!("Authorization: Bearer {secret}"))
-            .map_err(|_| "not_configured")?,
-        serde_json::to_string(&body).map_err(|_| "invalid_report")?
-    );
-    tokio::time::timeout(
+    let config = build_curl_config(secret, &body)?;
+    let loopback = is_loopback_url(base_url);
+    let started = Instant::now();
+    let raw_body = tokio::time::timeout(
         Duration::from_secs(REQUEST_DEADLINE_SECONDS),
-        send(config, &endpoint, responses),
+        send_raw(config, &endpoint, loopback),
     )
     .await
     .map_err(|_| {
         tracing::warn!("AI assessment exceeded the request deadline");
         "provider"
-    })?
+    })??;
+    let latency_ms = started.elapsed().as_millis() as u64;
+    if responses {
+        let parsed = parse_responses_text(&raw_body, latency_ms)?;
+        let report: Assessment =
+            serde_json::from_str(&parsed.text).map_err(|_| "invalid_report")?;
+        Ok((report, parsed.telemetry))
+    } else {
+        let parsed = parse_chat_text(&raw_body, latency_ms)?;
+        let cleaned_json = strip_markdown_json_fence(&parsed.text);
+        let report: Assessment =
+            serde_json::from_str(cleaned_json).map_err(|_| "invalid_report")?;
+        Ok((report, parsed.telemetry))
+    }
 }
 
 fn chat_request(model: &str, prompt: &str, input: &Value) -> Value {
-    // Some compatible APIs support Chat Completions without the response_format extension.
-    // All providers still pass through the same typed decoder and evidence validation.
+    // Compatible APIs (including local oMLX + Splash + DFlash2 + Qwen4) receive
+    // explicit max_tokens and temperature=0.2, with no per-request thinking override
+    // so server-side model_settings.json controls thinking budget cleanly.
     let instructions = format!(
         "{}\nReturn one JSON object conforming to this schema, without Markdown fences.\n{}",
         prompt,
@@ -295,6 +524,8 @@ fn chat_request(model: &str, prompt: &str, input: &Value) -> Value {
     );
     json!({
         "model": model,
+        "temperature": CHAT_TEMPERATURE,
+        "max_tokens": MATCH_CHAT_MAX_TOKENS,
         "messages": [
             {"role":"system","content":instructions},
             {"role":"user","content":input.to_string()}
@@ -302,30 +533,132 @@ fn chat_request(model: &str, prompt: &str, input: &Value) -> Value {
     })
 }
 
-fn parse_chat(body: &[u8]) -> Result<Assessment, &'static str> {
+/// Separate `<think>...</think>` blocks and optional `reasoning_content` from
+/// final visible prose/JSON.
+pub fn extract_think_tags(
+    content: &str,
+    existing_reasoning: Option<&str>,
+) -> (String, Option<String>) {
+    let mut thinking_parts: Vec<String> = Vec::new();
+    if let Some(existing) = existing_reasoning
+        && !existing.trim().is_empty()
+    {
+        thinking_parts.push(existing.trim().to_owned());
+    }
+
+    let mut visible = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(start) = find_ascii_ci(rest, "<think>") {
+        visible.push_str(&rest[..start]);
+        let after_open = &rest[start + "<think>".len()..];
+        if let Some(end) = find_ascii_ci(after_open, "</think>") {
+            let inner = after_open[..end].trim();
+            if !inner.is_empty() {
+                thinking_parts.push(inner.to_owned());
+            }
+            rest = &after_open[end + "</think>".len()..];
+        } else {
+            // Unclosed thinking trace (e.g. model hit max_tokens inside <think>).
+            let inner = after_open.trim();
+            if !inner.is_empty() {
+                thinking_parts.push(inner.to_owned());
+            }
+            rest = "";
+            break;
+        }
+    }
+    visible.push_str(rest);
+
+    let thinking = if thinking_parts.is_empty() {
+        None
+    } else {
+        Some(thinking_parts.join("\n\n"))
+    };
+    (visible.trim().to_owned(), thinking)
+}
+
+fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || h.len() < n.len() {
+        return None;
+    }
+    h.windows(n.len()).position(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn strip_markdown_json_fence(text: &str) -> &str {
+    let trimmed = text.trim();
+    let Some(after_open) = trimmed.strip_prefix("```") else {
+        return trimmed;
+    };
+    let after_lang = after_open
+        .find('\n')
+        .map_or(after_open, |idx| &after_open[idx + 1..]);
+    after_lang
+        .trim_end()
+        .strip_suffix("```")
+        .map_or(trimmed, str::trim)
+}
+
+fn parse_chat_text(body: &[u8], latency_ms: u64) -> Result<TextCompletion, &'static str> {
     let reply: Value = serde_json::from_slice(body).map_err(|_| "provider")?;
     let choice = &reply["choices"][0];
     if choice["finish_reason"] != "stop" || !choice["message"]["refusal"].is_null() {
         return Err("provider");
     }
-    serde_json::from_str(
-        choice["message"]["content"]
-            .as_str()
-            .ok_or("invalid_report")?,
-    )
-    .map_err(|_| "invalid_report")
+    let raw_content = choice["message"]["content"]
+        .as_str()
+        .ok_or("invalid_report")?;
+    let reasoning_field = choice["message"]["reasoning_content"]
+        .as_str()
+        .or_else(|| choice["message"]["reasoning"].as_str());
+    let (visible, thinking_trace) = extract_think_tags(raw_content, reasoning_field);
+
+    let usage = &reply["usage"];
+    let input_tokens = usage["prompt_tokens"].as_u64().unwrap_or(0);
+    let output_tokens = usage["completion_tokens"].as_u64().unwrap_or(0);
+    let thinking_tokens = usage["completion_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .or_else(|| usage["reasoning_tokens"].as_u64())
+        .unwrap_or(0);
+    let tokens_per_sec = usage["generation_tokens_per_second"]
+        .as_f64()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .or_else(|| {
+            let dur = usage["generation_duration"].as_f64()?;
+            (dur > 0.0 && output_tokens > 0).then(|| output_tokens as f64 / dur)
+        })
+        .unwrap_or_else(|| {
+            if latency_ms > 0 && output_tokens > 0 {
+                (output_tokens as f64) / (latency_ms as f64 / 1000.0)
+            } else {
+                0.0
+            }
+        });
+
+    Ok(TextCompletion {
+        text: visible,
+        telemetry: GenerationTelemetry {
+            thinking_trace,
+            latency_ms,
+            tokens_per_sec: (tokens_per_sec * 10.0).round() / 10.0,
+            input_tokens,
+            output_tokens,
+            thinking_tokens,
+        },
+    })
 }
 
-async fn send(config: String, endpoint: &str, responses: bool) -> Result<Assessment, &'static str> {
-    let mut child = tokio::process::Command::new("/usr/bin/curl")
-        .arg("-q")
+async fn send_raw(config: String, endpoint: &str, loopback: bool) -> Result<Vec<u8>, &'static str> {
+    let mut cmd = tokio::process::Command::new("/usr/bin/curl");
+    cmd.arg("-q")
         .arg("--max-time")
         .arg(TRANSFER_SECONDS.to_string())
         .args([
             "--silent",
             "--fail-with-body",
             "--proto",
-            "=https",
+            if loopback { "=http,https" } else { "=https" },
             "--connect-timeout",
             "10",
             "--max-filesize",
@@ -337,10 +670,14 @@ async fn send(config: String, endpoint: &str, responses: bool) -> Result<Assessm
             "--write-out",
             "\n%{http_code}",
             "--globoff",
-            "--url",
-            endpoint,
-        ])
+        ]);
+    if loopback {
+        cmd.args(["--noproxy", "*"]);
+    }
+    let mut child = cmd
+        .args(["--url", endpoint])
         .env_remove("OPENAI_API_KEY")
+        .env_remove("OMLX_API_KEY")
         .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -378,11 +715,7 @@ async fn send(config: String, endpoint: &str, responses: bool) -> Result<Assessm
         );
         return Err("provider");
     }
-    if responses {
-        parse(body)
-    } else {
-        parse_chat(body)
-    }
+    Ok(body.to_vec())
 }
 
 fn curl_io_failure(error: std::io::Error) -> &'static str {
@@ -416,6 +749,8 @@ fn provider_error_code(body: &[u8]) -> &'static str {
 struct Response {
     status: String,
     output: Vec<Output>,
+    #[serde(default)]
+    usage: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -433,7 +768,7 @@ struct Content {
     text: Option<String>,
 }
 
-fn parse(raw: &[u8]) -> Result<Assessment, &'static str> {
+fn parse_responses_text(raw: &[u8], latency_ms: u64) -> Result<TextCompletion, &'static str> {
     let parsed: Response = serde_json::from_slice(raw).map_err(|_| {
         tracing::warn!("OpenAI assessment returned an invalid Responses envelope");
         "provider"
@@ -458,8 +793,29 @@ fn parse(raw: &[u8]) -> Result<Assessment, &'static str> {
     if output.kind != "output_text" || contents.next().is_some() {
         return Err("invalid_report");
     }
-    serde_json::from_str(output.text.as_deref().ok_or("invalid_report")?)
-        .map_err(|_| "invalid_report")
+    let text = output.text.ok_or("invalid_report")?;
+    let usage = parsed.usage.unwrap_or(Value::Null);
+    let input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
+    let output_tokens = usage["output_tokens"].as_u64().unwrap_or(0);
+    let thinking_tokens = usage["output_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .unwrap_or(0);
+    let tokens_per_sec = if latency_ms > 0 && output_tokens > 0 {
+        ((output_tokens as f64) / (latency_ms as f64 / 1000.0) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    Ok(TextCompletion {
+        text,
+        telemetry: GenerationTelemetry {
+            thinking_trace: None,
+            latency_ms,
+            tokens_per_sec,
+            input_tokens,
+            output_tokens,
+            thinking_tokens,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -467,10 +823,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_dotenv_configures_assessments_and_respects_exported_settings() {
+    fn desktop_dotenv_configures_omlx_and_openai_and_respects_exported_settings() {
+        // Explicit OMLX env vars configure local oMLX + Qwen4
+        let omlx_dotenv = b"OMLX_BASE_URL=http://127.0.0.1:8000/v1\nOMLX_API_KEY=local-secret\n";
+        let omlx = AssessmentProvider::from_env_values_layers(
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[omlx_dotenv.as_slice()],
+        );
+        assert!(omlx.configured());
+        assert_eq!(omlx.base_url(), OMLX_BASE_URL);
+        assert_eq!(omlx.model(), DEFAULT_MODEL);
+        assert_eq!(omlx.key.as_deref(), Some("local-secret"));
+        assert_eq!(omlx.provider_kind(), "omlx");
+
+        // No env vars at all -> zero-config local oMLX default
+        let zero_cfg = AssessmentProvider::from_env_values_layers(
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[b"".as_slice()],
+        );
+        assert!(zero_cfg.configured());
+        assert_eq!(zero_cfg.base_url(), OMLX_BASE_URL);
+        assert_eq!(zero_cfg.model(), DEFAULT_MODEL);
+
+        // Explicit OPENAI_API_KEY without OMLX_* uses OpenAI cloud
         let dotenv = b"export OPENAI_API_KEY='sk-test-file' # assessment\nNEONDOJO_ASSESSMENT_MODEL=file-model\n";
         let file = AssessmentProvider::from_env_values(None, None, dotenv);
         assert!(file.configured());
+        assert_eq!(file.base_url(), OPENAI_BASE_URL);
         assert_eq!(file.model(), "file-model");
 
         let overrides = AssessmentProvider::from_env_values(
@@ -485,8 +872,9 @@ mod tests {
                 .configured()
         );
 
-        // Empty or whitespace-only process env vars must fall back to dotenv layers.
         let fallback = AssessmentProvider::from_env_values_layers(
+            None,
+            None,
             Some("   ".into()),
             Some(String::new()),
             None,
@@ -504,6 +892,8 @@ mod tests {
     fn environment_reasoning_effort_prefers_the_process_and_ignores_unknown_values() {
         let effort = |process: Option<&str>, dotenv: &[u8]| {
             AssessmentProvider::from_env_values_layers(
+                None,
+                None,
                 Some("sk-test".into()),
                 None,
                 process.map(Into::into),
@@ -536,6 +926,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(openai.reasoning_effort(), Some(ReasoningEffort::Max));
+        let omlx = AssessmentProvider::local_omlx_default();
+        assert_eq!(omlx.reasoning_effort(), None);
         let compatible = AssessmentProvider::from_settings(
             "https://example.org/v1",
             "model",
@@ -551,24 +943,34 @@ mod tests {
     }
 
     #[test]
-    fn only_a_plausible_key_counts_as_configured() {
+    fn only_a_plausible_key_counts_as_configured_for_remote_while_loopback_allows_empty() {
         assert!(AssessmentProvider::with_key("sk-test_1").configured());
         for key in ["", "two words", "line\nbreak", "quote\"", "schlüssel"] {
             assert!(!AssessmentProvider::with_key(key).configured(), "{key:?}");
         }
-        assert!(!AssessmentProvider::new(None, None, None).configured());
-        assert_eq!(
-            AssessmentProvider::new(None, Some(" ".into()), None).model(),
-            DEFAULT_MODEL
+        assert!(!AssessmentProvider::unavailable().configured());
+        assert!(
+            AssessmentProvider::from_settings(
+                OMLX_BASE_URL,
+                DEFAULT_MODEL,
+                DEFAULT_REASONING_EFFORT,
+                String::new()
+            )
+            .is_some()
         );
-        assert_eq!(
-            AssessmentProvider::new(None, Some("other".into()), None).model(),
-            "other"
+        assert!(
+            AssessmentProvider::from_settings(
+                "http://localhost:8000/v1",
+                DEFAULT_MODEL,
+                DEFAULT_REASONING_EFFORT,
+                "local-key".into()
+            )
+            .is_some()
         );
     }
 
     #[test]
-    fn saved_provider_binds_a_key_to_a_valid_https_base() {
+    fn saved_provider_binds_a_key_to_https_or_loopback_http() {
         let provider = AssessmentProvider::from_settings(
             "https://example.org/api/v1/",
             " custom-model ",
@@ -592,7 +994,8 @@ mod tests {
                     DEFAULT_REASONING_EFFORT,
                     "token".into()
                 )
-                .is_none()
+                .is_none(),
+                "expected invalid: {invalid}"
             );
         }
         assert!(
@@ -607,13 +1010,16 @@ mod tests {
     }
 
     #[test]
-    fn compatible_chat_assessment_uses_the_report_schema_and_checks_completion() {
+    fn compatible_chat_extracts_think_tags_fences_and_telemetry() {
         let input = json!({"output_language":"de"});
         let prompt = "Eigene Anweisung\nExplain {cube} decisions.";
         let responses = request("model", ReasoningEffort::Low, prompt, &input);
         let chat = chat_request("model", prompt, &input);
         assert_eq!(responses["instructions"], prompt);
         assert_eq!(responses["input"], input.to_string());
+        assert_eq!(chat["max_tokens"], MATCH_CHAT_MAX_TOKENS);
+        assert_eq!(chat["temperature"], CHAT_TEMPERATURE);
+        assert!(chat.get("chat_template_kwargs").is_none());
         assert!(
             chat["messages"][0]["content"]
                 .as_str()
@@ -627,17 +1033,28 @@ mod tests {
                 .contains(&responses["text"]["format"]["schema"].to_string())
         );
         assert_eq!(chat["messages"][1]["content"], input.to_string());
+
         let report = json!({"summary":"Summary","next_match_focus":"Focus","topics":[],"key_decisions":[],"training":[],"limitations":[]});
-        let mut reply =
-            json!({"choices":[{"finish_reason":"stop","message":{"content":report.to_string()}}]});
+        let wrapped = format!("<think>checking pips</think>\n```json\n{report}\n```");
+        let mut reply = json!({
+            "choices":[{"finish_reason":"stop","message":{"content": wrapped, "reasoning_content": "server reasoning"}}],
+            "usage":{"prompt_tokens": 500, "completion_tokens": 220, "reasoning_tokens": 120, "generation_tokens_per_second": 142.4}
+        });
+        let parsed = parse_chat_text(&serde_json::to_vec(&reply).unwrap(), 1500).unwrap();
         assert_eq!(
-            parse_chat(&serde_json::to_vec(&reply).unwrap())
-                .unwrap()
-                .summary,
-            "Summary"
+            parsed.telemetry.thinking_trace.as_deref(),
+            Some("server reasoning\n\nchecking pips")
         );
+        assert_eq!(parsed.telemetry.input_tokens, 500);
+        assert_eq!(parsed.telemetry.output_tokens, 220);
+        assert_eq!(parsed.telemetry.thinking_tokens, 120);
+        assert_eq!(parsed.telemetry.tokens_per_sec, 142.4);
+        let decoded: Assessment =
+            serde_json::from_str(strip_markdown_json_fence(&parsed.text)).unwrap();
+        assert_eq!(decoded.summary, "Summary");
+
         reply["choices"][0]["finish_reason"] = json!("length");
-        assert!(parse_chat(&serde_json::to_vec(&reply).unwrap()).is_err());
+        assert!(parse_chat_text(&serde_json::to_vec(&reply).unwrap(), 100).is_err());
     }
 
     #[test]
@@ -665,7 +1082,7 @@ mod tests {
     #[test]
     fn requests_a_strict_schema_with_all_ten_topics_and_ignores_reasoning_items() {
         let request = request(
-            DEFAULT_MODEL,
+            DEFAULT_OPENAI_MODEL,
             DEFAULT_REASONING_EFFORT,
             "Assess the target player.",
             &json!({"target_player":"white"}),
@@ -681,13 +1098,16 @@ mod tests {
             "topics":[],"key_decisions":[],"training":[],"limitations":[]});
         let response = json!({"status":"completed","output":[{"type":"reasoning"},
             {"type":"message","content":[{"type":"output_text","text":report.to_string()}]}]});
-        assert_eq!(
-            parse(&serde_json::to_vec(&response).unwrap())
-                .unwrap()
-                .summary,
-            "Summary"
+        let parsed = parse_responses_text(&serde_json::to_vec(&response).unwrap(), 500).unwrap();
+        let decoded: Assessment = serde_json::from_str(&parsed.text).unwrap();
+        assert_eq!(decoded.summary, "Summary");
+        assert!(parse_responses_text(br#"{"status":"incomplete","output":[]}"#, 100).is_err());
+        assert!(
+            parse_responses_text(
+                br#"{"status":"completed","output":[{"type":"message","content":[{"type":"refusal"}]}]}"#,
+                100
+            )
+            .is_err()
         );
-        assert!(parse(br#"{"status":"incomplete","output":[]}"#).is_err());
-        assert!(parse(br#"{"status":"completed","output":[{"type":"message","content":[{"type":"refusal"}]}]}"#).is_err());
     }
 }
