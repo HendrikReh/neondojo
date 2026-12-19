@@ -1,6 +1,6 @@
 # Tester & QA Guide
 
-This guide is for QA testers, release verifiers, and contributors validating NeonDojo builds on Apple Silicon macOS. It covers disposable test environments, manual release smoke checklists, Anki/opening-book/corpus verification, and handbook QA.
+This guide is for QA testers, release verifiers, and contributors validating NeonDojo builds on Apple Silicon M2+ macOS. It covers disposable test environments, manual release smoke checklists, Anki/opening-book/corpus verification, and handbook QA.
 
 For automated Cargo suites, `tools/verify_local.sh`, NeonGammon oracle parity checks, and SQLite query-plan benchmarks, see [Automated Verification & Test Suites](../development/testing.md).
 
@@ -39,7 +39,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 ### 2. Engines and About NeonDojo
 
 - [ ] Open **NeonDojo → About NeonDojo** and expand **Technical details**. Confirm the release version, full commit SHA, and availability/versions of:
-  - **NeonGammon** (bundled 5.0.0 assets)
+  - **NeonGammon** (6.0.0 Stage 13, bundled `models/sl_s13_cubeful.dcfn`; requires Apple Silicon M2+)
   - **PureTD** (0.1.6, both bundled 5L-Wide networks and `bg_bearoff_c.bin`)
   - **GNU Backgammon** (1.08.003 via **Settings → Engines → Check installation**)
 - [ ] Click **Copy version information** and confirm the clipboard contains the full report.

@@ -90,7 +90,7 @@ async fn native_checker_cube_and_match_analysis() {
 
 #[tokio::test]
 #[ignore = "requires the NeonGammon assets"]
-async fn native_long_match_evaluates_only_games_with_supported_away_scores() {
+async fn native_long_match_evaluates_games_above_25_away() {
     let engine = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
     let source = concat!(
         "(;GM[6]MI[length:31][ws:5][bs:5]RE[W+1R];W[31hefe])",
@@ -100,13 +100,14 @@ async fn native_long_match_evaluates_only_games_with_supported_away_scores() {
     let imported = neondojo::import::parse_sgf(source).unwrap();
     assert_eq!(imported.match_length, 31);
     assert_eq!(imported.games.len(), 3);
-    for (game, scores) in [(1, "26-away vs 26-away"), (2, "25-away vs 26-away")] {
-        let error = engine.analyze_game(source, game, 2).await.unwrap_err();
-        assert!(format!("{error:#}").contains(scores), "{error:#}");
+    for game in 1..=3 {
+        let analyzed = engine.analyze_game(source, game, 2).await.unwrap();
+        let equity = analyzed.decisions[0].played_equity.unwrap();
+        assert!(
+            equity.is_finite() && equity.abs() > 0.001,
+            "game {game}: {equity}"
+        );
     }
-    let supported = engine.analyze_game(source, 3, 2).await.unwrap();
-    let equity = supported.decisions[0].played_equity.unwrap();
-    assert!(equity.is_finite() && equity.abs() > 0.001, "{equity}");
 }
 
 #[tokio::test]

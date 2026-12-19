@@ -1,50 +1,137 @@
 # NeonGammon
 
-**NeonGammon** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 5.0.0 (tag `v5.0.0`, commit `4433ebe1`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
+**NeonGammon** (engine ID `neongammon`) embeds [NeonGammon](https://github.com/HendrikReh/neongammon) **6.0.0** (tag `v6.0.0`, commit `912ddcd0`) — the **Stage 13 (`DCFN v6.3`)** direct-cubeful engine. The `crates/neongammon-engine` crate compiles NeonGammon's C++17 core from the pinned sibling checkout (`tools/neongammon/revision`) and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python, no external installation step, and no runtime bearoff database. It is the default analysis, playing, cubeless-duel, and dice-luck engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
-Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. The retiring release updated the engine selection of existing settings and profiles. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
+> **Apple Silicon M2 or later required:** NeonGammon 6.0.0 compiles its INT8/FP16 inference kernels for `ARMv8.6-A` (`+fp16+dotprod+i8mm`), which is unavailable on Apple M1 (`ARMv8.5-A`). NeonDojo checks `hw.optional.arm.FEAT_I8MM` before executing any kernel and reports a clear error on unsupported CPUs instead of crashing. **Apple M1 Macs are not supported** from NeonGammon 6.0.0 onward and should remain on NeonDojo 2.12.0 (NeonGammon 5.0.0).
+
+Until December 5, 2026, NeonDojo ran NeonGammon as a Python engine (`bgsage`), and through NeonDojo 2.12.0 it ran a Rust port of NeonGammon 5.0.0 (`stage11r` and experimental Stage 12). Both are retired. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
 
 ## What it offers
 
-| Use | NeonGammon |
+| Use | NeonGammon 6.0.0 (Stage 13) |
 | --- | --- |
-| Analysis | 1–4 ply for positions, games, matches, Dice Distribution, hints and Study answers |
-| Playing | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)** and the difficulty presets **Beginner**, **Casual**, **Intermediate** and **Full Strength** |
+| Analysis | 1–4 ply for positions, games, matches (including >25-away via analytic MET), Dice Distribution, hints, and Study answers |
+| Playing | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)**, and the recalibrated difficulty presets **Beginner**, **Casual**, **Intermediate**, and **Full Strength** |
 | Rollouts | Local checker and cube [position rollouts](reference/analysis.md#position-rollouts) |
-| Extras | Engine duels at 1–4 ply and the reference benchmarks |
+| Extras | Engine duels at 1–4 ply (match play and cubeless money blocks), dice luck (`neongammon_6.0.0_1ply_v1`), and the reference benchmarks |
 
 NeonDojo handles rules, dice, scoring and MAT imports locally. GNUbg is optional. Only playing against GNUbg requires its embedded Python module. [Playing against an engine](reference/playing.md#playing-against-an-engine)
 
 ## Use in NeonDojo
 
-1. Launch the native NeonDojo desktop app. For a first launch from source, follow the [native macOS quick start](https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui) and the [developer setup](#developer-setup).
+1. Launch the native NeonDojo desktop app on an Apple Silicon **M2 or later** Mac. For a first launch from source, follow the [native macOS quick start](https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui) and the [developer setup](#developer-setup).
 2. Choose **NeonGammon** under **Settings → Analysis** for new analyses or **Settings → Playing** for future games, then choose **Apply**. These defaults are independent and are already NeonGammon on a new installation.
-3. Under **Settings → Engines**, **NeonGammon threads for analysis** and **NeonGammon threads for playing** can each be set from 2 up to the number of logical CPUs. **Default (4)** uses 4 threads for analyses and engine duels, and **Default (2)** uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. A search spreads the rolls of a node, the plays of a checker decision and the rows of a batch over these threads; each sum keeps its order, so the results do not depend on the thread count. GNUbg and NeonGammon reserve their threads from one host CPU budget. [Settings and engines](reference/settings.md#settings-and-engines)
+3. Under **Settings → Engines**, **NeonGammon threads for analysis** and **NeonGammon threads for playing** can each be set from 2 up to the number of logical CPUs. **Default (4)** uses 4 threads for analyses and engine duels, and **Default (2)** uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. GNUbg and NeonGammon reserve their threads from one host CPU budget. [Settings and engines](reference/settings.md#settings-and-engines)
 4. Under **Extras → Benchmark**, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings. [Engine benchmark](reference/extras.md#engine-benchmark)
 
-The footer shows **NeonGammon** once it passes the availability check. **About NeonDojo** lists its status and detected version. If assets are missing or changed or an evaluation fails, NeonDojo reports the error and keeps the selected engine.
+The footer shows **NeonGammon** once it passes the CPU, model-digest, and opening-position checks. **About NeonDojo** lists its status, version (`6.0.0`), and Stage 13 source link. If the CPU lacks `i8mm`, the model file is missing or changed, or an evaluation fails, NeonDojo reports the error and keeps the selected engine.
+
+## Bundled assets
+
+NeonGammon 6.0.0 uses a single unified Stage 13 model from the pinned NeonGammon 6.0.0 wheel: `models/sl_s13_cubeful.dcfn` (22,881,224 bytes, SHA-256 `37fe7c598f82e99f035afa568db827cbb234ed0fe96e78c15d7cc2db16b42c87`). Stage 13 embeds end-game evaluation directly in the network and requires no bearoff database at runtime. The backend looks for the model in this order (`assets_dir` in `native.rs`):
+
+1. The directory in `NEONDOJO_NEONGAMMON_ASSETS`, laid out like the wheel's `_assets` folder (containing `models/sl_s13_cubeful.dcfn`).
+2. `NeonDojo.app/Contents/Resources/neongammon`, next to the app's executable.
+3. `local-data/neongammon-6.0.0/assets` in the checkout or a parent directory for debug builds and unit tests only. A packaged app with no override requires the bundled file.
+
+The model is loaded once per process after verifying Apple Silicon M2+ (`FEAT_I8MM`) support and the pinned SHA-256 digest. Its digest identifies the model in every job, session, and duel snapshot. A missing directory reports `"NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS"`. A snapshot saved with another fingerprint fails with `"NeonGammon assets changed since submission; reinstall NeonDojo"`. A failed load is not cached, so adding the model needs no restart.
+
+## Developer setup
+
+Building the workspace requires:
+
+- **Apple Silicon M2 or later** (`ARMv8.6-A i8mm`, macOS 14+).
+- A sibling NeonGammon checkout (`../neongammon` or `../bgsage`, or `NEONDOJO_NEONGAMMON_SRC`) at the commit pinned in [`tools/neongammon/revision`](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/revision) (`912ddcd09910e435c551923c7634f79216aeca1e`, tag `v6.0.0`). `crates/neongammon-engine/build.rs` compiles the required C++17 sources directly into the Rust binary via `cc`.
+- A sibling `../puretd` checkout at the commit pinned in [`tools/puretd/revision`](https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision) (v0.1.6) for the embedded PureTD crates.
+- The verified `models/sl_s13_cubeful.dcfn` model extracted from the pinned NeonGammon 6.0.0 wheel (cp312 wheel SHA-256 `38d753f6d5b7b59f435d9b4ca3bb26b1a5c699622c0b6642b5322834908e4b11`) under `local-data/neongammon-6.0.0/assets/`.
+
+NeonDojo does not need a Python virtual environment, `pip`, or NumPy at runtime. Run the commands below from the repository root.
+
+### Download and extract the verified wheel
+
+On a connected Apple Silicon Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. If you already have the release wheel, place it in `local-data/neongammon-6.0.0/wheels/` and skip the `gh` command.
+
+```sh
+engine_dir=local-data/neongammon-6.0.0
+mkdir -p "$engine_dir/wheels"
+gh release download v6.0.0 --repo HendrikReh/neongammon \
+  --pattern 'neongammon-6.0.0-cp312-cp312-macosx_14_0_arm64.whl' --dir "$engine_dir/wheels" --skip-existing
+```
+
+Verify the wheel against the [pinned SHA-256 manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extract `neongammon/_assets/*` directly into `local-data/neongammon-6.0.0/assets` (works offline once the wheel is downloaded):
+
+```sh
+python3 tools/neongammon/extract_assets.py \
+  --wheel "$engine_dir/wheels/neongammon-6.0.0-cp312-cp312-macosx_14_0_arm64.whl" \
+  --output "$engine_dir/assets"
+```
+
+### Check the assets
+
+This test checks M2+ CPU support, verifies `sl_s13_cubeful.dcfn`'s digest, and evaluates the opening 31 through the in-process Stage 13 engine. Without assets it prints a notice and passes.
+
+```sh
+cargo test -p neondojo --lib native_worker_fails_closed -- --nocapture
+```
+
+## Packaging
+
+`tools/package_macos_app.sh`, which `tools/build_local_desktop.sh` calls, copies `models/sl_s13_cubeful.dcfn` into `NeonDojo.app/Contents/Resources/neongammon/models/sl_s13_cubeful.dcfn`. It takes the assets from `--neongammon-assets DIR`, then `NEONDOJO_NEONGAMMON_ASSETS`, then `local-data/neongammon-6.0.0/assets` in this checkout or a parent checkout. Without them it prints a note and builds a bundle in which NeonGammon is unavailable; `tools/verify_local.sh --release` refuses to archive such a bundle. The app verifies CPU support and the copied model's SHA-256 digest when it first loads it.
+
+## Engine behavior
+
+NeonGammon uses 26 board entries: points 1–24 with positive values for the player's own checkers and negative values for the opponent's; the player moves downward. Index 25 is the player's bar and index 0 the opponent's bar, both non-negative. A blocked roll returns the unchanged board as the only candidate, which NeonDojo treats as an explicit pass and never as a zero loss.
+
+- **Checker play.** Stage 13 evaluates all legal moves at 1-ply; at 2–4 ply, it searches the 1-ply move-filter survivors (plus any forced/played board) at full depth and drops lower-ply entries so depths are never mixed. Hints and live move feedback request every legal move at the requested depth. Forced single-legal turns are scored at the full requested depth.
+- **2-ply + Top-2 (10 mEq).** With `play_top_two` at 2-ply, in contact positions where the two leading checker plays are at most 0.010 equity apart, both are rescored at 3-ply and the better one is played. Races, wider gaps and all cube decisions stay at 2-ply. It cannot be combined with a difficulty preset.
+- **Difficulty presets.** Beginner, Casual and Intermediate sample Stage 13 1-ply checker alternatives and close cube decisions with NeonGammon 6.0.0's recalibrated `DifficultyPolicy`. Full Strength plays Stage 13 at 3-ply checker moves and 2-ply cube decisions; Full Strength matches started with earlier builds keep their saved depth. [Opponent presets](reference/playing.md#neongammon-difficulty-presets)
+- **Cube and resignations.** Responses negate the doubler's take and pass equities. Bot cube actions and the continuation of a resignation use `DirectCubefulEngine` cube evaluation; analysis, hints and feedback also return the 6-way cubeless winning probabilities. For an offered resignation, NeonGammon compares the continuation with a finished game of the offered level in the same match and cube context.
+- **Cubeless money games & duels.** Cubeless money play (no cube, Jacoby off, beavers off) is evaluated directly by Stage 13 under a structurally dead cube (`max_cube_value = 1`, `jacoby = false`, `beaver = false`).
+- **Probabilities.** Gammons are capped at wins and backgammons at gammons. Finite float32 rounding deviations of up to `1e-6` from 0 or 1 are clamped to the endpoint; larger deviations, non-finite values and inconsistent nested probabilities are errors. Equities are not changed.
+- **Rollouts.** Checker rollouts default to 1,296 trials per line (at most 20,736) at 2-ply; cube rollouts default to 360 trials (at most 1,296), truncated after five half-moves at 1-ply, using Stage 13's direct-cubeful rollout engine (no bearoff DB required). Cooperative cancellation stops active rollouts promptly. The limits come from `position_rollouts` in [configuration-options.json](https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json).
+- **Match scores.** Stage 13 evaluates matches of any length, including games above 25-away via its analytic match equity table.
+- **Dice luck.** Player luck calculations use Stage 13 1-ply (`neongammon_6.0.0_1ply_v1`).
+
+When playing, NeonGammon ranks resulting boards. NeonDojo selects the highest-ranked legal board and supplies the move notation. Complete eligible match analyses use NeonDojo PR v1.
+
+NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers) and one for all other work, each behind its own lock. A game analysis holds the general worker for the whole game but reserves CPU threads per request, so a bot move, hint or Study answer can run between its evaluations. NeonGammon analysis jobs start like GNUbg jobs, up to the number of simultaneous analysis jobs, but their games and single evaluations take turns on the general worker. Each engine duel keeps its own worker for each distinct NeonGammon profile. Benchmarks exclude all other engine work. A live NeonGammon play action has a 180-second deadline that includes waiting for engine access. Timeouts, cancellation and invalid results discard the worker. When an active NeonGammon game is created, opened or resumed, NeonDojo warms its bot worker in the background.
+
+## Opponent preset measurements
+
+### Five-point preset PR benchmark
+
+For NeonGammon 6.0.0 (**Stage 13**), `DifficultyPolicy` was re-fit and validated on **240 simulated five-point matches** against Stage 13 3-ply ([NeonGammon 6.0.0 changelog](https://github.com/HendrikReh/neongammon/blob/v6.0.0/CHANGELOG.md)):
+
+| Preset | PR | 95% bootstrap interval |
+| --- | ---: | ---: |
+| Beginner | 25.80 | 23.45–28.12 |
+| Casual | 15.90 | 14.46–17.29 |
+| Intermediate | 7.57 | 6.66–8.57 |
+| Full Strength | 0.26 | 0.04–0.62 |
+
+The chooser rounds each unrounded PR to one decimal place (`25.8`, `15.9`, `7.6`, `0.3`) when the selected match length is 5 points.
+
+#### Historical Stage 11R preset benchmark (NeonGammon 5.0.0 and earlier)
+
+Earlier NeonDojo releases (through 2.12.0) calibrated Stage 11R presets on 6,912 decisions from 130 archived five-point matches (`Beginner` 20.26 PR, `Casual` 15.85 PR, `Intermediate` 9.26 PR, `Full Strength` 0.99 PR).
+
+## Tests with the assets
+
+Set `NEONDOJO_NEONGAMMON_ASSETS` to override the asset directory discovered in the checkout. The Stage 13 crate tests and backend integration suite exercise checker, cube, >25-away match analysis, presets, rollouts, cancellation, and dice luck. [Bundled assets](#bundled-assets)
+
+```sh
+tools/verify_local.sh --neongammon
+cargo test --locked --release -p neongammon-engine --test stage13 -- --nocapture
+cargo test --locked --release -p neondojo --test library_facade neongammon:: -- --ignored --test-threads=1
+```
+
+In addition to the default checks, `tools/verify_local.sh --neongammon` stages the pinned NeonGammon revision from `tools/neongammon/revision`, verifies the pinned 6.0.0 wheel's SHA-256, and extracts `models/sl_s13_cubeful.dcfn` under `target/` (reusing `local-data/neongammon-6.0.0/assets` if present), unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It passes the same assets to the Stage 13 engine tests, live facade, library workers, reference-match analysis, and release packager. [Local verification](development/testing.md#local-verification)
 
 ## Experimental Stage 12
 
-The default evaluator is **Stage 11R**. To try Stage 12, build this checkout with both sets of assets and double-click `tools/neongammon/Stage12.command` in Finder. The launcher uses the local app bundle and keeps test settings and the library under `target/stage12/preview`. Cleaning the build directory removes that library. Use only disposable test data there.
+> **Historical archive (retired in NeonGammon 6.0.0):** The experimental Stage 12 hybrid evaluator (`stage12`, `stage12-cash`, `stage12-snake-*`) and the Stage 11R Rust port were retired when NeonDojo upgraded to NeonGammon 6.0.0 (**Stage 13**, `DCFN v6.3`). The sections below are preserved as historical experiment records referenced by the `docs/development/stage12*.md` notes.
 
-To run with a fresh library from the repository root, use the following commands.
-
-```sh
-tools/build_local_desktop.sh --locked
-trial=$(mktemp -d)
-NEONDOJO_NEONGAMMON_MODEL=stage12 \
-  target/local-desktop/NeonDojo.app/Contents/MacOS/neondojo-desktop \
-  --main-library "$trial/stage12.sqlite"
-```
-
-Select **NeonGammon** as usual. The switch applies to new profiles for this process. Check **About NeonDojo** for `5.0.0+stage12.1`. Launch normally or set `NEONDOJO_NEONGAMMON_MODEL=stage11r` for the default. Unknown names fail the probe. Each saved job, duel and playing session keeps its model version and SHA-256 fingerprint. The historical dice-luck calculation stays on Stage 11R. PureTD remains separately selectable.
-
-Stage 12 loads the same pinned 5L-Wide Prob5 and money exports as the bundled PureTD engine. NeonGammon generates legal moves, searches to 4-ply, runs rollouts and applies the difficulty policies. The Stage 11R Snake network still handles its specialist positions, including the root pin during search. The other routes use Prob5. For a post-move position the next player rolls, so the evaluator flips the board and maps the five output probabilities back to the mover.
-
-The scalar money network applies to unlimited Jacoby games without beavers outside the Snake route. Matches, capped cubes, beavers and games without Jacoby use NeonGammon's existing cube rules with the selected evaluator's probabilities. With bearoff lookup enabled, the two-sided PureTD table handles covered endings and NeonGammon's one-sided table covers the remaining eligible positions. Missing or modified assets fail initialization. The historical [preset measurements](#opponent-preset-measurements) and [wheel parity](#parity-with-the-500-wheel) refer to Stage 11R.
-
-To test the [centered-cube correction](development/stage12-centered.md#compare-bot-play-with-saved-analysis), use `NEONDOJO_NEONGAMMON_MODEL=stage12-cash` in the same launch command. Check for `5.0.0+stage12.6.cash` and choose **1-ply** for both the bot and analysis. This profile uses the original Stage 12 weights. In ordinary contact during uncapped Jacoby money play without beavers, it can recommend double/pass at a centered one-cube when playing on and cashing both score +1. Either choice has zero measured loss. The correction leaves take/drop decisions, checker play, deeper searches and difficulty presets alone.
+The historical Stage 12 experiment ran alongside Stage 11R in NeonDojo 2.12.0 and earlier. To inspect or reproduce those historical experiments, check out NeonDojo `v2.12.0` with its pinned NeonGammon 5.0.0 and PureTD 0.1.6 assets.
 
 ### Reproduce the Stage 12 comparison
 
@@ -604,149 +691,6 @@ for split in initial initial-repeat extra extra-repeat; do
 done
 "$py" -m "$experiment" report "$v5" > "$v5/benchmark/report.json"
 ```
-
-## Bundled assets
-
-NeonGammon uses the networks and the bearoff database of the NeonGammon 5.0.0 wheel (identical SHA-256-verified `stage11r` assets to 4.1.0/4.1.1, without the 3 retired Stage-9-only weights): the 21 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
-
-1. The directory in `NEONDOJO_NEONGAMMON_ASSETS`, laid out like the wheel's `_assets` folder.
-2. `NeonDojo.app/Contents/Resources/neongammon`, next to the app's executable.
-3. `local-data/neongammon-5.0.0/assets` in the checkout or a parent directory for debug builds and unit tests only. A packaged app with no override requires the bundled files.
-
-The files are loaded once per process and verified against the SHA-256 digests NeonGammon 5.0.0 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
-
-## Developer setup
-
-Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit `4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f`, cp312 wheel SHA-256 `ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7`). Extract them once under `local-data/` of the main checkout. NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Building the workspace requires a sibling `../puretd` checkout at v0.1.6 for the embedded PureTD crates. Run the commands from the repository root.
-
-### Download and extract the verified wheel
-
-On a connected ARM64 Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in `local-data/neongammon-5.0.0/wheels/` and skip the `gh` command.
-
-```sh
-engine_dir=local-data/neongammon-5.0.0
-mkdir -p "$engine_dir/wheels"
-gh release download v5.0.0 --repo HendrikReh/neongammon \
-  --pattern 'neongammon-5.0.0-cp312-cp312-macosx_14_0_arm64.whl' --dir "$engine_dir/wheels" --skip-existing
-```
-
-Verify the wheel against the [pinned SHA-256 manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extract `neongammon/_assets/*` directly into `local-data/neongammon-5.0.0/assets` (works offline once the wheel is downloaded):
-
-```sh
-python3 tools/neongammon/extract_assets.py \
-  --wheel "$engine_dir/wheels/neongammon-5.0.0-cp312-cp312-macosx_14_0_arm64.whl" \
-  --output "$engine_dir/assets"
-```
-
-### Check the assets
-
-This test loads the assets, verifies their digests and plays the opening 31 through the in-process engine. Without assets it prints a notice and passes.
-
-```sh
-cargo test -p neondojo --lib native_worker_fails_closed -- --nocapture
-```
-
-## Packaging
-
-`tools/package_macos_app.sh`, which `tools/build_local_desktop.sh` calls, copies `models/*.weights.best` and `data/bearoff_1sided.db` into `NeonDojo.app/Contents/Resources/neongammon`. It takes the assets from `--neongammon-assets DIR`, then `NEONDOJO_NEONGAMMON_ASSETS`, then the locked install in this checkout or a parent checkout. Without them it prints a note and builds a bundle in which NeonGammon is unavailable. The app verifies the copied files when it first loads them.
-
-## Engine behavior
-
-NeonGammon uses 26 board entries: points 1–24 with positive values for the player's own checkers and negative values for the opponent's; the player moves downward. Index 25 is the player's bar and index 0 the opponent's bar, both non-negative. A blocked roll returns the unchanged board as the only candidate, which NeonDojo treats as an explicit pass and never as a zero loss.
-
-- **Checker play.** 2-ply searches the candidates that survive the move filter at full depth. NeonDojo does not mix depths, so it drops candidates below the requested depth. The played move is always evaluated at full depth, and hints and the evaluation of the player's own move request every legal move. 3- and 4-ply evaluate all candidates at full depth.
-- **2-ply + Top-2 (10 mEq).** With `play_top_two` at 2-ply, in contact positions where the two leading checker plays are at most 0.010 equity apart, both are rescored at 3-ply and the better one is played. Races, wider gaps and all cube decisions stay at 2-ply. It cannot be combined with a difficulty preset.
-- **Difficulty presets.** Beginner, Casual and Intermediate sample 1-ply checker alternatives and close cube decisions with NeonGammon's seeded `DifficultyPolicy`. Full Strength plays 3-ply checker moves and 2-ply cube decisions; Full Strength matches started with the earlier 2-ply preset keep their depth. [Opponent presets](reference/playing.md#neongammon-difficulty-presets)
-- **Cube and resignations.** Responses negate the doubler's take and pass equities. Bot cube actions and the continuation of a resignation use the cube decision without its probability search; analysis, hints and feedback use the full cube action. For an offered resignation, NeonGammon compares the continuation with a finished game of the offered level in the same match and cube context.
-- **Probabilities.** Gammons are capped at wins and backgammons at gammons, as the wheel's analyzer does. Finite deviations of up to `1e-7` from 0 or 1 are clamped to the endpoint; larger deviations, non-finite values and inconsistent nested probabilities are errors. Equities are not changed.
-- **Rollouts.** Checker rollouts default to 1,296 trials per line (at most 20,736) at 2-ply with the bearoff database; cube rollouts default to 360 trials (at most 1,296), truncated after five half-moves at 1-ply. The limits come from `position_rollouts` in [configuration-options.json](https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json).
-- **Match scores.** Match evaluations support scores up to 25-away; games of a longer match outside that range are not analyzed.
-
-When playing, NeonGammon ranks resulting boards. NeonDojo selects the highest-ranked legal board and supplies the move notation. Complete eligible match analyses use NeonDojo PR v1.
-
-NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers) and one for all other work, each behind its own lock. A game analysis holds the general worker for the whole game but reserves CPU threads per request, so a bot move, hint or Study answer can run between its evaluations. NeonGammon analysis jobs start like GNUbg jobs, up to the number of simultaneous analysis jobs, but their games and single evaluations take turns on the general worker. Each engine duel keeps its own worker for each distinct NeonGammon profile. Benchmarks exclude all other engine work. A live NeonGammon play action has a 180-second deadline that includes waiting for engine access. Timeouts, cancellation and invalid results discard the worker. Cancelling native work other than a rollout stops waiting for it, but the computation finishes in the background. When an active NeonGammon game is created, opened or resumed, NeonDojo warms its bot worker in the background.
-
-## Opponent preset measurements
-
-The presets below were measured with the Python engine. NeonGammon makes the same seeded choices as the 5.0.0 wheel's `DifficultyPolicy` (see [Parity with the 5.0.0 wheel](#parity-with-the-500-wheel)).
-
-### Five-point preset PR benchmark
-
-The four presets were scored on the same **6,912 decisions** from 130 archived
-five-point matches against the same full-rollout reference. The sample covers
-6,610 checker decisions and 302 cube decisions. Full Strength used Stage 11
-at 3-ply for checker moves and 2-ply for cube decisions.
-
-| Preset | PR | 95% bootstrap interval |
-|--------|---:|-----------------------:|
-| Beginner | 20.26 | 19.77–20.75 |
-| Casual | 15.85 | 15.48–16.21 |
-| Intermediate | 9.26 | 9.04–9.48 |
-| Full Strength | 0.99 | 0.91–1.09 |
-
-The benchmark retained the archived Stage 9 rollout equities and added
-1,296 full games per missing checker alternative that a preset could select.
-Close best-move comparisons received 2,309 additional batches. For the
-stochastic presets, each decision contributes the expected equity loss weighted
-by the preset's choice probabilities. The intervals use 10,000 bootstrap
-resamples of whole matches. The chooser rounds the unrounded PR to one decimal
-place. [NeonGammon rollout benchmark](https://github.com/HendrikReh/neongammon/blob/6e285eb/XG_COMPARISON.md#match-play)
-
-### Earlier head-to-head validation
-
-On November 21, 2026, the Apple M4 Pro validation ran 100 simulated five-point
-matches per preset against NeonDojo's Full Strength with 3-ply checker play and
-2-ply cube decisions. The bots used the bundled policies and the installed
-NeonGammon 3.0.0 Stage 11 weights. Each preset used match seeds 720000–720099,
-alternated sides and sampled each turn with 22% probability for scoring at
-Stage 11 3-ply. Each benchmark worker used one engine thread.
-
-| Preset | PR | 95% interval | Counted decisions | Match wins |
-|--------|---:|-------------:|------------------:|-----------:|
-| Beginner | 21.99 | 20.31–23.77 | 1,125 | 10/100 |
-| Casual | 16.17 | 14.83–17.55 | 1,232 | 22/100 |
-| Intermediate | 8.11 | 7.39–8.91 | 1,430 | 34/100 |
-
-The simulation and scoring use NeonGammon's `calibrate_difficulty.py` validation
-at `6e285eb`, with the then-bundled Full Strength policy as the opponent. PR
-pools equity loss across counted checker and cube decisions. The 95% intervals
-come from 4,000 bootstrap resamples of whole matches.
-
-## Parity with the 5.0.0 wheel
-
-The port reproduces the 5.0.0 wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the 5.0.0 wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts (including optimal/dead beavers and `dt_unbeavered_se`), difficulty presets and move notation. The generators in `tools/neongammon-rs/` write the fixtures; run them with a Python 3.12 environment that has the pinned 5.0.0 wheel installed (for example `local-data/neongammon-5.0.0/venv`, used only as the oracle).
-
-Release 5.0.0 mostly removed legacy models and APIs. The 5.0.0 fixtures for evaluation, search, cube decisions, dice, presets and rollouts equal the 4.1.1 fixtures bit for bit. Two changes reach the port:
-
-- **Move notation.** A board that no legal sequence of the roll reaches is an error ("no legal play for dice … connects the given boards") instead of a notation guessed from the board difference. NeonDojo writes notation only for the engine's own legal plays, so analyses are unaffected.
-- **Finished games under a dead cube.** A cubeful post-move rollout of a finished money game no longer applies the Jacoby rule when `max_cube_value` has killed the cube, so gammons and backgammons count.
-
-The wheel's other 5.0.0 rollout fixes do not apply: NeonDojo runs no adaptive `target_se` cube rollouts, and the port fills the second half-move's cache before the trials, where 5.0.0's `cubeful_late_threshold` gate never takes effect. The method and results are in the [Rust port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
-
-Before the Python engine was retired, NeonDojo recorded the 4.1.0 wheel's answers through its sidecar in [`backend/tests/fixtures/neongammon-4.1.0`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures/neongammon-4.1.0) ([fixture notes](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md#neongammon-410-answers)):
-
-- `worker-requests.json.gz`: every request of the differential comparison with the wheel's response. It covers checker play (plain, all legal, forced board, top two), cube actions and decisions, resignations, opponent presets, checker and cube rollouts and verified batches, at 1–4 ply cubeful and 1–3 ply cubeless.
-- `wc2014-analysis.json.gz`: the WC2014 reference match (10 games, 460 checker and 278 cube decisions over changing scores and cubes) analysed at 1–4 ply as a match job analyses it.
-
-Two ignored tests in `backend/src/engines/native_tests.rs` send the same work to NeonGammon. Moves, rankings, notation and cube actions must be identical, and numbers must agree within two units in the last place, the rounding of serde_json's float parser (with the four `beaver=true, max_cube_value=8` rollout entries #337, #338, #514 and #515 checked against the 4.1.1 wheel's exact responses after #171/#172). Run them in release:
-
-```sh
-cargo test --release -p neondojo --lib -- engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
-cargo test --release -p neondojo --lib native_matches_the_recorded_reference_match -- --ignored --nocapture
-```
-
-`NEONGAMMON_CORPUS_PLIES` (default `1,2,3,4`) selects the depths of the reference match and `NEONGAMMON_CORPUS_THREADS` (default 8) its threads. The sidecar is gone, so the fixtures cannot be regenerated from a later commit.
-
-## Tests with the assets
-
-Set `NEONDOJO_NEONGAMMON_ASSETS` to override the asset directory discovered in the checkout. The native integration suite exercises checker, cube and match analysis. [Bundled assets](#bundled-assets)
-
-```sh
-tools/verify_local.sh --neongammon
-cargo test --locked --release -p neondojo --test library_facade neongammon:: -- --ignored --test-threads=1
-```
-
-In addition to the default checks, `tools/verify_local.sh --neongammon` verifies the pinned wheel's SHA-256 and extracts its assets under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present), unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It sets `NEONGAMMON_MODELS_DIR` for the port’s 5.0.0 fixture tests at up to 4-ply and passes the same assets to the live facade, library workers, recorded-answer comparison and release packager. [Local verification](development/testing.md#local-verification)
 
 ## Retirement of the Python engine
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 5.0.0's opponent presets
+// Rust port of NeonGammon 6.0.0's Stage 13 opponent presets
 // (`python/neongammon/difficulty.py`: `DifficultyPolicy`) with CPython 3.12's
 // `random.Random` (`_randommodule.c`: `random_seed`, `genrand_res53`;
-// `random.py`: `Random.choices`), so a seed gives the wheel's choices.
+// `random.py`: `Random.choices`), so a seed reproduces the wheel's choices.
 // Original work Copyright (C) 2026 Mark Higgins.
 
-//! Seeded opponents with bounded deviations from the engine's best play.
+//! Seeded opponents with bounded deviations from Stage 13's best play.
 //!
 //! Beginner, Casual and Intermediate pick among the plays within a loss
 //! limit of the best 1-ply play, weighted by `exp(-loss / temperature)`, and
@@ -16,9 +16,9 @@
 use std::str::FromStr;
 
 use crate::EngineError;
-use crate::analysis::{CubeContext, Engine};
+use crate::analysis::{Engine, MAX_PLIES};
 use crate::board::Board;
-use crate::cube::{CubeDecision, can_double};
+use crate::cube::{CubeContext, CubeDecision};
 use crate::dice::Mt19937;
 use crate::moves::possible_boards;
 
@@ -98,25 +98,26 @@ impl Difficulty {
         }
     }
 
+    /// Stage 13 recalibrated profiles from NeonGammon v6.0.0 (`difficulty.py`).
     fn profile(self) -> Option<Profile> {
         match self {
             Self::Beginner => Some(Profile {
-                checker_limit: 0.160,
-                checker_temperature: 0.500,
+                checker_limit: 0.240,
+                checker_temperature: 0.220,
+                cube_limit: 0.100,
+                cube_temperature: 0.045,
+            }),
+            Self::Casual => Some(Profile {
+                checker_limit: 0.150,
+                checker_temperature: 0.125,
                 cube_limit: 0.060,
                 cube_temperature: 0.025,
             }),
-            Self::Casual => Some(Profile {
-                checker_limit: 0.120,
-                checker_temperature: 0.500,
-                cube_limit: 0.040,
-                cube_temperature: 0.016,
-            }),
             Self::Intermediate => Some(Profile {
-                checker_limit: 0.080,
-                checker_temperature: 0.072,
-                cube_limit: 0.025,
-                cube_temperature: 0.009,
+                checker_limit: 0.090,
+                checker_temperature: 0.095,
+                cube_limit: 0.030,
+                cube_temperature: 0.012,
             }),
             Self::FullStrength => None,
         }
@@ -203,8 +204,7 @@ impl DifficultyPolicy {
         }
     }
 
-    /// The preset with the given search depths (1–4), as a caller injects
-    /// its own analyzers.
+    /// The preset with the given search depths (1–4).
     pub fn with_plies(
         difficulty: Difficulty,
         seed: u64,
@@ -212,7 +212,7 @@ impl DifficultyPolicy {
         cube_plies: u8,
     ) -> Result<Self, EngineError> {
         for plies in [checker_plies, cube_plies] {
-            if !(1..=crate::nply::MAX_PLIES).contains(&plies) {
+            if !(1..=MAX_PLIES).contains(&plies) {
                 return Err(EngineError::InvalidDepth(plies));
             }
         }
@@ -260,11 +260,7 @@ impl DifficultyPolicy {
     }
 
     /// The opponent's cube decision with the engine's equities
-    /// (`cube_decision`). The equities and the board are the doubler's;
-    /// a responder reads `should_take`. The presets flip the double and the
-    /// take decision independently, more often the closer they are; a
-    /// beaver or a position where the cube cannot be turned is left as the
-    /// engine decides it.
+    /// (`cube_decision`).
     pub fn cube_decision(
         &mut self,
         engine: &Engine,
@@ -275,7 +271,7 @@ impl DifficultyPolicy {
         let Some(profile) = self.difficulty.profile() else {
             return Ok(decision);
         };
-        if decision.is_beaver || !can_double(&cube.cube_info(1)) {
+        if decision.is_beaver || !cube.can_double() {
             return Ok(decision);
         }
         let nd = f64::from(decision.equity_nd);
@@ -297,9 +293,9 @@ mod tests {
 
     #[test]
     fn weights_follow_the_profile() {
-        let w = choice_weights(&[0.0, 0.05, 0.2], 0.16, 0.5);
+        let w = choice_weights(&[0.0, 0.05, 0.3], 0.24, 0.22);
         assert_eq!(w[0], 1.0);
-        assert!((w[1] - (-0.1f64).exp()).abs() < 1e-15);
+        assert!((w[1] - (-0.05 / 0.22f64).exp()).abs() < 1e-15);
         assert_eq!(w[2], 0.0);
         assert_eq!(choice_weights(&[0.0, 0.0], 1.0, 0.0), vec![1.0, 0.0]);
     }

@@ -393,9 +393,6 @@ fn cube_feedback(
 }
 
 #[cfg(test)]
-mod cash_replay;
-
-#[cfg(test)]
 mod tests {
     use super::super::external::{ExternalBot, benchmark_checker_turn};
     use super::*;

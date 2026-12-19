@@ -1,20 +1,20 @@
 [package]
 name = "neongammon-engine"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MPL-2.0"
-description = "Rust port of the NeonGammon 5.0.0 runtime engine (evaluation, search, cube, rollouts)."
+description = "In-process NeonGammon 6.0.0 (Stage 13, DCFN v6.3) runtime engine (evaluation, search, cube, rollouts)."
 publish = false
 
 [dependencies]
-puretd-nn = { version = "=0.1.6", path = "../../../puretd/rust/puretd-nn" }
-puretd-search = { version = "=0.1.6", path = "../../../puretd/rust/puretd-search" }
-puretd-sys = { version = "=0.1.6", path = "../../../puretd/rust/puretd-sys" }
+libc = "0.2"
 rayon = "1"
 sha2 = "0.10"
 thiserror = "2"
 
+[build-dependencies]
+cc = "1"
+
 [dev-dependencies]
-libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

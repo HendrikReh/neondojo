@@ -3,13 +3,12 @@ use crate::backgammon::ids::{Field, MatchId};
 use anyhow::{Context as _, Result, ensure};
 use neongammon_engine::cube::CubeOwner;
 
-/// The match equity tables in the supported NeonGammon wheels cover up to 25-away.
-pub(crate) const MAX_AWAY: i32 = 25;
-
+/// NeonGammon 6.0.0 (Stage 13) evaluates money play (`0, 0`) and arbitrary
+/// positive match away scores via its analytic `>25-away` MET tail.
 pub(crate) fn ensure_supported_away(away1: i32, away2: i32) -> Result<()> {
     ensure!(
-        away1.max(away2) <= MAX_AWAY,
-        "NeonGammon cannot evaluate {away1}-away vs {away2}-away (supported up to {MAX_AWAY}-away per player)"
+        (away1 == 0 && away2 == 0) || (away1 >= 1 && away2 >= 1),
+        "NeonGammon cannot evaluate {away1}-away vs {away2}-away"
     );
     Ok(())
 }
@@ -209,36 +208,29 @@ mod tests {
     }
 
     #[test]
-    fn rejects_away_scores_above_25_and_accepts_up_to_25_and_money() {
-        for (length, scores, player, expected_ok) in [
-            (0, [0, 0], 0, true),
-            (25, [0, 0], 0, true),
-            (31, [6, 6], 0, true),
-            (31, [6, 6], 1, true),
-            (31, [5, 6], 0, false),
-            (31, [5, 6], 1, false),
-            (31, [6, 5], 0, false),
-            (31, [5, 5], 0, false),
+    fn accepts_long_matches_above_25_away_and_money() {
+        for (length, scores, player) in [
+            (0, [0, 0], 0),
+            (25, [0, 0], 0),
+            (31, [6, 6], 0),
+            (31, [6, 6], 1),
+            (31, [5, 6], 0),
+            (31, [5, 6], 1),
+            (31, [6, 5], 0),
+            (31, [5, 5], 0),
+            (63, [0, 0], 0),
         ] {
             let mid = ids::match_id(length, scores, 1, 3, false, false, player, [3, 1]);
             let decoded = Context::decode(&mid);
             let away_check = validate_match_id_away(&mid);
-            assert_eq!(
+            assert!(
                 decoded.is_ok(),
-                expected_ok,
                 "length={length} scores={scores:?} player={player}: {decoded:?}"
             );
-            assert_eq!(
+            assert!(
                 away_check.is_ok(),
-                expected_ok,
                 "length={length} scores={scores:?} player={player}: {away_check:?}"
             );
-            if !expected_ok {
-                assert!(
-                    decoded.unwrap_err().to_string().contains("25-away"),
-                    "expected 25-away message"
-                );
-            }
         }
     }
 

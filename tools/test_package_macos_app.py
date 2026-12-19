@@ -30,10 +30,7 @@ def _write_puretd_assets(directory: Path, *, license_text: str | None = "MIT") -
 
 def _write_neongammon_assets(directory: Path) -> None:
     (directory / "models").mkdir(parents=True)
-    (directory / "data").mkdir()
-    for index in range(21):
-        (directory / "models" / f"model-{index}.weights.best").write_bytes(b"w")
-    (directory / "data" / "bearoff_1sided.db").write_bytes(b"b")
+    (directory / "models" / "sl_s13_cubeful.dcfn").write_bytes(b"dcfn")
 
 
 def _write_executable(path: Path, body: str) -> None:
@@ -168,10 +165,8 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             assets = tmp / "_assets"
             (assets / "models").mkdir(parents=True)
-            (assets / "data").mkdir()
-            (assets / "models" / "sl_s9_purerace.weights.best").write_bytes(b"w")
+            (assets / "models" / "sl_s13_cubeful.dcfn").write_bytes(b"dcfn")
             (assets / "models" / "README").write_text("not a model", encoding="utf-8")
-            (assets / "data" / "bearoff_1sided.db").write_bytes(b"b")
             env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
 
             res = self._run_packager(
@@ -181,9 +176,9 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             bundled = app_out / "Contents" / "Resources" / "neongammon"
             self.assertEqual(
                 sorted(p.name for p in (bundled / "models").iterdir()),
-                ["sl_s9_purerace.weights.best"],
+                ["sl_s13_cubeful.dcfn"],
             )
-            self.assertEqual((bundled / "data" / "bearoff_1sided.db").read_bytes(), b"b")
+            self.assertEqual((bundled / "models" / "sl_s13_cubeful.dcfn").read_bytes(), b"dcfn")
 
     def test_incomplete_neongammon_assets_fail_without_replacing_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -201,7 +196,7 @@ class PackageMacosAppGuardTest(unittest.TestCase):
                 binary, app_out, env, ["--neongammon-assets", str(assets)]
             )
             self.assertNotEqual(res.returncode, 0)
-            self.assertIn("bearoff_1sided.db", res.stderr)
+            self.assertIn("sl_s13_cubeful.dcfn", res.stderr)
             self.assertFalse((app_out / "Contents" / "MacOS").exists())
 
     def test_bundles_puretd_assets_with_their_license(self) -> None:
@@ -323,12 +318,12 @@ class PackageMacosAppGuardTest(unittest.TestCase):
                     self.assertIn(f"Contents/Resources/{filename}", res.stderr)
                     bundled.write_bytes(source.read_bytes())
 
-            model = resources / "neongammon" / "models" / "model-0.weights.best"
+            model = resources / "neongammon" / "models" / "sl_s13_cubeful.dcfn"
             model.unlink()
             res = check(app)
             self.assertNotEqual(res.returncode, 0)
-            self.assertIn("expected 21 stage11r networks", res.stderr)
-            model.write_bytes(b"w")
+            self.assertIn("neongammon/models/sl_s13_cubeful.dcfn", res.stderr)
+            model.write_bytes(b"dcfn")
 
             # The bundles of 2.3.0 to 2.4.1: NeonGammon only.
             puretd_bundled = resources / "puretd"
@@ -347,11 +342,6 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             self.assertIn("puretd/bg_bearoff_c.bin", res.stderr)
             (puretd_bundled / "bg_bearoff_c.bin").write_bytes(b"b")
 
-            (resources / "neongammon" / "data" / "bearoff_1sided.db").unlink()
-            res = check(app)
-            self.assertNotEqual(res.returncode, 0)
-            self.assertIn("neongammon/data/bearoff_1sided.db", res.stderr)
-            (resources / "neongammon" / "data" / "bearoff_1sided.db").write_bytes(b"b")
 
             for name in ("bebop.dat", "BGBlitz.weights", "tachiai"):
                 with self.subTest(foreign=name):

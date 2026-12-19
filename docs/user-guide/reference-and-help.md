@@ -131,7 +131,7 @@ indicator at the bottom of the main window to open **Settings → Engines**.
 | Engine or symptom | What to check |
 | --- | --- |
 | GNU Backgammon (GNUbg) | Optional. If you choose GNUbg, click [**Check installation**](settings-and-extras.md#engines-on-this-computer). If the check passes but a game against GNUbg fails to start, verify that GNUbg includes embedded Python. |
-| NeonGammon | Open a complete copy of **NeonDojo.app** with its bundled engine files. For a source build see [bundled assets](../neongammon-native.md#bundled-assets). |
+| NeonGammon | Requires **Apple Silicon M2 or later** (`ARMv8.6-A i8mm`; Apple M1 is unsupported — stay on NeonDojo 2.12.0). Open a complete copy of **NeonDojo.app** with its bundled Stage 13 engine file (`sl_s13_cubeful.dcfn`). For a source build see [bundled assets](../neongammon-native.md#bundled-assets). |
 | PureTD | Check the [three required files and their location](../reference/settings.md#puretd). |
 | All engine work is waiting | Finish or cancel the current [benchmark](settings-and-extras.md#benchmark). For a long analysis, check progress and scope before starting another job. |
 

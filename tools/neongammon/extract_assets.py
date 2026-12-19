@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         type=Path,
         required=True,
-        help="Destination directory for extracted assets (e.g. local-data/neongammon-5.0.0/assets)",
+        help="Destination directory for extracted assets (e.g. local-data/neongammon-6.0.0/assets)",
     )
     args = parser.parse_args(argv)
     try:

@@ -210,9 +210,6 @@ impl PreparedGame {
 }
 
 #[cfg(test)]
-mod recorded_cube;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

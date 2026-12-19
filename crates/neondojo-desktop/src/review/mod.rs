@@ -109,8 +109,8 @@ pub fn clean_engine_label(raw: &str) -> String {
         }
         kept.push((*part).to_string());
     }
-    if had_model_hash && head == "NeonGammon 5.0.0" {
-        kept[0] = format!("{} (stage11r)", kept[0]);
+    if had_model_hash && head == "NeonGammon 6.0.0" {
+        kept[0] = format!("{} (stage13)", kept[0]);
     }
     kept.join("; ")
 }
@@ -195,14 +195,10 @@ mod tests {
     #[test]
     fn clean_engine_label_strips_raw_sha256_fingerprints() {
         let raw = format!(
-            "NeonGammon 5.0.0; model {}; 3ply cubeful; threads 4",
+            "NeonGammon 6.0.0; model {}; 3ply cubeful; threads 4",
             "a".repeat(64)
         );
-        assert_eq!(clean_engine_label(&raw), "NeonGammon 5.0.0 (stage11r)");
-        assert_eq!(
-            clean_engine_label(&raw.replace("5.0.0", "5.0.0+stage12.1")),
-            "NeonGammon 5.0.0+stage12.1"
-        );
+        assert_eq!(clean_engine_label(&raw), "NeonGammon 6.0.0 (stage13)");
         assert_eq!(
             clean_engine_label("GNU Backgammon 1.08.003"),
             "GNU Backgammon 1.08.003"
@@ -212,12 +208,12 @@ mod tests {
             "eXtreme Gammon 2.19"
         );
         let unverified = format!(
-            "NeonGammon 5.0.0; model {}; 2ply cubeful; threads 2; unverified fingerprint",
+            "NeonGammon 6.0.0; model {}; 2ply cubeful; threads 2; unverified fingerprint",
             "b".repeat(64)
         );
         assert_eq!(
             clean_engine_label(&unverified),
-            "NeonGammon 5.0.0 (stage11r); unverified fingerprint"
+            "NeonGammon 6.0.0 (stage13); unverified fingerprint"
         );
     }
 }

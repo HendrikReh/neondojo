@@ -18,7 +18,7 @@ You can do this with the practice game below, even with an empty library.
 
 ## First launch
 
-1. On an Apple Silicon Mac running macOS 14 or later, double-click the release ZIP
+1. On an Apple Silicon Mac (**M2 or later**) running macOS 14 or later (Apple M1 is not supported by NeonGammon 6.0.0; M1 users should stay on NeonDojo 2.12.0), double-click the release ZIP
    in Finder. Move **NeonDojo.app** to **Applications** and open it there.
    In **Choose a profile**, keep **Standard** and click **Continue**.
    A profile here is a group of settings. You can play and study before setting up a player identity.

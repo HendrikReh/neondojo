@@ -6,6 +6,19 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-19
+
+### Changed
+
+- **NeonGammon 6.0.0 (Stage 13 / DCFN v6.3).** Replaced the in-process NeonGammon 5.0.0 (`stage11r` and experimental Stage 12) Rust port with NeonGammon 6.0.0's unified direct-cubeful **Stage 13** C++ engine (`models/sl_s13_cubeful.dcfn`, SHA-256 verified), linked directly from the pinned sibling `HendrikReh/neongammon` checkout (`tools/neongammon/revision`) with zero Python or runtime bearoff-database dependencies. [NeonGammon](docs/neongammon-native.md)
+- **Apple Silicon M2 or later required (breaking change for M1).** NeonGammon 6.0.0 compiles its INT8/FP16 inference kernels for `ARMv8.6-A` (`i8mm`), which is unavailable on Apple M1 (`ARMv8.5-A`). NeonDojo checks CPU support (`hw.optional.arm.FEAT_I8MM`) at runtime and reports a clear error on unsupported CPUs instead of crashing. Apple M1 users should stay on NeonDojo 2.12.0.
+- **Stage 13 everywhere.** New analysis profiles, live play, cubeless money duels, dice luck (`neongammon_6.0.0_1ply_v1`), local checker/cube rollouts, and matches longer than 25-away (via Stage 13's analytic match equity table) all use Stage 13.
+- **Recalibrated NeonGammon difficulty presets.** Updated `DifficultyPolicy` parameters and 5-point chooser estimates for Stage 13 (`Beginner` ≈ 25.8 PR, `Casual` ≈ 15.9 PR, `Intermediate` ≈ 7.6 PR, `Full Strength` ≈ 0.3 PR). [NeonGammon difficulty presets](docs/reference/playing.md#neongammon-difficulty-presets)
+
+### Removed
+
+- **Retired Stage 11R and experimental Stage 12.** Removed the Stage 11R Rust port, `NEONDOJO_NEONGAMMON_MODEL`, `NEONDOJO_SNAKE_V*_WEIGHTS`, `tools/neongammon/Stage12.command`, and the 5.0.0/4.1.0 fixture generators and archives.
+
 ## [2.12.0] - 2026-12-18
 
 ### Added

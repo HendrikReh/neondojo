@@ -18,7 +18,7 @@ Choose **NeonGammon**, **GNUbg**, or **PureTD** as the bot engine.
 
 | Engine | Playing depths / options | Notes |
 | --- | --- | --- |
-| **NeonGammon** *(default)* | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)**, or 4 difficulty presets | Built into the app (5.0.0 assets). Switching to NeonGammon for a single match defaults to **2-ply**. |
+| **NeonGammon** *(default)* | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)**, or 4 difficulty presets | Built into the app (6.0.0 Stage 13 assets; requires Apple Silicon M2+). Switching to NeonGammon for a single match defaults to **2-ply**. |
 | **GNUbg** | 1–3 ply (default 1-ply) | Runs its own game loop and requires embedded Python. |
 | **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.6). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules. |
 
@@ -31,12 +31,12 @@ In **New match**, selecting **NeonGammon** exposes one-click radio choices for i
 
 | Preset | 5-point PR estimate | Behavior |
 | --- | ---: | --- |
-| **Beginner** | ~20.3 PR | Samples 1-ply checker alternatives and close cube decisions |
-| **Casual** | ~15.8 PR | Samples 1-ply checker alternatives and close cube decisions |
-| **Intermediate** | ~9.3 PR | Samples 1-ply checker alternatives and close cube decisions |
-| **Full Strength** | ~1.0 PR | Stage 11 at **3-ply checker moves** and **2-ply cube decisions** |
+| **Beginner** | ~25.8 PR | Samples Stage 13 1-ply checker alternatives and close cube decisions |
+| **Casual** | ~15.9 PR | Samples Stage 13 1-ply checker alternatives and close cube decisions |
+| **Intermediate** | ~7.6 PR | Samples Stage 13 1-ply checker alternatives and close cube decisions |
+| **Full Strength** | ~0.3 PR | Stage 13 at **3-ply checker moves** and **2-ply cube decisions** |
 
-All four presets were scored on the same 6,912 decisions against the same full-rollout reference ([Five-point preset PR benchmark](../neongammon-native.md#five-point-preset-pr-benchmark)). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Full Strength matches started under earlier 2-ply builds continue at their saved depth on resume.
+All four presets were recalibrated for NeonGammon 6.0.0 Stage 13 on 240 five-point matches against Stage 13 3-ply ([Five-point preset PR benchmark](../neongammon-native.md#five-point-preset-pr-benchmark)). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Full Strength matches started under earlier 2-ply builds continue at their saved depth on resume.
 
 ### Start, resume, or end a match
 

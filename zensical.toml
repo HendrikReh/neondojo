@@ -1,7 +1,7 @@
 [project]
 site_name = "NeonDojo"
 site_url = "https://hendrikreh.github.io/neondojo/"
-site_description = "Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac."
+site_description = "Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac."
 repo_url = "https://github.com/HendrikReh/neondojo"
 repo_name = "HendrikReh/neondojo"
 edit_uri = "edit/main/docs/"
@@ -104,4 +104,4 @@ format = "pymdownx.superfences.fence_code_format"
 social_image = "assets/github-social-preview.png"
 # Shown statically in docs-theme/partials/source.html because the repository is private
 # (unauthenticated GitHub API requests from the browser return 404).
-release_version = "v2.12.0"
+release_version = "v3.0.0"

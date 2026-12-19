@@ -123,7 +123,6 @@ pub(crate) async fn execute(
             beaver: saved.beaver,
             max_cube_value: saved.max_cube_value,
             decision_plies: saved.checker_plies,
-            bearoff_db: saved.bearoff_db,
             trials: u32::try_from(saved.trials)?,
             truncation_plies: saved.truncation_plies.unwrap_or(0),
             seed: saved.stream_seeds[index],

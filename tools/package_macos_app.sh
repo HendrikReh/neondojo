@@ -94,13 +94,13 @@ if [ ! -f "$logo_svg" ]; then
     exit 1
 fi
 
-# NeonGammon runs on the networks and bearoff database extracted from
-# the NeonGammon 5.0.0 wheel. Without --neongammon-assets or
-# NEONDOJO_NEONGAMMON_ASSETS, use the extracted assets in this checkout or a
-# parent checkout (worktrees live under target/worktrees). The app verifies
-# every file against the pinned digests when it loads them.
+# NeonGammon 6.0.0 (Stage 13, DCFN v6.3) runs on sl_s13_cubeful.dcfn extracted
+# from the pinned NeonGammon 6.0.0 wheel (Apple Silicon M2+). Without
+# --neongammon-assets or NEONDOJO_NEONGAMMON_ASSETS, use the extracted assets
+# in this checkout or a parent checkout (worktrees live under target/worktrees).
+# The app verifies the SHA-256 digest when it loads the model.
 neongammon_wheel_assets_candidates=(
-    "local-data/neongammon-5.0.0/assets"
+    "local-data/neongammon-6.0.0/assets"
 )
 if [ -z "$neongammon_assets" ]; then
     search_dir="$root"
@@ -116,16 +116,13 @@ if [ -z "$neongammon_assets" ]; then
     done
 fi
 if [ -n "$neongammon_assets" ]; then
-    shopt -s nullglob
-    neongammon_models=("$neongammon_assets"/models/*.weights.best)
-    shopt -u nullglob
-    if [ "${#neongammon_models[@]}" -eq 0 ] || [ ! -f "$neongammon_assets/data/bearoff_1sided.db" ]; then
-        printf 'Error: %s holds no NeonGammon models/*.weights.best and data/bearoff_1sided.db\n' "$neongammon_assets" >&2
+    if [ ! -s "$neongammon_assets/models/sl_s13_cubeful.dcfn" ]; then
+        printf 'Error: %s holds no NeonGammon models/sl_s13_cubeful.dcfn\n' "$neongammon_assets" >&2
         exit 1
     fi
 else
-    printf 'Note: NeonGammon 5.0.0 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
-    printf 'Extract NeonGammon 5.0.0 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
+    printf 'Note: NeonGammon 6.0.0 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
+    printf 'Extract NeonGammon 6.0.0 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 
 # PureTD runs on two networks and a bearoff table exported from the PureTD
@@ -327,9 +324,8 @@ cp "$logo_svg" "$resources_dir/neondojo-logo.svg"
 cp "$root/LICENSE" "$resources_dir/LICENSE"
 cp "$root/backend/licenses/MPL-2.0.txt" "$resources_dir/MPL-2.0.txt"
 if [ -n "$neongammon_assets" ]; then
-    mkdir -p "$resources_dir/neongammon/models" "$resources_dir/neongammon/data"
-    cp "${neongammon_models[@]}" "$resources_dir/neongammon/models/"
-    cp "$neongammon_assets/data/bearoff_1sided.db" "$resources_dir/neongammon/data/"
+    mkdir -p "$resources_dir/neongammon/models"
+    cp "$neongammon_assets/models/sl_s13_cubeful.dcfn" "$resources_dir/neongammon/models/"
 fi
 if [ -n "$puretd_assets" ]; then
     mkdir -p "$resources_dir/puretd"

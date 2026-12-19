@@ -13,10 +13,10 @@ async fn bundled_engines_report_release_versions() {
     let native = engines.iter().find(|e| e.id == "neongammon").unwrap();
     assert!(native.available, "NeonGammon failed its opening probe");
     let version = native.version.as_deref().unwrap();
-    assert!(version.starts_with("NeonGammon 5.0.0;"), "{version}");
+    assert!(version.starts_with("NeonGammon 6.0.0;"), "{version}");
     let fork = native.fork.as_ref().unwrap();
     assert_eq!(fork.repository, "HendrikReh/neongammon");
-    assert_eq!(fork.revision, "4433ebe17ac9bf73a24a20a964ca0ec5c3d98d2f");
+    assert_eq!(fork.revision, "912ddcd09910e435c551923c7634f79216aeca1e");
 }
 
 /// Run this release-mode integration binary outside the app, without overrides.

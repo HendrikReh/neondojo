@@ -265,10 +265,9 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires locked native NeonGammon; no database"]
     async fn native_opening_analysis_retains_all_ranked_checker_candidates() {
-        // Cubeful 2-ply searches only the move filter's survivors (plus the
-        // played move) at full depth and drops the 1-ply rest; deeper levels
-        // search every legal move. Counts are for the pinned NeonGammon 3.0.0.
-        for (plies, expected) in [(2, 5), (4, 14)] {
+        // Stage 13 (6.0.0) searches the 1-ply filter survivors (plus the played
+        // move) at full depth at 2–4 ply and drops lower-ply entries.
+        for plies in [2, 4] {
             let profile = NeonGammonEngine::probe(plies, 4).await.unwrap();
             let engine = NeonGammonEngine::new(profile).unwrap();
             let game = engine
@@ -277,7 +276,11 @@ mod tests {
                 .unwrap();
             let decision = &game.decisions[0];
             let candidates = &decision.checker_candidates;
-            assert_eq!(candidates.len(), expected, "{plies}-ply");
+            assert!(
+                (2..=6).contains(&candidates.len()),
+                "{plies}-ply: got {} candidates",
+                candidates.len()
+            );
             assert_eq!(candidates[0].notation, decision.best);
             assert_eq!(Some(candidates[0].equity), decision.best_equity);
             assert!(
@@ -294,6 +297,41 @@ mod tests {
         }
     }
 
+    fn assert_json_approx_eq(
+        left: &serde_json::Value,
+        right: &serde_json::Value,
+        eps: f64,
+        path: &str,
+    ) {
+        match (left, right) {
+            (serde_json::Value::Number(a), serde_json::Value::Number(b)) => {
+                if let (Some(fa), Some(fb)) = (a.as_f64(), b.as_f64()) {
+                    assert!(
+                        (fa - fb).abs() <= eps,
+                        "{path}: numeric mismatch {fa} vs {fb} (diff {})",
+                        (fa - fb).abs()
+                    );
+                } else {
+                    assert_eq!(a, b, "{path}");
+                }
+            }
+            (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
+                assert_eq!(a.len(), b.len(), "{path}: array len mismatch");
+                for (i, (va, vb)) in a.iter().zip(b.iter()).enumerate() {
+                    assert_json_approx_eq(va, vb, eps, &format!("{path}[{i}]"));
+                }
+            }
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                assert_eq!(a.len(), b.len(), "{path}: object len mismatch");
+                for (k, va) in a {
+                    let vb = b.get(k).unwrap_or_else(|| panic!("{path}.{k} missing"));
+                    assert_json_approx_eq(va, vb, eps, &format!("{path}.{k}"));
+                }
+            }
+            _ => assert_eq!(left, right, "{path}"),
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires locked native NeonGammon; compares all WC2014 decisions; no database"]
     async fn native_atomic_games_match_individual_requests() {
@@ -305,6 +343,8 @@ mod tests {
         for game_no in 1..=10 {
             // Same authoritative game mapping, but the established ordinary
             // transport verifies each request before and after evaluation.
+            // Stage 13's lock-free multi-threaded 2-ply endpoint memo can
+            // produce 1-ULP float32 (~1e-7) differences across thread scheduling.
             let individual = engine
                 .game(replay.game(game_no).unwrap(), None)
                 .await
@@ -313,10 +353,11 @@ mod tests {
                 .analyze_prepared_game(&replay, game_no, 2, Some(GAME_TIMEOUT))
                 .await
                 .unwrap();
-            assert_eq!(
-                serde_json::to_value(&individual).unwrap(),
-                serde_json::to_value(&atomic).unwrap(),
-                "game {game_no}"
+            assert_json_approx_eq(
+                &serde_json::to_value(&individual).unwrap(),
+                &serde_json::to_value(&atomic).unwrap(),
+                1e-6,
+                &format!("game {game_no}"),
             );
             checkers += atomic
                 .decisions

@@ -339,7 +339,7 @@ pub struct LuckStats {
     pub total_opponent_rolls: u64,
     /// Net luck per 100 evaluated rolls across all points.
     pub luck_per_100_rolls: Option<f64>,
-    /// How the luck was calculated, such as `neongammon_5.0.0_1ply_v1`.
+    /// How the luck was calculated, such as `neongammon_6.0.0_1ply_v1`.
     pub method: &'static str,
 }
 

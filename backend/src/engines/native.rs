@@ -1,10 +1,10 @@
-//! NeonGammon in process: the Rust port of release 5.0.0
+//! NeonGammon in process: NeonGammon 6.0.0 (`Stage 13`, `DCFN v6.3`)
 //! (`neongammon-engine`) answering typed worker requests from `process.rs` for
 //! the engine `neongammon`.
 //!
-//! The networks and the bearoff database are loaded once from the bundled
-//! assets and verified against the pinned digests; they stay in memory, so
-//! there are no installation files to watch between requests.
+//! `models/sl_s13_cubeful.dcfn` is loaded once from the bundled assets,
+//! verified against the pinned SHA-256 digest after checking Apple Silicon M2+
+//! (`ARMv8.6-A i8mm`) CPU support, and kept in memory.
 
 use super::neongammon::{
     CheckerScope, CubeScope, NeonGammonCheckerCandidate, NeonGammonCubeDecision,
@@ -20,133 +20,26 @@ use anyhow::{Context as _, Result, bail, ensure};
 use neongammon_engine::board::{Board, STARTING_BOARD, is_race};
 use neongammon_engine::cube::CubeOwner;
 use neongammon_engine::moves::possible_boards;
-use neongammon_engine::nn::nested_probs;
 use neongammon_engine::{
     Assets, CubeContext, Difficulty, DifficultyPolicy, Engine, MatchInfo, RolloutConfig,
-    RolloutControl, ScoredMove, SnakeCheckpoint, move_notation,
+    RolloutControl, ScoredMove, check_cpu_support, move_notation, nested_probs,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The NeonGammon release the port reproduces.
-pub(crate) const PACKAGE_VERSION: &str = "5.0.0";
-
-/// The version identifies the playing policy. Variants with identical weights
-/// share the asset cache and fingerprint.
-pub(super) struct Stage12 {
-    pub name: &'static str,
-    pub version: &'static str,
-    checkpoint: Option<SnakeCheckpoint>,
-    review: bool,
-}
-
-const CASH_VERSION: &str = "5.0.0+stage12.6.cash";
-
-pub(super) const STAGE12_MODELS: [Stage12; 11] = [
-    Stage12 {
-        name: "stage12-cash",
-        version: CASH_VERSION,
-        checkpoint: None,
-        review: false,
-    },
-    Stage12 {
-        name: "stage12",
-        version: "5.0.0+stage12.1",
-        checkpoint: None,
-        review: false,
-    },
-    Stage12 {
-        name: "stage12-check",
-        version: "5.0.0+stage12.1.check",
-        checkpoint: None,
-        review: true,
-    },
-    Stage12 {
-        name: "stage12-snake-v2",
-        version: "5.0.0+stage12.2",
-        checkpoint: Some(SnakeCheckpoint::V2),
-        review: false,
-    },
-    Stage12 {
-        name: "stage12-snake-v2-check",
-        version: "5.0.0+stage12.2.check",
-        checkpoint: Some(SnakeCheckpoint::V2),
-        review: true,
-    },
-    Stage12 {
-        name: "stage12-snake-v3",
-        version: "5.0.0+stage12.3",
-        checkpoint: Some(SnakeCheckpoint::V3),
-        review: false,
-    },
-    Stage12 {
-        name: "stage12-snake-v3-check",
-        version: "5.0.0+stage12.3.check",
-        checkpoint: Some(SnakeCheckpoint::V3),
-        review: true,
-    },
-    Stage12 {
-        name: "stage12-snake-v4",
-        version: "5.0.0+stage12.4",
-        checkpoint: Some(SnakeCheckpoint::V4),
-        review: false,
-    },
-    Stage12 {
-        name: "stage12-snake-v4-check",
-        version: "5.0.0+stage12.4.check",
-        checkpoint: Some(SnakeCheckpoint::V4),
-        review: true,
-    },
-    Stage12 {
-        name: "stage12-snake-v5",
-        version: "5.0.0+stage12.5",
-        checkpoint: Some(SnakeCheckpoint::V5),
-        review: false,
-    },
-    Stage12 {
-        name: "stage12-snake-v5-check",
-        version: "5.0.0+stage12.5.check",
-        checkpoint: Some(SnakeCheckpoint::V5),
-        review: true,
-    },
-];
-
-impl Stage12 {
-    pub(super) fn by_version(version: &str) -> Option<&'static Self> {
-        STAGE12_MODELS.iter().find(|m| m.version == version)
-    }
-
-    pub(super) fn fingerprint(&self) -> &'static str {
-        static BASE: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(Assets::stage12_fingerprint);
-        static V2: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V2));
-        static V3: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V3));
-        static V4: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V4));
-        static V5: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(|| Assets::stage12_snake_fingerprint(SnakeCheckpoint::V5));
-        match self.checkpoint {
-            None => &BASE,
-            Some(SnakeCheckpoint::V2) => &V2,
-            Some(SnakeCheckpoint::V3) => &V3,
-            Some(SnakeCheckpoint::V4) => &V4,
-            Some(SnakeCheckpoint::V5) => &V5,
-        }
-    }
-}
+/// The NeonGammon release integrated in process.
+pub(crate) const PACKAGE_VERSION: &str = "6.0.0";
 
 /// Overrides where the assets are found.
 pub(crate) const ASSETS_ENV: &str = "NEONDOJO_NEONGAMMON_ASSETS";
 /// The assets inside `NeonDojo.app/Contents/Resources`.
 const BUNDLED_ASSETS: &str = "neongammon";
-/// The extracted 5.0.0 assets in a development checkout.
-const CHECKOUT_ASSETS: &[&str] = &["local-data/neongammon-5.0.0/assets"];
+/// The extracted 6.0.0 assets in a development checkout.
+const CHECKOUT_ASSETS: &[&str] = &["local-data/neongammon-6.0.0/assets"];
 const TOP_TWO_GAP: f64 = 0.010;
-const PROBABILITY_EPSILON: f64 = 1e-7;
+const PROBABILITY_EPSILON: f64 = 1e-6;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(400);
 const MAX_BATCH_ROWS: usize = 64;
 
@@ -177,56 +70,26 @@ pub(crate) fn assets_dir() -> Option<PathBuf> {
 }
 
 static ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
-static STAGE12_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
-static SNAKE_V2_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
-static SNAKE_V3_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
-static SNAKE_V4_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
-static SNAKE_V5_ASSETS: Mutex<Option<Arc<Assets>>> = Mutex::new(None);
 
-/// The verified assets, loaded on first use. A failed load is not kept, so
-/// installing the assets later needs no restart.
+/// The verified Stage 13 assets, loaded on first use. A failed load is not
+/// kept, so installing the assets later needs no restart.
 pub(crate) fn assets() -> Result<Arc<Assets>> {
     assets_for(PACKAGE_VERSION)
 }
 
 fn assets_for(version: &str) -> Result<Arc<Assets>> {
-    let model = Stage12::by_version(version);
-    let cache = match model {
-        Some(m) => match m.checkpoint {
-            None => &STAGE12_ASSETS,
-            Some(SnakeCheckpoint::V2) => &SNAKE_V2_ASSETS,
-            Some(SnakeCheckpoint::V3) => &SNAKE_V3_ASSETS,
-            Some(SnakeCheckpoint::V4) => &SNAKE_V4_ASSETS,
-            Some(SnakeCheckpoint::V5) => &SNAKE_V5_ASSETS,
-        },
-        None if version == PACKAGE_VERSION => &ASSETS,
-        None => bail!("Unsupported NeonGammon version {version}"),
-    };
-    let mut cached = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if version != PACKAGE_VERSION {
+        bail!("Unsupported NeonGammon version {version}");
+    }
+    check_cpu_support()?;
+    let mut cached = ASSETS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(assets) = cached.as_ref() {
         return Ok(assets.clone());
     }
     let dir = assets_dir().context(
         "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS",
     )?;
-    let loaded = if let Some(model) = model {
-        let home = super::puretd_home().context("Stage 12 requires the bundled PureTD assets")?;
-        if let Some(checkpoint) = model.checkpoint {
-            let variable = match checkpoint {
-                SnakeCheckpoint::V2 => "NEONDOJO_SNAKE_V2_WEIGHTS",
-                SnakeCheckpoint::V3 => "NEONDOJO_SNAKE_V3_WEIGHTS",
-                SnakeCheckpoint::V4 => "NEONDOJO_SNAKE_V4_WEIGHTS",
-                SnakeCheckpoint::V5 => "NEONDOJO_SNAKE_V5_WEIGHTS",
-            };
-            let weights = std::env::var_os(variable)
-                .with_context(|| format!("Set {variable} to the pinned Snake checkpoint"))?;
-            Assets::load_stage12_snake(&dir, &home, checkpoint, Path::new(&weights))
-        } else {
-            Assets::load_stage12(&dir, &home)
-        }
-    } else {
-        Assets::load(&dir)
-    };
+    let loaded = Assets::load(&dir);
     let assets = Arc::new(loaded.with_context(|| {
         format!(
             "Cannot load NeonGammon {version} assets from {}",
@@ -256,9 +119,7 @@ fn process_cpu_us() -> u64 {
 }
 
 /// Five values within float32 rounding of `[0, 1]`, clamped, nested and widened
-/// to six. The engine reports raw network values; NeonGammon caps gammons by
-/// wins and backgammons by gammons, which a bearing-off position with a tiny
-/// loss chance needs.
+/// to six.
 fn probabilities(values: [f64; 5]) -> Result<Vec<f64>> {
     let values = nested_probs(values);
     ensure!(
@@ -308,49 +169,9 @@ fn cube_context(ctx: &context::Context) -> Result<CubeContext> {
         jacoby: ctx.jacoby,
         beaver: ctx.beaver,
         max_cube_value: ctx.max_cube_value,
+        gammonless: false,
     })
 }
-
-// This is an offer policy at the root, never a change to a search leaf or a response.
-// Only the unturned, direct Jacoby leaf has the +1 bound used by the frozen study.
-fn centered_cash(
-    profile: &NeonGammonSnapshot,
-    request: &CubeRequest,
-    cube: &CubeContext,
-    d: &neongammon_engine::CubeDecision,
-) -> Option<crate::match_analysis::JacobyCash> {
-    let centered = CubeContext {
-        beaver: false,
-        ..Default::default()
-    };
-    if profile.package_version != CASH_VERSION
-        || profile.plies != 1
-        || request.context.pending_double
-        || *cube != centered
-        || d.should_double
-        || d.should_take
-        || d.equity_dt <= d.equity_dp
-        || d.equity_nd < d.equity_dp
-        || !d.equity_nd.is_finite()
-        || request.board == STARTING_BOARD
-        || neongammon_engine::board::check_game_over(&request.board)
-            != neongammon_engine::GameResult::NotOver
-        || !(1..=16).contains(
-            &neongammon_engine::routing::RoutingManifest::stage11_phased().select(&request.board),
-        )
-    {
-        return None;
-    }
-    Some(crate::match_analysis::JacobyCash {
-        raw_no_double: f64::from(d.equity_nd),
-        double_take: f64::from(d.equity_dt),
-    })
-}
-
-#[cfg(test)]
-mod cash_strength;
-#[cfg(test)]
-mod cash_tests;
 
 fn engine_difficulty(difficulty: NeonGammonDifficulty) -> Difficulty {
     match difficulty {
@@ -374,17 +195,13 @@ struct CheckerInput {
 pub(super) struct Runtime {
     profile: NeonGammonSnapshot,
     fingerprint: String,
-    /// The analyzer's networks with the bearoff database, searching on the
-    /// profile's threads (the CPU seats each exchange reserves).
     engine: Engine,
-    /// The networks alone, for rollouts without the database.
-    plain: Engine,
     batch_active: bool,
 }
 
 impl Runtime {
-    /// Verify the profile and assets, then evaluate the opening 31 at the
-    /// profile's depth.
+    /// Verify M2+ CPU support, profile, and assets, then evaluate the opening 31
+    /// at the profile's depth.
     pub(super) fn initialize(profile: &NeonGammonSnapshot) -> Result<(Self, Identity)> {
         ensure!(
             (1..=4).contains(&profile.plies) && profile.threads >= 2,
@@ -400,9 +217,8 @@ impl Runtime {
             profile: profile.clone(),
             fingerprint,
             engine: assets
-                .engine(true)
+                .engine()
                 .with_search_threads(profile.threads as usize)?,
-            plain: assets.engine(false),
             batch_active: false,
         };
         let opening = CheckerInput {
@@ -527,7 +343,7 @@ impl Runtime {
         })
     }
 
-    /// The analyzer's `checker_play` with the scope's forced boards.
+    /// Stage 13 `checker_play` with the scope's forced boards.
     fn checker_moves(&self, input: &CheckerInput) -> Result<Vec<ScoredMove>> {
         let [d1, d2] = input.dice;
         let force: Vec<Board> = if input.all_legal {
@@ -617,26 +433,6 @@ impl Runtime {
         self.checker_output(&input, moves)
     }
 
-    // Only the offer in actual play can be vetoed. Fixed-depth analysis,
-    // take/drop and resignation valuations keep their requested search.
-    fn reviewed_offer(
-        &self,
-        board: &Board,
-        ctx: &context::Context,
-        cube: &CubeContext,
-        decision: neongammon_engine::CubeDecision,
-    ) -> Result<neongammon_engine::CubeDecision> {
-        if !ctx.pending_double
-            && Stage12::by_version(&self.profile.package_version).is_some_and(|m| m.review)
-            && let Some(check) =
-                self.engine
-                    .review_snake_double(board, cube, decision.should_double)?
-        {
-            return Ok(check.decision);
-        }
-        Ok(decision)
-    }
-
     fn cube(&self, request: &CubeRequest) -> Result<Response> {
         validate_board(&request.board)?;
         let cube = cube_context(&request.context)?;
@@ -647,18 +443,8 @@ impl Runtime {
         let action = self
             .engine
             .cube_action(&request.board, &cube, self.plies())?;
-        let d = if matches!(request.scope, CubeScope::Decision) && self.plies() == 2 {
-            self.reviewed_offer(&request.board, &request.context, &cube, action.decision)?
-        } else {
-            action.decision
-        };
-        let jacoby_cash = centered_cash(&self.profile, request, &cube, &d);
-        let nd = if jacoby_cash.is_some() {
-            d.equity_dp
-        } else {
-            d.equity_nd
-        };
-        let equities = [nd, d.equity_dt, d.equity_dp].map(f64::from);
+        let d = action.decision;
+        let equities = [d.equity_nd, d.equity_dt, d.equity_dp].map(f64::from);
         if matches!(request.scope, CubeScope::Decision) {
             ensure!(
                 equities
@@ -669,7 +455,7 @@ impl Runtime {
                 request.board
             );
             return Ok(Response::CubeDecision(NeonGammonCubeDecision {
-                jacoby_cash,
+                jacoby_cash: None,
                 no_double: equities[0],
                 take: equities[1],
                 pass: equities[2],
@@ -684,7 +470,7 @@ impl Runtime {
             "Non-finite cube equity"
         );
         Ok(Response::CubeEvaluation(NeonGammonCubeEvaluation {
-            jacoby_cash,
+            jacoby_cash: None,
             no_double: equities[0],
             take: equities[1],
             pass: equities[2],
@@ -704,12 +490,12 @@ impl Runtime {
             .iter()
             .map(|row| self.checker_input(row))
             .collect::<Result<Vec<_>>>()?;
-        self.engine
-            .map_on_search_threads(&inputs, |input| {
+        inputs
+            .iter()
+            .map(|input| {
                 let moves = self.checker_moves(input)?;
                 self.checker_output(input, moves)
             })
-            .into_iter()
             .collect()
     }
 
@@ -729,12 +515,11 @@ impl Runtime {
             validate_board(&row.board)?;
             cube_context(&row.context)?;
         }
-        self.engine
-            .map_on_search_threads(rows, |row| match self.cube(row)? {
+        rows.iter()
+            .map(|row| match self.cube(row)? {
                 Response::CubeEvaluation(eval) => Ok(eval),
                 _ => bail!("Invalid cube evaluation batch"),
             })
-            .into_iter()
             .collect()
     }
 
@@ -770,13 +555,8 @@ impl Runtime {
         let cube = cube_context(&request.context)?;
         let mut policy = self.opponent_policy(request.difficulty, request.seed)?;
         let decision = policy.cube_decision(&self.engine, &request.board, &cube)?;
-        let offer = if request.difficulty == NeonGammonDifficulty::FullStrength {
-            self.reviewed_offer(&request.board, &request.context, &cube, decision)?
-        } else {
-            decision
-        };
         Ok(NeonGammonOpponentCube {
-            should_double: offer.should_double,
+            should_double: decision.should_double,
             should_take: decision.should_take,
         })
     }
@@ -802,7 +582,6 @@ impl Runtime {
                 .context("NeonGammon returned no checker candidates")?
                 .cubeful_equity
         } else {
-            // Only the no-double equity matters.
             f64::from(
                 self.engine
                     .cube_action(&request.board, &cube, self.plies())?
@@ -810,15 +589,13 @@ impl Runtime {
                     .equity_nd,
             )
         };
-        // The offered single, gammon or backgammon as a finished game; gammon
-        // checkers stand on point 7, outside the bearoff database.
+        // The offered single, gammon or backgammon as a finished game.
         let mut terminal: Board = [0; 26];
         terminal[match request.level {
             3 => 25,
             2 => 7,
             _ => 6,
         }] = if request.level == 1 { 1 } else { 15 };
-        // `post_move_analytics` keeps its default beaver flag.
         let offered = self.engine.post_move(
             &terminal,
             &CubeContext {
@@ -867,24 +644,17 @@ impl Runtime {
             "Invalid fixed rollout settings"
         );
         let cubeful = request.cube_enabled;
-        let engine = if request.bearoff_db {
-            &self.engine
-        } else {
-            &self.plain
-        };
         let config = RolloutConfig {
             trials: request.trials as usize,
             truncation_depth: request.truncation_plies as usize,
             decision_ply: request.decision_plies as u8,
             truncation_ply: request.decision_plies as u8,
             late_ply: request.decision_plies as u8,
-            cubeful_trial_moves: cubeful,
+            late_threshold: if request.truncation_plies == 0 { 20 } else { 1 },
             seed: request.seed,
             threads: self.profile.threads as usize,
-            ..RolloutConfig::default()
         };
         let mut cube = cube_context(&request.context)?;
-        // With doubling disabled the cap is inert.
         cube.beaver = request.beaver;
         cube.max_cube_value = if cubeful { request.max_cube_value } else { 0 };
         let may_beaver = cubeful
@@ -917,7 +687,7 @@ impl Runtime {
             cancel: Some(cancel),
         };
         let (equities, errors, probs) = if request.checker {
-            let r = engine.rollout_post_move(
+            let r = self.engine.rollout_post_move(
                 &request.board,
                 cubeful.then_some(&cube),
                 &config,
@@ -929,7 +699,9 @@ impl Runtime {
                 (vec![r.cubeless_equity], vec![Some(r.cubeless_se)], r.probs)
             }
         } else {
-            let r = engine.rollout_cube_action(&request.board, &cube, &config, &control)?;
+            let r = self
+                .engine
+                .rollout_cube_action(&request.board, &cube, &config, &control)?;
             let d = r.decision;
             let mut equities = vec![
                 f64::from(d.equity_nd),

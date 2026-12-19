@@ -5,7 +5,7 @@
 #   tools/verify_local.sh --in-place      verify this checkout, uncommitted changes included
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
-#   tools/verify_local.sh --neongammon    run NeonGammon on the pinned 5.0.0 assets
+#   tools/verify_local.sh --neongammon    run NeonGammon on the pinned 6.0.0 assets
 #   tools/verify_local.sh --tachiai       check TachiAI against BGBlitz's results; none may be skipped
 #   tools/verify_local.sh --release       verify, build and archive the desktop app and the handbook
 #
@@ -96,6 +96,32 @@ else
       mv "$staged" "$parent/puretd"
     fi
   fi
+  if git -C "$main" cat-file -e "$commit:tools/neongammon/revision" 2>/dev/null; then
+    ng_pin=$(git -C "$main" show "$commit:tools/neongammon/revision")
+    [[ "$ng_pin" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid NeonGammon revision" >&2; exit 1; }
+    ng_parent="$main/target/worktrees/neongammon-$ng_pin"
+    mkdir -p "$ng_parent"
+    ng_repo=""
+    for cand in "$checkout/../neongammon" "$checkout/../bgsage" "$main/../neongammon" "$main/../bgsage"; do
+      if [ -e "$cand/.git" ]; then
+        ng_repo="$cand"
+        break
+      fi
+    done
+    if [ -z "$ng_repo" ] || ! git -C "$ng_repo" cat-file -e "$ng_pin^{commit}" 2>/dev/null; then
+      echo "Fetch NeonGammon revision $ng_pin in ../neongammon or ../bgsage before verifying." >&2
+      exit 1
+    fi
+    ng_staged=$(mktemp -d "$ng_parent/source.XXXXXX")
+    git -C "$ng_repo" archive "$ng_pin" cpp LICENSE | tar -xf - -C "$ng_staged"
+    if [ -e "$ng_parent/neongammon" ] || [ -L "$ng_parent/neongammon" ]; then
+      diff -qr "$ng_staged" "$ng_parent/neongammon"
+      rm -rf -- "$ng_staged"
+    else
+      mv "$ng_staged" "$ng_parent/neongammon"
+    fi
+    export NEONDOJO_NEONGAMMON_SRC="$ng_parent/neongammon"
+  fi
   if [ ! -e "$root/.git" ]; then
     git -C "$main" worktree add --detach "$root" "$commit" >/dev/null
   fi
@@ -174,14 +200,14 @@ prepare_neongammon() {
     fi
   fi
   export NEONDOJO_NEONGAMMON_ASSETS="$assets"
-  export NEONGAMMON_MODELS_DIR="$assets/models" NEONGAMMON_MAX_PLIES=4
 }
 
 check_neongammon() {
+  cargo test --locked --release -p neongammon-engine --test stage13
   cargo test --locked --release -p neondojo --test library_facade -- \
     neongammon::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
   cargo test --locked --release -p neondojo --lib -- \
-    engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
+    engines::process::native_tests::native_stage13_exercises_checker_cube_presets_and_rollouts --exact --ignored
   env RUST_MIN_STACK=16777216 \
     cargo test --locked --release -p neondojo --lib \
     runtime::tests::a_library_worker_runs_ -- --ignored --test-threads=1

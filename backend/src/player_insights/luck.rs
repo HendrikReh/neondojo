@@ -9,9 +9,9 @@
 //! equity, the unit of equity losses; a game played without the cube uses
 //! cubeless values.
 //!
-//! Rolls NeonGammon cannot evaluate, such as scores beyond 25-away, are left
-//! out and counted. A match's luck is stored with the record revision it was
-//! calculated from, so a changed match is calculated again.
+//! Rolls NeonGammon cannot evaluate are left out and counted. A match's luck
+//! is stored with the record revision it was calculated from, so a changed
+//! match is calculated again.
 use super::{PlayerStatsQuery, ROLLS, roll_index, sqlite};
 use crate::{
     api::{ApiError, AppState},
@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 /// The calculation stored with each result. Change it when the definition
 /// or the engine's values change, so stored luck is calculated again.
-pub const METHOD: &str = "neongammon_5.0.0_1ply_v1";
+pub const METHOD: &str = "neongammon_6.0.0_1ply_v1";
 /// Matches one request calculates at most.
 pub const MAX_BATCH: usize = 20;
 
@@ -96,6 +96,7 @@ fn cube_context(context: &Context, cube_enabled: bool) -> Result<CubeContext> {
         beaver: false,
         // A dead cube makes NeonGammon use cubeless values.
         max_cube_value: if cube_enabled { 0 } else { context.cube_value },
+        gammonless: false,
     })
 }
 
@@ -382,10 +383,9 @@ pub(crate) async fn calculate_match_luck_service(
     };
     let assets = crate::engines::neongammon_assets()
         .map_err(|error| DomainError::unavailable(format!("{error:#}")))?;
-    let computed =
-        tokio::task::spawn_blocking(move || match_luck(&assets.engine(true), &match_rolls))
-            .await
-            .map_err(anyhow::Error::from)??;
+    let computed = tokio::task::spawn_blocking(move || match_luck(&assets.engine(), &match_rolls))
+        .await
+        .map_err(anyhow::Error::from)??;
     let computed = library
         .write(move |tx| commit_calculated_luck(tx, match_id, revision, computed))
         .await?;
@@ -448,7 +448,7 @@ pub(crate) async fn calculate_service(
         let Some(assets) = assets.clone() else {
             break;
         };
-        let luck = tokio::task::spawn_blocking(move || match_luck(&assets.engine(true), &rolls))
+        let luck = tokio::task::spawn_blocking(move || match_luck(&assets.engine(), &rolls))
             .await
             .map_err(anyhow::Error::from)??;
         let stored = library
@@ -520,7 +520,7 @@ mod tests {
             eprintln!("NeonGammon assets not installed: opening luck check skipped");
             return;
         };
-        let engine = assets.engine(true);
+        let engine = assets.engine();
         let equities = roll_equities(
             &engine,
             &neongammon_engine::STARTING_BOARD,

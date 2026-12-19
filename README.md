@@ -2,7 +2,7 @@
   <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study + play" width="100%">
 </h1>
 
-**[Download NeonDojo 2.12.0](https://github.com/HendrikReh/neondojo/releases/tag/v2.12.0)** ·
+**[Download NeonDojo 3.0.0](https://github.com/HendrikReh/neondojo/releases/tag/v3.0.0)** ·
 [Player handbook](https://hendrikreh.github.io/neondojo/) ·
 [Try the opening 3–1](#analyze-your-first-match) ·
 [What’s new](CHANGELOG.md) ·
@@ -13,7 +13,9 @@
 checker play or cube decision, then practice it as a flashcard. You can try
 two moves side by side and give your opponent the same roll on both boards.
 
-**Apple Silicon · macOS 14 or later · English and German**
+**Apple Silicon M2+ · macOS 14 or later · English and German**
+
+> **Apple M1 incompatibility:** NeonDojo integrates NeonGammon 6.0.0 (`Stage 13`, `DCFN v6.3`), whose native INT8/FP16 kernels require **Apple Silicon M2 or later** (`ARMv8.6-A` `i8mm`). Apple M1 (`ARMv8.5-A`) is not supported; M1 users should stay on [NeonDojo 2.12.0](https://github.com/HendrikReh/neondojo/releases/tag/v2.12.0) (NeonGammon 5.0.0).
 
 [![Tutor mode shows White’s legal plays for a 6–1 against NeonGammon](docs/user-guide/images/playing-match.webp)](docs/user-guide/images/playing-match.webp)
 
@@ -21,9 +23,9 @@ two moves side by side and give your opponent the same roll on both boards.
 
 ## Quick start
 
-[Download the Apple Silicon ZIP](https://github.com/HendrikReh/neondojo/releases/download/v2.12.0/NeonDojo-2.12.0-3ac2c3c6c745-arm64.zip) · [SHA-256 checksums](https://github.com/HendrikReh/neondojo/releases/download/v2.12.0/SHA256SUMS)
+[Download the Apple Silicon M2+ ZIP](https://github.com/HendrikReh/neondojo/releases/tag/v3.0.0) · [SHA-256 checksums](https://github.com/HendrikReh/neondojo/releases/download/v3.0.0/SHA256SUMS)
 
-NeonDojo 2.12.0 is signed with Developer ID and notarized by Apple.
+NeonDojo 3.0.0 is signed with Developer ID and notarized by Apple.
 Unzip it and move **NeonDojo.app** to **Applications** before opening it.
 On first launch, keep **Standard** selected and click **Continue**.
 The app includes NeonGammon and PureTD. You can play and analyze locally
@@ -117,8 +119,8 @@ The native GPUI app runs its Rust backend and SQLite library in process.
 For a source build, install Rust and Xcode with the Metal toolchain
 (`xcrun -f metal`). From the repository root, prepare the dependencies once.
 
-1. Place [PureTD v0.1.6](https://github.com/HendrikReh/puretd/releases/tag/v0.1.6) at `../puretd`. Both the backend and the NeonGammon engine require its Rust crates at the [pinned revision](tools/puretd/revision).
-2. [Extract the verified NeonGammon 5.0.0 wheel](docs/neongammon-native.md#download-and-extract-the-verified-wheel) under `local-data/`.
+1. Place [PureTD v0.1.6](https://github.com/HendrikReh/puretd/releases/tag/v0.1.6) at `../puretd` (pinned in [`tools/puretd/revision`](tools/puretd/revision)) and [NeonGammon v6.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0) at `../neongammon` or `../bgsage` (pinned in [`tools/neongammon/revision`](tools/neongammon/revision)).
+2. [Extract the verified NeonGammon 6.0.0 wheel](docs/neongammon-native.md#download-and-extract-the-verified-wheel) under `local-data/neongammon-6.0.0/`.
 3. To include PureTD at runtime, place its [exported assets and license](docs/reference/settings.md#puretd) in `local-data/puretd/` or set `NEONDOJO_PURETD_HOME`.
 
 ```sh
@@ -145,42 +147,20 @@ Development launches can also use a checkout `.env`.
 
 | Variable | Use |
 | --- | --- |
-| `NEONDOJO_NEONGAMMON_ASSETS` | Override the bundled Stage 11R networks and one-sided bearoff database. |
-| `NEONDOJO_NEONGAMMON_MODEL` | Default to `stage11r` or opt into `stage12` at launch for new profiles. Saved jobs and sessions keep their original model. |
+| `NEONDOJO_NEONGAMMON_SRC` | Override the sibling `HendrikReh/neongammon` v6.0.0 C++ checkout (`../neongammon` or `../bgsage`) at build time. |
+| `NEONDOJO_NEONGAMMON_ASSETS` | Override the bundled Stage 13 (`models/sl_s13_cubeful.dcfn`) asset directory. |
 | `NEONDOJO_PURETD_HOME` | Point to the two 5L-Wide networks and `bg_bearoff_c.bin`. |
 | `GNUBG_BIN` | Set a fallback GNUbg executable until a path is saved in Settings. |
 | `NEONDOJO_ANKI_CONNECT_KEY` | Provide the local AnkiConnect key if required. |
 | `OPENAI_API_KEY`<br>`NEONDOJO_ASSESSMENT_MODEL`<br>`NEONDOJO_ASSESSMENT_REASONING_EFFORT` | Supply fallback [AI provider settings](docs/reference/settings.md#ai-provider). |
 
-### Try NeonGammon Stage 12 from source
+### NeonGammonSuite
 
-**Stage 11R is the default.** [Stage 12](docs/neongammon-native.md#experimental-stage-12)
-combines PureTD’s networks and bearoff table with NeonGammon’s Snake specialist,
-search and cube rules. Selecting **PureTD** still runs the separate PureTD engine.
-
-Build with both sets of assets. Open [Stage12.command](tools/neongammon/Stage12.command)
-in Finder, select **NeonGammon** and look for `5.0.0+stage12.1` in **About NeonDojo**.
-The launcher stores temporary settings and a disposable library in
-`target/stage12/preview`. Cleaning `target/` removes both. Open the app normally
-to return to Stage 11R.
-
-### NeonGammonSuite training
-
-[PureTD](https://hendrikreh.github.io/puretd/) trains the networks.
-[NeonGammon](https://hendrikreh.github.io/neongammon/) supplies the reference
-engine and specialists. NeonDojo validates their combined behavior in play and analysis.
+[PureTD](https://hendrikreh.github.io/puretd/) trains neural networks.
+[NeonGammon](https://hendrikreh.github.io/neongammon/) (`v6.0.0`, Stage 13 `DCFN v6.3`) supplies the built-in direct-cubeful engine. NeonDojo integrates both for play, analysis, and study on Apple Silicon M2+.
 Use the [shared experiment register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md)
 and [reserve the Mac](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac)
-before a heavy run.
-
-The [independent checker benchmark](docs/neongammon-native.md#stage-121-independent-checker-benchmark)
-reports **0.670 PR** for Stage 12.1 (95% interval 0.629–0.712) on 31,365 raw
-1-ply decisions from 800 games. GNUbg scored each legal play at its native
-2-ply. The sample contained no Snake positions.
-See the [specialist tests](docs/neongammon-native.md#stage-122-contact-experiment),
-[contact and Snake studies](docs/development/stage126.md) and
-[centered Jacoby cube experiments](docs/development/stage12-centered.md)
-for those separate questions.
+before a heavy training or benchmark run.
 
 <a id="start-by-role"></a>
 
@@ -189,7 +169,7 @@ for those separate questions.
 - **Players** · [Illustrated handbook](https://hendrikreh.github.io/neondojo/) · [Shortcuts and help](docs/user-guide/reference-and-help.md) · [Feature reference](docs/index.md#feature-reference)
 - **Testers** · [Manual checks](docs/testing/README.md) · [Automated tests and packaging](docs/development/testing.md) · [Import checks](docs/import-corpus-results.md)
 - **Developers** · [Architecture and storage](docs/development/architecture.md) · [Backend API](docs/development/api.md) · [Native engine](docs/neongammon-native.md) · [Contributor guidance](AGENTS.md)
-- **Researchers** · [Suite knowledge base](knowledge/index.md) · [Engine duels](docs/engine-duel-cpu-budget.md) · [Stage 12 protocol](docs/neongammon-native.md#reproduce-the-stage-12-comparison)
+- **Researchers** · [Suite knowledge base](knowledge/index.md) · [Engine duels](docs/engine-duel-cpu-budget.md) · [NeonGammon 6.0.0 engine](docs/neongammon-native.md)
 
 ## License
 

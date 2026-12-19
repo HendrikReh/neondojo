@@ -111,7 +111,7 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
         let engines = "play-setup-engine-group";
         let strengths = "play-setup-strength-group";
         let top_two = "2-ply + Top-2 re-evaluation (10 mEq)";
-        let full = "Full Strength · 3-ply checkers / 2-ply cube · ≈ 1.0 PR";
+        let full = "Full Strength · 3-ply checkers / 2-ply cube · ≈ 0.3 PR";
         let assert_strengths = |window: &mut Window, labels: &[&str], checked: &str| {
             let radios = window
                 .within(strengths)
@@ -134,9 +134,9 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
             "1-ply",
             "2-ply",
             top_two,
-            "Beginner · ≈ 20.3 PR",
-            "Casual · ≈ 15.8 PR",
-            "Intermediate · ≈ 9.3 PR",
+            "Beginner · ≈ 25.8 PR",
+            "Casual · ≈ 15.9 PR",
+            "Intermediate · ≈ 7.6 PR",
             full,
         ];
         assert_strengths(window, &all_strengths, "2-ply");

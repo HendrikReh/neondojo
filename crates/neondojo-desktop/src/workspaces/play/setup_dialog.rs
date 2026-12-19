@@ -64,10 +64,10 @@ const MATCH_PRESETS: [NeonGammonDifficulty; 4] = [
 
 fn preset_label_and_pr(preset: NeonGammonDifficulty) -> (&'static str, f64) {
     match preset {
-        NeonGammonDifficulty::Beginner => ("beginner", 20.3),
-        NeonGammonDifficulty::Casual => ("casual", 15.8),
-        NeonGammonDifficulty::Intermediate => ("intermediate", 9.3),
-        NeonGammonDifficulty::FullStrength => ("full_strength", 1.0),
+        NeonGammonDifficulty::Beginner => ("beginner", 25.8),
+        NeonGammonDifficulty::Casual => ("casual", 15.9),
+        NeonGammonDifficulty::Intermediate => ("intermediate", 7.6),
+        NeonGammonDifficulty::FullStrength => ("full_strength", 0.3),
     }
 }
 

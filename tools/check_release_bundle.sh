@@ -26,16 +26,9 @@ require() {
     fi
 }
 
-shopt -s nullglob
-neongammon_models=("$resources"/neongammon/models/*.weights.best)
-shopt -u nullglob
-if [ "${#neongammon_models[@]}" -ne 21 ]; then
-    printf 'Error: expected 21 stage11r networks in Contents/Resources/neongammon/models, found %s\n' "${#neongammon_models[@]}" >&2
-    failed=1
-fi
 require "LICENSE"
 require "MPL-2.0.txt"
-require "neongammon/data/bearoff_1sided.db"
+require "neongammon/models/sl_s13_cubeful.dcfn"
 require "puretd/cubeful_money_768_768_512_256_256.bin"
 require "puretd/cubeless_prob5_768_768_512_256_256.bin"
 require "puretd/bg_bearoff_c.bin"
