@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -65,7 +65,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Stage 12 at 4 ply – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/stage12-latency/">
   
@@ -208,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -407,7 +407,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -1524,14 +1524,14 @@
 <li>Scoring all rolls in a single batch repeated work when rolls reached the same board. In a separate 23-play position the scalar row count rose from 2.83 million to 3.05 million.</li>
 <li>The selected implementation groups the 21 rolls at the last checker decision. Each distinct afterstate needing a score enters the batch once. Every roll keeps its original move order, tie resolution and weight out of 36. Forced plays bypass ranking. Once each winner is known, the engine groups the remaining Prob5 evaluations. On that same 23-play position the number of Prob5 calls fell from 120,729 to 13,686 in the diagnostic build.</li>
 </ul>
-<p>The <a href="https://github.com/HendrikReh/neondojo/blob/main/crates/neongammon-engine/src/nply.rs">4-ply checker entry point</a> enables this only on Stage 12 roots eligible for the scalar money network. The <a href="https://github.com/HendrikReh/neondojo/blob/main/crates/neongammon-engine/src/tree.rs">tree</a> checks eligibility again at each affected node. Snake keeps its original arithmetic, including a move that enters Snake during search. The pinned PureTD network supports bit-identical rows across batch sizes. Exact bearoffs, terminal results, blocked rolls, the cube tree's arithmetic and the order of summation retain their original handling. No move pruning, new weights or change to the default profile.</p>
+<p>The <a href="https://github.com/HendrikReh/neondojo/blob/fbbb474b6c868d7d3ec06f2af4b0894e49c3b562/crates/neongammon-engine/src/nply.rs">4-ply checker entry point</a> enables this only on Stage 12 roots eligible for the scalar money network. The <a href="https://github.com/HendrikReh/neondojo/blob/fbbb474b6c868d7d3ec06f2af4b0894e49c3b562/crates/neongammon-engine/src/tree.rs">tree</a> checks eligibility again at each affected node. Snake keeps its original arithmetic, including a move that enters Snake during search. The pinned PureTD network supports bit-identical rows across batch sizes. Exact bearoffs, terminal results, blocked rolls, the cube tree's arithmetic and the order of summation retain their original handling. No move pruning, new weights or change to the default profile.</p>
 <h2 id="method-and-limitations">Method and limitations</h2>
 <p>Run <code>stage12-latency-02</code> compared release builds on the M4 Pro with four search threads. Each position and version started a fresh process. Times exclude asset loading, input parsing and comparison. Checker play preceded cube analysis, both at 4 ply, with a centered unit cube under uncapped Jacoby rules without beavers. Reference and candidate alternated first. The first and last pairs repeated double threes and are excluded from game aggregates. Repetitions describe variability on this machine. The positions are too few to estimate the tail of the full game distribution.</p>
 <p>The original 24 positions also had to reproduce their archived move, double and take choices. Every candidate must be scored at 4 ply. Compare probabilities and equities for the mover, and cube results from the player on roll. Money equity is in units of the current cube. The comparison uses the original engine as an implementation reference. These games provide no new evidence of playing strength and remain outside training and policy selection.</p>
 <p>NeonDojo archived the plan, frozen inputs, per-run logs and report in <code>local-data/stage12-latency-02/</code>. The initial <code>stage12-latency-01</code> stopped after repeated competing jobs. A restart interrupted the next wait for idle. All 42 uninstrumented pairs ran after the restart. Process checks at the boundaries and about every five seconds excluded seven attempts in the final series and 16 in diagnostics. Brief activity between samples can go undetected. The last two diagnostic builds did not obtain clean double-threes times. Only the uninstrumented final pair series contributes to the table.</p>
 <h2 id="reproduce-the-comparison">Reproduce the comparison</h2>
 <p>Use the <a href="../../neongammon-native/#developer-setup">Stage 12 setup</a>, the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision">pinned PureTD revision</a> and verified assets in both builds. Set <code>DATA</code> to the <a href="../stage126/#reproduction">Stage 12.6 archive</a>. Keep all inputs, binaries and individual results in ignored storage. The <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac">suite register</a> requires an idle reservation. Build and verify before collecting timings.</p>
-<p>Build the <a href="https://github.com/HendrikReh/neondojo/blob/main/crates/neongammon-engine/examples/stage126_latency.rs">same probe</a> with each engine, including the extended output checks in the reference checkout at <code>b656891a</code>. Save the executables separately as <code>REF</code> and <code>OPT</code>. Use a separate target directory per checkout.</p>
+<p>Build the <a href="https://github.com/HendrikReh/neondojo/blob/fbbb474b6c868d7d3ec06f2af4b0894e49c3b562/crates/neongammon-engine/examples/stage126_latency.rs">same probe</a> with each engine, including the extended output checks in the reference checkout at <code>b656891a</code>. Save the executables separately as <code>REF</code> and <code>OPT</code>. Use a separate target directory per checkout.</p>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage126_latency
 </code></pre></div>
 <p>The example accepts the original newline-delimited positions. It checks every legal play, including depth and finite scores. After both clocks stop, it hashes each ranked board, depth, probability and checker equity, including the difference from best. A separate digest covers every cube field. Both digests use little-endian numeric bytes and preserve signed zeros. Check the original decisions too. An older probe recorded only the best play and cube choices.</p>

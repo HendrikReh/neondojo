@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -69,7 +69,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Architecture &amp; Storage – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/architecture/">
   
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -1250,6 +1250,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#integrating-fast-moving-engines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Integrating fast-moving engines
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#study-and-play-workspaces" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1659,6 +1670,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#integrating-fast-moving-engines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Integrating fast-moving engines
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#study-and-play-workspaces" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1825,7 +1847,7 @@
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neongammon-engine"><code>crates/neongammon-engine/</code></a></td>
-<td>Built-in Rust port of NeonGammon 5.0.0 (<code>stage11r</code> networks, bearoff database, multi-ply search, difficulty presets, and rollouts)</td>
+<td>In-process NeonGammon 6.0.0 (<strong>Stage 13</strong>, <code>DCFN v6.3</code>) bridge compiled via <code>cc</code> against the pinned sibling <code>HendrikReh/neongammon</code> C++ core (<code>tools/neongammon/revision</code>), with Apple Silicon M2+ runtime guard, multi-ply search, difficulty presets, and rollouts</td>
 </tr>
 <tr>
 <td><code>../puretd/rust/puretd-{nn,search,sys}</code></td>
@@ -1891,7 +1913,74 @@
 </table>
 <p>The desktop starts <code>CoreRuntime</code> on its SQLite library and obtains a typed <code>BackendFacade</code>. Each running instance owns its opening-book caches and its Study, Play and Anki operation limits.</p>
 <h3 id="engine-providers">Engine providers</h3>
-<p>Engine IDs in stored snapshots and settings include <code>gnubg</code>, <code>neongammon</code> (NeonGammon, the in-process Rust port in <code>crates/neongammon-engine</code>) and <code>puretd</code> (PureTD, embedded in process via <code>puretd-search</code> and <code>puretd-nn</code>). The retired Python engine's ID <code>bgsage</code> is rejected. <a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/provider.rs"><code>engines/provider.rs</code></a> parses them into <code>EngineId</code>, which owns the display and product names, the verified depths and thread minimums from <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration options</a>, and every capability that differs between engines: GNUbg's own play process, use of the GNUbg thread settings, verified NeonGammon profiles, difficulty presets, top-2 play and practice depth caps. Unknown IDs parse to nothing and fail; nothing falls back to another engine. <code>AnalysisEngine</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/dispatch.rs"><code>engines/dispatch.rs</code></a> dispatches the operations the engines share (analysis, cube equities, installation checks, benchmark binary identity, cold-worker restart). Feature modules that need an engine-specific implementation, such as play feedback, duel turns, the play benchmark and practice checker scoring, match <code>AnalysisEngine</code> exhaustively, so a new engine is a compile error at each of them.</p>
+<p>Engine IDs in stored snapshots and settings include <code>gnubg</code>, <code>neongammon</code> (NeonGammon 6.0.0 Stage 13 in-process engine in <code>crates/neongammon-engine</code>) and <code>puretd</code> (PureTD, embedded in process via <code>puretd-search</code> and <code>puretd-nn</code>). The retired Python engine's ID <code>bgsage</code> is rejected. <a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/provider.rs"><code>engines/provider.rs</code></a> parses them into <code>EngineId</code>, which owns the display and product names, the verified depths and thread minimums from <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration options</a>, and every capability that differs between engines: GNUbg's own play process, use of the GNUbg thread settings, verified NeonGammon profiles, difficulty presets, top-2 play and practice depth caps. Unknown IDs parse to nothing and fail; nothing falls back to another engine. <code>AnalysisEngine</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/dispatch.rs"><code>engines/dispatch.rs</code></a> dispatches the operations the engines share (analysis, cube equities, installation checks, benchmark binary identity, cold-worker restart). Feature modules that need an engine-specific implementation, such as play feedback, duel turns, the play benchmark and practice checker scoring, match <code>AnalysisEngine</code> exhaustively, so a new engine is a compile error at each of them.</p>
+<h3 id="integrating-fast-moving-engines">Integrating fast-moving engines</h3>
+<p>First-party engines that evolve rapidly — currently <strong>NeonGammon</strong> (<code>HendrikReh/neongammon</code>, C++17) and <strong>PureTD</strong> (<code>HendrikReh/puretd</code>, Rust) — stay in their own repositories and follow one generalized <strong>sibling-pinned native integration</strong> pattern. External engines (<code>gnubg</code> subprocess, local <code>tachiai</code> parity oracle) stay separate from this contract.</p>
+<p><strong>Core principles:</strong></p>
+<ul>
+<li><strong>One source of truth per engine.</strong> Do not re-implement or port engine neural networks, feature encoders, search trees, SIMD kernels, or rollout loops into NeonDojo, and do not vendor engine source trees or binary weights into this Git repository.</li>
+<li><strong>In-process native linking, zero runtime sidecars.</strong> Every shipped first-party engine compiles directly into <code>neondojo-desktop</code> inside <code>NeonDojo.app</code> with no Python environment, IPC protocol, or external runtime dependency.</li>
+<li><strong>Thin adapter layer.</strong> NeonDojo owns only the application boundary: board/score/cube conversion, ply-convention mapping (XG/NeonGammon <code>1-ply</code> = raw NN evaluation), CPU ISA feature guards, cooperative cancellation, asset digest verification, immutable job/session snapshots, and <code>EngineId</code> / <code>AnalysisEngine</code> dispatch.</li>
+<li><strong>Fail-closed asset discovery &amp; integrity.</strong> Release binaries outside <code>NeonDojo.app</code> never silently read checkout <code>local-data/</code> weights; missing, modified, or unsupported-CPU states report explicit errors without falling back to another engine.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Integration layer</th>
+<th>PureTD (<code>puretd</code>, Rust)</th>
+<th>NeonGammon (<code>neongammon</code>, C++17)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Upstream revision pin</strong></td>
+<td><a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision"><code>tools/puretd/revision</code></a></td>
+<td><a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/revision"><code>tools/neongammon/revision</code></a></td>
+</tr>
+<tr>
+<td><strong>Sibling checkout resolution</strong></td>
+<td><code>../puretd/rust</code> from checkout root</td>
+<td><code>NEONDOJO_NEONGAMMON_SRC</code>, <code>../neongammon</code>, or <code>../bgsage</code></td>
+</tr>
+<tr>
+<td><strong>Native build linkage</strong></td>
+<td>Cargo path dependencies (<code>puretd-{nn,search,sys}</code>) in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/Cargo.toml"><code>backend/Cargo.toml</code></a></td>
+<td>Thin <code>cc</code> FFI adapter crate <a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neongammon-engine"><code>crates/neongammon-engine/</code></a> (<code>build.rs</code> + <code>cpp_shim/stage13_ffi.cpp</code>)</td>
+</tr>
+<tr>
+<td><strong>Reproducible staging</strong></td>
+<td><code>tools/verify_local.sh</code> stages pinned commit via <code>git archive</code> into <code>target/worktrees/</code></td>
+<td><code>tools/verify_local.sh</code> stages pinned commit via <code>git archive</code> and exports <code>NEONDOJO_NEONGAMMON_SRC</code></td>
+</tr>
+<tr>
+<td><strong>Pinned asset manifest</strong></td>
+<td><a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/assets.sha256"><code>tools/puretd/assets.sha256</code></a></td>
+<td><a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256"><code>tools/neongammon/wheel-macos-arm64.sha256</code></a> + pinned SHA-256 in <code>assets.rs</code></td>
+</tr>
+<tr>
+<td><strong>Runtime asset search order</strong></td>
+<td><code>NEONDOJO_PURETD_HOME</code> → <code>Contents/Resources/puretd</code> → debug-only <code>local-data/puretd</code> / <code>../puretd/local-exports</code></td>
+<td><code>NEONDOJO_NEONGAMMON_ASSETS</code> → <code>Contents/Resources/neongammon</code> → debug-only <code>local-data/neongammon-6.0.0/assets</code></td>
+</tr>
+<tr>
+<td><strong>Startup verification</strong></td>
+<td>SHA-256 digest check + opening-position probe</td>
+<td>Runtime <code>FEAT_I8MM</code> M2+ CPU guard (<code>cpu.rs</code>) + SHA-256 digest check + opening-position probe</td>
+</tr>
+<tr>
+<td><strong>Bundle packaging &amp; checks</strong></td>
+<td><code>tools/package_macos_app.sh</code> → <code>tools/check_release_bundle.sh</code> → <code>bundled_engines_report_release_versions</code></td>
+<td><code>tools/package_macos_app.sh</code> → <code>tools/check_release_bundle.sh</code> → <code>bundled_engines_report_release_versions</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Standard upgrade checklist</strong> when bumping a fast-moving engine release (or onboarding a new sibling engine):</p>
+<ol>
+<li><strong>Pin source &amp; assets:</strong> Update <code>tools/&lt;engine&gt;/revision</code> and the SHA-256 asset manifest (<code>tools/puretd/assets.sha256</code> or <code>tools/neongammon/wheel-macos-arm64.sha256</code> + crate digest constant).</li>
+<li><strong>Update thin adapter only where contracts changed:</strong> Adjust Cargo path deps or <code>build.rs</code> / FFI shim (<code>stage13_ffi.cpp</code>), ply/rule mappings, CPU guards, or calibrated presets in the engine adapter (<code>backend/src/engines/</code> and/or <code>crates/&lt;engine&gt;/</code>).</li>
+<li><strong>Sync packaging &amp; release probes:</strong> Update <code>tools/package_macos_app.sh</code>, <code>tools/check_release_bundle.sh</code>, <code>tools/test_package_macos_app.py</code>, and the expected version/revision assertions in <code>backend/tests/native/engine_installation.rs</code>.</li>
+<li><strong>Verify end to end:</strong> Run <code>tools/verify_local.sh --in-place --neongammon --docs</code> (and <code>tools/build_local_desktop.sh --locked</code> + <code>tools/check_release_bundle.sh</code>) before merging, and update the relevant user, reference, and developer docs plus <code>CHANGELOG.md</code>.</li>
+</ol>
 <h3 id="study-and-play-workspaces">Study and Play workspaces</h3>
 <p>The GPUI entities in <code>workspaces/study/mod.rs</code> and <code>workspaces/play/mod.rs</code> own view state, subscriptions and the workspace lifecycle. Their child modules implement the workflows. The <a href="../testing/#study-and-play-workspace-benchmarks">desktop tests and benchmarks</a> exercise the boundaries between them.</p>
 <ul>

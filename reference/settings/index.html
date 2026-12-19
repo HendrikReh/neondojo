@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -69,7 +69,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Settings, Engines &amp; Profiles – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/settings/">
   
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -1980,8 +1980,7 @@ explains why the same search can have different depth labels.</p>
 </tbody>
 </table>
 <ul>
-<li><strong>NeonGammon</strong> (<code>neongammon</code>) is NeonDojo's in-process Rust port of NeonGammon 5.0.0. Its networks and bearoff database ship inside <code>NeonDojo.app</code>, are SHA-256 verified before first use, and require no Python environment. Its 2–4 ply searches and game analyses run deterministically across the configured thread count. The former Python engine (<code>bgsage</code>) was retired on December 5, 2026 (<a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a>).</li>
-<li><strong>NeonGammon Stage 12</strong> is an <a href="../../neongammon-native/#experimental-stage-12">experimental evaluator</a> enabled at launch for new NeonGammon profiles. Stage 11R remains the default.</li>
+<li><strong>NeonGammon</strong> (<code>neongammon</code>) is NeonDojo's in-process NeonGammon 6.0.0 (<strong>Stage 13</strong>, <code>DCFN v6.3</code> direct-cubeful) engine, compiled from the pinned sibling <code>HendrikReh/neongammon</code> C++ core (<code>crates/neongammon-engine</code>). Its single unified model file (<code>models/sl_s13_cubeful.dcfn</code>) ships inside <code>NeonDojo.app</code>, is SHA-256 verified before first use, and requires no Python environment or runtime bearoff database. <strong>Requires Apple Silicon M2 or later</strong> (<code>ARMv8.6-A i8mm</code>; Apple M1 Macs are not supported and should stay on NeonDojo 2.12.0). The former Python engine (<code>bgsage</code>) was retired on December 5, 2026 (<a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a>), and Stage 11R / experimental Stage 12 were retired with NeonGammon 6.0.0.</li>
 <li><strong>GNUbg</strong> (<code>gnubg</code>) is optional. Use <strong>Check installation</strong> to verify its executable and weights when selecting GNUbg. Playing against GNUbg also requires its embedded Python module.</li>
 <li><strong>2-ply + Top-2 (10 mEq)</strong> is available for NeonGammon at 2-ply (incompatible with difficulty presets): in contact positions where the two leading checker plays are within <code>0.010</code> equity at 2-ply, both are re-evaluated at 3-ply.</li>
 </ul>

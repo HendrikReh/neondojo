@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -69,7 +69,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Tester &amp; QA Guide – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/testing/">
   
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -1894,7 +1894,7 @@
 
 
 <h1 id="tester--qa-guide">Tester &amp; QA Guide</h1>
-<p>This guide is for QA testers, release verifiers, and contributors validating NeonDojo builds on Apple Silicon macOS. It covers disposable test environments, manual release smoke checklists, Anki/opening-book/corpus verification, and handbook QA.</p>
+<p>This guide is for QA testers, release verifiers, and contributors validating NeonDojo builds on Apple Silicon M2+ macOS. It covers disposable test environments, manual release smoke checklists, Anki/opening-book/corpus verification, and handbook QA.</p>
 <p>For automated Cargo suites, <code>tools/verify_local.sh</code>, NeonGammon oracle parity checks, and SQLite query-plan benchmarks, see <a href="../development/testing/">Automated Verification &amp; Test Suites</a>.</p>
 <hr />
 <h2 id="disposable-test-environment">Disposable test environment</h2>
@@ -1924,7 +1924,7 @@
 <h3 id="2-engines-and-about-neondojo">2. Engines and About NeonDojo</h3>
 <ul>
 <li>[ ] Open <strong>NeonDojo → About NeonDojo</strong> and expand <strong>Technical details</strong>. Confirm the release version, full commit SHA, and availability/versions of:</li>
-<li><strong>NeonGammon</strong> (bundled 5.0.0 assets)</li>
+<li><strong>NeonGammon</strong> (6.0.0 Stage 13, bundled <code>models/sl_s13_cubeful.dcfn</code>; requires Apple Silicon M2+)</li>
 <li><strong>PureTD</strong> (0.1.6, both bundled 5L-Wide networks and <code>bg_bearoff_c.bin</code>)</li>
 <li><strong>GNU Backgammon</strong> (1.08.003 via <strong>Settings → Engines → Check installation</strong>)</li>
 <li>[ ] Click <strong>Copy version information</strong> and confirm the clipboard contains the full report.</li>

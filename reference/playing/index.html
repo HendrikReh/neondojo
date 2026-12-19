@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -69,7 +69,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Playing – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/playing/">
   
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -1807,7 +1807,7 @@ Only a GNUbg opponent needs GNU Backgammon with embedded Python. <a href="../../
 <tr>
 <td><strong>NeonGammon</strong> <em>(default)</em></td>
 <td>1-ply, 2-ply, <strong>2-ply + Top-2 (10 mEq)</strong>, or 4 difficulty presets</td>
-<td>Built into the app (5.0.0 assets). Switching to NeonGammon for a single match defaults to <strong>2-ply</strong>.</td>
+<td>Built into the app (6.0.0 Stage 13 assets; requires Apple Silicon M2+). Switching to NeonGammon for a single match defaults to <strong>2-ply</strong>.</td>
 </tr>
 <tr>
 <td><strong>GNUbg</strong></td>
@@ -1838,27 +1838,27 @@ Only a GNUbg opponent needs GNU Backgammon with embedded Python. <a href="../../
 <tbody>
 <tr>
 <td><strong>Beginner</strong></td>
-<td style="text-align: right;">~20.3 PR</td>
-<td>Samples 1-ply checker alternatives and close cube decisions</td>
+<td style="text-align: right;">~25.8 PR</td>
+<td>Samples Stage 13 1-ply checker alternatives and close cube decisions</td>
 </tr>
 <tr>
 <td><strong>Casual</strong></td>
-<td style="text-align: right;">~15.8 PR</td>
-<td>Samples 1-ply checker alternatives and close cube decisions</td>
+<td style="text-align: right;">~15.9 PR</td>
+<td>Samples Stage 13 1-ply checker alternatives and close cube decisions</td>
 </tr>
 <tr>
 <td><strong>Intermediate</strong></td>
-<td style="text-align: right;">~9.3 PR</td>
-<td>Samples 1-ply checker alternatives and close cube decisions</td>
+<td style="text-align: right;">~7.6 PR</td>
+<td>Samples Stage 13 1-ply checker alternatives and close cube decisions</td>
 </tr>
 <tr>
 <td><strong>Full Strength</strong></td>
-<td style="text-align: right;">~1.0 PR</td>
-<td>Stage 11 at <strong>3-ply checker moves</strong> and <strong>2-ply cube decisions</strong></td>
+<td style="text-align: right;">~0.3 PR</td>
+<td>Stage 13 at <strong>3-ply checker moves</strong> and <strong>2-ply cube decisions</strong></td>
 </tr>
 </tbody>
 </table>
-<p>All four presets were scored on the same 6,912 decisions against the same full-rollout reference (<a href="../../neongammon-native/#five-point-preset-pr-benchmark">Five-point preset PR benchmark</a>). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Full Strength matches started under earlier 2-ply builds continue at their saved depth on resume.</p>
+<p>All four presets were recalibrated for NeonGammon 6.0.0 Stage 13 on 240 five-point matches against Stage 13 3-ply (<a href="../../neongammon-native/#five-point-preset-pr-benchmark">Five-point preset PR benchmark</a>). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Full Strength matches started under earlier 2-ply builds continue at their saved depth on resume.</p>
 <h3 id="start-resume-or-end-a-match">Start, resume, or end a match</h3>
 <p>Open <strong>Playing</strong> to start a 1–25-point match or a <strong>Money game</strong>. Setup opens as a dialog over the playing view while keeping the header active and any current board visible behind it. If the header still has keyboard focus when setup appears, press <strong>⌘N</strong> to focus the dialog. Press <strong>⌘Enter</strong> to start with the selected options, or <strong>Close</strong> / <strong>Escape</strong> to dismiss.</p>
 <ul>

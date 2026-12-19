@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -69,7 +69,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Match Library, Positions &amp; Players – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/library/">
   
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -2300,7 +2300,7 @@ without a prompt.</p>
 <li><strong>Results by match length</strong> shows results, coverage and median per-match loss rates. Select a length to restrict both tabs to that format.</li>
 <li><strong>Rivals</strong> shows the 25 most frequent opponents, pooled loss rates, recent results and a breakdown on hover. <strong>All rivals</strong> expands the list. Open a rival's profile, choose <strong>Head-to-head</strong> for shared matches or <strong>Compare</strong> for a profile comparison in Insights.</li>
 <li><strong>Analyze selection</strong> in either report targets eligible matches in the selection only. The profile action covers the entire profile. Both open the batch dialog before starting analysis. The count of eligible unrated matches may differ from the difference between selected and analyzed matches.</li>
-<li><strong>Luck</strong>: Four display modes (<strong>Per match</strong>, <strong>Per game</strong>, <strong>Per 100 rolls</strong>, <strong>Cumulative</strong>), summary chips (<strong>Net luck per match</strong>, <strong>Per 100 rolls</strong>, <strong>Player luck per match</strong>, <strong>Matches with luck</strong>, and <strong>Skill vs. luck</strong> showing how many paired analyzed-and-luck matches you outplayed your opponent in versus won), hover tooltips, and click-to-open-match on bars/points. The luck of a roll is NeonGammon's 1-ply equity after the best play of the rolled dice minus the average over the 21 distinct rolls, doubles weighted once and other rolls twice; a blocked roll counts as a forced pass. An opening roll averages over the 15 non-doubles. Net luck is the player's summed luck minus the opponent's, in normalized equity. Luck is calculated once per match record (method <code>neongammon_5.0.0_1ply_v1</code>) and stored in the library; while the tab is open it calculates missing matches ten at a time and updates the card in place (<strong>Stop</strong> pauses it; <strong>Continue calculating luck</strong> resumes). Rolls at a score or rule NeonGammon does not support (such as more than 25 away) are left out and counted.</li>
+<li><strong>Luck</strong>: Four display modes (<strong>Per match</strong>, <strong>Per game</strong>, <strong>Per 100 rolls</strong>, <strong>Cumulative</strong>), summary chips (<strong>Net luck per match</strong>, <strong>Per 100 rolls</strong>, <strong>Player luck per match</strong>, <strong>Matches with luck</strong>, and <strong>Skill vs. luck</strong> showing how many paired analyzed-and-luck matches you outplayed your opponent in versus won), hover tooltips, and click-to-open-match on bars/points. The luck of a roll is NeonGammon Stage 13's 1-ply equity after the best play of the rolled dice minus the average over the 21 distinct rolls, doubles weighted once and other rolls twice; a blocked roll counts as a forced pass. An opening roll averages over the 15 non-doubles. Net luck is the player's summed luck minus the opponent's, in normalized equity. Luck is calculated once per match record (method <code>neongammon_6.0.0_1ply_v1</code>) and stored in the library; while the tab is open it calculates missing matches ten at a time and updates the card in place (<strong>Stop</strong> pauses it; <strong>Continue calculating luck</strong> resumes). Rolls at a rule NeonGammon does not support (such as cube-disabled match play or cube-disabled Jacoby money play) are left out and counted.</li>
 <li><strong>Dice</strong> includes opening rolls won and lost. Phase selector (<strong>All</strong>, <strong>Opening rolls</strong>, <strong>Contact</strong>, <strong>Race</strong>), summary chips for <strong>Player rolls</strong> and <strong>Opponent rolls</strong> (count and average pips against the expected 8.17, or 7 for an opening roll), <strong>Doubles rate</strong> against expected, and <strong>Pip difference (±SE)</strong>, plus paired 21-roll bars with hover tooltips showing player, opponent, and expected shares and roll counts. A double counts its pips four times.</li>
 </ul>
 <p><strong>Insights</strong></p>

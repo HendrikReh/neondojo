@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -69,7 +69,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Analysis – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/reference/analysis/">
   
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -2246,7 +2246,7 @@ purpose. It lets you try the current roll again before confirming a live turn.</
 <li><strong>Statistics drill-down, luck &amp; comparison:</strong> Clicking any count in <strong>Statistics</strong> opens <strong>Checker</strong> (jumping straight to the first matching game) or <strong>Cube</strong> filtered to that player, severity, and game scope. Statistics also displays match <strong>Luck</strong> KPIs per player (with on-demand <strong>Calculate luck</strong> when not yet computed) and per-game <strong>Result</strong>, <strong>Moves</strong>, <strong>Luck W</strong>, <strong>Luck B</strong>, and color-coded <strong>PR</strong> columns. <strong>Compare saved analyses</strong> places any two catalog entries side by side without altering <strong>Displayed analysis</strong>.</li>
 <li><strong>Engine rules &amp; coverage edge cases:</strong></li>
 <li><strong>Cube-disabled games (<code>RU[NoCube]</code>):</strong> Evaluated cubelessly with zero cube decisions. GNUbg and PureTD support cubeless evaluation across match/money games; NeonGammon supports cubeless checker evaluation in money games without Jacoby and rejects other cube-disabled configurations. Cube-disabled checker flashcards keep their own identity and FSRS schedule separate from cube-enabled games.</li>
-<li><strong>Away-score limits:</strong> NeonGammon and PureTD evaluate match play up to 25-away. You can still import longer matches and analyze supported games individually. GNUbg evaluates matches of any length.</li>
+<li><strong>Away-score limits:</strong> NeonGammon 6.0.0 (Stage 13) and GNUbg evaluate matches of any length (NeonGammon uses its analytic match equity table beyond 25-away). PureTD evaluates match play up to 25-away; you can still import longer matches and analyze supported games individually.</li>
 <li><strong>Dead-cube doubles (PureTD).</strong> If the doubler’s score plus the cube value already reaches the match length, PureTD leaves the recorded double and its take or drop <strong>Not evaluated</strong>. It still analyzes the rest of the game. Statistics shows <strong>Partial coverage</strong> and the Match database shows <strong>Partial</strong> with no PR.</li>
 <li><strong>Graceful quit:</strong> After confirming ⌘Q, <strong>Quit NeonDojo</strong>, Dock quit, or macOS logout/restart, the app hides immediately and waits up to 5 seconds for running analyses to return cleanly to the queue (preserving completed games without consuming retry attempts). Force-quits recover automatically once the 2-minute worker lease expires.</li>
 </ul>

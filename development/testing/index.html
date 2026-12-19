@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+        <meta name="description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
       
       
       
@@ -69,7 +69,7 @@
   
   <meta property="og:type" content="website">
   <meta property="og:title" content="Automated Verification &amp; Tests – NeonDojo">
-  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon Mac.">
+  <meta property="og:description" content="Play backgammon, analyze matches and study decisions with flashcards on an Apple Silicon M2+ Mac.">
   
     <meta property="og:url" content="https://hendrikreh.github.io/neondojo/development/testing/">
   
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -413,7 +413,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v2.12.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
       </ul>
     
   </div>
@@ -2348,15 +2348,15 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 tools/build_local_desktop.sh<span class="w"> </span>--locked
 </code></pre></div>
 <h3 id="local-verification">Local verification</h3>
-<p>Run verification on the Apple Silicon Mac used to build and run NeonDojo.</p>
+<p>Run verification on the Apple Silicon <strong>M2 or later</strong> Mac used to build and run NeonDojo (NeonGammon 6.0.0 requires <code>ARMv8.6-A i8mm</code>; Apple M1 Macs are not supported).</p>
 <div class="highlight"><pre><span></span><code>tools/verify_local.sh
 tools/verify_local.sh<span class="w"> </span>--docs<span class="w"> </span>--neongammon
 tools/verify_local.sh<span class="w"> </span>--in-place
 </code></pre></div>
-<p>By default, the script tests the committed <code>HEAD</code> in <code>target/worktrees/&lt;PureTD revision&gt;/verify-local</code> under the main checkout. It reads <code>tools/puretd/revision</code> from the commit being tested and exports the Rust and C sources from the sibling PureTD Git repository. Fetch the pinned commit there if needed. The script compares the cached sources on reuse and leaves older checkouts and their links intact. Revisions predating the pin still use <code>target/worktrees/verify-local</code>.</p>
+<p>By default, the script tests the committed <code>HEAD</code> in <code>target/worktrees/&lt;PureTD revision&gt;/verify-local</code> under the main checkout. Following the <a href="../architecture/#integrating-fast-moving-engines">sibling-pinned engine integration contract</a>, it reads <code>tools/puretd/revision</code> and <code>tools/neongammon/revision</code> from the commit being tested and stages those exact commits via <code>git archive</code> from the sibling PureTD (<code>../puretd</code>) and NeonGammon (<code>../neongammon</code> or <code>../bgsage</code>) Git repositories. Fetch the pinned commits there if needed. The script compares the cached sources on reuse and leaves older checkouts and their links intact. Revisions predating the pin still use <code>target/worktrees/verify-local</code>.</p>
 <p>Pass <code>--commit &lt;revision&gt;</code> to verify another commit. The verification directory keeps its build outputs under <code>target/</code> and reuses the handbook builder’s ignored <code>.cache/</code> directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use <code>--in-place</code> when testing uncommitted changes.</p>
 <p>The default checks cover formatting, workspace Clippy, Rust tests with the SQLite library and Python tool tests.</p>
-<p><code>--neongammon</code> runs the Rust port’s 5.0.0 fixture tests up to 4-ply, including the network, bearoff, search and rollout comparisons. The backend uses the same files for live checker, cube, and match analysis (<code>neongammon::native_checker_cube_and_match_analysis</code>) and the comparison with the wheel's recorded answers (<code>native_matches_the_recorded_wheel</code>), both in release. It needs the wheel only for its networks and bearoff database. <code>tools/neongammon/extract_assets.py</code> verifies the wheel's SHA-256 against the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256">wheel manifest</a> and extracts <code>neongammon/_assets/*</code> under <code>target/</code> (reusing <code>local-data/neongammon-5.0.0/assets</code> if present). The script takes the wheel from <code>local-data/neongammon-&lt;version&gt;/wheels</code> of the main checkout (<a href="../../neongammon-native/#download-and-extract-the-verified-wheel">developer setup</a>), or downloads it with the authenticated GitHub CLI. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> to an assets directory to skip extraction. <a href="../../neongammon-native/#parity-with-the-500-wheel">Parity with the 5.0.0 wheel</a></p>
+<p><code>--neongammon</code> runs the Stage 13 (<code>neongammon-engine --test stage13</code>) live checks up to 3-ply, rollouts, presets and &gt;25-away matches, plus the backend's live Stage 13 checker, cube, preset, rollout, reference-match and facade tests (<code>native_stage13_exercises_checker_cube_presets_and_rollouts</code>, <code>native_stage13_analyzes_reference_match</code>, <code>neongammon::native_checker_cube_and_match_analysis</code>), all in release. It needs the wheel only for <code>models/sl_s13_cubeful.dcfn</code>. <code>tools/neongammon/extract_assets.py</code> verifies the wheel's SHA-256 against the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256">wheel manifest</a> and extracts <code>neongammon/_assets/*</code> under <code>target/</code> (reusing <code>local-data/neongammon-6.0.0/assets</code> if present). The script takes the wheel from <code>local-data/neongammon-&lt;version&gt;/wheels</code> of the main checkout (<a href="../../neongammon-native/#download-and-extract-the-verified-wheel">developer setup</a>), or downloads it with the authenticated GitHub CLI. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> to an assets directory to skip extraction.</p>
 <p>For the full pre-merge run, include the required <a href="#engine-parity-checks">engine parity checks</a> as well. Run <code>tools/verify_local.sh --help</code> for the additional oracle flag and the location of the reference files. A clean checkout has no local fixtures. The normal workspace tests can skip missing fixtures, but the merge and release checks must run every required comparison.</p>
 <h3 id="pull-requests-and-merges">Pull requests and merges</h3>
 <p>Push the PR branch after bringing it up to date with <code>main</code>. After reviewing the diff, run the local merge command from a checkout containing the PR head.</p>
@@ -2389,7 +2389,7 @@ build for development. After the engine checks, a release requires
 hardened runtime, a timestamp, Apple acceptance and a stapled ticket.
 The script verifies the extracted app with Gatekeeper before writing
 checksums. Any failure stops the release. The handbook stays separate.</p>
-<p>Release verification includes <code>--docs</code>, <code>--neongammon</code> and the full <a href="#engine-parity-checks">engine parity checks</a>. Prepare the licensed reference installation and local results before running it. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires 21 NeonGammon networks, both engines’ bearoff tables and the <a href="../../reference/settings/#puretd">PureTD</a> networks and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digests, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
+<p>Release verification includes <code>--docs</code>, <code>--neongammon</code> and the full <a href="#engine-parity-checks">engine parity checks</a>. Prepare the licensed reference installation and local results before running it. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Before archiving, <code>tools/check_release_bundle.sh</code> requires the NeonGammon 6.0.0 Stage 13 model (<code>models/sl_s13_cubeful.dcfn</code>) and the <a href="../../reference/settings/#puretd">PureTD</a> networks, bearoff table, and license. It rejects BGBlitz data. The release script checks the bundled PureTD files against <code>tools/puretd/assets.sha256</code>. A release-mode probe outside the app with both asset overrides unset must report both engines unavailable, even on the build Mac. In a fresh process, <code>engine_installation::bundled_engines_report_release_versions</code> probes both bundled engines through the same facade as <strong>About NeonDojo</strong>. This verifies NeonGammon’s file digest, both opening evaluations, both reported versions and the NeonGammon source revision. Each probe must run exactly once and pass. Use the printed <code>target/local-release/</code> directory and verify the checksums in it.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span><span class="s2">"/path/to/printed-release-directory"</span>
 shasum<span class="w"> </span>-a<span class="w"> </span><span class="m">256</span><span class="w"> </span>-c<span class="w"> </span>SHA256SUMS
 </code></pre></div>
