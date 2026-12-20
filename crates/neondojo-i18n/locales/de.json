@@ -830,6 +830,7 @@
     "duplicate_name": "Ein Profil mit diesem Namen ist bereits vorhanden.",
     "internal_error": "Das Backend konnte die Einstellungen nicht verarbeiten.",
     "invalid_configuration": "Die Einstellungen enthalten einen ungültigen Wert.",
+    "neongammon_profile_unsupported": "Dieses Match wurde für eine NeonGammon-Version gespeichert, die diese NeonDojo-Version nicht enthält (Matches aus NeonDojo 2.x verwenden NeonGammon 5.0.0). Der Bot kann es deshalb nicht fortsetzen. Das gespeicherte Match bleibt unverändert. Starte ein neues Match, um gegen NeonGammon zu spielen.",
     "profile_not_found": "Das Profil ist nicht mehr vorhanden.",
     "restore_storage_full": "Das Bibliotheksvolume ist voll. Gib Speicherplatz frei und versuche die Wiederherstellung erneut.",
     "restore_storage_io": "NeonDojo konnte beim Vorbereiten der Wiederherstellung nicht auf die Bibliotheksdateien zugreifen. Prüfe das Bibliotheksvolume und versuche es erneut.",

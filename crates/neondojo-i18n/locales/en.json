@@ -830,6 +830,7 @@
     "duplicate_name": "A profile with this name already exists.",
     "internal_error": "The backend could not process the settings.",
     "invalid_configuration": "The settings contain an invalid value.",
+    "neongammon_profile_unsupported": "This match was saved for a NeonGammon version that this NeonDojo release does not include (matches from NeonDojo 2.x use NeonGammon 5.0.0), so the bot cannot continue it. The saved match is unchanged. Start a new match to play NeonGammon.",
     "profile_not_found": "The profile no longer exists.",
     "restore_storage_full": "The library volume is full. Free up space and retry the restore.",
     "restore_storage_io": "NeonDojo could not access the library files while preparing the restore. Check the library volume and retry.",

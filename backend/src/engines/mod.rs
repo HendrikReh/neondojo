@@ -19,7 +19,7 @@ pub(crate) use native::{
 };
 pub use neongammon::{
     EngineFork, NeonGammonCheckerCandidate, NeonGammonCubeDecision, NeonGammonCubeEvaluation,
-    NeonGammonDifficulty, NeonGammonEngine, NeonGammonSnapshot,
+    NeonGammonDifficulty, NeonGammonEngine, NeonGammonSnapshot, UnsupportedNeonGammonProfile,
 };
 pub(crate) use neongammon::{
     NeonGammonRolloutRequest, neongammon_version_has_cubeful_depth, valid_neongammon_depth,

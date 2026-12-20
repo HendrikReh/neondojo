@@ -13,6 +13,26 @@ use std::time::Duration;
 const REPOSITORY: &str = "HendrikReh/neongammon";
 const REVISION: &str = "912ddcd09910e435c551923c7634f79216aeca1e";
 
+/// A saved profile for a NeonGammon release this build does not run, such as
+/// the 5.0.0 profile of a play session left unfinished in NeonDojo 2.x.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsupportedNeonGammonProfile {
+    pub package_version: String,
+}
+
+impl std::fmt::Display for UnsupportedNeonGammonProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Unsupported NeonGammon package version {}; this build runs NeonGammon {}",
+            self.package_version,
+            super::native::PACKAGE_VERSION
+        )
+    }
+}
+
+impl std::error::Error for UnsupportedNeonGammonProfile {}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NeonGammonSnapshot {
     pub package_version: String,
@@ -260,10 +280,12 @@ impl NeonGammonEngine {
             valid_neongammon_depth(snapshot.plies) && valid_neongammon_threads(snapshot.threads),
             "Unsupported NeonGammon depth or thread count"
         );
-        ensure!(
-            snapshot.package_version == super::native::PACKAGE_VERSION,
-            "Unsupported NeonGammon package version"
-        );
+        if snapshot.package_version != super::native::PACKAGE_VERSION {
+            return Err(UnsupportedNeonGammonProfile {
+                package_version: snapshot.package_version,
+            }
+            .into());
+        }
         ensure!(
             snapshot.artifact_fingerprint.len() == 64
                 && snapshot
@@ -941,7 +963,18 @@ mod tests {
                 package_version: version.into(),
                 ..snapshot(PINNED)
             };
-            assert!(NeonGammonEngine::new(snapshot).is_err(), "{version}");
+            let Err(error) = NeonGammonEngine::new(snapshot) else {
+                panic!("{version} was accepted");
+            };
+            let unsupported = error
+                .downcast_ref::<UnsupportedNeonGammonProfile>()
+                .unwrap_or_else(|| panic!("{version}: {error}"));
+            assert_eq!(unsupported.package_version, version);
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("Unsupported NeonGammon package version")
+            );
         }
     }
 

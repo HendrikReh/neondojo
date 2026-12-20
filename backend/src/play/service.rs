@@ -285,6 +285,15 @@ pub(super) fn benchmark_conflict() -> DomainError {
 
 pub(super) fn native_error(error: anyhow::Error) -> DomainError {
     tracing::warn!(error=?error,"Play action failed; no session changes saved");
+    if let Some(profile) = error.downcast_ref::<crate::engines::UnsupportedNeonGammonProfile>() {
+        let mut domain = DomainError::invalid(format!(
+            "This session was saved for NeonGammon {}, which this NeonDojo release does not include, \
+             so the bot cannot continue it. The saved session is unchanged. Start a new match to play NeonGammon.",
+            profile.package_version
+        ));
+        domain.body.code = Some("neongammon_profile_unsupported".into());
+        return domain;
+    }
     DomainError::unavailable(format!(
         "The engines could not complete this action; the saved session is unchanged. {error}"
     ))
@@ -1253,6 +1262,36 @@ pub(super) fn validate_action<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_neongammon_profiles_get_a_coded_error() {
+        let unsupported = native_error(anyhow::Error::new(
+            crate::engines::UnsupportedNeonGammonProfile {
+                package_version: "5.0.0".into(),
+            },
+        ));
+        assert_eq!(
+            unsupported.kind,
+            crate::domain_error::ErrorKind::UnprocessableEntity
+        );
+        assert_eq!(
+            unsupported.body.code.as_deref(),
+            Some("neongammon_profile_unsupported")
+        );
+        assert!(
+            unsupported.body.error.contains("5.0.0"),
+            "{}",
+            unsupported.body.error
+        );
+
+        // Other engine failures keep the generic, uncoded message.
+        let other = native_error(anyhow::anyhow!("engine crashed"));
+        assert_eq!(
+            other.kind,
+            crate::domain_error::ErrorKind::ServiceUnavailable
+        );
+        assert!(other.body.code.is_none());
+    }
 
     #[test]
     fn project_game_results_normalizes_black_first_native_setup_turns() {

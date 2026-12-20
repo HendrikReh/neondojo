@@ -291,6 +291,24 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_neongammon_sessions_explain_themselves_in_en_and_de() {
+        let mut err = DomainError::invalid(
+            "This session was saved for NeonGammon 5.0.0, which this NeonDojo release does not include",
+        );
+        err.body.code = Some("neongammon_profile_unsupported".into());
+        let en = format_domain_error(Locale::En, &err);
+        let de = format_domain_error(Locale::De, &err);
+        assert!(
+            en.contains("NeonDojo 2.x") && en.contains("Start a new match"),
+            "{en}"
+        );
+        assert!(
+            de.contains("NeonDojo 2.x") && de.contains("neues Match"),
+            "{de}"
+        );
+    }
+
+    #[test]
     fn uncoded_domain_errors_lead_with_a_localized_kind_outside_english() {
         let err = DomainError::conflict("Deck name already exists");
         assert_eq!(
