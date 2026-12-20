@@ -293,7 +293,13 @@ impl Turn {
                 "Match has already ended"
             );
             let (white, black) = (length - scores[0], length - scores[1]);
-            let crawford = id.get(Field::CRAWFORD) == 1 && (white == 1 || black == 1);
+            // The Crawford game has no doubling, so a turned or owned cube
+            // marks the flag as impossible: play post-Crawford, as the
+            // NeonGammon and PureTD decoders do.
+            let crawford = id.get(Field::CRAWFORD) == 1
+                && (white == 1 || black == 1)
+                && value == 1
+                && owner.is_none();
             Scoring::Match {
                 game: MatchContext::new(met(), white, black, value, crawford),
                 owner,
@@ -1299,6 +1305,53 @@ mod tests {
         assert_eq!(game.aways(Side::White), (4, 2));
         assert_eq!(game.cube(), 2);
         assert_eq!(*owner, Some(Side::Black));
+    }
+
+    #[test]
+    fn normalizes_impossible_crawford_flags_while_preserving_valid_crawford() {
+        use neondojo_tachiai::GameState;
+        let state = |length, scores, cube_value, cube_owner, player| {
+            let mid = crate::backgammon::ids::match_id(
+                length,
+                scores,
+                cube_value,
+                cube_owner,
+                true,
+                false,
+                player,
+                [3, 1],
+            );
+            let turn = Turn::decode("4HPwATDgc/ABMA", &mid).unwrap();
+            let Scoring::Match { game, .. } = &turn.scoring else {
+                panic!("match scoring");
+            };
+            game.game_state()
+        };
+        for (length, scores, player) in [
+            (7, [6, 4], 0),
+            (7, [6, 4], 1),
+            (7, [4, 6], 0),
+            (7, [4, 6], 1),
+        ] {
+            assert_eq!(
+                state(length, scores, 1, 3, player),
+                GameState::Crawford,
+                "valid Crawford must be preserved: length={length} scores={scores:?} player={player}"
+            );
+        }
+        for (desc, scores, cube_value, cube_owner) in [
+            ("cube value > 1", [6, 4], 2, 3),
+            ("cube owned by player 0", [6, 4], 1, 0),
+            ("cube owned by player 1", [4, 6], 1, 1),
+            ("doubled and owned", [4, 6], 2, 0),
+        ] {
+            assert_eq!(
+                state(7, scores, cube_value, cube_owner, 0),
+                GameState::PostCrawford,
+                "impossible Crawford flag ({desc}) must be cleared"
+            );
+        }
+        assert_eq!(state(7, [4, 4], 1, 3, 0), GameState::PreCrawford);
     }
 
     /// TachiAI on the local BGBlitz install, or `None` (skipped) without one.
