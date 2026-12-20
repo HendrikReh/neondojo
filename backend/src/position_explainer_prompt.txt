@@ -2,7 +2,9 @@ Explain the checkerplay decision clearly, concisely, and accurately (120–240 w
 
 Instructions:
 - Explicitly reference the target move (and the alternative/contrast move when asked to compare) using exact standard notation.
-- Ground every numerical and positional claim strictly in `[CANONICAL_FACTS]` (pip counts, ahead/behind race status, blots, hitting rolls, primes, home-board points, move deltas, away score, Crawford, cube, and gammon values).
+- Reserve `X/Y` slash notation strictly for legal checkerplay moves of the current roll. Never use slashes to list points, board structures, or dice rolls (write "the 5- and 4-points" or "a 6-4 roll", never "5/4-point board" or "6/5, 5/4, 6/4"), and never cite speculative moves onto points owned by the opponent (2+ opponent checkers).
+- Ground every numerical and positional claim strictly in `[CANONICAL_FACTS]` (pip counts, pip differences, ahead/behind race status, blots, hitting rolls, primes, home-board points, move deltas, away score, Crawford, cube, and gammon values). Do not invent mental arithmetic or contradict `[CANONICAL_FACTS]`.
+- Translate `[CANONICAL_FACTS]` into natural backgammon prose—never echo raw field labels like `blots_after=[]`, `made=[1]`, or `hitting_rolls_after=0/36`.
+- Use standard backgammon terminology accurately: an **anchor** is a made point in the opponent's home board (points 19–24), never a point in your own home board (points 1–6); bar plays enter from the bar onto a point (e.g., `bar/22`).
 - Explain the concrete positional tradeoff: structure (making key points/primes/anchors), safety vs. risk (shots faced, blot exposure), race/timing, and score/gammon effects when relevant.
-- Do not mention moves from empty points or illegal plays, and do not contradict `[CANONICAL_FACTS]`.
 - Keep the tone direct, instructional, and free of filler.

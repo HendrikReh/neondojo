@@ -285,7 +285,7 @@ pub fn move_delta_from_local(
     let points_broken: Vec<i32> = before_points.difference(&after_points).copied().collect();
 
     let hits_opponent_on: Vec<i32> = (1..=24usize)
-        .filter(|&p| local_before[p] == -1 && local_after[p] > 0)
+        .filter(|&p| local_before[p] == -1 && local_after[p] >= 0)
         .map(|p| p as i32)
         .collect();
 
@@ -751,5 +751,26 @@ mod tests {
         assert!(crawford.crawford);
         assert!(crawford.dead_cube);
         assert_eq!(crawford.score_situation, "crawford");
+    }
+
+    #[test]
+    fn move_delta_detects_hit_and_run_plays() {
+        // Player has checkers on 6 and 1; opponent has a blot on 2.
+        // Playing 6/2* 2/1 hits on 2 and continues to 1, leaving point 2 empty (0) instead of > 0.
+        let mut local = [0i32; 26];
+        local[6] = 4;
+        local[5] = 4;
+        local[4] = 4;
+        local[3] = 2;
+        local[1] = 1;
+        local[2] = -1;
+        local[19] = -5;
+        local[20] = -5;
+        local[21] = -4;
+
+        let delta = move_delta_from_local(&local, [4, 1], "6/2* 2/1").unwrap();
+        assert_eq!(delta.hits_opponent_on, vec![2]);
+        assert_eq!(delta.opponent_on_bar_after, 1);
+        assert_eq!(delta.points_made, vec![1]);
     }
 }

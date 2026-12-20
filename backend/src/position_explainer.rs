@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
 /// Default template identifier used for `prompt_label` tracking in NeonJudge.
-pub const EXPLAINER_TEMPLATE_VERSION: &str = "neondojo-checker-explainer-v1";
+pub const EXPLAINER_TEMPLATE_VERSION: &str = "neondojo-checker-explainer-v2";
 /// Board representation identifier reported to NeonJudge analytics.
 pub const DEFAULT_BOARD_REP: &str = "neondojo_facts_v1";
 /// Default coaching instruction appended after the immutable `BASE_SYSTEM_PROMPT`.
@@ -415,5 +415,10 @@ mod tests {
         assert!(!blind.full_text.contains("13/10 24/23"));
         assert!(!blind.full_text.contains("[ENGINE_EVALUATION]"));
         assert!(blind.user_prompt.contains("MOVE: <notation>"));
+        assert_eq!(
+            default_prompt_label(),
+            "neondojo-checker-explainer-v2+facts-v1"
+        );
+        assert!(DEFAULT_EXPLAINER_PROMPT.contains("Reserve `X/Y` slash notation strictly"));
     }
 }

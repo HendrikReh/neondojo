@@ -99,11 +99,11 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 `neonjudge_trace::build_import_request` records exact provenance constants in every imported run so prompt ablations stay reproducible across releases:
 
 - `BASE_SYSTEM_PROMPT_VERSION = "base-v1"` (`metadata.base_system_prompt_version`)
-- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v1"` (`metadata.explainer_template_version`)
+- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v2"` (`metadata.explainer_template_version`)
 - `DEFAULT_BOARD_REP = "neondojo_facts_v1"` (`board_rep`)
 - `FACTS_SCHEMA_VERSION = "1.0"` (`metadata.facts_schema_version`)
 - `neondojo_version = "3.0.0"` (`CARGO_PKG_VERSION`, `metadata.neondojo_version`)
-- Default `prompt_label`: `"neondojo-checker-explainer-v1+facts-v1"` (`position_explainer::default_prompt_label()`)
+- Default `prompt_label`: `"neondojo-checker-explainer-v2+facts-v1"` (`position_explainer::default_prompt_label()`)
 
 ### Why This Split Matters
 
@@ -216,7 +216,7 @@ curl -sS http://127.0.0.1:8001/api/benchmarks/5/export-inputs -o /tmp/benchmark_
 cargo run --locked -p neondojo --bin neonjudge_eval -- \
   --inputs /tmp/benchmark_5_inputs.json \
   --prompt-mode engine_grounded \
-  --prompt-label neondojo-checker-explainer-v1+facts-v1 \
+  --prompt-label neondojo-checker-explainer-v2+facts-v1 \
   --out /tmp/neondojo_bm5_traces.json
 ```
 
@@ -231,11 +231,11 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 | `model_provider` | `"omlx"`, `"openai"`, or `"openai_compatible"` |
 | `model_id` | e.g. `"Qwen4-35B-A3B-4bit"` |
 | `effort` | Omitted / `null` for local oMLX (server-side `model_settings.json` applies); string effort for OpenAI |
-| `prompt_label` | `"neondojo-checker-explainer-v1+facts-v1"` (or custom `--prompt-label`) |
+| `prompt_label` | `"neondojo-checker-explainer-v2+facts-v1"` (or custom `--prompt-label`) |
 | `prompt_mode` | `"engine_grounded"` or `"position_only"` |
 | `board_rep` | `"neondojo_facts_v1"` |
 | `framing_mode` | `"item_default"` (default), `"contrast"`, `"single_best"`, or `"choose_move"` |
-| `metadata` | `{"neondojo_version": "3.0.0", "facts_schema_version": "1.0", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v1"}` |
+| `metadata` | `{"neondojo_version": "3.0.0", "facts_schema_version": "1.0", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v2"}` |
 | `traces[]` | Per-item entries (`benchmark_item_id`, `xgid`, `sample_index`, `rendered_prompt_text`, `response_text`, `thinking_trace`, `latency_ms`, `tokens_per_sec`, `input_tokens`, `output_tokens`, `thinking_tokens`, `cost_usd`, `error_message`) |
 
 ### 4. QA Verification Checklist for Testers
@@ -244,4 +244,4 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 - [ ] **All 6 NeonJudge deterministic code checks:** Confirm `CODE_NON_EMPTY`, `CODE_NO_ILLEGAL_MOVE`, `CODE_NO_GHOST_CHECKER`, `CODE_TARGET_MENTIONED`, `CODE_PIP_MATH_OK`, and `CODE_PIP_DIRECTION_OK` run automatically on every imported trace.
 - [ ] **Custom prompt protection in Desktop UI:** Open **Settings → AI provider → Assessment prompt**, expand **Show base prompt** to confirm the read-only grounding layer is visible, create a short custom prompt, and verify the backend still prepends `BASE_SYSTEM_PROMPT`.
 - [ ] **Loopback vs. Remote safety:** Confirm `http://127.0.0.1:8000/v1` saves with or without an API key, while `http://example.org/v1` is rejected with `providerInvalid` (*"Enter an HTTPS URL (or local http://127.0.0.1 / localhost for oMLX), model ID, and API key (optional on loopback)."*).
-- [ ] **Prompt ablation tracking:** Compare `neondojo-checker-explainer-v1+facts-v1` against NeonJudge baseline runs in a **Blinded Open Coding Review** session and verify `prompt_label` stays hidden until finalize and groups cleanly in **Analytics → Prompt Version Ablation**.
+- [ ] **Prompt ablation tracking:** Compare `neondojo-checker-explainer-v2+facts-v1` against `v1` and NeonJudge baseline runs in a **Blinded Open Coding Review** session and verify `prompt_label` stays hidden until finalize and groups cleanly in **Analytics → Prompt Version Ablation**.
