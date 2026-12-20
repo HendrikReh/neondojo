@@ -262,6 +262,21 @@ impl SettingsDialogView {
                             .items_center()
                             .gap(px(6.0))
                             .child(
+                                ActionButton::new("preset-openai-cloud")
+                                    .label(t("providerPresetOpenAi"))
+                                    .palette(p)
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.apply_provider_preset(
+                                            OPENAI_BASE_URL,
+                                            DEFAULT_OPENAI_MODEL,
+                                            ReasoningEffort::Medium,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
                                 ActionButton::new("preset-anthropic-sonnet")
                                     .label(t("providerPresetAnthropic"))
                                     .palette(p)
@@ -285,21 +300,6 @@ impl SettingsDialogView {
                                         this.apply_provider_preset(
                                             OMLX_BASE_URL,
                                             DEFAULT_MODEL,
-                                            DEFAULT_REASONING_EFFORT,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                ActionButton::new("preset-openai-cloud")
-                                    .label(t("providerPresetOpenAi"))
-                                    .palette(p)
-                                    .disabled(disabled)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.apply_provider_preset(
-                                            OPENAI_BASE_URL,
-                                            DEFAULT_OPENAI_MODEL,
                                             DEFAULT_REASONING_EFFORT,
                                             window,
                                             cx,

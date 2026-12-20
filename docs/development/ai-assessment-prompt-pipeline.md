@@ -144,16 +144,17 @@ Implemented in `backend/src/match_assessment/openai.rs`:
 
 ### Default Provider Resolution Order
 
-1. **Desktop saved settings** (`~/Library/Application Support/NeonDojo/assessment-provider.json`) if present. **Settings → AI provider → Connection** offers 1-click quick presets for **Claude Sonnet 5.5 (Cloud · Recommended, `effort: medium`)**, **Local oMLX (`$0` · Offline)**, and **OpenAI (`gpt-6.2-sol`)**.
+1. **Desktop saved settings** (`~/Library/Application Support/NeonDojo/assessment-provider.json`) if present. **Settings → AI provider → Connection** offers 1-click quick presets for **OpenAI `gpt-6.2-sol` (Top Cloud · `effort: medium`)**, **Claude Sonnet 5.5 (Cloud · `effort: medium`)**, and **Local oMLX (`$0` · Offline)**.
 2. **Environment / `.env` oMLX settings:** If either `OMLX_BASE_URL` or `OMLX_API_KEY` is set, it wins over cloud keys and targets oMLX (default URL `http://127.0.0.1:8000/v1`, optional key on loopback, default model `Qwen4-35B-A3B-4bit`, overridable via `NEONDOJO_ASSESSMENT_MODEL`).
-3. **Environment / `.env` Anthropic cloud (Recommended Cloud Preset):** `ANTHROPIC_API_KEY` → `https://api.anthropic.com/v1` (Messages API `/v1/messages`, `x-api-key` + `anthropic-version: 2023-06-01`, default model `claude-sonnet-5-5`, default reasoning effort `medium` via `thinking: {type: "adaptive"}` + `output_config: {effort}` for Claude 4.7+/5.x, overridable via `NEONDOJO_ASSESSMENT_MODEL` and `NEONDOJO_ASSESSMENT_REASONING_EFFORT`).
+3. **Environment / `.env` Anthropic cloud:** `ANTHROPIC_API_KEY` → `https://api.anthropic.com/v1` (Messages API `/v1/messages`, `x-api-key` + `anthropic-version: 2023-06-01`, default model `claude-sonnet-5-5`, default reasoning effort `medium` via `thinking: {type: "adaptive"}` + `output_config: {effort}` for Claude 4.7+/5.x, overridable via `NEONDOJO_ASSESSMENT_MODEL` and `NEONDOJO_ASSESSMENT_REASONING_EFFORT`).
 4. **Environment / `.env` OpenAI cloud:** `OPENAI_API_KEY` → `https://api.openai.com/v1` (default model `gpt-6.2-sol`, Responses API; model and reasoning effort overridable via `NEONDOJO_ASSESSMENT_MODEL` and `NEONDOJO_ASSESSMENT_REASONING_EFFORT`).
 5. **Zero-config local fallback:** `AssessmentProvider::local_omlx_default()` → `http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`, empty key (still honoring `NEONDOJO_ASSESSMENT_MODEL` if set).
 
 ### Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)
 
+- **Top Cloud Coach (`OpenAI gpt-6.2-sol · effort: medium`):** With NeonDojo's deterministic `v4 + facts v1.2`, `gpt-6.2-sol` at `effort: medium` achieves **`18/18 (100%)`** code checks and **`17/18 (94.4%)`** calibrated Judge PASS (`11/12 = 91.7%` `dev+test`, `6/6` `test`) in **6.3 s** at **~$0.0086/position**—matching `claude-opus-5-5 · high` (`17/18`, `17.2 s`, `~$0.049/pos`) at 2.7× lower latency and 5.7× lower cost.
+- **Recommended Anthropic Cloud Coach (`Claude Sonnet 5.5 · effort: medium`):** Achieves **`18/18 (100%)`** code checks and **`14/18 (77.8%)`** calibrated Judge PASS (`75.0%` `dev+test`) in **6.3 s** at **~$0.014/position**.
 - **Local `oMLX + Qwen4-35B-A3B-4bit` (`$0` offline / experimental):** Fast and private (~15–18 s, ~125–140 tok/s, keep oMLX `model_settings.json` on `low / 1536`—raising `thinking_budget` to `6144` only moves calibrated Judge PASS from `0/18` to `1/18` while increasing latency 2.5×). Even with `v4 + facts v1.2 + repair1`, 3B active 4-bit parameters reach `17/18 (94.4%)` code checks and `3/18 (16.7%)` calibrated Judge PASS.
-- **Recommended Cloud Coach (`Claude Sonnet 5.5 · effort: medium`):** With NeonDojo's deterministic `v4 + facts v1.2`, `claude-sonnet-5-5` at `effort: medium` achieves **`18/18 (100%)`** code checks and **`14/18 (77.8%)`** calibrated Judge PASS (`75.0%` `dev+test`, matching `Sonnet high`) in **6.3 s** at **~$0.014/position**.
 
 ### Transport & Parsing Rules for oMLX + Splash + DFlash2
 
