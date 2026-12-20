@@ -926,7 +926,7 @@ impl Render for LocalDialog {
                         crate::ui::banners::StatusBanner::new(
                             "rollout-job-error",
                             crate::ui::banners::BannerKind::Error,
-                            err.clone(),
+                            crate::i18n::format_job_error_text(locale, err),
                         )
                         .palette(p),
                     );

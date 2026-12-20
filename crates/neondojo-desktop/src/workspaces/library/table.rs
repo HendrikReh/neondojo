@@ -494,7 +494,7 @@ impl LibraryWorkspace {
                                     .text_micro()
                                     .text_color(p.danger_text)
                                     .whitespace_normal()
-                                    .child(err.to_string()),
+                                    .child(crate::i18n::format_job_error_text(locale, err)),
                             )
                         },
                     ),

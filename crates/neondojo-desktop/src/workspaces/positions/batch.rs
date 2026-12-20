@@ -152,7 +152,10 @@ impl Batch {
                         .map_err(|e| format_domain_error(locale, &e))?;
                 }
                 if job.status != "completed" {
-                    return Err(job.error.unwrap_or(job.status));
+                    return Err(job
+                        .error
+                        .map(|error| crate::i18n::format_job_error_text(locale, &error))
+                        .unwrap_or(job.status));
                 }
                 tx.send_replace(Progress {
                     finished: index + 1,

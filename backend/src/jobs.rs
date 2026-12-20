@@ -24,6 +24,24 @@ pub const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(20);
 /// state, as a database restore or an advancing match already do when they
 /// stop a job; the desktop client recognizes this text and labels it as cancelled.
 pub const CANCELLED_ERROR: &str = "Cancelled by user";
+/// The stored error of a job whose saved engine profile names a NeonGammon
+/// release this build does not run, such as a 5.0.0 job queued in NeonDojo 2.x.
+/// The desktop recognizes it and shows a translated message.
+pub const NEONGAMMON_PROFILE_UNSUPPORTED_ERROR: &str = "This job was saved for a NeonGammon \
+     version that this NeonDojo release does not include (jobs from NeonDojo 2.x use NeonGammon \
+     5.0.0). Start it again.";
+
+/// The text stored for a failed job: the full error chain, or the fixed
+/// [`NEONGAMMON_PROFILE_UNSUPPORTED_ERROR`] when the saved NeonGammon profile is unsupported.
+fn failure_text(error: &anyhow::Error) -> String {
+    if error
+        .chain()
+        .any(|cause| cause.is::<crate::engines::UnsupportedNeonGammonProfile>())
+    {
+        return NEONGAMMON_PROFILE_UNSUPPORTED_ERROR.to_owned();
+    }
+    format!("{error:#}")
+}
 
 /// Error of an unfinished job found in the restored snapshot.
 pub const RESTORE_INTERRUPTED_ERROR: &str = "Interrupted by database restore";
@@ -404,7 +422,7 @@ async fn run_claimed_with(
             return Ok(true);
         }
         Ok(Some(data)) => ("completed", Some(data), None),
-        Err(error) => ("failed", None, Some(format!("{error:#}"))),
+        Err(error) => ("failed", None, Some(failure_text(&error))),
     };
     let changed = { sqlite::finish(state.library(), job.id, token, status, data, error).await? };
     if changed {

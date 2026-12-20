@@ -213,6 +213,20 @@ pub fn format_domain_error(locale: Locale, error: &DomainError) -> String {
     format!("{base} {}", details.join(" · "))
 }
 
+/// Translates the fixed errors the backend stores for failed jobs; any other
+/// stored error is shown as it is.
+pub(crate) fn format_job_error_text(locale: Locale, error: &str) -> String {
+    if error == neondojo::jobs::NEONGAMMON_PROFILE_UNSUPPORTED_ERROR {
+        return I18n::t(
+            locale,
+            "configuration-error",
+            "neongammon_job_profile_unsupported",
+        )
+        .to_string();
+    }
+    error.to_string()
+}
+
 pub(crate) fn format_task_interruption(locale: Locale, error: &tokio::task::JoinError) -> String {
     tracing::warn!(%error, "Backend task did not complete");
     I18n::t(locale, "app", "error.taskInterrupted").to_string()
@@ -305,6 +319,22 @@ mod tests {
         assert!(
             de.contains("NeonDojo 2.x") && de.contains("neues Match"),
             "{de}"
+        );
+    }
+
+    #[test]
+    fn unsupported_neongammon_jobs_explain_themselves_in_en_and_de() {
+        let stored = neondojo::jobs::NEONGAMMON_PROFILE_UNSUPPORTED_ERROR;
+        assert_eq!(format_job_error_text(Locale::En, stored), stored);
+        let de = format_job_error_text(Locale::De, stored);
+        assert!(
+            de.contains("NeonDojo 2.x") && de.contains("Starte ihn erneut"),
+            "{de}"
+        );
+        // Other stored errors are shown unchanged in every locale.
+        assert_eq!(
+            format_job_error_text(Locale::De, "engine crashed"),
+            "engine crashed"
         );
     }
 

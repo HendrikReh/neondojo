@@ -255,3 +255,58 @@ fn renewals_are_retried_only_while_the_next_attempt_fits_into_the_lease() {
     assert!(!may_retry_renewal(LEASE - interval, interval));
     assert!(!may_retry_renewal(LEASE, interval));
 }
+
+#[test]
+fn unsupported_neongammon_profiles_store_a_recognizable_job_error() {
+    let profile = || crate::engines::UnsupportedNeonGammonProfile {
+        package_version: "5.0.0".into(),
+    };
+    // The engine is built from the saved snapshot; context may wrap the error.
+    let bare = anyhow::Error::new(profile());
+    let wrapped = anyhow::Error::new(profile()).context("Could not start the job");
+    for error in [bare, wrapped] {
+        assert_eq!(
+            super::failure_text(&error),
+            super::NEONGAMMON_PROFILE_UNSUPPORTED_ERROR
+        );
+    }
+    assert!(super::NEONGAMMON_PROFILE_UNSUPPORTED_ERROR.contains("NeonDojo 2.x"));
+
+    // Every other failure keeps its full error chain.
+    let other = anyhow::anyhow!("engine crashed").context("Analysis failed");
+    assert_eq!(
+        super::failure_text(&other),
+        "Analysis failed: engine crashed"
+    );
+}
+
+#[tokio::test]
+async fn a_queued_neongammon_5_job_fails_with_the_recognizable_error() -> Result<()> {
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+    let position_id = import_job_position(&library).await?;
+    // A job NeonDojo 2.x queued for NeonGammon 5.0.0.
+    let saved_by_2x = EngineSnapshot {
+        engine_id: "neongammon".into(),
+        neongammon: Some(crate::engines::NeonGammonSnapshot {
+            package_version: "5.0.0".into(),
+            ..crate::engines::NeonGammonSnapshot::native(2, 4)
+        }),
+        ..EngineSnapshot::gnubg(MISSING_GNUBG)
+    };
+    let job = sqlite::create_position_job(library.store(), position_id, "analysis", 1, saved_by_2x)
+        .await?;
+    let state = facade.state().clone();
+    let claimed = claim(&state).await?.context("queued analysis")?;
+    assert_eq!(claimed.job.id, job.id);
+    run_claimed(&state, claimed).await?;
+
+    let failed = facade.get_job(job.id).await?;
+    assert_eq!(failed.status, "failed");
+    assert_eq!(
+        failed.error.as_deref(),
+        Some(NEONGAMMON_PROFILE_UNSUPPORTED_ERROR)
+    );
+    library.close().await;
+    Ok(())
+}
