@@ -48,7 +48,7 @@ Because `NeonDojo` never sends raw `absolute_board` arrays or raw `XGID=` string
 
 ## Phase 2 — Deterministic Facts Computation (`backend/src/position_facts.rs`)
 
-`position_facts.rs` (`FACTS_SCHEMA_VERSION = "1.1"`) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing `move_explanation::facts`, `game_plan::classify`, `after_checker_play`, and `cube_context::current_stake_gammon_values` (Kazaross-XG2 MET):
+`position_facts.rs` (`FACTS_SCHEMA_VERSION = "1.2"`) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing `move_explanation::facts`, `game_plan::classify`, `after_checker_play`, and `cube_context::current_stake_gammon_values` (Kazaross-XG2 MET):
 
 ### Layer 1: Pre-Move Board Snapshot (`PositionSnapshotFacts`)
 
@@ -99,11 +99,11 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 `neonjudge_trace::build_import_request` records exact provenance constants in every imported run so prompt ablations stay reproducible across releases:
 
 - `BASE_SYSTEM_PROMPT_VERSION = "base-v1"` (`metadata.base_system_prompt_version`)
-- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v3"` (`metadata.explainer_template_version`)
-- `DEFAULT_BOARD_REP = "neondojo_facts_v1_1"` (`board_rep`)
-- `FACTS_SCHEMA_VERSION = "1.1"` (`metadata.facts_schema_version`)
+- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v4"` (`metadata.explainer_template_version`)
+- `DEFAULT_BOARD_REP = "neondojo_facts_v1_2"` (`board_rep`)
+- `FACTS_SCHEMA_VERSION = "1.2"` (`metadata.facts_schema_version`)
 - `neondojo_version = "3.0.0"` (`CARGO_PKG_VERSION`, `metadata.neondojo_version`)
-- Default `prompt_label`: `"neondojo-checker-explainer-v3+facts-v1.1"` (`position_explainer::default_prompt_label()`)
+- Default `prompt_label`: `"neondojo-checker-explainer-v4+facts-v1.2"` (`position_explainer::default_prompt_label()`)
 
 ### Why This Split Matters
 
@@ -118,7 +118,7 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 
 The `user` message is assembled in strict order:
 
-1. **`[CANONICAL_FACTS v1.1] ... [/CANONICAL_FACTS]`** (always first, non-removable, rendered by `CanonicalPositionFacts::render_canonical_block()`).
+1. **`[CANONICAL_FACTS v1.2] ... [/CANONICAL_FACTS]`** (always first, non-removable, rendered by `CanonicalPositionFacts::render_canonical_block()`, including tactical deltas `trapping opp on [...]`, `opp_bar_entry`, `opp_home_points`, `opp_longest_prime`, and match-winning `Cube stakes`).
 2. **Optional `Output language: <lang>`**.
 3. **`[ENGINE_EVALUATION] ... [/ENGINE_EVALUATION]`** — included **only** when `prompt_mode == engine_grounded`. Lists top candidate moves, equities, diffs, and win/gammon/BG percentages.
 4. **`[TASK]`** — framing-specific instruction (`single_best`, `contrast`, or blind `choose_move`).
@@ -174,8 +174,9 @@ cargo test --locked -p neondojo --lib position_facts::
 # Phases 3, 4 & 5: Base system prompt, match evidence, oMLX loopback/env defaults, <think> + fence + telemetry parsing
 cargo test --locked -p neondojo --lib match_assessment::
 
-# Phase 4: Single-position prompt assembly & strict position_only / choose_move isolation
+# Phase 4 & Local Verify -> Self-Repair: Single-position prompt assembly, isolation, and deterministic fact verifier
 cargo test --locked -p neondojo --lib position_explainer::
+cargo test --locked -p neondojo --lib explainer_verify::
 
 # Phase 6: NeonJudge export-inputs deserialization & import-traces contract serialization
 cargo test --locked -p neondojo --lib neonjudge_trace::
@@ -216,7 +217,8 @@ curl -sS http://127.0.0.1:8001/api/benchmarks/5/export-inputs -o /tmp/benchmark_
 cargo run --locked -p neondojo --bin neonjudge_eval -- \
   --inputs /tmp/benchmark_5_inputs.json \
   --prompt-mode engine_grounded \
-  --prompt-label neondojo-checker-explainer-v3+facts-v1.1 \
+  --max-repairs 1 \
+  --prompt-label neondojo-checker-explainer-v4+facts-v1.2+repair1 \
   --out /tmp/neondojo_bm5_traces.json
 ```
 

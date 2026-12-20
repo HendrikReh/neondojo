@@ -6,6 +6,7 @@
 //! and NeonJudge benchmark evaluations execute the exact same Rust code path.
 
 use crate::{
+    explainer_verify::{FactViolation, build_repair_user_prompt, verify_explanation_facts},
     match_assessment::{
         AssessmentProvider, BASE_SYSTEM_PROMPT_VERSION, GenerationTelemetry, compose_system_prompt,
     },
@@ -18,9 +19,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
 /// Default template identifier used for `prompt_label` tracking in NeonJudge.
-pub const EXPLAINER_TEMPLATE_VERSION: &str = "neondojo-checker-explainer-v3";
+pub const EXPLAINER_TEMPLATE_VERSION: &str = "neondojo-checker-explainer-v4";
 /// Board representation identifier reported to NeonJudge analytics.
-pub const DEFAULT_BOARD_REP: &str = "neondojo_facts_v1_1";
+pub const DEFAULT_BOARD_REP: &str = "neondojo_facts_v1_2";
 /// Default coaching instruction appended after the immutable `BASE_SYSTEM_PROMPT`.
 pub const DEFAULT_EXPLAINER_PROMPT: &str = include_str!("position_explainer_prompt.txt");
 
@@ -136,6 +137,9 @@ pub struct PositionExplainOutput {
     pub response_text: String,
     pub telemetry: GenerationTelemetry,
     pub error_message: Option<String>,
+    pub initial_violations: Vec<FactViolation>,
+    pub final_violations: Vec<FactViolation>,
+    pub repair_attempts: usize,
 }
 
 /// Pure, deterministic prompt builder (Phases 2–4 of the NeonDojo prompt pipeline).
@@ -292,24 +296,78 @@ pub async fn explain_position(
     req: &PositionExplainRequest,
     max_tokens: Option<u32>,
 ) -> Result<PositionExplainOutput> {
+    explain_position_with_repair(provider, req, max_tokens, 0).await
+}
+
+/// Render and execute a single-position checkerplay explanation with an optional
+/// deterministic local verify -> self-repair loop (`max_repairs` bounded to 0..=2).
+pub async fn explain_position_with_repair(
+    provider: &AssessmentProvider,
+    req: &PositionExplainRequest,
+    max_tokens: Option<u32>,
+    max_repairs: usize,
+) -> Result<PositionExplainOutput> {
     let rendered = render_position_prompt(req)?;
-    match provider
+    let max_repairs = max_repairs.min(2);
+    let mut done = match provider
         .generate_text(&rendered.system_prompt, &rendered.user_prompt, max_tokens)
         .await
     {
-        Ok(done) => Ok(PositionExplainOutput {
-            rendered,
-            response_text: done.text,
-            telemetry: done.telemetry,
-            error_message: None,
-        }),
-        Err(err) => Ok(PositionExplainOutput {
-            rendered,
-            response_text: String::new(),
-            telemetry: GenerationTelemetry::default(),
-            error_message: Some(err),
-        }),
+        Ok(d) => d,
+        Err(err) => {
+            return Ok(PositionExplainOutput {
+                rendered,
+                response_text: String::new(),
+                telemetry: GenerationTelemetry::default(),
+                error_message: Some(err),
+                initial_violations: Vec::new(),
+                final_violations: Vec::new(),
+                repair_attempts: 0,
+            });
+        }
+    };
+
+    let initial_violations = verify_explanation_facts(&rendered.facts, req, &done.text);
+    let mut current_violations = initial_violations.clone();
+    let mut repair_attempts = 0usize;
+
+    while !current_violations.is_empty() && repair_attempts < max_repairs {
+        repair_attempts += 1;
+        let repair_user = build_repair_user_prompt(&rendered, &done.text, &current_violations);
+        match provider
+            .generate_text(&rendered.system_prompt, &repair_user, max_tokens)
+            .await
+        {
+            Ok(repaired) => {
+                done.telemetry.latency_ms += repaired.telemetry.latency_ms;
+                done.telemetry.input_tokens += repaired.telemetry.input_tokens;
+                done.telemetry.output_tokens += repaired.telemetry.output_tokens;
+                done.telemetry.thinking_tokens += repaired.telemetry.thinking_tokens;
+                if repaired.telemetry.tokens_per_sec > 0.0 {
+                    done.telemetry.tokens_per_sec = repaired.telemetry.tokens_per_sec;
+                }
+                if repaired.telemetry.thinking_trace.is_some() {
+                    done.telemetry.thinking_trace = repaired.telemetry.thinking_trace;
+                }
+                done.text = repaired.text;
+                current_violations = verify_explanation_facts(&rendered.facts, req, &done.text);
+            }
+            Err(_) => {
+                // Keep best draft on repair transport error.
+                break;
+            }
+        }
     }
+
+    Ok(PositionExplainOutput {
+        rendered,
+        response_text: done.text,
+        telemetry: done.telemetry,
+        error_message: None,
+        initial_violations,
+        final_violations: current_violations,
+        repair_attempts,
+    })
 }
 
 #[cfg(test)]
@@ -379,7 +437,7 @@ mod tests {
                 .system_prompt
                 .contains("Write in two bullet points only.")
         );
-        assert!(rendered.user_prompt.starts_with("[CANONICAL_FACTS v1.1]"));
+        assert!(rendered.user_prompt.starts_with("[CANONICAL_FACTS v1.2]"));
         assert!(rendered.user_prompt.contains("[ENGINE_EVALUATION]"));
         assert!(rendered.user_prompt.contains("`8/5 6/5`"));
         assert!(rendered.user_prompt.contains("`13/10 24/23`"));
@@ -417,7 +475,7 @@ mod tests {
         assert!(blind.user_prompt.contains("MOVE: <notation>"));
         assert_eq!(
             default_prompt_label(),
-            "neondojo-checker-explainer-v3+facts-v1.1"
+            "neondojo-checker-explainer-v4+facts-v1.2"
         );
         assert!(DEFAULT_EXPLAINER_PROMPT.contains("Reserve `X/Y` slash notation strictly"));
     }

@@ -375,6 +375,9 @@ mod tests {
                 thinking_tokens: 180,
             },
             error_message: None,
+            initial_violations: Vec::new(),
+            final_violations: Vec::new(),
+            repair_attempts: 0,
         };
         let trace = NeonJudgeTraceItem::from_explain_output(
             Some(manifest.items[0].benchmark_item_id),

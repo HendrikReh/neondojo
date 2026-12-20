@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// Schema version emitted in `[CANONICAL_FACTS]` and NeonJudge trace metadata.
-pub const FACTS_SCHEMA_VERSION: &str = "1.1";
+pub const FACTS_SCHEMA_VERSION: &str = "1.2";
 
 /// One occupied point in player-on-roll numbering (`24` = player's ace/far point,
 /// `1` = player's home 1-point; player moves `24 -> 1`, opponent moves `1 -> 24`).
@@ -38,6 +38,21 @@ pub struct BlotExposure {
     /// Opponent positions (`0` = opponent bar, `1..blot_point`) behind this blot.
     /// Empty means the blot is completely unhittable unless an opponent checker is hit first.
     pub opponent_shooters_behind: Vec<i32>,
+}
+
+/// Exact opponent bar-entry math when the opponent has 1+ checkers on the bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BarEntryFacts {
+    pub opponent_on_bar: i32,
+    /// Open points in player's home board (`1..=6` with `< 2` player checkers).
+    pub open_home_points: Vec<i32>,
+    /// Rolls out of 36 where opponent enters at least one checker (`36 - closed^2`).
+    pub entering_rolls: i32,
+    /// Rolls out of 36 where opponent dances completely (`closed^2`).
+    pub dancing_rolls: i32,
+    /// Rolls out of 36 where opponent enters two checkers (populated when `opponent_on_bar >= 2`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub double_entry_rolls: Option<i32>,
 }
 
 /// Deterministic facts for a single board snapshot in player-on-roll orientation.
@@ -65,10 +80,15 @@ pub struct PositionSnapshotFacts {
     pub player_made_points: Vec<i32>,
     pub player_home_points_made: i32,
     pub opponent_home_points_made: i32,
+    pub opponent_home_points_list: Vec<i32>,
     pub player_anchors: Vec<i32>,
     pub opponent_anchors: Vec<i32>,
     pub longest_prime: i32,
     pub longest_prime_range: Option<[i32; 2]>,
+    /// Opponent positions (`0` = bar, `1..prime_lo`) sitting behind player's longest prime.
+    pub player_prime_blocks_opp_points: Vec<i32>,
+    pub opponent_longest_prime: i32,
+    pub opponent_longest_prime_range: Option<[i32; 2]>,
     /// Exact number of opponent rolls out of 36 that can hit a player blot.
     pub hitting_rolls_faced: i32,
     /// Total pips lost across all 36 opponent rolls (divide by 36 for average).
@@ -105,6 +125,11 @@ pub struct MoveDeltaFacts {
     pub hit_pips_faced_after: i32,
     pub longest_prime_after: i32,
     pub after_prime_range: Option<[i32; 2]>,
+    /// Opponent positions (`0` = bar, `1..prime_lo`) trapped behind player's post-move prime.
+    pub after_prime_blocks_opp_points: Vec<i32>,
+    /// Exact opponent bar-entry roll math when `opponent_on_bar_after > 0`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opp_bar_entry_after: Option<BarEntryFacts>,
     pub home_points_made_after: i32,
     pub after_home_points_list: Vec<i32>,
     pub after_stacks_4plus: Vec<PointOccupancy>,
@@ -134,6 +159,12 @@ pub struct MatchContextFacts {
     pub score_situation: String,
     pub gammon_value_player: Option<f64>,
     pub gammon_value_opponent: Option<f64>,
+    pub cube_single_wins_match_player: bool,
+    pub cube_gammon_wins_match_player: bool,
+    pub cube_bg_wins_match_player: bool,
+    pub cube_single_wins_match_opponent: bool,
+    pub cube_gammon_wins_match_opponent: bool,
+    pub cube_bg_wins_match_opponent: bool,
 }
 
 /// Optional compact game-level context (omitted on standalone benchmark positions).
@@ -229,7 +260,11 @@ pub fn snapshot_from_local(local: &[i32; 26]) -> Result<PositionSnapshotFacts> {
 
     let can_bear_off = local[7..=25].iter().all(|&n| n <= 0);
     let opponent_can_bear_off = local[0..=18].iter().all(|&n| n >= 0);
-    let opponent_home_points_made = (19..=24).filter(|&p| local[p] <= -2).count() as i32;
+    let opponent_home_points_list: Vec<i32> = (19..=24usize)
+        .filter(|&p| local[p] <= -2)
+        .map(|p| p as i32)
+        .collect();
+    let opponent_home_points_made = opponent_home_points_list.len() as i32;
 
     let player_anchors: Vec<i32> = (19..=24)
         .filter(|&p| local[p] >= 2)
@@ -241,6 +276,9 @@ pub fn snapshot_from_local(local: &[i32; 26]) -> Result<PositionSnapshotFacts> {
         .collect();
 
     let (longest_prime, longest_prime_range) = longest_prime_span(local);
+    let player_prime_blocks_opp_points =
+        opponent_points_behind_prime(local, longest_prime, longest_prime_range);
+    let (opponent_longest_prime, opponent_longest_prime_range) = opponent_longest_prime_span(local);
     let contact = has_contact(local);
     let pip_diff = play_facts.pips - play_facts.opponent_pips;
     let player_backgame_candidate = contact && pip_diff > 0 && player_anchors.len() >= 2;
@@ -267,10 +305,14 @@ pub fn snapshot_from_local(local: &[i32; 26]) -> Result<PositionSnapshotFacts> {
         player_made_points: play_facts.points,
         player_home_points_made: play_facts.home_points,
         opponent_home_points_made,
+        opponent_home_points_list,
         player_anchors,
         opponent_anchors,
         longest_prime,
         longest_prime_range,
+        player_prime_blocks_opp_points,
+        opponent_longest_prime,
+        opponent_longest_prime_range,
         hitting_rolls_faced: play_facts.hitting_rolls,
         hit_pips_faced: play_facts.hit_pips,
         deep_checkers: play_facts.deep_checkers,
@@ -334,7 +376,10 @@ pub fn move_delta_from_local(
         .filter(|&p| local_after[p] >= 2)
         .map(|p| p as i32)
         .collect();
-    let (_, after_prime_range) = longest_prime_span(&local_after);
+    let (after_prime_len, after_prime_range) = longest_prime_span(&local_after);
+    let after_prime_blocks_opp_points =
+        opponent_points_behind_prime(&local_after, after_prime_len, after_prime_range);
+    let opp_bar_entry_after = compute_opp_bar_entry(&local_after);
     let after_blot_exposures: Vec<BlotExposure> = after
         .blots
         .iter()
@@ -384,6 +429,8 @@ pub fn move_delta_from_local(
         hit_pips_faced_after: after.hit_pips,
         longest_prime_after: after.longest_prime,
         after_prime_range,
+        after_prime_blocks_opp_points,
+        opp_bar_entry_after,
         home_points_made_after: after.home_points,
         after_home_points_list,
         after_stacks_4plus,
@@ -436,6 +483,19 @@ pub fn build_match_context(input: MatchContextInput) -> MatchContextFacts {
         post_crawford || input.crawford,
     );
 
+    let cube_single_wins_match_player =
+        !is_money_game && away_player.is_some_and(|a| cube_value >= a);
+    let cube_gammon_wins_match_player =
+        !is_money_game && away_player.is_some_and(|a| cube_value * 2 >= a);
+    let cube_bg_wins_match_player =
+        !is_money_game && away_player.is_some_and(|a| cube_value * 3 >= a);
+    let cube_single_wins_match_opponent =
+        !is_money_game && away_opponent.is_some_and(|o| cube_value >= o);
+    let cube_gammon_wins_match_opponent =
+        !is_money_game && away_opponent.is_some_and(|o| cube_value * 2 >= o);
+    let cube_bg_wins_match_opponent =
+        !is_money_game && away_opponent.is_some_and(|o| cube_value * 3 >= o);
+
     MatchContextFacts {
         match_length: input.match_length.max(0),
         is_money_game,
@@ -449,6 +509,12 @@ pub fn build_match_context(input: MatchContextInput) -> MatchContextFacts {
         score_situation,
         gammon_value_player: gvs.map(|g| round3(g.doubler)),
         gammon_value_opponent: gvs.map(|g| round3(g.taker)),
+        cube_single_wins_match_player,
+        cube_gammon_wins_match_player,
+        cube_bg_wins_match_player,
+        cube_single_wins_match_opponent,
+        cube_gammon_wins_match_opponent,
+        cube_bg_wins_match_opponent,
     }
 }
 
@@ -537,9 +603,10 @@ impl CanonicalPositionFacts {
                 mc.cube_value, mc.cube_owner, player_gv_str, opp_gv_str,
             );
         } else {
+            let cube_stakes = fmt_cube_stakes(mc, b);
             let _ = writeln!(
                 out,
-                "Match: {}-pt | Away: player {}-away vs opponent {}-away | Situation: {} | Crawford: {} | Post-Crawford: {} | Cube: {} (owner: {}, dead: {}) | Gammon values: player={}, opponent={}",
+                "Match: {}-pt | Away: player {}-away vs opponent {}-away | Situation: {} | Crawford: {} | Post-Crawford: {} | Cube: {} (owner: {}, dead: {}) | Gammon values: player={}, opponent={}{}",
                 mc.match_length,
                 fmt_opt_i32(mc.away_player),
                 fmt_opt_i32(mc.away_opponent),
@@ -551,6 +618,7 @@ impl CanonicalPositionFacts {
                 mc.dead_cube,
                 player_gv_str,
                 opp_gv_str,
+                cube_stakes,
             );
         }
 
@@ -608,20 +676,29 @@ impl CanonicalPositionFacts {
             b.opponent_bar,
             b.opponent_borne_off
         );
-        let prime_desc = match b.longest_prime_range {
-            Some([lo, hi]) if b.longest_prime >= 2 => format!("{} ({lo}-{hi})", b.longest_prime),
-            _ => b.longest_prime.to_string(),
+        let prime_desc = fmt_prime_with_trapped(
+            b.longest_prime,
+            b.longest_prime_range,
+            &b.player_prime_blocks_opp_points,
+        );
+        let opp_prime_desc = match b.opponent_longest_prime_range {
+            Some([lo, hi]) if b.opponent_longest_prime >= 2 => {
+                format!("{} ({lo}-{hi})", b.opponent_longest_prime)
+            }
+            _ => b.opponent_longest_prime.to_string(),
         };
         let _ = writeln!(
             out,
-            "Structure: plan={:?}, opponent_plan={:?}, contact={}, can_bear_off={}, player_home_points={} of 6, opp_home_points={} of 6, longest_prime={}, player_anchors_in_opp_home={:?}, opp_anchors_in_your_home={:?}, player_blots={:?}, opp_blots={:?}, opp_shots_against_you={}/36 (avg_hit_pips={:.2})",
+            "Structure: plan={:?}, opponent_plan={:?}, contact={}, can_bear_off={}, player_home_points={} of 6, opp_home_points={} of 6 ({:?}), longest_prime={}, opp_longest_prime={}, player_anchors_in_opp_home={:?}, opp_anchors_in_your_home={:?}, player_blots={:?}, opp_blots={:?}, opp_shots_against_you={}/36 (avg_hit_pips={:.2})",
             b.game_plan,
             b.opponent_plan,
             b.contact,
             b.can_bear_off,
             b.player_home_points_made,
             b.opponent_home_points_made,
+            b.opponent_home_points_list,
             prime_desc,
+            opp_prime_desc,
             b.player_anchors,
             b.opponent_anchors,
             b.player_blots,
@@ -637,21 +714,32 @@ impl CanonicalPositionFacts {
             );
             for md in &self.move_deltas {
                 let d = &md.delta;
-                let prime_after = match d.after_prime_range {
-                    Some([lo, hi]) if d.longest_prime_after >= 2 => {
-                        format!("{} ({lo}-{hi})", d.longest_prime_after)
-                    }
-                    _ => d.longest_prime_after.to_string(),
-                };
+                let prime_after = fmt_prime_with_trapped(
+                    d.longest_prime_after,
+                    d.after_prime_range,
+                    &d.after_prime_blocks_opp_points,
+                );
                 let exposures = fmt_blot_exposures(&d.after_blot_exposures);
                 let stacks = if d.after_stacks_4plus.is_empty() {
                     "none".to_owned()
                 } else {
                     fmt_points(&d.after_stacks_4plus)
                 };
+                let bar_entry_str = match &d.opp_bar_entry_after {
+                    Some(be) => {
+                        let dbl = be
+                            .double_entry_rolls
+                            .map_or_else(String::new, |r| format!(", enter both {r}/36"));
+                        format!(
+                            " | opp_bar_entry={}/36 (dance {}/36, open home pts {:?}{dbl})",
+                            be.entering_rolls, be.dancing_rolls, be.open_home_points
+                        )
+                    }
+                    None => String::new(),
+                };
                 let _ = writeln!(
                     out,
-                    "  - [{}] `{}`: after pips Player {} vs Opponent {} (diff {:+}, Player is {}) | checkers_moved={} | borne_off={} | hits={:?} | made={:?} | broken={:?} | after_player_points=[{}] | blots_after={:?} (delta {:+}; {}) | opp_shots_against_you={}/36 | prime={} | home_pts={} of 6 ({:?}) | stacks_4plus=[{}] | contact_after={}",
+                    "  - [{}] `{}`: after pips Player {} vs Opponent {} (diff {:+}, Player is {}) | checkers_moved={} | borne_off={} | hits={:?} | made={:?} | broken={:?} | after_player_points=[{}] | blots_after={:?} (delta {:+}; {}) | opp_shots_against_you={}/36{} | prime={} | home_pts={} of 6 ({:?}) | stacks_4plus=[{}] | contact_after={}",
                     md.label,
                     d.notation,
                     d.after_player_pips,
@@ -668,6 +756,7 @@ impl CanonicalPositionFacts {
                     d.blots_delta,
                     exposures,
                     d.hitting_rolls_faced_after,
+                    bar_entry_str,
                     prime_after,
                     d.home_points_made_after,
                     d.after_home_points_list,
@@ -701,6 +790,150 @@ fn longest_prime_span(local: &[i32; 26]) -> (i32, Option<[i32; 2]>) {
         }
     }
     (best_len, best_range)
+}
+
+fn opponent_longest_prime_span(local: &[i32; 26]) -> (i32, Option<[i32; 2]>) {
+    let mut best_len = 0i32;
+    let mut best_range = None;
+    let mut cur_len = 0i32;
+    let mut cur_start = 0i32;
+    for (p, &count) in local.iter().enumerate().take(25).skip(1) {
+        if count <= -2 {
+            if cur_len == 0 {
+                cur_start = p as i32;
+            }
+            cur_len += 1;
+            if cur_len > best_len {
+                best_len = cur_len;
+                best_range = Some([cur_start, p as i32]);
+            }
+        } else {
+            cur_len = 0;
+        }
+    }
+    (best_len, best_range)
+}
+
+/// Opponent positions (`0` = bar, `1..prime_lo`) sitting behind the player's prime.
+/// Because the opponent moves `0 (bar) -> 1 -> 24`, only checkers with `q < prime_lo` are trapped behind `[prime_lo..=prime_hi]`.
+fn opponent_points_behind_prime(
+    local: &[i32; 26],
+    prime_len: i32,
+    prime_range: Option<[i32; 2]>,
+) -> Vec<i32> {
+    let Some([lo, _hi]) = prime_range else {
+        return Vec::new();
+    };
+    if prime_len < 2 {
+        return Vec::new();
+    }
+    let mut trapped = Vec::new();
+    if local[0] < 0 {
+        trapped.push(0);
+    }
+    for (q, &count) in local.iter().enumerate().take(lo as usize).skip(1) {
+        if count < 0 {
+            trapped.push(q as i32);
+        }
+    }
+    trapped
+}
+
+/// Exact bar-entry roll math when the opponent has 1+ checkers on the bar (`local[0] < 0`).
+fn compute_opp_bar_entry(local: &[i32; 26]) -> Option<BarEntryFacts> {
+    let opp_bar = (-local[0]).max(0);
+    if opp_bar == 0 {
+        return None;
+    }
+    let open_home_points: Vec<i32> = (1..=6usize)
+        .filter(|&p| local[p] < 2)
+        .map(|p| p as i32)
+        .collect();
+    let open = open_home_points.len() as i32;
+    let closed = 6 - open;
+    let dancing_rolls = closed * closed;
+    let entering_rolls = 36 - dancing_rolls;
+    let double_entry_rolls = (opp_bar >= 2).then_some(open * open);
+    Some(BarEntryFacts {
+        opponent_on_bar: opp_bar,
+        open_home_points,
+        entering_rolls,
+        dancing_rolls,
+        double_entry_rolls,
+    })
+}
+
+fn fmt_prime_with_trapped(len: i32, range: Option<[i32; 2]>, trapped: &[i32]) -> String {
+    match range {
+        Some([lo, hi]) if len >= 2 => {
+            if trapped.is_empty() {
+                format!("{len} ({lo}-{hi}, trapping opp: none)")
+            } else {
+                let pts = trapped
+                    .iter()
+                    .map(|&q| {
+                        if q == 0 {
+                            "bar".to_owned()
+                        } else {
+                            q.to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("{len} ({lo}-{hi}, trapping opp on [{pts}])")
+            }
+        }
+        _ => len.to_string(),
+    }
+}
+
+fn fmt_cube_stakes(mc: &MatchContextFacts, b: &PositionSnapshotFacts) -> String {
+    let mut notes = Vec::new();
+    let p_g_ok = b.opponent_borne_off == 0;
+    let o_g_ok = b.player_borne_off == 0;
+    let cv = mc.cube_value;
+
+    if mc.cube_single_wins_match_player && mc.cube_single_wins_match_opponent {
+        notes.push(format!("{cv}-cube single win WINS MATCH for either side"));
+    } else {
+        if mc.cube_single_wins_match_player {
+            notes.push(format!(
+                "{cv}-cube single win ({cv} pts) WINS MATCH for player"
+            ));
+        } else if p_g_ok && mc.cube_gammon_wins_match_player {
+            notes.push(format!(
+                "{cv}-cube gammon ({} pts) WINS MATCH for player",
+                cv * 2
+            ));
+        } else if p_g_ok && mc.cube_bg_wins_match_player {
+            notes.push(format!(
+                "{cv}-cube backgammon ({} pts) WINS MATCH for player",
+                cv * 3
+            ));
+        }
+
+        if mc.cube_single_wins_match_opponent {
+            notes.push(format!(
+                "{cv}-cube single win ({cv} pts) WINS MATCH for opponent"
+            ));
+        } else if o_g_ok && mc.cube_gammon_wins_match_opponent {
+            notes.push(format!(
+                "{cv}-cube gammon ({} pts) WINS MATCH for opponent",
+                cv * 2
+            ));
+        } else if o_g_ok && mc.cube_bg_wins_match_opponent {
+            notes.push(format!(
+                "{cv}-cube backgammon ({} pts) WINS MATCH for opponent",
+                cv * 3
+            ));
+        }
+    }
+
+    if notes.is_empty() {
+        String::new()
+    } else {
+        format!(" | Cube stakes: {}", notes.join("; "))
+    }
 }
 
 fn round3(value: f64) -> f64 {
@@ -861,7 +1094,7 @@ mod tests {
         assert_eq!(d.opponent_on_bar_after, 1);
 
         let rendered = facts.render_canonical_block();
-        assert!(rendered.contains("[CANONICAL_FACTS v1.1]"));
+        assert!(rendered.contains("[CANONICAL_FACTS v1.2]"));
         assert!(rendered.contains("Player is ahead by"));
         assert!(rendered.contains("`7/4* 6/4`"));
         assert!(rendered.contains("after_player_points=["));
@@ -975,6 +1208,93 @@ mod tests {
         assert!(rendered.contains("non-double, 2 dice, 7 pips total, moves 1-2 checkers"));
         assert!(rendered.contains("IMPOSSIBLE (player already bore off)"));
         assert!(rendered.contains("blot 5: UNHITTABLE (all opp checkers past)"));
+    }
+
+    #[test]
+    fn facts_v1_2_computes_prime_trapping_bar_entry_cube_stakes_and_opp_prime() {
+        // Pos 17-like prime + opp prime with blot hole on 21 + 8-cube match-winning gammon.
+        let mut local = [0i32; 26];
+        local[16] = 3;
+        local[13] = 2;
+        local[11] = 2;
+        local[8] = 3;
+        local[6] = 3;
+        local[4] = 2; // 15 player checkers
+        local[22] = -2;
+        local[21] = -1; // blot breaks 19-22 into 2-prime (19-20)
+        local[20] = -2;
+        local[19] = -2;
+        local[12] = -4;
+        local[5] = -2;
+        local[3] = -1;
+        local[0] = -1; // 1 opp on bar -> 15 opp checkers
+
+        let facts = build_from_local(
+            &local,
+            Some([4, 4]),
+            MatchContextInput {
+                match_length: 13,
+                away_player: Some(12),
+                away_opponent: Some(12),
+                crawford: false,
+                cube_value: 8,
+                cube_owner_relative: -1,
+            },
+            None,
+            &[("target_best", "13/9(2) 11/7(2)")],
+        )
+        .unwrap();
+
+        // Opponent home board is [19, 20, 22] (NOT 21), opponent prime is 2 (19-20)
+        assert_eq!(facts.before.opponent_home_points_list, vec![19, 20, 22]);
+        assert_eq!(facts.before.opponent_longest_prime, 2);
+        assert_eq!(facts.before.opponent_longest_prime_range, Some([19, 20]));
+
+        // Match-winning cube stakes: 8-cube gammon (16 pts) wins 12a-12a for both sides
+        assert!(facts.match_context.cube_gammon_wins_match_player);
+        assert!(facts.match_context.cube_gammon_wins_match_opponent);
+        assert!(!facts.match_context.cube_single_wins_match_player);
+
+        // After 13/9(2) 11/7(2), player builds 4-prime (6-9) trapping opp on bar (0), 3, 5 (NOT 12 or 19+)
+        let d = &facts.move_deltas[0].delta;
+        assert_eq!(d.after_prime_range, Some([6, 9]));
+        assert_eq!(d.after_prime_blocks_opp_points, vec![0, 3, 5]);
+
+        // Opponent on bar against 2 made home points (4, 6) -> 4 open points [1,2,3,5], dance 4/36, enter 32/36
+        let be = d.opp_bar_entry_after.as_ref().unwrap();
+        assert_eq!(be.opponent_on_bar, 1);
+        assert_eq!(be.open_home_points, vec![1, 2, 3, 5]);
+        assert_eq!(be.dancing_rolls, 4);
+        assert_eq!(be.entering_rolls, 32);
+        assert_eq!(be.double_entry_rolls, None);
+
+        let rendered = facts.render_canonical_block();
+        assert!(rendered.contains("Cube stakes: 8-cube gammon (16 pts) WINS MATCH for player"));
+        assert!(rendered.contains("opp_home_points=3 of 6 ([19, 20, 22])"));
+        assert!(rendered.contains("opp_longest_prime=2 (19-20)"));
+        assert!(rendered.contains("prime=4 (6-9, trapping opp on [bar,3,5])"));
+        assert!(rendered.contains("opp_bar_entry=32/36 (dance 4/36, open home pts [1, 2, 3, 5])"));
+    }
+
+    #[test]
+    fn facts_v1_2_computes_double_bar_entry_rolls_and_5_point_board() {
+        // 5-point home board (2-6 made, only 1-pt open) with 2 opponent checkers on bar -> 11/36 enter, 25/36 dance, 1/36 enter both.
+        let mut local = [0i32; 26];
+        local[6] = 3;
+        local[5] = 3;
+        local[4] = 3;
+        local[3] = 3;
+        local[2] = 3;
+        local[0] = -2;
+        local[19] = -5;
+        local[20] = -5;
+        local[21] = -3;
+
+        let be = compute_opp_bar_entry(&local).unwrap();
+        assert_eq!(be.open_home_points, vec![1]);
+        assert_eq!(be.entering_rolls, 11);
+        assert_eq!(be.dancing_rolls, 25);
+        assert_eq!(be.double_entry_rolls, Some(1));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use neondojo::{
         push_traces_to_neonjudge,
     },
     position_explainer::{
-        ExplainerFraming, ExplainerPromptMode, default_prompt_label, explain_position,
+        ExplainerFraming, ExplainerPromptMode, default_prompt_label, explain_position_with_repair,
     },
 };
 use std::path::PathBuf;
@@ -36,6 +36,7 @@ struct CliArgs {
     prompt_label: String,
     language: Option<String>,
     max_tokens: Option<u32>,
+    max_repairs: usize,
     dotenv: PathBuf,
 }
 
@@ -56,6 +57,7 @@ fn parse_args() -> Result<CliArgs> {
     let mut prompt_label = default_prompt_label();
     let mut language = None;
     let mut max_tokens = None;
+    let mut max_repairs = 0usize;
     let mut dotenv = PathBuf::from(".env");
 
     while let Some(flag) = args.next() {
@@ -88,6 +90,7 @@ fn parse_args() -> Result<CliArgs> {
             "--prompt-label" => prompt_label = next_val(&mut args, &flag)?,
             "--language" => language = Some(next_val(&mut args, &flag)?),
             "--max-tokens" => max_tokens = Some(next_val(&mut args, &flag)?.parse()?),
+            "--max-repairs" => max_repairs = next_val(&mut args, &flag)?.parse::<usize>()?.min(2),
             "--dotenv" => dotenv = PathBuf::from(next_val(&mut args, &flag)?),
             other => bail!("unknown argument: {other} (run with --help)"),
         }
@@ -118,6 +121,7 @@ fn parse_args() -> Result<CliArgs> {
         prompt_label,
         language,
         max_tokens,
+        max_repairs,
         dotenv,
     })
 }
@@ -152,6 +156,7 @@ EVAL & PROVIDER OPTIONS:
   --prompt-label <label>       Prompt label in NeonJudge analytics (default: {})
   --language <lang>            Optional output language hint (e.g. en, de)
   --max-tokens <N>             Completion token cap (default: 4096)
+  --max-repairs <0..2>         Deterministic verify -> self-repair turns (default: 0)
   --provider-url <url>         Override provider base URL (default: .env or {OMLX_BASE_URL})
   --model <model_id>           Override model ID (default: .env or Qwen4-35B-A3B-4bit)
   --api-key <key>              Override API key (default: .env OMLX_API_KEY / OPENAI_API_KEY,
@@ -213,6 +218,9 @@ async fn main() -> Result<()> {
         cli.prompt_label,
     );
 
+    let mut total_initial_flagged = 0usize;
+    let mut total_repaired_clean = 0usize;
+    let mut total_repair_calls = 0usize;
     let mut traces = Vec::with_capacity(total_items * cli.samples);
     for (idx, item) in manifest.items.iter().take(total_items).enumerate() {
         let req = item.to_explain_request(
@@ -222,12 +230,33 @@ async fn main() -> Result<()> {
             cli.language.clone(),
         )?;
         for sample_index in 0..cli.samples {
-            let out = explain_position(&provider, &req, cli.max_tokens).await?;
+            let out =
+                explain_position_with_repair(&provider, &req, cli.max_tokens, cli.max_repairs)
+                    .await?;
+            if !out.initial_violations.is_empty() {
+                total_initial_flagged += 1;
+                if out.final_violations.is_empty() {
+                    total_repaired_clean += 1;
+                }
+            }
+            total_repair_calls += out.repair_attempts;
+            let repair_note = if out.repair_attempts > 0 {
+                format!(
+                    " · repaired({}x: {}->{} viol)",
+                    out.repair_attempts,
+                    out.initial_violations.len(),
+                    out.final_violations.len()
+                )
+            } else if !out.initial_violations.is_empty() {
+                format!(" · verifier({} viol)", out.initial_violations.len())
+            } else {
+                String::new()
+            };
             let status = if let Some(err) = &out.error_message {
                 format!("ERR: {err}")
             } else {
                 format!(
-                    "{:.1} tok/s · {:.1}s · {} out / {} think tok",
+                    "{:.1} tok/s · {:.1}s · {} out / {} think tok{repair_note}",
                     out.telemetry.tokens_per_sec,
                     out.telemetry.latency_ms as f64 / 1000.0,
                     out.telemetry.output_tokens,
@@ -251,10 +280,17 @@ async fn main() -> Result<()> {
         }
     }
 
+    if cli.max_repairs > 0 {
+        eprintln!(
+            "Local verifier summary: {total_initial_flagged}/{} initially flagged, {total_repaired_clean} repaired clean ({total_repair_calls} repair call(s)).",
+            traces.len()
+        );
+    }
+
     let framing_mode = cli
         .framing_override
         .map_or("item_default", ExplainerFraming::as_str);
-    let import_req = build_import_request(
+    let mut import_req = build_import_request(
         manifest.benchmark_id,
         provider.provider_kind(),
         provider.model(),
@@ -264,6 +300,21 @@ async fn main() -> Result<()> {
         framing_mode,
         traces,
     );
+    if let Some(meta) = import_req.metadata.as_object_mut() {
+        meta.insert("max_repairs".into(), serde_json::json!(cli.max_repairs));
+        meta.insert(
+            "verifier_initial_flagged".into(),
+            serde_json::json!(total_initial_flagged),
+        );
+        meta.insert(
+            "verifier_repaired_clean".into(),
+            serde_json::json!(total_repaired_clean),
+        );
+        meta.insert(
+            "verifier_repair_calls".into(),
+            serde_json::json!(total_repair_calls),
+        );
+    }
 
     if let Some(out_path) = &cli.out {
         let json = serde_json::to_string_pretty(&import_req)?;
