@@ -17,8 +17,10 @@ use gpui_kit::{
 use neondojo::{
     facade::BackendFacade,
     match_assessment::{
-        AssessmentPrompts, AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT,
-        OMLX_BASE_URL, ReasoningEffort, is_loopback_url,
+        ANTHROPIC_BASE_URL, AssessmentPrompts, AssessmentProvider, DEFAULT_ANTHROPIC_MODEL,
+        DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
+        DEFAULT_REASONING_EFFORT, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
+        is_loopback_url,
     },
 };
 use neondojo_i18n::I18n;
@@ -244,6 +246,75 @@ impl SettingsDialogView {
                     .text_color(p.text)
                     .child(t("providerHeading")),
             )
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_label()
+                            .text_color(p.muted)
+                            .child(t("providerPresets")),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                ActionButton::new("preset-anthropic-sonnet")
+                                    .label(t("providerPresetAnthropic"))
+                                    .palette(p)
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.apply_provider_preset(
+                                            ANTHROPIC_BASE_URL,
+                                            DEFAULT_ANTHROPIC_MODEL,
+                                            DEFAULT_ANTHROPIC_REASONING_EFFORT,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                ActionButton::new("preset-local-omlx")
+                                    .label(t("providerPresetOmlx"))
+                                    .palette(p)
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.apply_provider_preset(
+                                            OMLX_BASE_URL,
+                                            DEFAULT_MODEL,
+                                            DEFAULT_REASONING_EFFORT,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                ActionButton::new("preset-openai-cloud")
+                                    .label(t("providerPresetOpenAi"))
+                                    .palette(p)
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.apply_provider_preset(
+                                            OPENAI_BASE_URL,
+                                            DEFAULT_OPENAI_MODEL,
+                                            DEFAULT_REASONING_EFFORT,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(t("providerPresetHint")),
+                    ),
+            )
             .child(field(
                 "providerUrl",
                 &self.provider.endpoint,
@@ -325,6 +396,25 @@ impl SettingsDialogView {
                     ),
             )
             .child(div().text_meta().text_color(p.muted).child(t(status)))
+    }
+
+    fn apply_provider_preset(
+        &mut self,
+        base_url: &str,
+        model: &str,
+        effort: ReasoningEffort,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.provider
+            .endpoint
+            .update(cx, |input, cx| input.set_value(base_url, window, cx));
+        self.provider
+            .model
+            .update(cx, |input, cx| input.set_value(model, window, cx));
+        self.provider.effort = effort;
+        self.provider.message = None;
+        cx.notify();
     }
 
     fn change_provider(&mut self, remove: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -538,5 +628,35 @@ mod tests {
         let loaded = load_credentials(&path).unwrap().unwrap();
         assert_eq!(loaded.base_url(), OMLX_BASE_URL);
         assert_eq!(loaded.model(), DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn anthropic_sonnet_medium_preset_saves_and_loads_with_effort() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("assessment-provider.json");
+        let saved = save_provider(
+            &path,
+            ANTHROPIC_BASE_URL,
+            DEFAULT_ANTHROPIC_MODEL,
+            DEFAULT_ANTHROPIC_REASONING_EFFORT,
+            "sk-ant-test-key".into(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(saved.configured());
+        assert_eq!(saved.provider_kind(), "anthropic");
+        assert_eq!(saved.base_url(), ANTHROPIC_BASE_URL);
+        assert_eq!(saved.model(), DEFAULT_ANTHROPIC_MODEL);
+        assert_eq!(
+            saved.reasoning_effort(),
+            Some(DEFAULT_ANTHROPIC_REASONING_EFFORT)
+        );
+        let loaded = load_credentials(&path).unwrap().unwrap();
+        assert_eq!(loaded.provider_kind(), "anthropic");
+        assert_eq!(loaded.model(), DEFAULT_ANTHROPIC_MODEL);
+        assert_eq!(
+            loaded.reasoning_effort(),
+            Some(DEFAULT_ANTHROPIC_REASONING_EFFORT)
+        );
     }
 }

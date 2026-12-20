@@ -9,7 +9,7 @@
 
 use anyhow::{Context, Result, bail};
 use neondojo::{
-    match_assessment::{AssessmentProvider, OMLX_BASE_URL},
+    match_assessment::{AssessmentProvider, OMLX_BASE_URL, ReasoningEffort},
     neonjudge_trace::{
         NeonJudgeExportManifest, NeonJudgeTraceItem, build_import_request, fetch_benchmark_inputs,
         push_traces_to_neonjudge,
@@ -36,6 +36,8 @@ struct CliArgs {
     prompt_label: String,
     language: Option<String>,
     max_tokens: Option<u32>,
+    reasoning_effort: Option<ReasoningEffort>,
+    thinking_budget: Option<u32>,
     max_repairs: usize,
     dotenv: PathBuf,
 }
@@ -57,6 +59,8 @@ fn parse_args() -> Result<CliArgs> {
     let mut prompt_label = default_prompt_label();
     let mut language = None;
     let mut max_tokens = None;
+    let mut reasoning_effort = None;
+    let mut thinking_budget = None;
     let mut max_repairs = 0usize;
     let mut dotenv = PathBuf::from(".env");
 
@@ -90,6 +94,15 @@ fn parse_args() -> Result<CliArgs> {
             "--prompt-label" => prompt_label = next_val(&mut args, &flag)?,
             "--language" => language = Some(next_val(&mut args, &flag)?),
             "--max-tokens" => max_tokens = Some(next_val(&mut args, &flag)?.parse()?),
+            "--reasoning-effort" => {
+                let raw = next_val(&mut args, &flag)?;
+                reasoning_effort = Some(ReasoningEffort::parse(&raw).with_context(|| {
+                    format!("invalid --reasoning-effort '{raw}' (expected low|medium|high|xhigh|max)")
+                })?);
+            }
+            "--thinking-budget" => {
+                thinking_budget = Some(next_val(&mut args, &flag)?.parse()?);
+            }
             "--max-repairs" => max_repairs = next_val(&mut args, &flag)?.parse::<usize>()?.min(2),
             "--dotenv" => dotenv = PathBuf::from(next_val(&mut args, &flag)?),
             other => bail!("unknown argument: {other} (run with --help)"),
@@ -121,6 +134,8 @@ fn parse_args() -> Result<CliArgs> {
         prompt_label,
         language,
         max_tokens,
+        reasoning_effort,
+        thinking_budget,
         max_repairs,
         dotenv,
     })
@@ -156,6 +171,9 @@ EVAL & PROVIDER OPTIONS:
   --prompt-label <label>       Prompt label in NeonJudge analytics (default: {})
   --language <lang>            Optional output language hint (e.g. en, de)
   --max-tokens <N>             Completion token cap (default: 4096)
+  --reasoning-effort <level>   Optional reasoning effort override (low|medium|high|xhigh|max;
+                               omitted by default on oMLX so model_settings.json governs)
+  --thinking-budget <N>        Optional per-request oMLX thinking_budget token cap (omitted by default)
   --max-repairs <0..2>         Deterministic verify -> self-repair turns (default: 0)
   --provider-url <url>         Override provider base URL (default: .env or {OMLX_BASE_URL})
   --model <model_id>           Override model ID (default: .env or Qwen4-35B-A3B-4bit)
@@ -189,7 +207,8 @@ async fn main() -> Result<()> {
             )?
     } else {
         env_provider
-    };
+    }
+    .with_thinking_overrides(cli.reasoning_effort, cli.thinking_budget);
 
     let manifest: NeonJudgeExportManifest = if let Some(path) = &cli.inputs {
         let raw = tokio::fs::read(path)
@@ -314,6 +333,9 @@ async fn main() -> Result<()> {
             "verifier_repair_calls".into(),
             serde_json::json!(total_repair_calls),
         );
+        if let Some(budget) = provider.thinking_budget() {
+            meta.insert("thinking_budget".into(), serde_json::json!(budget));
+        }
     }
 
     if let Some(out_path) = &cli.out {

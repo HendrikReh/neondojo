@@ -14,10 +14,14 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub const OMLX_BASE_URL: &str = "http://127.0.0.1:8000/v1";
+pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_MODEL: &str = "Qwen4-35B-A3B-4bit";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
 pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6.2-sol";
 pub const DEFAULT_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::High;
+pub const DEFAULT_ANTHROPIC_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::Medium;
+const ANTHROPIC_API_VERSION: &str = "2023-06-01";
 
 /// Reasoning tokens count toward this limit on OpenAI Responses API.
 const MAX_OUTPUT_TOKENS: u32 = 40_000;
@@ -80,11 +84,49 @@ impl ReasoningEffort {
         }
     }
 
-    pub(super) fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|effort| effort.as_str().eq_ignore_ascii_case(value.trim()))
     }
+}
+
+/// True for Anthropic's Messages API (`https://api.anthropic.com/v1`).
+pub fn is_anthropic_url(base_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    parsed
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("api.anthropic.com"))
+}
+
+/// True for Claude 4.7+ and 5.x models (and fable/mythos): these reject `temperature`
+/// and take adaptive thinking + `output_config.effort` instead.
+pub(crate) fn anthropic_uses_adaptive_thinking(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("claude-") else {
+        return false;
+    };
+    let mut parts = rest.split('-');
+    let Some(family) = parts.next() else {
+        return false;
+    };
+    if matches!(family, "fable" | "mythos") {
+        return true;
+    }
+    if !matches!(family, "opus" | "sonnet" | "haiku") {
+        return false;
+    }
+    let Some(major) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+        return false;
+    };
+    let minor = parts
+        .next()
+        .filter(|s| s.len() <= 2)
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    major >= 5 || (major == 4 && minor >= 7)
 }
 
 /// True only for loopback hosts where local unencrypted HTTP (e.g. oMLX) is allowed.
@@ -114,6 +156,11 @@ pub struct AssessmentProvider {
     key: Option<String>,
     model: String,
     reasoning_effort: ReasoningEffort,
+    /// Optional per-request reasoning effort override for oMLX / OpenAI-compatible
+    /// endpoints. `None` by default so server `model_settings.json` governs.
+    compat_reasoning_effort: Option<ReasoningEffort>,
+    /// Optional per-request oMLX `thinking_budget` token cap (`None` by default).
+    thinking_budget: Option<u32>,
 }
 
 impl AssessmentProvider {
@@ -152,6 +199,8 @@ impl AssessmentProvider {
             model: model.trim().into(),
             key: Some(key),
             reasoning_effort,
+            compat_reasoning_effort: None,
+            thinking_budget: None,
         })
     }
 
@@ -162,6 +211,8 @@ impl AssessmentProvider {
             key: Some(String::new()),
             model: DEFAULT_MODEL.into(),
             reasoning_effort: DEFAULT_REASONING_EFFORT,
+            compat_reasoning_effort: None,
+            thinking_budget: None,
         }
     }
 
@@ -176,6 +227,8 @@ impl AssessmentProvider {
     pub fn provider_kind(&self) -> &'static str {
         if self.is_loopback() {
             "omlx"
+        } else if is_anthropic_url(&self.base_url) {
+            "anthropic"
         } else if self.base_url == OPENAI_BASE_URL {
             "openai"
         } else {
@@ -189,6 +242,8 @@ impl AssessmentProvider {
             key: None,
             model: DEFAULT_MODEL.into(),
             reasoning_effort: DEFAULT_REASONING_EFFORT,
+            compat_reasoning_effort: None,
+            thinking_budget: None,
         }
     }
 
@@ -196,6 +251,7 @@ impl AssessmentProvider {
         Self::from_env_values_layers(
             std::env::var("OMLX_BASE_URL").ok(),
             std::env::var("OMLX_API_KEY").ok(),
+            std::env::var("ANTHROPIC_API_KEY").ok(),
             std::env::var("OPENAI_API_KEY").ok(),
             std::env::var("NEONDOJO_ASSESSMENT_MODEL").ok(),
             std::env::var("NEONDOJO_ASSESSMENT_REASONING_EFFORT").ok(),
@@ -205,17 +261,19 @@ impl AssessmentProvider {
 
     #[cfg(test)]
     fn from_env_values(key: Option<String>, model: Option<String>, dotenv: &[u8]) -> Self {
-        Self::from_env_values_layers(None, None, key, model, None, &[dotenv])
+        Self::from_env_values_layers(None, None, None, key, model, None, &[dotenv])
     }
 
     /// Process values win over dotenv layers; an unknown effort counts as unset.
     /// Resolution order:
     /// 1. `OMLX_BASE_URL` or `OMLX_API_KEY` -> local oMLX (default `http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`).
-    /// 2. `OPENAI_API_KEY` -> OpenAI cloud (`https://api.openai.com/v1`, `gpt-6.2-sol`).
-    /// 3. Neither set -> zero-config local oMLX default (`http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`).
+    /// 2. `ANTHROPIC_API_KEY` -> Anthropic cloud (`https://api.anthropic.com/v1`, `claude-sonnet-5-5`, effort `medium`).
+    /// 3. `OPENAI_API_KEY` -> OpenAI cloud (`https://api.openai.com/v1`, `gpt-6.2-sol`).
+    /// 4. None set -> zero-config local oMLX default (`http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`).
     fn from_env_values_layers<B: AsRef<[u8]>>(
         omlx_url: Option<String>,
         omlx_key: Option<String>,
+        anthropic_key: Option<String>,
         openai_key: Option<String>,
         model: Option<String>,
         effort: Option<String>,
@@ -223,6 +281,7 @@ impl AssessmentProvider {
     ) -> Self {
         let mut omlx_url = omlx_url.filter(|value| !value.trim().is_empty());
         let mut omlx_key = omlx_key.filter(|value| !value.trim().is_empty());
+        let mut anthropic_key = anthropic_key.filter(|value| !value.trim().is_empty());
         let mut openai_key = openai_key.filter(|value| !value.trim().is_empty());
         let mut model = model.filter(|value| !value.trim().is_empty());
         let mut effort = effort.as_deref().and_then(ReasoningEffort::parse);
@@ -235,6 +294,7 @@ impl AssessmentProvider {
                 match name.as_str() {
                     "OMLX_BASE_URL" if omlx_url.is_none() => omlx_url = Some(value),
                     "OMLX_API_KEY" if omlx_key.is_none() => omlx_key = Some(value),
+                    "ANTHROPIC_API_KEY" if anthropic_key.is_none() => anthropic_key = Some(value),
                     "OPENAI_API_KEY" if openai_key.is_none() => openai_key = Some(value),
                     "NEONDOJO_ASSESSMENT_MODEL" if model.is_none() => model = Some(value),
                     "NEONDOJO_ASSESSMENT_REASONING_EFFORT" if effort.is_none() => {
@@ -252,6 +312,13 @@ impl AssessmentProvider {
             let resolved_model = model.unwrap_or_else(|| DEFAULT_MODEL.into());
             let key = omlx_key.unwrap_or_default();
             return Self::from_settings(&base, &resolved_model, resolved_effort, key)
+                .unwrap_or_else(Self::unavailable);
+        }
+
+        if let Some(key) = anthropic_key {
+            let resolved_model = model.unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.into());
+            let anthropic_effort = effort.unwrap_or(DEFAULT_ANTHROPIC_REASONING_EFFORT);
+            return Self::from_settings(ANTHROPIC_BASE_URL, &resolved_model, anthropic_effort, key)
                 .unwrap_or_else(Self::unavailable);
         }
 
@@ -288,6 +355,8 @@ impl AssessmentProvider {
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_OPENAI_MODEL.into()),
             reasoning_effort: effort.unwrap_or(DEFAULT_REASONING_EFFORT),
+            compat_reasoning_effort: None,
+            thinking_budget: None,
         }
     }
 
@@ -318,7 +387,34 @@ impl AssessmentProvider {
             None if same_base_url => self.key.clone().unwrap_or_default(),
             None => String::new(),
         };
-        Self::from_settings(url, model, self.reasoning_effort, key)
+        let mut updated = Self::from_settings(url, model, self.reasoning_effort, key)?;
+        updated.compat_reasoning_effort = self.compat_reasoning_effort;
+        updated.thinking_budget = self.thinking_budget;
+        Some(updated)
+    }
+
+    /// Apply optional per-request reasoning effort and oMLX thinking-budget overrides.
+    /// When left `None` on oMLX / OpenAI-compatible providers, no thinking override is
+    /// sent so server-side `model_settings.json` governs cleanly.
+    pub fn with_thinking_overrides(
+        mut self,
+        reasoning_effort: Option<ReasoningEffort>,
+        thinking_budget: Option<u32>,
+    ) -> Self {
+        if let Some(effort) = reasoning_effort {
+            self.reasoning_effort = effort;
+            if self.base_url != OPENAI_BASE_URL && !is_anthropic_url(&self.base_url) {
+                self.compat_reasoning_effort = Some(effort);
+            }
+        }
+        if thinking_budget.is_some() {
+            self.thinking_budget = thinking_budget;
+        }
+        self
+    }
+
+    pub fn thinking_budget(&self) -> Option<u32> {
+        self.thinking_budget
     }
 
     pub fn model(&self) -> &str {
@@ -330,9 +426,15 @@ impl AssessmentProvider {
         self.reasoning_effort
     }
 
-    /// The effort a new job records and sends. Only the OpenAI Responses API uses one.
+    /// The effort a new job records and sends. Always applies to OpenAI Responses API
+    /// and Anthropic Messages API; only applies to oMLX / compatible endpoints when an
+    /// explicit per-request override was attached via `with_thinking_overrides`.
     pub fn reasoning_effort(&self) -> Option<ReasoningEffort> {
-        (self.base_url == OPENAI_BASE_URL).then_some(self.reasoning_effort)
+        if self.base_url == OPENAI_BASE_URL || is_anthropic_url(&self.base_url) {
+            Some(self.reasoning_effort)
+        } else {
+            self.compat_reasoning_effort
+        }
     }
 
     pub(super) async fn generate(
@@ -343,8 +445,17 @@ impl AssessmentProvider {
         input: &Value,
     ) -> Result<Assessment, &'static str> {
         let secret = self.key.as_deref().ok_or("not_configured")?;
-        let (assessment, _telemetry) =
-            generate(secret, &self.base_url, model, effort, prompt, input).await?;
+        let (assessment, _telemetry) = generate(
+            secret,
+            &self.base_url,
+            model,
+            effort,
+            self.compat_reasoning_effort,
+            self.thinking_budget,
+            prompt,
+            input,
+        )
+        .await?;
         Ok(assessment)
     }
 
@@ -361,11 +472,14 @@ impl AssessmentProvider {
             .as_deref()
             .ok_or_else(|| "AI provider is not configured".to_owned())?;
         let responses = self.base_url == OPENAI_BASE_URL;
+        let anthropic = is_anthropic_url(&self.base_url);
         let endpoint = format!(
             "{}/{}",
             self.base_url,
             if responses {
                 "responses"
+            } else if anthropic {
+                "messages"
             } else {
                 "chat/completions"
             }
@@ -380,19 +494,27 @@ impl AssessmentProvider {
                 "instructions": system_prompt,
                 "input": user_prompt,
             })
+        } else if anthropic {
+            anthropic_request(
+                &self.model,
+                Some(self.reasoning_effort),
+                system_prompt,
+                user_prompt,
+                budget.max(POSITION_CHAT_MAX_TOKENS),
+            )
         } else {
-            json!({
-                "model": self.model,
-                "temperature": CHAT_TEMPERATURE,
-                "max_tokens": budget,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            })
+            chat_text_request(
+                &self.model,
+                system_prompt,
+                user_prompt,
+                budget,
+                self.compat_reasoning_effort,
+                self.thinking_budget,
+            )
         };
         let body = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
-        let config = build_curl_config(secret, &body).map_err(|e| e.to_owned())?;
+        let config =
+            build_curl_config_for(&self.base_url, secret, &body).map_err(|e| e.to_owned())?;
         let loopback = self.is_loopback();
         let started = Instant::now();
         let raw_body = tokio::time::timeout(
@@ -406,6 +528,9 @@ impl AssessmentProvider {
         if responses {
             parse_responses_text(&raw_body, latency_ms)
                 .map_err(|code| format!("Invalid Responses payload ({code})"))
+        } else if anthropic {
+            parse_anthropic_text(&raw_body, latency_ms)
+                .map_err(|code| format!("Invalid Anthropic payload ({code})"))
         } else {
             parse_chat_text(&raw_body, latency_ms)
                 .map_err(|code| format!("Invalid Chat Completions payload ({code})"))
@@ -459,9 +584,18 @@ fn request(model: &str, effort: ReasoningEffort, prompt: &str, input: &Value) ->
     })
 }
 
-fn build_curl_config(secret: &str, body: &str) -> Result<String, &'static str> {
+fn build_curl_config_for(base_url: &str, secret: &str, body: &str) -> Result<String, &'static str> {
     let mut cfg = String::new();
-    if !secret.is_empty() {
+    if is_anthropic_url(base_url) {
+        if !secret.is_empty() {
+            let auth = serde_json::to_string(&format!("x-api-key: {secret}"))
+                .map_err(|_| "not_configured")?;
+            cfg.push_str(&format!("header = {auth}\n"));
+        }
+        let version = serde_json::to_string(&format!("anthropic-version: {ANTHROPIC_API_VERSION}"))
+            .map_err(|_| "not_configured")?;
+        cfg.push_str(&format!("header = {version}\n"));
+    } else if !secret.is_empty() {
         let auth = serde_json::to_string(&format!("Authorization: Bearer {secret}"))
             .map_err(|_| "not_configured")?;
         cfg.push_str(&format!("header = {auth}\n"));
@@ -471,30 +605,75 @@ fn build_curl_config(secret: &str, body: &str) -> Result<String, &'static str> {
     Ok(cfg)
 }
 
+fn anthropic_request(
+    model: &str,
+    effort: Option<ReasoningEffort>,
+    system_prompt: &str,
+    user_prompt: &str,
+    max_tokens: u32,
+) -> Value {
+    let mut payload = json!({
+        "model": model,
+        "max_tokens": max_tokens,
+        "system": system_prompt,
+        "messages": [
+            {"role": "user", "content": user_prompt}
+        ]
+    });
+    if anthropic_uses_adaptive_thinking(model) {
+        payload["thinking"] = json!({"type": "adaptive", "display": "summarized"});
+        if let Some(effort) = effort {
+            payload["output_config"] = json!({"effort": effort.as_str()});
+        }
+    } else {
+        payload["temperature"] = json!(CHAT_TEMPERATURE);
+    }
+    payload
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn generate(
     secret: &str,
     base_url: &str,
     model: &str,
     effort: Option<ReasoningEffort>,
+    compat_effort: Option<ReasoningEffort>,
+    thinking_budget: Option<u32>,
     prompt: &str,
     input: &Value,
 ) -> Result<(Assessment, GenerationTelemetry), &'static str> {
     let responses = base_url == OPENAI_BASE_URL;
+    let anthropic = is_anthropic_url(base_url);
     let endpoint = format!(
         "{base_url}/{}",
         if responses {
             "responses"
+        } else if anthropic {
+            "messages"
         } else {
             "chat/completions"
         }
     );
     let payload = if responses {
         request(model, effort.unwrap_or(ReasoningEffort::Low), prompt, input)
+    } else if anthropic {
+        let instructions = format!(
+            "{}\nReturn one JSON object conforming to this schema, without Markdown fences.\n{}",
+            prompt,
+            report_schema()
+        );
+        anthropic_request(
+            model,
+            Some(effort.unwrap_or(DEFAULT_ANTHROPIC_REASONING_EFFORT)),
+            &instructions,
+            &input.to_string(),
+            MATCH_CHAT_MAX_TOKENS,
+        )
     } else {
-        chat_request(model, prompt, input)
+        chat_request(model, prompt, input, compat_effort, thinking_budget)
     };
     let body = serde_json::to_string(&payload).map_err(|_| "invalid_report")?;
-    let config = build_curl_config(secret, &body)?;
+    let config = build_curl_config_for(base_url, secret, &body)?;
     let loopback = is_loopback_url(base_url);
     let started = Instant::now();
     let raw_body = tokio::time::timeout(
@@ -512,6 +691,12 @@ async fn generate(
         let report: Assessment =
             serde_json::from_str(&parsed.text).map_err(|_| "invalid_report")?;
         Ok((report, parsed.telemetry))
+    } else if anthropic {
+        let parsed = parse_anthropic_text(&raw_body, latency_ms)?;
+        let cleaned_json = strip_markdown_json_fence(&parsed.text);
+        let report: Assessment =
+            serde_json::from_str(cleaned_json).map_err(|_| "invalid_report")?;
+        Ok((report, parsed.telemetry))
     } else {
         let parsed = parse_chat_text(&raw_body, latency_ms)?;
         let cleaned_json = strip_markdown_json_fence(&parsed.text);
@@ -521,24 +706,57 @@ async fn generate(
     }
 }
 
-fn chat_request(model: &str, prompt: &str, input: &Value) -> Value {
+fn chat_text_request(
+    model: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    max_tokens: u32,
+    compat_effort: Option<ReasoningEffort>,
+    thinking_budget: Option<u32>,
+) -> Value {
     // Compatible APIs (including local oMLX + Splash + DFlash2 + Qwen4) receive
-    // explicit max_tokens and temperature=0.2, with no per-request thinking override
-    // so server-side model_settings.json controls thinking budget cleanly.
+    // explicit max_tokens and temperature=0.2, omitting per-request thinking fields
+    // unless explicitly requested so server-side model_settings.json governs by default.
+    let mut payload = json!({
+        "model": model,
+        "temperature": CHAT_TEMPERATURE,
+        "max_tokens": max_tokens,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt}
+        ]
+    });
+    if let Some(effort) = compat_effort {
+        payload["reasoning_effort"] = json!(effort.as_str());
+        payload["chat_template_kwargs"] = json!({"reasoning_effort": effort.as_str()});
+    }
+    if let Some(budget) = thinking_budget {
+        payload["thinking_budget"] = json!(budget);
+        payload["enable_thinking"] = json!(budget > 0);
+    }
+    payload
+}
+
+fn chat_request(
+    model: &str,
+    prompt: &str,
+    input: &Value,
+    compat_effort: Option<ReasoningEffort>,
+    thinking_budget: Option<u32>,
+) -> Value {
     let instructions = format!(
         "{}\nReturn one JSON object conforming to this schema, without Markdown fences.\n{}",
         prompt,
         report_schema()
     );
-    json!({
-        "model": model,
-        "temperature": CHAT_TEMPERATURE,
-        "max_tokens": MATCH_CHAT_MAX_TOKENS,
-        "messages": [
-            {"role":"system","content":instructions},
-            {"role":"user","content":input.to_string()}
-        ]
-    })
+    chat_text_request(
+        model,
+        &instructions,
+        &input.to_string(),
+        MATCH_CHAT_MAX_TOKENS,
+        compat_effort,
+        thinking_budget,
+    )
 }
 
 /// Separate `<think>...</think>` blocks and optional `reasoning_content` from
@@ -657,6 +875,57 @@ fn parse_chat_text(body: &[u8], latency_ms: u64) -> Result<TextCompletion, &'sta
     })
 }
 
+fn parse_anthropic_text(body: &[u8], latency_ms: u64) -> Result<TextCompletion, &'static str> {
+    let reply: Value = serde_json::from_slice(body).map_err(|_| "provider")?;
+    if reply["stop_reason"].as_str() == Some("refusal") {
+        return Err("provider");
+    }
+    let blocks = reply["content"].as_array().ok_or("invalid_report")?;
+    let mut text_parts: Vec<&str> = Vec::new();
+    let mut think_parts: Vec<&str> = Vec::new();
+    for block in blocks {
+        match block["type"].as_str() {
+            Some("text") => {
+                if let Some(t) = block["text"].as_str() {
+                    text_parts.push(t);
+                }
+            }
+            Some("thinking") => {
+                if let Some(t) = block["thinking"].as_str() {
+                    think_parts.push(t);
+                }
+            }
+            _ => {}
+        }
+    }
+    let joined_text = text_parts.join("\n");
+    let joined_think = if think_parts.is_empty() {
+        None
+    } else {
+        Some(think_parts.join("\n"))
+    };
+    let (visible, thinking_trace) = extract_think_tags(&joined_text, joined_think.as_deref());
+    let usage = &reply["usage"];
+    let input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
+    let output_tokens = usage["output_tokens"].as_u64().unwrap_or(0);
+    let tokens_per_sec = if latency_ms > 0 && output_tokens > 0 {
+        ((output_tokens as f64) / (latency_ms as f64 / 1000.0) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    Ok(TextCompletion {
+        text: visible,
+        telemetry: GenerationTelemetry {
+            thinking_trace,
+            latency_ms,
+            tokens_per_sec,
+            input_tokens,
+            output_tokens,
+            thinking_tokens: 0,
+        },
+    })
+}
+
 async fn send_raw(config: String, endpoint: &str, loopback: bool) -> Result<Vec<u8>, &'static str> {
     let mut cmd = tokio::process::Command::new("/usr/bin/curl");
     cmd.arg("-q")
@@ -685,6 +954,7 @@ async fn send_raw(config: String, endpoint: &str, loopback: bool) -> Result<Vec<
     let mut child = cmd
         .args(["--url", endpoint])
         .env_remove("OPENAI_API_KEY")
+        .env_remove("ANTHROPIC_API_KEY")
         .env_remove("OMLX_API_KEY")
         .kill_on_drop(true)
         .stdin(Stdio::piped())
@@ -840,6 +1110,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[omlx_dotenv.as_slice()],
         );
         assert!(omlx.configured());
@@ -855,13 +1126,34 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[b"".as_slice()],
         );
         assert!(zero_cfg.configured());
         assert_eq!(zero_cfg.base_url(), OMLX_BASE_URL);
         assert_eq!(zero_cfg.model(), DEFAULT_MODEL);
 
-        // Explicit OPENAI_API_KEY without OMLX_* uses OpenAI cloud
+        // Explicit ANTHROPIC_API_KEY without OMLX_* uses Claude Sonnet 5.5 (effort: medium)
+        let anthropic_dotenv = b"ANTHROPIC_API_KEY=sk-ant-test-123\n";
+        let anthropic = AssessmentProvider::from_env_values_layers(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[anthropic_dotenv.as_slice()],
+        );
+        assert!(anthropic.configured());
+        assert_eq!(anthropic.base_url(), ANTHROPIC_BASE_URL);
+        assert_eq!(anthropic.model(), DEFAULT_ANTHROPIC_MODEL);
+        assert_eq!(
+            anthropic.reasoning_effort(),
+            Some(DEFAULT_ANTHROPIC_REASONING_EFFORT)
+        );
+        assert_eq!(anthropic.provider_kind(), "anthropic");
+
+        // Explicit OPENAI_API_KEY without OMLX_* or ANTHROPIC_* uses OpenAI cloud
         let dotenv = b"export OPENAI_API_KEY='sk-test-file' # assessment\nNEONDOJO_ASSESSMENT_MODEL=file-model\n";
         let file = AssessmentProvider::from_env_values(None, None, dotenv);
         assert!(file.configured());
@@ -883,6 +1175,7 @@ mod tests {
         let fallback = AssessmentProvider::from_env_values_layers(
             None,
             None,
+            None,
             Some("   ".into()),
             Some(String::new()),
             None,
@@ -900,6 +1193,7 @@ mod tests {
     fn environment_reasoning_effort_prefers_the_process_and_ignores_unknown_values() {
         let effort = |process: Option<&str>, dotenv: &[u8]| {
             AssessmentProvider::from_env_values_layers(
+                None,
                 None,
                 None,
                 Some("sk-test".into()),
@@ -925,7 +1219,7 @@ mod tests {
     }
 
     #[test]
-    fn only_openai_jobs_record_a_reasoning_effort() {
+    fn openai_and_anthropic_jobs_record_a_reasoning_effort() {
         let openai = AssessmentProvider::from_settings(
             OPENAI_BASE_URL,
             "model",
@@ -934,6 +1228,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(openai.reasoning_effort(), Some(ReasoningEffort::Max));
+        let anthropic = AssessmentProvider::from_settings(
+            ANTHROPIC_BASE_URL,
+            DEFAULT_ANTHROPIC_MODEL,
+            DEFAULT_ANTHROPIC_REASONING_EFFORT,
+            "sk-ant-test".into(),
+        )
+        .unwrap();
+        assert_eq!(
+            anthropic.reasoning_effort(),
+            Some(DEFAULT_ANTHROPIC_REASONING_EFFORT)
+        );
+        assert_eq!(anthropic.provider_kind(), "anthropic");
         let omlx = AssessmentProvider::local_omlx_default();
         assert_eq!(omlx.reasoning_effort(), None);
         let compatible = AssessmentProvider::from_settings(
@@ -947,6 +1253,119 @@ mod tests {
         assert_eq!(
             compatible.configured_reasoning_effort(),
             ReasoningEffort::Max
+        );
+    }
+
+    #[test]
+    fn omlx_per_request_thinking_overrides_are_omitted_by_default_and_serialized_when_set() {
+        let default_omlx = AssessmentProvider::local_omlx_default();
+        assert_eq!(default_omlx.reasoning_effort(), None);
+        assert_eq!(default_omlx.thinking_budget(), None);
+
+        let default_payload = chat_text_request(DEFAULT_MODEL, "sys", "usr", 4096, None, None);
+        assert!(default_payload.get("reasoning_effort").is_none());
+        assert!(default_payload.get("thinking_budget").is_none());
+        assert!(default_payload.get("enable_thinking").is_none());
+        assert!(default_payload.get("chat_template_kwargs").is_none());
+
+        let high_omlx = default_omlx
+            .clone()
+            .with_thinking_overrides(Some(ReasoningEffort::High), Some(6144));
+        assert_eq!(high_omlx.reasoning_effort(), Some(ReasoningEffort::High));
+        assert_eq!(high_omlx.thinking_budget(), Some(6144));
+
+        // Preserved across URL/model overrides
+        let kept = high_omlx
+            .with_overrides(None, Some("gemma4-27b"), None)
+            .unwrap();
+        assert_eq!(kept.reasoning_effort(), Some(ReasoningEffort::High));
+        assert_eq!(kept.thinking_budget(), Some(6144));
+
+        let override_payload = chat_text_request(
+            DEFAULT_MODEL,
+            "sys",
+            "usr",
+            8192,
+            high_omlx.reasoning_effort(),
+            high_omlx.thinking_budget(),
+        );
+        assert_eq!(override_payload["reasoning_effort"], "high");
+        assert_eq!(
+            override_payload["chat_template_kwargs"]["reasoning_effort"],
+            "high"
+        );
+        assert_eq!(override_payload["thinking_budget"], 6144);
+        assert_eq!(override_payload["enable_thinking"], true);
+
+        let disabled_thinking = chat_text_request(DEFAULT_MODEL, "sys", "usr", 4096, None, Some(0));
+        assert_eq!(disabled_thinking["thinking_budget"], 0);
+        assert_eq!(disabled_thinking["enable_thinking"], false);
+        assert!(disabled_thinking.get("reasoning_effort").is_none());
+
+        // Anthropic / OpenAI providers accept reasoning_effort override without setting compat fields
+        let anthropic = AssessmentProvider::from_settings(
+            ANTHROPIC_BASE_URL,
+            DEFAULT_ANTHROPIC_MODEL,
+            ReasoningEffort::Medium,
+            "sk-ant-test".into(),
+        )
+        .unwrap()
+        .with_thinking_overrides(Some(ReasoningEffort::High), None);
+        assert_eq!(anthropic.reasoning_effort(), Some(ReasoningEffort::High));
+        assert_eq!(anthropic.compat_reasoning_effort, None);
+    }
+
+    #[test]
+    fn anthropic_request_uses_adaptive_thinking_for_claude_5_and_legacy_temperature_for_claude_4() {
+        assert!(anthropic_uses_adaptive_thinking("claude-sonnet-5-5"));
+        assert!(anthropic_uses_adaptive_thinking("claude-opus-5-5"));
+        assert!(anthropic_uses_adaptive_thinking("claude-sonnet-4-7"));
+        assert!(!anthropic_uses_adaptive_thinking("claude-sonnet-4-20250514"));
+        assert!(!anthropic_uses_adaptive_thinking("claude-3-7-sonnet-20250219"));
+
+        let v5 = anthropic_request(
+            DEFAULT_ANTHROPIC_MODEL,
+            Some(ReasoningEffort::Medium),
+            "sys",
+            "usr",
+            4096,
+        );
+        assert_eq!(v5["thinking"]["type"], "adaptive");
+        assert_eq!(v5["output_config"]["effort"], "medium");
+        assert!(v5.get("temperature").is_none());
+
+        let v4 = anthropic_request(
+            "claude-sonnet-4-20250514",
+            Some(ReasoningEffort::Medium),
+            "sys",
+            "usr",
+            4096,
+        );
+        assert!(v4.get("thinking").is_none());
+        assert_eq!(v4["temperature"], json!(CHAT_TEMPERATURE));
+
+        let cfg = build_curl_config_for(ANTHROPIC_BASE_URL, "sk-ant-secret", "{}").unwrap();
+        assert!(cfg.contains("x-api-key: sk-ant-secret"));
+        assert!(cfg.contains("anthropic-version: 2023-06-01"));
+        assert!(!cfg.contains("Authorization: Bearer"));
+
+        let parsed = parse_anthropic_text(
+            br#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"Checking shots"},{"type":"text","text":"Play 16/10 10/6."}],"usage":{"input_tokens":1200,"output_tokens":450}}"#,
+            3000,
+        )
+        .unwrap();
+        assert_eq!(parsed.text, "Play 16/10 10/6.");
+        assert_eq!(
+            parsed.telemetry.thinking_trace.as_deref(),
+            Some("Checking shots")
+        );
+        assert_eq!(parsed.telemetry.input_tokens, 1200);
+        assert_eq!(parsed.telemetry.output_tokens, 450);
+        assert_eq!(parsed.telemetry.tokens_per_sec, 150.0);
+
+        assert_eq!(
+            parse_anthropic_text(br#"{"stop_reason":"refusal","content":[]}"#, 100).unwrap_err(),
+            "provider"
         );
     }
 
@@ -1078,7 +1497,7 @@ mod tests {
         let input = json!({"output_language":"de"});
         let prompt = "Eigene Anweisung\nExplain {cube} decisions.";
         let responses = request("model", ReasoningEffort::Low, prompt, &input);
-        let chat = chat_request("model", prompt, &input);
+        let chat = chat_request("model", prompt, &input, None, None);
         assert_eq!(responses["instructions"], prompt);
         assert_eq!(responses["input"], input.to_string());
         assert_eq!(chat["max_tokens"], MATCH_CHAT_MAX_TOKENS);
