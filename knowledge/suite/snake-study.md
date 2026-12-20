@@ -1,14 +1,15 @@
 ---
 type: Reference
 title: "Snake routing in the Stage 12.6 study"
-description: "Distinguish the offline opponent-bar rule from the deployed specialist and interpret its sampling limits."
+description: "Distinguish the offline opponent-bar rule from the original Stage 12 specialist and interpret its sampling limits."
 tags: [suite, neondojo, neongammon, stage12, snake, evidence]
-generated: { by: "codex/gpt-6", at: "2026-12-17T06:54:07Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-19T17:39:22Z" }
 status: stable
-stale_after: "2027-01-16T07:52:40Z"
+stale_after: "2027-01-19T08:45:00Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
+  - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
 sources:
   - id: bar
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/neongammon/stage126.py#L42"
@@ -45,7 +46,14 @@ sources:
     title: "Snake rollout settings and treatment of agreements"
     author: "human:HendrikReh"
     last_modified: "2026-12-16T16:35:55Z"
+  - id: retired
+    resource: "https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#experimental-stage-12"
+    title: "Retired desktop profiles and historical reproduction"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-19T13:55:02Z"
 ---
+
+NeonDojo retired Stage 12 when it adopted [Stage 13](stage-13.md). The results below describe the earlier hybrid.[^retired]
 
 The offline experiment asked whether to use Prob5 for a narrow subset of [Snake](../neongammon/routing.md) roots. Its selector checks slot 22, an opponent checker on the bar at index 0 and an empty mover’s bar at index 25. Own-bar and mixed-bar cases keep the original [Stage 12](stage-12.md) choice. The test changes no application profile.[^bar][^controls][^stage126]
 
@@ -70,3 +78,4 @@ On 200 synthetic bar positions the narrow rule scored −21.56 PR relative to or
 [^synthetic]: NeonDojo · [Synthetic bar and prime-holder controls](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#synthetic-snake-positions) · `docs/development/stage126.md`
 [^decision]: PureTD · [Specialist results and selection limits](https://github.com/HendrikReh/puretd/blob/1db3fa51024ca3779494efc676791c65869d8f3a/experiments/suite/README.md#decisions-already-made) · `experiments/suite/README.md`
 [^rollouts]: NeonDojo · [Snake rollout settings and treatment of agreements](https://github.com/HendrikReh/neondojo/blob/a9b4f5e585ba20a4d65ac96eae685a88ce1acaf7/docs/development/stage126.md#independent-checks) · `docs/development/stage126.md`
+[^retired]: NeonDojo · [Retired desktop profiles and historical reproduction](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#experimental-stage-12) · `docs/neongammon-native.md`

@@ -1,13 +1,14 @@
 ---
 type: Reference
 title: "From GPUI to the backend"
-description: "Follow a desktop action through TokioBridge, BackendFacade and the library runtime."
+description: "Trace library startup and desktop actions through TokioBridge, BackendFacade and the library runtime."
 tags: [neondojo, gpui, rust, api]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-18T17:05:01Z" }
 status: stable
-stale_after: "2027-03-16T22:00:50Z"
+stale_after: "2027-03-20T08:45:00Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
 sources:
   - id: api
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/api.md#runtime-lifecycle"
@@ -29,9 +30,35 @@ sources:
     title: "SQLite transaction and queue implementation"
     author: "human:HendrikReh"
     last_modified: "2026-12-13T15:21:02Z"
+  - id: startup
+    resource: "https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/crates/neondojo-desktop/src/app_context.rs#L166-L190"
+    title: "Core configuration for interactive and automated opens"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-18T11:34:43Z"
+  - id: storage
+    resource: "https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/backend/src/runtime.rs#L99-L112"
+    title: "Runtime dispatch for library open modes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-18T11:34:43Z"
+  - id: picker
+    resource: "https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/crates/neondojo-desktop/src/library_file.rs#L552-L645"
+    title: "Copy and open the selection with the approved version"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-18T11:34:43Z"
+  - id: bootstrap
+    resource: "https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/docs/development/architecture.md#library-storage"
+    title: "Library startup, migration consent and missing files"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-18T11:34:43Z"
 ---
 
-NeonDojo’s native macOS client calls Rust in process. `CoreRuntime::start(CoreConfig::on_library(path))` opens a [local library](library.md). `TokioBridge` drives asynchronous work away from the GPUI thread. On exit, runtime shutdown returns or pauses jobs, closes connections and releases the file lock.[^api][^bridge]
+NeonDojo’s native macOS client calls Rust in process. `TokioBridge` drives asynchronous work away from the GPUI thread. On exit, runtime shutdown returns or pauses jobs, closes connections and releases the file lock.[^api][^bridge]
+
+# How does the desktop open a library?
+
+The desktop resolves the [library selection](library.md#which-library-opens) before starting the core runtime. A saved interactive path uses `CoreConfig::on_current_library`. The runtime opens it with `Library::open_selected(path, None)`, which grants no upgrade consent. The selector passes the displayed source version when the user explicitly approves an upgrade.[^startup][^storage][^picker]
+
+A first launch or explicit `--main-library` path may create a missing library through `CoreConfig::on_library`. For an existing file, the explicit command-line path uses `on_existing_library` and allows automatic migration. A saved interactive path cannot silently replace a missing file.[^startup][^storage][^bootstrap]
 
 # Trace a request
 
@@ -45,3 +72,7 @@ For a long job, follow `watch_job_events(job_id, after)`. Benchmarks, duels, ass
 [^bridge]: NeonDojo · [GPUI and Tokio bridge](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/crates/neondojo-desktop/src/tokio_bridge.rs) · `crates/neondojo-desktop/src/tokio_bridge.rs`
 [^facade]: NeonDojo · [BackendFacade access and event streams](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/mod.rs#L56) · `backend/src/facade/mod.rs`
 [^store]: NeonDojo · [SQLite transaction and queue implementation](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/sqlite_store/mod.rs) · `backend/src/sqlite_store/mod.rs`
+[^startup]: NeonDojo · [Core configuration for interactive and automated opens](https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/crates/neondojo-desktop/src/app_context.rs#L166-L190) · `crates/neondojo-desktop/src/app_context.rs`
+[^storage]: NeonDojo · [Runtime dispatch for library open modes](https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/backend/src/runtime.rs#L99-L112) · `backend/src/runtime.rs`
+[^picker]: NeonDojo · [Copy and open the selection with the approved version](https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/crates/neondojo-desktop/src/library_file.rs#L552-L645) · `crates/neondojo-desktop/src/library_file.rs`
+[^bootstrap]: NeonDojo · [Library startup, migration consent and missing files](https://github.com/HendrikReh/neondojo/blob/86baa831eacb0cfdfab047ba40475c1e90fdf82e/docs/development/architecture.md#library-storage) · `docs/development/architecture.md`

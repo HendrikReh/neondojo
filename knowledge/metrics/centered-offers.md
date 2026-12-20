@@ -3,13 +3,14 @@ type: Metric
 title: "Centered Jacoby offers in Stage 12"
 description: "Distinguish the opt-in one-ply cash rule from standard Stage 12 and compare offer losses with whole-game results."
 tags: [metrics, neondojo, stage12, jacoby, cube]
-generated: { by: "codex/gpt-6", at: "2026-12-17T08:45:04Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-19T17:39:22Z" }
 status: stable
-stale_after: "2027-01-16T09:34:09Z"
+stale_after: "2027-01-19T08:45:00Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
+  - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
 sources:
   - id: stage126
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/development/stage126.md#direct-money-cube"
@@ -91,6 +92,11 @@ sources:
     title: "Replaying the first cash on fresh dice"
     author: "human:HendrikReh"
     last_modified: "2026-12-17T06:54:07Z"
+  - id: retired
+    resource: "https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#experimental-stage-12"
+    title: "Retired desktop profiles and historical reproduction"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-19T13:55:02Z"
 ---
 
 The Stage 12.6 money study examined [Stage 12](../suite/stage-12.md) with Jacoby on and beavers off. It sampled one ordinary contact position after the opening per game and assigned hypothetical cube states. The same 1,024 positions supplied both centered offers and owned redoubles. The scorer grades the receiver only when the referee recommends doubling. At native GNUbg 2-ply this yielded 292 centered responses and 150 owned responses. Offer and response loss use opposite perspectives.[^stage126][^offer][^controls]
@@ -115,7 +121,7 @@ The study excluded 2,400 of those 6,689 opportunities because a root or a legal 
 
 # Which profile applies the correction?
 
-Stage 11R remains the default. Set `NEONDOJO_NEONGAMMON_MODEL=stage12-cash` for the test process, check for `5.0.0+stage12.6.cash` and choose **1-ply** for play and analysis. Ordinary `stage12` keeps its original behavior. The cash profile uses the same weights.[^cash][^games]
+The experimental `stage12-cash` profile (`5.0.0+stage12.6.cash`) applied the correction at 1-ply. Ordinary `stage12` used the same weights and kept its original behavior.[^cash][^games] NeonDojo retired both profiles with [Stage 13](../suite/stage-13.md).[^retired]
 
 The correction applies only to a direct, post-opening ordinary contact offer with a centered unit cube in uncapped Jacoby money play without beavers. When the original policy waits, predicts a pass and values waiting at least as highly as passing, the adapter preserves the raw values in `jacoby_cash` and caps waiting at +1. It recommends double/pass and charges zero loss for either choice. Replies, checker play and deeper searches are unchanged.[^conditions][^analysis][^cash]
 
@@ -143,3 +149,4 @@ The timing study measured a different quantity. On 64 selected offers from disti
 [^live]: PureTD · [Paired offer loss in the live sample](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#live-cube-histories) · `experiments/suite/README.md`
 [^games]: PureTD · [Paired scores by opponent and depth](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#whole-game-strength) · `experiments/suite/README.md`
 [^wait]: NeonDojo · [Replaying the first cash on fresh dice](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-centered.md#does-the-correction-cash-too-early) · `docs/development/stage12-centered.md`
+[^retired]: NeonDojo · [Retired desktop profiles and historical reproduction](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#experimental-stage-12) · `docs/neongammon-native.md`

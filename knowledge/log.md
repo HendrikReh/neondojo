@@ -1,5 +1,34 @@
 # Bundle history
 
+## 2026-12-20
+
+### Review of the NeonDojo 3.0 refresh
+
+* Checked the 2026-12-19 pages against their sources and marked them verified. Changes merged since then left [play](neondojo/play.md) claiming that older Full Strength sessions keep their depth. NeonDojo 3.0.0 cannot resume NeonGammon work saved by 2.12.0. The [library page](neondojo/library.md) now says so and notes that 3.0.0 keeps schema 21. [Timing evidence](metrics/checker-latency.md) describes the retired Stage 12 search in the past tense.
+
+### Source snapshots
+
+* [NeonDojo at `294ba3663b17`](https://github.com/HendrikReh/neondojo/tree/294ba3663b176192df086a04a325c5b38b870d3e)
+
+## 2026-12-19
+
+### NeonDojo 3.0 and NeonGammon 6.0
+
+* Updated the [project map](suite/projects.md) and [depth conventions](suite/depth.md). Added [Stage 13](suite/stage-13.md) and separated the retired [Stage 12](suite/stage-12.md), [Snake study](suite/snake-study.md), [centered offers](metrics/centered-offers.md) and [timing evidence](metrics/checker-latency.md).
+* Traced [desktop startup](neondojo/desktop.md) to [library selection and upgrades](neondojo/library.md). Documented [signed releases](playbooks/macos-release.md), [engine setup](playbooks/desktop-setup.md) and [local verification](playbooks/verification.md).
+* Updated [engine profiles](neondojo/engines.md), [analysis](neondojo/analysis.md), [play](neondojo/play.md), [position rollouts](neondojo/rollouts.md) and [dice luck](metrics/dice-equity.md).
+* Distinguished the standalone [analyzer](neongammon/analyzer.md), [board options](neongammon/boards.md), [routing](neongammon/routing.md), [search](neongammon/search.md), [bearoff table](neongammon/bearoff.md) and [training tests](neongammon/training.md). Covered [paired cube errors](neongammon/rollouts.md), [head-to-head play](neongammon/simulation.md) and the [PureTD policy](neongammon/puretd-policy.md).
+
+### Contact 04 development decision
+
+* Updated [Contact 04](suite/contact-04.md) with the three fits, validation and 30,000 development games. No candidate qualified. The independent games and checker test stayed sealed.
+
+### Source snapshots
+
+* [NeonDojo at `bf4abab74f3e`](https://github.com/HendrikReh/neondojo/tree/bf4abab74f3e84b3a717a29692d90963d3112769)
+* [NeonGammon at `e04a8e592582`](https://github.com/HendrikReh/neongammon/tree/e04a8e5925821bc34a56490b854765882d93bc37)
+* [PureTD at `b0dbae3a4942`](https://github.com/HendrikReh/puretd/tree/b0dbae3a4942e790027a64bab3c2a78a1f150f49)
+
 ## 2026-12-18
 
 ### Contact 04 paired review

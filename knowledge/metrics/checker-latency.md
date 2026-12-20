@@ -3,11 +3,12 @@ type: Metric
 title: "Stage 12 checker latency"
 description: "Read the paired four-ply checker timings and see why double threes remains a regression case."
 tags: [metrics, neondojo, stage12, latency]
-generated: { by: "codex/gpt-6", at: "2026-12-17T08:45:04Z" }
+generated: { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
 status: stable
-stale_after: "2027-01-16T09:34:09Z"
+stale_after: "2027-01-19T08:45:00Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
+  - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
 sources:
   - id: measure
     resource: "https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/docs/development/stage12-latency.md#L1-L15"
@@ -39,9 +40,14 @@ sources:
     title: "Suite decision on four-ply checker latency"
     author: "human:HendrikReh"
     last_modified: "2026-12-17T07:49:24Z"
+  - id: retired
+    resource: "https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#experimental-stage-12"
+    title: "Retired desktop profiles and historical reproduction"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-19T13:55:02Z"
 ---
 
-[Stage 12](../suite/stage-12.md) can group repeated boards across rolls at the last checker decision. The four-ply search enables this at a root eligible for scalar money evaluation and checks eligibility again inside the tree. Stage 11R remains the default.[^entry][^node][^tree][^study]
+[Stage 12](../suite/stage-12.md) could group repeated boards across rolls at the last checker decision. Its four-ply search enabled this at a root eligible for scalar money evaluation and checked eligibility again inside the tree. Stage 11R was the default at the time. These timings predate [Stage 13](../suite/stage-13.md).[^retired][^entry][^node][^tree][^study]
 
 # How much time did grouping save?
 
@@ -61,3 +67,4 @@ All 1,115 ranked plays across the 40 positions matched the reference, including 
 [^tree]: NeonDojo · [Grouping repeated boards across rolls](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/crates/neongammon-engine/src/tree.rs#L503-L557) · `crates/neongammon-engine/src/tree.rs`
 [^node]: NeonDojo · [Money eligibility at interior nodes](https://github.com/HendrikReh/neondojo/blob/3b8520a0193f3498838a4a1d75ba00535b47d694/crates/neongammon-engine/src/tree.rs#L737-L749) · `crates/neongammon-engine/src/tree.rs`
 [^study]: PureTD · [Suite decision on four-ply checker latency](https://github.com/HendrikReh/puretd/blob/66c70732c3c8963b81c7216c84e49cd4642c3885/experiments/suite/README.md#four-ply-checker-latency) · `experiments/suite/README.md`
+[^retired]: NeonDojo · [Retired desktop profiles and historical reproduction](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#experimental-stage-12) · `docs/neongammon-native.md`
