@@ -8,6 +8,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [3.0.0] - 2026-12-19
 
+### Upgrade notes
+
+- **Unfinished NeonGammon work needs a fresh start.** Bot matches, analysis jobs, position rollouts and engine duels that NeonDojo 2.x saved for NeonGammon 5.0.0 cannot continue in 3.0.0 and fail with “Unsupported NeonGammon package version”. Start them again.
+
 ### Changed
 
 - **NeonGammon 6.0.0 (Stage 13 / DCFN v6.3).** Replaced the in-process NeonGammon 5.0.0 (`stage11r` and experimental Stage 12) Rust port with NeonGammon 6.0.0's unified direct-cubeful **Stage 13** C++ engine (`models/sl_s13_cubeful.dcfn`, SHA-256 verified), linked directly from the pinned sibling `HendrikReh/neongammon` checkout (`tools/neongammon/revision`) with zero Python or runtime bearoff-database dependencies. [NeonGammon](docs/neongammon-native.md)
