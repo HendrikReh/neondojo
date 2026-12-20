@@ -6,6 +6,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Removed
+
+- **Retired Stage 12 research tools.** Removed the 47 Stage 12, Snake and suite scripts from `tools/neongammon/` and their 17 `tools/test_*.py` files. They built example binaries that 3.0.0 no longer has. Run them from a checkout of `v2.12.0`. [Experimental Stage 12](docs/neongammon-native.md#experimental-stage-12)
+
 ## [3.0.0] - 2026-12-19
 
 ### Changed

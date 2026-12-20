@@ -1,5 +1,7 @@
 # Stage 12.4 independent references and contact distillation
 
+> **Retired in NeonDojo 3.0.0.** Stage 12 and its `tools/neongammon` scripts were removed. Run the commands on this page from a checkout of [`v2.12.0`](https://github.com/HendrikReh/neondojo/tree/v2.12.0).
+
 This offline experiment changes only the raw checker evaluator for ordinary contact (Stage 11R root slots 1–16). On every other root, including races, Snake, containment and backgames, the candidate keeps the original Stage 12 choice. Historical profiles, exported assets and Stage 11R as the application default stay unchanged. The [Stage 12 overview](../neongammon-native.md#experimental-stage-12) covers app behavior.
 
 ## Frozen protocol

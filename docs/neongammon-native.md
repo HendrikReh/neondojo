@@ -131,7 +131,7 @@ In addition to the default checks, `tools/verify_local.sh --neongammon` stages t
 
 > **Historical archive (retired in NeonGammon 6.0.0):** The experimental Stage 12 hybrid evaluator (`stage12`, `stage12-cash`, `stage12-snake-*`) and the Stage 11R Rust port were retired when NeonDojo upgraded to NeonGammon 6.0.0 (**Stage 13**, `DCFN v6.3`). The sections below are preserved as historical experiment records referenced by the `docs/development/stage12*.md` notes.
 
-The historical Stage 12 experiment ran alongside Stage 11R in NeonDojo 2.12.0 and earlier. To inspect or reproduce those historical experiments, check out NeonDojo `v2.12.0` with its pinned NeonGammon 5.0.0 and PureTD 0.1.6 assets.
+The historical Stage 12 experiment ran alongside Stage 11R in NeonDojo 2.12.0 and earlier. To inspect or reproduce those historical experiments, check out NeonDojo `v2.12.0` with its pinned NeonGammon 5.0.0 and PureTD 0.1.6 assets. The `tools/neongammon` scripts and `tools/test_*` files these sections run were removed in NeonDojo 3.0.0 and exist only in that tag.
 
 ### Reproduce the Stage 12 comparison
 

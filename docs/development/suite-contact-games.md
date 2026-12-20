@@ -1,5 +1,7 @@
 # Shared contact games
 
+> **Retired in NeonDojo 3.0.0.** Stage 12 and its `tools/neongammon` scripts were removed. Run the commands on this page from a checkout of [`v2.12.0`](https://github.com/HendrikReh/neondojo/tree/v2.12.0).
+
 The [NeonGammonSuite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) coordinates this dataset. PureTD owns the contact bank. NeonDojo generates positions and checks move legality and exclusions. Standalone NeonGammon contributes the original 1-ply policy and historical benchmarks. Use the same frozen training and validation rows for broad and targeted weighting. Keep the parent checkpoint as a separate control.
 
 ## Audit result

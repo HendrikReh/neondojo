@@ -1,5 +1,7 @@
 # Centered Jacoby offers in Stage 12
 
+> **Retired in NeonDojo 3.0.0.** Stage 12 and its `tools/neongammon` scripts were removed. Run the commands on this page from a checkout of [`v2.12.0`](https://github.com/HendrikReh/neondojo/tree/v2.12.0).
+
 **Keep the correction opt-in at 1 ply.** A [whole-game confirmation](#independent-confirmation) gained 4.21 points per 1,000 games against an equal mix of Stage 11R and original Stage 12. The estimate against original Stage 12 alone remains uncertain. [Deeper checks](#independent-rollouts-and-deeper-cube-decisions) found identical actions and equities from 2 through 4 ply. Stage 11R remains the default. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md) tracks the evidence.
 
 ## Which decision changes?
@@ -72,7 +74,7 @@ Run `centered-cube-126-04` found no disagreements in 13,919 offer decisions and 
 
 ## Reproduce the comparison
 
-Use the [Stage 12 developer setup](../neongammon-native.md#developer-setup) and the [pinned PureTD revision](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision). Set `NEONDOJO_NEONGAMMON_ASSETS` and `NEONDOJO_PURETD_HOME` to the verified assets. Use the same licensed referee assets as the archived run. Use Python with NumPy. Set `ARCHIVE` to the local Stage 12.6 archive and `OUT` to a new ignored experiment directory.
+Use the [Stage 12 developer setup](https://github.com/HendrikReh/neondojo/blob/v2.12.0/docs/neongammon-native.md#developer-setup) and the [pinned PureTD revision](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision). Set `NEONDOJO_NEONGAMMON_ASSETS` and `NEONDOJO_PURETD_HOME` to the verified assets. Use the same licensed referee assets as the archived run. Use Python with NumPy. Set `ARCHIVE` to the local Stage 12.6 archive and `OUT` to a new ignored experiment directory.
 
 From the NeonDojo checkout, run the focused tests and build both examples.
 

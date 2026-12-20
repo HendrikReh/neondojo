@@ -1,5 +1,7 @@
 # Stage 12.6 checker and cube controls
 
+> **Retired in NeonDojo 3.0.0.** Stage 12 and its `tools/neongammon` scripts were removed. Run the commands on this page from a checkout of [`v2.12.0`](https://github.com/HendrikReh/neondojo/tree/v2.12.0).
+
 **Keep Stage 11R as the default.** XG favored the original Stage 12 over the newer contact weights. The narrower Snake rule never fired in the game samples. A [follow-up with live cube histories](stage12-centered.md#games-with-live-doubling) supports an experimental correction for missed doubles. The [4-ply timings](#isolated-latency) also show a slow double-threes search.
 
 ## What changed

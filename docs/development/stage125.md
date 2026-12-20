@@ -1,5 +1,7 @@
 # Stage 12.5 checker comparison
 
+> **Retired in NeonDojo 3.0.0.** Stage 12 and its `tools/neongammon` scripts were removed. Run the commands on this page from a checkout of [`v2.12.0`](https://github.com/HendrikReh/neondojo/tree/v2.12.0).
+
 Stage 12.5 combines the [Stage 12.4 contact network](stage124.md) with the [Stage 12.3 Snake selector](../neongammon-native.md#stage-123-selective-checker-experiment). The selector chooses Snake v3 or the original Prob5 network on Snake roots. Only that part of Stage 12.3 is used. A separate [PureTD training run](https://github.com/HendrikReh/puretd/blob/main/experiments/grandmaster/STAGE125.md) targets two ordinary contact categories. Stage 11R remains the application default.
 
 ## Data and model selection

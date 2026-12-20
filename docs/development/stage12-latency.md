@@ -1,5 +1,7 @@
 # Stage 12 at 4 ply
 
+> **Retired in NeonDojo 3.0.0.** Stage 12 and its `tools/neongammon` scripts were removed. Run the commands on this page from a checkout of [`v2.12.0`](https://github.com/HendrikReh/neondojo/tree/v2.12.0).
+
 **Keep the grouped checker evaluation for review.** In 32 distinct ordinary games, 31 searches finished faster. Total checker time fell from 182.200 to 166.896 seconds, an 8.40% reduction. Every one of the 1,115 ranked plays across all 40 positions matched the reference at 4 ply, including the exact probability and equity bits. All cube outputs matched too. Stage 11R stays the default.
 
 | Sample | Positions | Legal plays | Median checker time, original → grouped | Reduction in total checker time (95% interval) |
@@ -34,7 +36,7 @@ NeonDojo archived the plan, frozen inputs, per-run logs and report in `local-dat
 
 ## Reproduce the comparison
 
-Use the [Stage 12 setup](../neongammon-native.md#developer-setup), the [pinned PureTD revision](https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision) and verified assets in both builds. Set `DATA` to the [Stage 12.6 archive](stage126.md#reproduction). Keep all inputs, binaries and individual results in ignored storage. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac) requires an idle reservation. Build and verify before collecting timings.
+Use the [Stage 12 setup](https://github.com/HendrikReh/neondojo/blob/v2.12.0/docs/neongammon-native.md#developer-setup), the [pinned PureTD revision](https://github.com/HendrikReh/neondojo/blob/v2.12.0/tools/puretd/revision) and verified assets in both builds. Set `DATA` to the [Stage 12.6 archive](stage126.md#reproduction). Keep all inputs, binaries and individual results in ignored storage. The [suite register](https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac) requires an idle reservation. Build and verify before collecting timings.
 
 Build the [same probe](https://github.com/HendrikReh/neondojo/blob/fbbb474b6c868d7d3ec06f2af4b0894e49c3b562/crates/neongammon-engine/examples/stage126_latency.rs) with each engine, including the extended output checks in the reference checkout at `b656891a`. Save the executables separately as `REF` and `OPT`. Use a separate target directory per checkout.
 
