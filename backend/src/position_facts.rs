@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// Schema version emitted in `[CANONICAL_FACTS]` and NeonJudge trace metadata.
-pub const FACTS_SCHEMA_VERSION: &str = "1.0";
+pub const FACTS_SCHEMA_VERSION: &str = "1.1";
 
 /// One occupied point in player-on-roll numbering (`24` = player's ace/far point,
 /// `1` = player's home 1-point; player moves `24 -> 1`, opponent moves `1 -> 24`).
@@ -28,6 +28,16 @@ pub const FACTS_SCHEMA_VERSION: &str = "1.0";
 pub struct PointOccupancy {
     pub point: i32,
     pub checkers: i32,
+}
+
+/// Exact opponent checkers sitting behind a player blot (able to advance toward it).
+/// Opponent moves `0 (bar) -> 1 -> ... -> 24`, so only `q < blot_point` can hit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlotExposure {
+    pub blot_point: i32,
+    /// Opponent positions (`0` = opponent bar, `1..blot_point`) behind this blot.
+    /// Empty means the blot is completely unhittable unless an opponent checker is hit first.
+    pub opponent_shooters_behind: Vec<i32>,
 }
 
 /// Deterministic facts for a single board snapshot in player-on-roll orientation.
@@ -77,6 +87,10 @@ pub struct MoveDeltaFacts {
     pub after_opponent_pips: i32,
     pub after_pip_diff: i32,
     pub after_race_status: String,
+    /// Exact count of distinct player checkers whose position changed.
+    pub checkers_moved: i32,
+    /// Exact player checker occupancy (`24 -> 1`) after the move.
+    pub after_player_points: Vec<PointOccupancy>,
     /// Points (in player numbering) where an opponent blot was hit.
     pub hits_opponent_on: Vec<i32>,
     pub opponent_on_bar_after: i32,
@@ -86,10 +100,14 @@ pub struct MoveDeltaFacts {
     pub points_broken: Vec<i32>,
     pub blots_after: Vec<i32>,
     pub blots_delta: i32,
+    pub after_blot_exposures: Vec<BlotExposure>,
     pub hitting_rolls_faced_after: i32,
     pub hit_pips_faced_after: i32,
     pub longest_prime_after: i32,
+    pub after_prime_range: Option<[i32; 2]>,
     pub home_points_made_after: i32,
+    pub after_home_points_list: Vec<i32>,
+    pub after_stacks_4plus: Vec<PointOccupancy>,
     pub contact_after: bool,
 }
 
@@ -293,6 +311,54 @@ pub fn move_delta_from_local(
     let after_on_board: i32 = local_after.iter().map(|&c| c.max(0)).sum();
     let borne_off_count = (before_on_board - after_on_board).max(0);
     let entered_from_bar_count = (local_before[25].max(0) - local_after[25].max(0)).max(0);
+    let checkers_moved: i32 = (1..=25usize)
+        .map(|p| (local_before[p].max(0) - local_after[p].max(0)).max(0))
+        .sum();
+
+    let after_player_points: Vec<PointOccupancy> = (1..=24usize)
+        .rev()
+        .filter_map(|p| {
+            let count = local_after[p];
+            (count > 0).then_some(PointOccupancy {
+                point: p as i32,
+                checkers: count,
+            })
+        })
+        .collect();
+    let after_stacks_4plus: Vec<PointOccupancy> = after_player_points
+        .iter()
+        .filter(|occ| occ.checkers >= 4)
+        .cloned()
+        .collect();
+    let after_home_points_list: Vec<i32> = (1..=6usize)
+        .filter(|&p| local_after[p] >= 2)
+        .map(|p| p as i32)
+        .collect();
+    let (_, after_prime_range) = longest_prime_span(&local_after);
+    let after_blot_exposures: Vec<BlotExposure> = after
+        .blots
+        .iter()
+        .map(|&blot_pt| {
+            let mut shooters = Vec::new();
+            if local_after[0] < 0 {
+                shooters.push(0);
+            }
+            for (q, &count) in local_after
+                .iter()
+                .enumerate()
+                .take(blot_pt as usize)
+                .skip(1)
+            {
+                if count < 0 {
+                    shooters.push(q as i32);
+                }
+            }
+            BlotExposure {
+                blot_point: blot_pt,
+                opponent_shooters_behind: shooters,
+            }
+        })
+        .collect();
 
     let after_pip_diff = after.pips - after.opponent_pips;
     let blots_delta = after.blots.len() as i32 - before.blots.len() as i32;
@@ -303,6 +369,8 @@ pub fn move_delta_from_local(
         after_opponent_pips: after.opponent_pips,
         after_pip_diff,
         after_race_status: format_race_status(after.pips, after.opponent_pips),
+        checkers_moved,
+        after_player_points,
         hits_opponent_on,
         opponent_on_bar_after: after.opponent_on_bar,
         entered_from_bar_count,
@@ -311,10 +379,14 @@ pub fn move_delta_from_local(
         points_broken,
         blots_after: after.blots,
         blots_delta,
+        after_blot_exposures,
         hitting_rolls_faced_after: after.hitting_rolls,
         hit_pips_faced_after: after.hit_pips,
         longest_prime_after: after.longest_prime,
+        after_prime_range,
         home_points_made_after: after.home_points,
+        after_home_points_list,
+        after_stacks_4plus,
         contact_after: has_contact(&local_after),
     })
 }
@@ -442,14 +514,27 @@ impl CanonicalPositionFacts {
         );
 
         let mc = &self.match_context;
+        let b = &self.before;
+        let player_gv_str = if b.opponent_borne_off > 0 {
+            "IMPOSSIBLE (opponent already bore off)".to_owned()
+        } else if !mc.is_money_game && mc.away_player == Some(1) {
+            "0.000 (player 1-away)".to_owned()
+        } else {
+            fmt_opt_f64(mc.gammon_value_player)
+        };
+        let opp_gv_str = if b.player_borne_off > 0 {
+            "IMPOSSIBLE (player already bore off)".to_owned()
+        } else if !mc.is_money_game && mc.away_opponent == Some(1) {
+            "0.000 (opponent 1-away; losing a gammon costs zero extra)".to_owned()
+        } else {
+            fmt_opt_f64(mc.gammon_value_opponent)
+        };
+
         if mc.is_money_game {
             let _ = writeln!(
                 out,
                 "Match: Money Game | Cube: {} (owner: {}) | Gammon values: player={}, opponent={}",
-                mc.cube_value,
-                mc.cube_owner,
-                fmt_opt_f64(mc.gammon_value_player),
-                fmt_opt_f64(mc.gammon_value_opponent),
+                mc.cube_value, mc.cube_owner, player_gv_str, opp_gv_str,
             );
         } else {
             let _ = writeln!(
@@ -464,8 +549,8 @@ impl CanonicalPositionFacts {
                 mc.cube_value,
                 mc.cube_owner,
                 mc.dead_cube,
-                fmt_opt_f64(mc.gammon_value_player),
-                fmt_opt_f64(mc.gammon_value_opponent),
+                player_gv_str,
+                opp_gv_str,
             );
         }
 
@@ -489,10 +574,21 @@ impl CanonicalPositionFacts {
         }
 
         if let Some([d1, d2]) = self.dice {
-            let _ = writeln!(out, "Dice to play: {d1}-{d2}");
+            if d1 == d2 {
+                let _ = writeln!(
+                    out,
+                    "Dice to play: {d1}-{d2} (double, 4 dice, {} pips total, moves 1-4 checkers)",
+                    d1 * 4
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "Dice to play: {d1}-{d2} (non-double, 2 dice, {} pips total, moves 1-2 checkers)",
+                    d1 + d2
+                );
+            }
         }
 
-        let b = &self.before;
         let _ = writeln!(
             out,
             "Before-move Pips: Player {} vs Opponent {} (diff {:+}, Player is {})",
@@ -507,22 +603,27 @@ impl CanonicalPositionFacts {
         );
         let _ = writeln!(
             out,
-            "Opponent Checkers (in player numbering 24->1): {} | Bar: {} | Borne off: {}",
+            "Opponent Checkers (in player numbering 24->1; opponent moves 1->24): {} | Bar: {} | Borne off: {}",
             fmt_points(&b.opponent_points_in_player_numbering),
             b.opponent_bar,
             b.opponent_borne_off
         );
+        let prime_desc = match b.longest_prime_range {
+            Some([lo, hi]) if b.longest_prime >= 2 => format!("{} ({lo}-{hi})", b.longest_prime),
+            _ => b.longest_prime.to_string(),
+        };
         let _ = writeln!(
             out,
-            "Structure: plan={:?}, opponent_plan={:?}, contact={}, can_bear_off={}, home_points={}/6 (opp {}/6), longest_prime={}, anchors={:?}, blots={:?}, opponent_blots={:?}, hitting_rolls_faced={}/36 (avg_hit_pips={:.2})",
+            "Structure: plan={:?}, opponent_plan={:?}, contact={}, can_bear_off={}, player_home_points={} of 6, opp_home_points={} of 6, longest_prime={}, player_anchors_in_opp_home={:?}, opp_anchors_in_your_home={:?}, player_blots={:?}, opp_blots={:?}, opp_shots_against_you={}/36 (avg_hit_pips={:.2})",
             b.game_plan,
             b.opponent_plan,
             b.contact,
             b.can_bear_off,
             b.player_home_points_made,
             b.opponent_home_points_made,
-            b.longest_prime,
+            prime_desc,
             b.player_anchors,
+            b.opponent_anchors,
             b.player_blots,
             b.opponent_blots,
             b.hitting_rolls_faced,
@@ -530,26 +631,47 @@ impl CanonicalPositionFacts {
         );
 
         if !self.move_deltas.is_empty() {
-            let _ = writeln!(out, "Move Deltas (authoritative before -> after):");
+            let _ = writeln!(
+                out,
+                "Move Deltas (authoritative before -> after; opp_shots_against_you = opponent's hitting rolls against YOUR blots):"
+            );
             for md in &self.move_deltas {
                 let d = &md.delta;
+                let prime_after = match d.after_prime_range {
+                    Some([lo, hi]) if d.longest_prime_after >= 2 => {
+                        format!("{} ({lo}-{hi})", d.longest_prime_after)
+                    }
+                    _ => d.longest_prime_after.to_string(),
+                };
+                let exposures = fmt_blot_exposures(&d.after_blot_exposures);
+                let stacks = if d.after_stacks_4plus.is_empty() {
+                    "none".to_owned()
+                } else {
+                    fmt_points(&d.after_stacks_4plus)
+                };
                 let _ = writeln!(
                     out,
-                    "  - [{}] `{}`: after pips Player {} vs Opponent {} (diff {:+}, Player is {}) | hits={:?} | made={:?} | broken={:?} | blots_after={:?} (delta {:+}) | hitting_rolls_after={}/36 | prime={} | home_pts={}/6 | contact_after={}",
+                    "  - [{}] `{}`: after pips Player {} vs Opponent {} (diff {:+}, Player is {}) | checkers_moved={} | borne_off={} | hits={:?} | made={:?} | broken={:?} | after_player_points=[{}] | blots_after={:?} (delta {:+}; {}) | opp_shots_against_you={}/36 | prime={} | home_pts={} of 6 ({:?}) | stacks_4plus=[{}] | contact_after={}",
                     md.label,
                     d.notation,
                     d.after_player_pips,
                     d.after_opponent_pips,
                     d.after_pip_diff,
                     d.after_race_status,
+                    d.checkers_moved,
+                    d.borne_off_count,
                     d.hits_opponent_on,
                     d.points_made,
                     d.points_broken,
+                    fmt_points(&d.after_player_points),
                     d.blots_after,
                     d.blots_delta,
+                    exposures,
                     d.hitting_rolls_faced_after,
-                    d.longest_prime_after,
+                    prime_after,
                     d.home_points_made_after,
+                    d.after_home_points_list,
+                    stacks,
                     d.contact_after,
                 );
             }
@@ -594,6 +716,35 @@ fn fmt_points(points: &[PointOccupancy]) -> String {
         .map(|p| format!("{}-pt: {}", p.point, p.checkers))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn fmt_blot_exposures(exposures: &[BlotExposure]) -> String {
+    if exposures.is_empty() {
+        return "no blots".into();
+    }
+    exposures
+        .iter()
+        .map(|ex| {
+            if ex.opponent_shooters_behind.is_empty() {
+                format!("blot {}: UNHITTABLE (all opp checkers past)", ex.blot_point)
+            } else {
+                let pts = ex
+                    .opponent_shooters_behind
+                    .iter()
+                    .map(|&q| {
+                        if q == 0 {
+                            "bar".to_owned()
+                        } else {
+                            q.to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("blot {}: opp behind [{pts}]", ex.blot_point)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn fmt_opt_i32(value: Option<i32>) -> String {
@@ -710,9 +861,11 @@ mod tests {
         assert_eq!(d.opponent_on_bar_after, 1);
 
         let rendered = facts.render_canonical_block();
-        assert!(rendered.contains("[CANONICAL_FACTS v1.0]"));
+        assert!(rendered.contains("[CANONICAL_FACTS v1.1]"));
         assert!(rendered.contains("Player is ahead by"));
         assert!(rendered.contains("`7/4* 6/4`"));
+        assert!(rendered.contains("after_player_points=["));
+        assert!(rendered.contains("checkers_moved=2"));
         assert!(!rendered.contains("XGID="));
     }
 
@@ -775,6 +928,53 @@ mod tests {
         assert_eq!(delta.hits_opponent_on, vec![2]);
         assert_eq!(delta.opponent_on_bar_after, 1);
         assert_eq!(delta.points_made, vec![1]);
+        assert_eq!(delta.checkers_moved, 1);
+        assert_eq!(delta.after_prime_range, Some([3, 6]));
+    }
+
+    #[test]
+    fn facts_v1_1_marks_unhittable_blots_and_impossible_gammons() {
+        // Player already bore off 1 checker; opponent has all checkers on 11+ (already past 5-pt).
+        let mut local = [0i32; 26];
+        local[6] = 5;
+        local[8] = 3;
+        local[13] = 3;
+        local[22] = 2;
+        local[24] = 1; // 14 checkers on board -> 1 borne off
+        local[11] = -3;
+        local[12] = -4;
+        local[19] = -4;
+        local[20] = -4; // 15 opp checkers, none behind 10
+
+        let facts = build_from_local(
+            &local,
+            Some([6, 1]),
+            MatchContextInput {
+                match_length: 13,
+                away_player: Some(9),
+                away_opponent: Some(3),
+                crawford: false,
+                cube_value: 2,
+                cube_owner_relative: -1,
+            },
+            None,
+            &[("target_best", "22/16 6/5")],
+        )
+        .unwrap();
+
+        let d = &facts.move_deltas[0].delta;
+        assert_eq!(d.checkers_moved, 2);
+        let blot5 = d
+            .after_blot_exposures
+            .iter()
+            .find(|e| e.blot_point == 5)
+            .unwrap();
+        assert!(blot5.opponent_shooters_behind.is_empty());
+
+        let rendered = facts.render_canonical_block();
+        assert!(rendered.contains("non-double, 2 dice, 7 pips total, moves 1-2 checkers"));
+        assert!(rendered.contains("IMPOSSIBLE (player already bore off)"));
+        assert!(rendered.contains("blot 5: UNHITTABLE (all opp checkers past)"));
     }
 
     #[test]

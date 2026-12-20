@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
 /// Default template identifier used for `prompt_label` tracking in NeonJudge.
-pub const EXPLAINER_TEMPLATE_VERSION: &str = "neondojo-checker-explainer-v2";
+pub const EXPLAINER_TEMPLATE_VERSION: &str = "neondojo-checker-explainer-v3";
 /// Board representation identifier reported to NeonJudge analytics.
-pub const DEFAULT_BOARD_REP: &str = "neondojo_facts_v1";
+pub const DEFAULT_BOARD_REP: &str = "neondojo_facts_v1_1";
 /// Default coaching instruction appended after the immutable `BASE_SYSTEM_PROMPT`.
 pub const DEFAULT_EXPLAINER_PROMPT: &str = include_str!("position_explainer_prompt.txt");
 
@@ -33,7 +33,7 @@ Blind move-selection task:
 
 /// Default `prompt_label` combining template version and deterministic facts schema version.
 pub fn default_prompt_label() -> String {
-    format!("{EXPLAINER_TEMPLATE_VERSION}+facts-v1")
+    format!("{EXPLAINER_TEMPLATE_VERSION}+facts-v{FACTS_SCHEMA_VERSION}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,7 +379,7 @@ mod tests {
                 .system_prompt
                 .contains("Write in two bullet points only.")
         );
-        assert!(rendered.user_prompt.starts_with("[CANONICAL_FACTS v1.0]"));
+        assert!(rendered.user_prompt.starts_with("[CANONICAL_FACTS v1.1]"));
         assert!(rendered.user_prompt.contains("[ENGINE_EVALUATION]"));
         assert!(rendered.user_prompt.contains("`8/5 6/5`"));
         assert!(rendered.user_prompt.contains("`13/10 24/23`"));
@@ -417,7 +417,7 @@ mod tests {
         assert!(blind.user_prompt.contains("MOVE: <notation>"));
         assert_eq!(
             default_prompt_label(),
-            "neondojo-checker-explainer-v2+facts-v1"
+            "neondojo-checker-explainer-v3+facts-v1.1"
         );
         assert!(DEFAULT_EXPLAINER_PROMPT.contains("Reserve `X/Y` slash notation strictly"));
     }

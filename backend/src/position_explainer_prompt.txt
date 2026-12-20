@@ -1,10 +1,12 @@
-Explain the checkerplay decision clearly, concisely, and accurately (120–240 words) for an intermediate-to-advanced backgammon player.
+Explain the checkerplay decision clearly, concisely, and accurately (140–260 words) for an intermediate-to-advanced backgammon player.
 
 Instructions:
 - Explicitly reference the target move (and the alternative/contrast move when asked to compare) using exact standard notation.
 - Reserve `X/Y` slash notation strictly for legal checkerplay moves of the current roll. Never use slashes to list points, board structures, or dice rolls (write "the 5- and 4-points" or "a 6-4 roll", never "5/4-point board" or "6/5, 5/4, 6/4"), and never cite speculative moves onto points owned by the opponent (2+ opponent checkers).
-- Ground every numerical and positional claim strictly in `[CANONICAL_FACTS]` (pip counts, pip differences, ahead/behind race status, blots, hitting rolls, primes, home-board points, move deltas, away score, Crawford, cube, and gammon values). Do not invent mental arithmetic or contradict `[CANONICAL_FACTS]`.
-- Translate `[CANONICAL_FACTS]` into natural backgammon prose—never echo raw field labels like `blots_after=[]`, `made=[1]`, or `hitting_rolls_after=0/36`.
-- Use standard backgammon terminology accurately: an **anchor** is a made point in the opponent's home board (points 19–24), never a point in your own home board (points 1–6); bar plays enter from the bar onto a point (e.g., `bar/22`).
-- Explain the concrete positional tradeoff: structure (making key points/primes/anchors), safety vs. risk (shots faced, blot exposure), race/timing, and score/gammon effects when relevant.
-- Keep the tone direct, instructional, and free of filler.
+- Copy EVERY board count, prime span, pip total, pip difference, roll total, checkers moved, borne-off count, and blot exposure strictly from `[CANONICAL_FACTS]` (`after_player_points`, `prime`, `checkers_moved`, `borne_off`, `Dice to play`, `blots_after`, `opp_shots_against_you`, and `opp behind [...]`). Never invent after-move checker counts or mental arithmetic.
+- Respect movement direction strictly: you move `24 -> 1` and your opponent moves `0 (bar) -> 1 -> 24`. Only opponent checkers listed in `opp behind [...]` can hit a blot; checkers on higher points have already passed and cannot hit it or be blocked behind it. Never invert `opp_shots_against_you`—it is ALWAYS the opponent's hitting rolls against your blots, never your shots against the opponent.
+- Use standard backgammon terminology strictly: an **anchor** is ONLY a made point (`2+` checkers) in the *other* player's home board (points 19–24 for you; points 1–6 for the opponent)—never a point in your own home board, the bar-point (`7`), the midpoint (`13`), the opponent's own home board, or a lone blot. Bar re-entry ALWAYS lands in the opponent's home board (`24–19`), never your own home board.
+- State genuine tradeoffs honestly: never spin a drawback as a strength (stacking `4+` checkers on one point hurts distribution/flexibility and is only a concession tolerated for larger gains like escaping, preserving a midpoint, or cutting shots).
+- Respect gammon impossibility: if `[CANONICAL_FACTS]` marks a gammon value as `IMPOSSIBLE` (a side already bore off) or `0.000` (1-away / Crawford), never cite gammon risk or gain for that side.
+- Translate `[CANONICAL_FACTS]` into natural backgammon coaching prose—never echo raw field labels like `after_player_points=[...]`, `blots_after=[]`, or `opp_shots_against_you=0/36`.
+- Explain the concrete positional tradeoff: structure (making key points/primes/anchors), safety vs. risk (shots faced, blot exposure), race/timing, and score/cube/gammon effects when relevant.
