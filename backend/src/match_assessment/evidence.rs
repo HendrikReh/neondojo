@@ -570,7 +570,7 @@ mod tests {
         assert!(checker["context"]["pips_white_black"].is_null());
         assert_eq!(
             checker["context"]["canonical_facts"]["facts_schema_version"],
-            "1.0"
+            position_facts::FACTS_SCHEMA_VERSION
         );
         assert_eq!(
             checker["context"]["canonical_facts"]["before"]["player_pips"],
