@@ -113,7 +113,8 @@ fn match_gammon_values(away: [i32; 2], stake: i32, post_crawford: bool) -> Optio
 
 /// Player and opponent Gammon Values at the current live cube stake (`cube_value`).
 /// Returns `0.5 / 0.5` for money play (`match_length <= 0`) and Kazaross-XG2 MET
-/// values for point matches up to 25-away.
+/// values for point matches up to 25-away. `post_crawford` selects the table for
+/// the scores this game can reach: pass `true` in the Crawford game too.
 pub(crate) fn current_stake_gammon_values(
     match_length: i32,
     away_player: Option<i32>,

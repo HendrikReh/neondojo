@@ -353,12 +353,15 @@ pub fn build_match_context(input: MatchContextInput) -> MatchContextFacts {
             .unwrap_or_else(|| "match".to_owned())
     };
 
+    // Every one-away score reached from the Crawford game is post-Crawford, so
+    // its successor equities come from the post-Crawford table as well (the
+    // convention `MatchEquityConversion` uses).
     let gvs = cube_context::current_stake_gammon_values(
         input.match_length,
         away_player,
         away_opponent,
         cube_value,
-        post_crawford,
+        post_crawford || input.crawford,
     );
 
     MatchContextFacts {
@@ -772,5 +775,48 @@ mod tests {
         assert_eq!(delta.hits_opponent_on, vec![2]);
         assert_eq!(delta.opponent_on_bar_after, 1);
         assert_eq!(delta.points_made, vec![1]);
+    }
+
+    #[test]
+    fn crawford_game_gammon_values_use_post_crawford_successor_scores() {
+        let context = |away_player, away_opponent, crawford| {
+            build_match_context(MatchContextInput {
+                match_length: 7,
+                away_player: Some(away_player),
+                away_opponent: Some(away_opponent),
+                crawford,
+                cube_value: 1,
+                cube_owner_relative: 0,
+            })
+        };
+        let crawford = |away_player, away_opponent| context(away_player, away_opponent, true);
+        // Trailer 3-away: a single win reaches 2-away vs 1-away post-Crawford
+        // (MWC 0.48803), a gammon reaches DMP (0.5), so gammons are nearly
+        // worthless. Crawford-game equities would report about 0.55.
+        let trailer = crawford(3, 1);
+        assert!(!trailer.post_crawford);
+        assert_eq!(trailer.gammon_value_player, Some(0.025));
+        assert_eq!(trailer.gammon_value_opponent, Some(0.0));
+
+        // The same facts from the leader's side mirror the trailer's.
+        let leader = crawford(1, 3);
+        assert_eq!(leader.gammon_value_player, Some(0.0));
+        assert_eq!(leader.gammon_value_opponent, Some(0.025));
+
+        // Each Crawford score must match the post-Crawford game that follows it,
+        // which is what the successor states of this game are.
+        for trailer_away in 2..=7 {
+            let during = crawford(trailer_away, 1);
+            let after = context(trailer_away, 1, false);
+            assert!(after.post_crawford);
+            assert_eq!(
+                during.gammon_value_player, after.gammon_value_player,
+                "{trailer_away}-away trailer"
+            );
+            assert_eq!(
+                during.gammon_value_opponent, after.gammon_value_opponent,
+                "{trailer_away}-away trailer"
+            );
+        }
     }
 }
