@@ -1320,8 +1320,12 @@ mod tests {
         assert!(anthropic_uses_adaptive_thinking("claude-sonnet-5-5"));
         assert!(anthropic_uses_adaptive_thinking("claude-opus-5-5"));
         assert!(anthropic_uses_adaptive_thinking("claude-sonnet-4-7"));
-        assert!(!anthropic_uses_adaptive_thinking("claude-sonnet-4-20250514"));
-        assert!(!anthropic_uses_adaptive_thinking("claude-3-7-sonnet-20250219"));
+        assert!(!anthropic_uses_adaptive_thinking(
+            "claude-sonnet-4-20250514"
+        ));
+        assert!(!anthropic_uses_adaptive_thinking(
+            "claude-3-7-sonnet-20250219"
+        ));
 
         let v5 = anthropic_request(
             DEFAULT_ANTHROPIC_MODEL,

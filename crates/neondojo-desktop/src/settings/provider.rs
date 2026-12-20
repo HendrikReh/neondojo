@@ -19,8 +19,7 @@ use neondojo::{
     match_assessment::{
         ANTHROPIC_BASE_URL, AssessmentPrompts, AssessmentProvider, DEFAULT_ANTHROPIC_MODEL,
         DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
-        DEFAULT_REASONING_EFFORT, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
-        is_loopback_url,
+        DEFAULT_REASONING_EFFORT, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort, is_loopback_url,
     },
 };
 use neondojo_i18n::I18n;

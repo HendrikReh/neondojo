@@ -97,7 +97,9 @@ fn parse_args() -> Result<CliArgs> {
             "--reasoning-effort" => {
                 let raw = next_val(&mut args, &flag)?;
                 reasoning_effort = Some(ReasoningEffort::parse(&raw).with_context(|| {
-                    format!("invalid --reasoning-effort '{raw}' (expected low|medium|high|xhigh|max)")
+                    format!(
+                        "invalid --reasoning-effort '{raw}' (expected low|medium|high|xhigh|max)"
+                    )
                 })?);
             }
             "--thinking-budget" => {
