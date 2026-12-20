@@ -299,8 +299,10 @@ impl AssessmentProvider {
         self.key.is_some()
     }
 
-    /// Return a new validated provider applying optional CLI/runtime overrides while
-    /// preserving the existing API key when `api_key` is `None`.
+    /// Return a new validated provider applying optional CLI/runtime overrides.
+    /// Without `api_key`, the existing key is kept only for the same base URL,
+    /// as the desktop settings do: another loopback server gets an empty key,
+    /// and another remote provider is rejected until it is given its own key.
     pub fn with_overrides(
         &self,
         base_url: Option<&str>,
@@ -309,7 +311,13 @@ impl AssessmentProvider {
     ) -> Option<Self> {
         let url = base_url.unwrap_or(&self.base_url);
         let model = model.unwrap_or(&self.model);
-        let key = api_key.unwrap_or_else(|| self.key.clone().unwrap_or_default());
+        let same_base_url = url::Url::parse(url.trim())
+            .is_ok_and(|parsed| parsed.as_str().trim_end_matches('/') == self.base_url);
+        let key = match api_key {
+            Some(key) => key,
+            None if same_base_url => self.key.clone().unwrap_or_default(),
+            None => String::new(),
+        };
         Self::from_settings(url, model, self.reasoning_effort, key)
     }
 
@@ -967,6 +975,62 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn overrides_keep_the_key_only_for_the_same_base_url() {
+        let openai = AssessmentProvider::with_key("sk-secret");
+
+        // Same destination (also spelled with a trailing slash): the key stays.
+        for url in [
+            None,
+            Some(OPENAI_BASE_URL),
+            Some("https://api.openai.com/v1/"),
+        ] {
+            let kept = openai
+                .with_overrides(url, Some("other-model"), None)
+                .unwrap();
+            assert_eq!(kept.key.as_deref(), Some("sk-secret"), "{url:?}");
+            assert_eq!(kept.model(), "other-model");
+        }
+
+        // Another remote host needs its own key instead of receiving this one.
+        assert!(
+            openai
+                .with_overrides(Some("https://other.example/v1"), None, None)
+                .is_none()
+        );
+        let explicit = openai
+            .with_overrides(
+                Some("https://other.example/v1"),
+                None,
+                Some("other-key".into()),
+            )
+            .unwrap();
+        assert_eq!(explicit.key.as_deref(), Some("other-key"));
+
+        // A loopback server gets no key unless one is given for it.
+        let local = openai
+            .with_overrides(Some(OMLX_BASE_URL), None, None)
+            .unwrap();
+        assert_eq!(local.key.as_deref(), Some(""));
+
+        // A loopback key never follows the provider to a remote host either.
+        let omlx = AssessmentProvider::from_settings(
+            OMLX_BASE_URL,
+            DEFAULT_MODEL,
+            DEFAULT_REASONING_EFFORT,
+            "local-secret".into(),
+        )
+        .unwrap();
+        assert!(
+            omlx.with_overrides(Some("https://other.example/v1"), None, None)
+                .is_none()
+        );
+        let other_port = omlx
+            .with_overrides(Some("http://127.0.0.1:8001/v1"), None, None)
+            .unwrap();
+        assert_eq!(other_port.key.as_deref(), Some(""));
     }
 
     #[test]

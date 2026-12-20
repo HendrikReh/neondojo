@@ -154,7 +154,8 @@ EVAL & PROVIDER OPTIONS:
   --max-tokens <N>             Completion token cap (default: 4096)
   --provider-url <url>         Override provider base URL (default: .env or {OMLX_BASE_URL})
   --model <model_id>           Override model ID (default: .env or Qwen4-35B-A3B-4bit)
-  --api-key <key>              Override API key (default: .env OMLX_API_KEY / OPENAI_API_KEY)
+  --api-key <key>              Override API key (default: .env OMLX_API_KEY / OPENAI_API_KEY,
+                               kept only when --provider-url names the same base URL)
   --dotenv <path>              Path to .env file (default: .env)
 ",
         default_prompt_label()
@@ -177,7 +178,10 @@ async fn main() -> Result<()> {
                 cli.model.as_deref(),
                 cli.api_key,
             )
-            .context("invalid provider settings")?
+            .context(
+                "invalid provider settings (a remote --provider-url other than the configured \
+                 provider needs its own --api-key)",
+            )?
     } else {
         env_provider
     };
