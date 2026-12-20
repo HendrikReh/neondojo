@@ -18,6 +18,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 ### Removed
 
 - **Retired Stage 11R and experimental Stage 12.** Removed the Stage 11R Rust port, `NEONDOJO_NEONGAMMON_MODEL`, `NEONDOJO_SNAKE_V*_WEIGHTS`, `tools/neongammon/Stage12.command`, and the 5.0.0/4.1.0 fixture generators and archives.
+- **No resume of NeonGammon work saved by 2.12.0 (breaking change).** Unfinished NeonGammon bot matches, analysis jobs, rollouts and engine duels saved by NeonDojo 2.12.0 or earlier pin NeonGammon 5.0.0 and fail with `Unsupported NeonGammon package version`. Finish them in 2.12.0 before upgrading, or start them again in 3.0.0.
 
 ## [2.12.0] - 2026-12-18
 

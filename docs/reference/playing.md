@@ -36,7 +36,7 @@ In **New match**, selecting **NeonGammon** exposes one-click radio choices for i
 | **Intermediate** | ~7.6 PR | Samples Stage 13 1-ply checker alternatives and close cube decisions |
 | **Full Strength** | ~0.3 PR | Stage 13 at **3-ply checker moves** and **2-ply cube decisions** |
 
-All four presets were recalibrated for NeonGammon 6.0.0 Stage 13 on 240 five-point matches against Stage 13 3-ply ([Five-point preset PR benchmark](../neongammon-native.md#five-point-preset-pr-benchmark)). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Full Strength matches started under earlier 2-ply builds continue at their saved depth on resume.
+All four presets were recalibrated for NeonGammon 6.0.0 Stage 13 on 240 five-point matches against Stage 13 3-ply ([Five-point preset PR benchmark](../neongammon-native.md#five-point-preset-pr-benchmark)). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Unfinished NeonGammon matches saved by NeonDojo 2.12.0 or earlier cannot be resumed in 3.0.0; start them again.
 
 ### Start, resume, or end a match
 
