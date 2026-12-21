@@ -305,7 +305,8 @@ impl Render for DecisionDeckDialogView {
     }
 }
 
-fn format_decision_deck_outcome(locale: Locale, outcome: &AddDecisionsResult) -> String {
+/// Summary of adding decisions to a deck, shared with the player insights dialog.
+pub(crate) fn format_decision_deck_outcome(locale: Locale, outcome: &AddDecisionsResult) -> String {
     let duplicate = outcome
         .items
         .iter()

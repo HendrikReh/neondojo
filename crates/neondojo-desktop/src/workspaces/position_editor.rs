@@ -7,7 +7,7 @@ use crate::{
         action_button::ActionButton,
         banners::{BannerKind, StatusBanner},
         icons::{ActionIconName, action_icon},
-        modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
+        modal::{ModalBusyLock, ModalConfig, ModalSize, dialog_section_card, open_modal_dialog},
     },
 };
 use gpui_kit::{
@@ -1127,7 +1127,7 @@ impl Render for PositionEditor {
                     .child(t("positionIdHint")),
             );
 
-        let position_card = section_card(t("sectionPosition"), None, p)
+        let position_card = dialog_section_card(t("sectionPosition"), None, p)
             .child(self.input(Field::Name, locale, p, cx))
             .child(turn_controls)
             .child(position_id_controls);
@@ -1152,7 +1152,7 @@ impl Render for PositionEditor {
             ));
         }
 
-        let match_card = section_card(t("sectionMatch"), match_summary, p)
+        let match_card = dialog_section_card(t("sectionMatch"), match_summary, p)
             .child(
                 div()
                     .v_flex()
@@ -1262,7 +1262,7 @@ impl Render for PositionEditor {
                     })),
             );
 
-        let cube_card = section_card(t("sectionCube"), None, p)
+        let cube_card = dialog_section_card(t("sectionCube"), None, p)
             .child(cube_controls)
             .child(cube_presets)
             .child(rules);
@@ -1447,46 +1447,6 @@ fn crawford_eligible(length: i32, scores: [i32; 2]) -> bool {
     length >= 2
         && scores.iter().all(|&s| (0..length).contains(&s))
         && scores.iter().filter(|&&s| s == length - 1).count() == 1
-}
-
-fn section_card(title: &'static str, badge: Option<SharedString>, p: NeonPalette) -> gpui_kit::Div {
-    div()
-        .v_flex()
-        .gap(px(10.0))
-        .p(px(12.0))
-        .rounded(px(8.0))
-        .bg(p.surface_alt)
-        .border_1()
-        .border_color(p.border)
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_label()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(title),
-                )
-                .when_some(badge, |header, text| {
-                    header.child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(p.surface)
-                            .border_1()
-                            .border_color(p.border)
-                            .text_meta()
-                            .tabular_nums()
-                            .text_color(p.muted)
-                            .child(text),
-                    )
-                }),
-        )
 }
 
 fn preset_chip(

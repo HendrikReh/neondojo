@@ -22,6 +22,7 @@ use crate::ui::searchable_select::searchable_select;
 use crate::ui::tags::tag_lines;
 use crate::workspaces::players::summary::merge_search_seed;
 use crate::workspaces::players::{PlayersWorkspace, spawn_facade_read, spawn_facade_write};
+use crate::workspaces::positions::decision_dialogs::format_decision_deck_outcome;
 use gpui_kit::{
     App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
@@ -39,7 +40,7 @@ use gpui_kit::{
 };
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
 use neondojo::domain_error::{DomainError, ErrorKind};
-use neondojo::learning::{AddDecisionsResult, DecisionAddStatus, Deck};
+use neondojo::learning::Deck;
 use neondojo::player_directory::{
     PLAYER_ALIAS_PLATFORMS, PlayerAliasWrite, PlayerDetails, PlayerNameWrite, PlayerProfileWrite,
     PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection, VirtualPlayerDetails,
@@ -3106,7 +3107,7 @@ impl InsightDecisionDeckDialogView {
                 let locale = current_locale(cx);
                 match res {
                     Ok(outcome) => {
-                        let summary = format_deck_outcome(locale, &outcome);
+                        let summary = format_decision_deck_outcome(locale, &outcome);
                         let cb = Rc::clone(&view.on_done);
                         cb(summary.into(), cx);
                         window.close_dialog(cx);
@@ -3119,35 +3120,6 @@ impl InsightDecisionDeckDialogView {
             });
         }));
     }
-}
-
-fn format_deck_outcome(locale: Locale, outcome: &AddDecisionsResult) -> String {
-    let duplicate = outcome
-        .items
-        .iter()
-        .filter(|i| i.status == DecisionAddStatus::Duplicate)
-        .count() as i64;
-    let unavailable = outcome
-        .items
-        .iter()
-        .filter(|i| {
-            matches!(
-                i.status,
-                DecisionAddStatus::Unavailable | DecisionAddStatus::NotFound
-            )
-        })
-        .count() as i64;
-    I18n::format(
-        locale,
-        "decision-search",
-        "deckOutcome",
-        &[
-            ("added", Param::from(outcome.added)),
-            ("updated", Param::from(outcome.updated)),
-            ("duplicate", Param::from(duplicate)),
-            ("unavailable", Param::from(unavailable)),
-        ],
-    )
 }
 
 impl Render for InsightDecisionDeckDialogView {
