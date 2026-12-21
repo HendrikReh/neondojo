@@ -261,6 +261,44 @@ impl InterleavedMoveRow {
     }
 }
 
+/// A value whose revision rises with every mutable access, so a cache built from
+/// it can tell that it is out of date. Assign through `*tracked = value`.
+#[derive(Debug, Default)]
+pub struct Tracked<T> {
+    value: T,
+    revision: u64,
+}
+
+impl<T> Tracked<T> {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+impl<T> Tracked<Option<T>> {
+    /// Removes the value. The revision stays the same when there is none.
+    pub fn clear(&mut self) {
+        if self.value.is_some() {
+            **self = None;
+        }
+    }
+}
+
+impl<T> std::ops::Deref for Tracked<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> std::ops::DerefMut for Tracked<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.revision += 1;
+        &mut self.value
+    }
+}
+
 /// Lightweight cloneable assessment snapshot for `MoveHistoryRow`.
 #[derive(Debug, Clone)]
 pub struct MoveAssessmentSnapshot {

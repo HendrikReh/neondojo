@@ -1201,7 +1201,7 @@ fn opening_book_status_offers_management_only_when_unavailable(cx: &mut TestAppC
             ws.welcome_mode = false;
             ws.match_id = Some(match_id);
             let position_id = position.id;
-            ws.positions = vec![position];
+            *ws.positions = vec![position];
             ws.select_checker_position(position_id, window, cx);
         });
         let toggle = "analysis-opening-book-toggle";
@@ -1315,7 +1315,7 @@ fn open_analysis_with_position(
             let position_id = position.id;
             ws.welcome_mode = false;
             ws.match_id = Some(match_id);
-            ws.positions = vec![position];
+            *ws.positions = vec![position];
             ws.select_checker_position(position_id, window, cx);
         });
     })
@@ -1331,7 +1331,7 @@ fn move_history_keeps_the_selected_checker_row_clear_of_its_neighbors(cx: &mut T
             let match_id = ws.match_id.unwrap();
             let positions = [3, 4, 5].map(|ply| sample_position(match_id, 1, ply));
             let ids = positions.each_ref().map(|pos| pos.id);
-            ws.positions = positions.into();
+            *ws.positions = positions.into();
             ws.assessments.insert(
                 ids[1],
                 super::MoveAssessmentSnapshot {
@@ -1718,8 +1718,8 @@ async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
         workspace.update(cx, |ws, cx| {
             ws.match_id = Some(match_id);
             ws.current_game_no = Some(8);
-            ws.positions = vec![first.clone(), last.clone()];
-            ws.source_moves = moves;
+            *ws.positions = vec![first.clone(), last.clone()];
+            *ws.source_moves = moves;
             ws.select_checker_position(first.id, window, cx);
             for (delta, expected) in [(1, double), (1, take), (-1, double), (1, take)] {
                 ws.step_move(delta, window, cx);
@@ -2021,7 +2021,7 @@ async fn catalog_pages_follow_checker_navigation_and_reject_stale_continuations(
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
             ws.match_id = Some(match_id);
-            ws.positions = vec![first.clone(), second.clone()];
+            *ws.positions = vec![first.clone(), second.clone()];
             ws.select_checker_position(first.id, window, cx);
             let (epoch, query) = ws.begin_catalog_read(None);
             assert_eq!(query.position_id, Some(first.id));
@@ -2461,7 +2461,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             ];
             ws.current_game_no = Some(1);
             ws.current_game_id = Some(Uuid::new_v4());
-            ws.positions = vec![pos1.clone()];
+            *ws.positions = vec![pos1.clone()];
             ws.active_target = Some(ActiveBoardTarget::Checker {
                 position_id: pos1_id,
             });
@@ -3224,7 +3224,7 @@ async fn returning_to_the_same_match_compares_newly_saved_engines(cx: &mut TestA
                     ws.match_summary = Some(summary);
                     ws.welcome_mode = false;
                     ws.current_game_no = Some(1);
-                    ws.positions = vec![position];
+                    *ws.positions = vec![position];
                     ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
                     assert!(ws.apply_catalog_page(ws.catalog_epoch, cached, false));
                     ws.checker_subtab = super::CheckerSubTab::Compare;
@@ -3355,7 +3355,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 crawford: false,
             }];
             ws.current_game_no = Some(1);
-            ws.positions = vec![pos1.clone()];
+            *ws.positions = vec![pos1.clone()];
             ws.compare_slots = [
                 vec![super::candidate_data::CheckerCandidate::native(
                     &Candidate {
@@ -3697,7 +3697,7 @@ async fn move_notes_editor_restores_multiline_drafts_when_changing_decisions(
             workspace.update(cx, |ws, cx| {
                 ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
                 ws.active_tab = AnalysisDetailTab::Notes;
-                ws.source_moves = moves;
+                *ws.source_moves = moves;
                 ws.open_move_notes_for(None, window, cx);
             });
             window.render_frame(cx);
@@ -3877,7 +3877,7 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
             let pid = first.id;
             ws.match_id = Some(mid);
             ws.current_game_no = Some(8);
-            ws.positions = vec![first];
+            *ws.positions = vec![first];
             ws.select_checker_position(pid, window, cx);
             ws.assessment_status = AssessmentStatus::Loading;
             let epoch = ws.game_epoch;
@@ -3929,7 +3929,7 @@ fn right_arrow_keeps_advancing_after_clicking_a_history_row(cx: &mut TestAppCont
             ws.welcome_mode = false;
             ws.match_id = Some(match_id);
             ws.current_game_no = Some(1);
-            ws.positions = positions;
+            *ws.positions = positions;
             ws.select_checker_position(first_id, window, cx);
         });
         window.render_frame(cx);
@@ -3975,7 +3975,7 @@ fn right_arrow_advances_move_without_preview_and_switches_board_mode_during_cust
             ws.welcome_mode = false;
             ws.match_id = Some(mid);
             ws.current_game_no = Some(1);
-            ws.positions = vec![pos1, pos2];
+            *ws.positions = vec![pos1, pos2];
             ws.position_result = Some(SelectedPositionAnalysis {
                 native_checker_equity_kind: Some(
                     neondojo::analysis_catalog::NativeCheckerEquityKind::Cubeful,
@@ -5465,8 +5465,8 @@ async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback
             ws.match_summary = Some(summary);
             ws.current_game_no = Some(1);
             ws.current_game_id = Some(game_id);
-            ws.positions = vec![position];
-            ws.source_moves = game.items;
+            *ws.positions = vec![position];
+            *ws.source_moves = game.items;
             ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
             ws.cube_filter.errors_only = false;
             ws.catalog_initialized = true;
@@ -5804,8 +5804,8 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decis
                 crawford: false,
             }];
             ws.current_game_no = Some(1);
-            ws.positions = vec![pos1.clone(), pos2.clone()];
-            ws.cube_decisions = vec![cube_offer.clone(), cube_take.clone()];
+            *ws.positions = vec![pos1.clone(), pos2.clone()];
+            *ws.cube_decisions = vec![cube_offer.clone(), cube_take.clone()];
             ws.cube_total = Some(150);
             ws.active_tab = AnalysisDetailTab::Cube;
             ws.select_cube_decision("cube-1".into(), 1, None, window, cx);
@@ -6010,7 +6010,7 @@ async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestA
                 black_score: 0,
                 crawford: false,
             }];
-            ws.positions = vec![pos.clone()];
+            *ws.positions = vec![pos.clone()];
             ws.select_checker_position(pos.id, window, cx);
             ws.position_result = Some(SelectedPositionAnalysis {
                 analysis_id: "job:test".into(),
@@ -6132,4 +6132,49 @@ fn failed_catalog_and_card_suggestion_loads_show_an_error(cx: &mut TestAppContex
             ("catalog-load".to_string(), message.into()),
         ]
     );
+}
+
+/// Switching analyses refills the same number of marks for the same positions.
+/// The move list must follow even when no frame was drawn in between.
+#[gpui_kit::test]
+fn move_list_follows_a_switched_analysis_without_a_render_in_between(cx: &mut TestAppContext) {
+    use neondojo::move_assessments::{AssessmentSource, GameMoveAssessments, MoveAssessment};
+
+    let (_window, workspace) = open_analysis_with_position(cx);
+    workspace.update(cx, |ws, cx| {
+        let match_id = ws.match_id.unwrap();
+        let position_id = ws.positions[0].id;
+        let marks = |severity| GameMoveAssessments {
+            match_id,
+            game_no: 1,
+            analysis_id: None,
+            items: vec![MoveAssessment {
+                position_id,
+                severity,
+                equity_loss: 0.1,
+                best_move: None,
+                source: AssessmentSource::Imported,
+                engine: "XG".into(),
+                depth: None,
+                depth_plies: None,
+                job_id: None,
+            }],
+        };
+        let shown = |ws: &AnalysisWorkspace| match &ws.interleaved_rows()[..] {
+            [InterleavedMoveRow::Checker { assessment, .. }] => {
+                assessment.as_ref().map(|a| a.severity)
+            }
+            rows => panic!("expected one checker row, got {}", rows.len()),
+        };
+        for severity in [MoveSeverity::Blunder, MoveSeverity::None] {
+            ws.load_game_assessments(match_id, 1, cx);
+            assert!(ws.assessments.is_empty());
+            assert!(ws.apply_game_assessments(ws.game_epoch, Some(marks(severity))));
+            assert_eq!(shown(ws), Some(severity));
+        }
+        // Rows are still shared while nothing changes, including when an empty value is cleared.
+        let rows = ws.interleaved_rows();
+        ws.history_cube_review.clear();
+        assert!(std::rc::Rc::ptr_eq(&rows, &ws.interleaved_rows()));
+    });
 }

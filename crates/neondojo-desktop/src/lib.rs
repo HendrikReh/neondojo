@@ -932,7 +932,7 @@ mod tests {
                 ws.match_id = Some(match_id);
                 ws.welcome_mode = false;
                 ws.current_game_no = Some(1);
-                ws.positions = vec![pos1, pos2];
+                *ws.positions = vec![pos1, pos2];
                 ws.active_target = Some(ActiveBoardTarget::Checker {
                     position_id: pos1_id,
                 });
