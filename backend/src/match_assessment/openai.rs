@@ -877,8 +877,18 @@ fn parse_chat_text(body: &[u8], latency_ms: u64) -> Result<TextCompletion, &'sta
 
 fn parse_anthropic_text(body: &[u8], latency_ms: u64) -> Result<TextCompletion, &'static str> {
     let reply: Value = serde_json::from_slice(body).map_err(|_| "provider")?;
-    if reply["stop_reason"].as_str() == Some("refusal") {
-        return Err("provider");
+    // Requests carry no tools or stop sequences, so only `end_turn` marks a
+    // complete reply. Others, such as `max_tokens`, leave partial text.
+    match reply["stop_reason"].as_str() {
+        Some("end_turn") => {}
+        Some("max_tokens" | "model_context_window_exceeded") => {
+            tracing::warn!("Anthropic assessment was cut off by a token limit");
+            return Err("provider");
+        }
+        _ => {
+            tracing::warn!("Anthropic assessment response did not complete");
+            return Err("provider");
+        }
     }
     let blocks = reply["content"].as_array().ok_or("invalid_report")?;
     let mut text_parts: Vec<&str> = Vec::new();
@@ -1367,10 +1377,22 @@ mod tests {
         assert_eq!(parsed.telemetry.output_tokens, 450);
         assert_eq!(parsed.telemetry.tokens_per_sec, 150.0);
 
-        assert_eq!(
-            parse_anthropic_text(br#"{"stop_reason":"refusal","content":[]}"#, 100).unwrap_err(),
-            "provider"
-        );
+        for stop_reason in [
+            json!("max_tokens"),
+            json!("model_context_window_exceeded"),
+            json!("refusal"),
+            Value::Null,
+        ] {
+            let reply = json!({
+                "stop_reason": stop_reason,
+                "content": [{"type": "text", "text": "Play 16/10 and then"}]
+            });
+            assert_eq!(
+                parse_anthropic_text(&serde_json::to_vec(&reply).unwrap(), 100).unwrap_err(),
+                "provider",
+                "{stop_reason} is not a complete reply"
+            );
+        }
     }
 
     #[test]
