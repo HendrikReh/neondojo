@@ -52,47 +52,43 @@ impl PlayWorkspace {
         } else {
             None
         };
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.study_read = Some(TokioBridge::read(cx, move || async move {
-            let result = async {
-                let snapshots = facade.play_history(id, version).await?;
-                let invalid = neondojo::domain_error::DomainError::missing;
-                if snapshots.session_id != id || snapshots.version != version {
-                    return Err(invalid());
-                }
-                let index = match target {
-                    Target::History(index) => index,
-                    Target::Reviewed(game, decision) => {
-                        build_learning_review_positions(
-                            review.as_ref().ok_or_else(invalid)?,
-                            &snapshots,
-                        )
-                        .get(&review_decision_key(game, decision))
-                        .ok_or_else(invalid)?
-                        .history_index
-                    }
-                };
-                let snap = snapshots.items.get(index).ok_or_else(invalid)?;
-                let catalog = facade.get_move_catalog(mid, snap.game_no).await?;
-                let recorded = catalog
-                    .items
-                    .into_iter()
-                    .find(|r| {
-                        r.match_uuid == mid
-                            && r.game_no == snap.game_no
-                            && r.move_no == snap.move_no
-                            && r.kind == snap.kind
-                            && r.player == snap.before.player
-                            && r.board == snap.before.board
-                    })
-                    .ok_or_else(invalid)?;
-                Ok(recorded)
+        let read = TokioBridge::read(cx, move || async move {
+            let snapshots = facade.play_history(id, version).await?;
+            let invalid = neondojo::domain_error::DomainError::missing;
+            if snapshots.session_id != id || snapshots.version != version {
+                return Err(invalid());
             }
-            .await;
-            let _ = tx.send(result);
-        }));
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(result) = rx.await else { return };
+            let index = match target {
+                Target::History(index) => index,
+                Target::Reviewed(game, decision) => {
+                    build_learning_review_positions(
+                        review.as_ref().ok_or_else(invalid)?,
+                        &snapshots,
+                    )
+                    .get(&review_decision_key(game, decision))
+                    .ok_or_else(invalid)?
+                    .history_index
+                }
+            };
+            let snap = snapshots.items.get(index).ok_or_else(invalid)?;
+            let catalog = facade.get_move_catalog(mid, snap.game_no).await?;
+            let recorded = catalog
+                .items
+                .into_iter()
+                .find(|r| {
+                    r.match_uuid == mid
+                        && r.game_no == snap.game_no
+                        && r.move_no == snap.move_no
+                        && r.kind == snap.kind
+                        && r.player == snap.before.player
+                        && r.board == snap.before.board
+                })
+                .ok_or_else(invalid)?;
+            Ok(recorded)
+        });
+        // The stored task owns the read, so a newer request drops both.
+        self.study_read = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = read.await;
             let _ = this.update_in(cx, |ws, _, cx| {
                 if !ws.visible
                     || !ws.learning_review_open
@@ -102,7 +98,7 @@ impl PlayWorkspace {
                 {
                     return;
                 }
-                match result {
+                match format_facade_task_result(current_locale(cx), result) {
                     Ok(recorded) => {
                         let event = if let Some(position_id) = recorded.position_uuid {
                             WorkspaceEvent::OpenMatchInAnalysis {
@@ -124,15 +120,12 @@ impl PlayWorkspace {
                         id: "play-study-unavailable".into(),
                         kind: BannerKind::Error,
                         title: None,
-                        message: AppNoticeText::Literal(
-                            format_domain_error(current_locale(cx), &err).into(),
-                        ),
+                        message: AppNoticeText::Literal(err.into()),
                         dismissible: true,
                     })),
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn debrief(
@@ -238,5 +231,69 @@ impl PlayWorkspace {
         panel
             .child(div().text_meta().text_color(p.muted).child(t("cardHelp")))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::play::tests::make_session;
+    use gpui_kit::{AppContext, WindowOptions};
+    use neondojo::play::PlayMode;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[gpui_kit::test]
+    async fn interrupted_export_and_study_link_show_one_error(cx: &mut gpui_kit::TestAppContext) {
+        let mut session = make_session(PlayPhase::MatchOver, PlayMode::Coach);
+        session.library_match_id = Some(Uuid::new_v4());
+        let notices = Rc::new(RefCell::new(Vec::new()));
+        let seen = notices.clone();
+        let (window, play) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            crate::app_context::connect_interrupted_test_backend(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let play = cx.new(|cx| PlayWorkspace::new_for_test(window, cx));
+                cx.subscribe(&play, move |_, event: &WorkspaceEvent, cx| {
+                    if let WorkspaceEvent::ShowNotice(notice) = event {
+                        seen.borrow_mut()
+                            .push((notice.id.to_string(), notice.message.resolve(cx)));
+                    }
+                })
+                .detach();
+                play
+            })
+            .unwrap()
+        });
+        // Accepting a session resets the review, so let that finish first.
+        play.update(cx, |ws, cx| {
+            ws.session_entity.update(cx, |entity, cx| {
+                entity.set_session_for_test(session, false, cx);
+            });
+        });
+        cx.run_until_parked();
+        notices.borrow_mut().clear();
+        cx.update_window(window, |_, window, cx| {
+            play.update(cx, |ws, cx| {
+                ws.visible = true;
+                ws.learning_review_open = true;
+                ws.export_sgf(window, cx);
+                // The second click replaces the first, which must not report an error.
+                ws.open_for_study(Target::History(0), window, cx);
+                ws.open_for_study(Target::History(0), window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let mut notices = notices.take();
+        notices.sort();
+        let message = I18n::t(neondojo_i18n::Locale::En, "app", "error.taskInterrupted");
+        assert_eq!(
+            notices,
+            [
+                ("play-sgf-error".to_string(), message.into()),
+                ("play-study-unavailable".to_string(), message.into()),
+            ]
+        );
     }
 }

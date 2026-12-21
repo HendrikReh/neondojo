@@ -3824,3 +3824,45 @@ fn starting_a_review_moves_focus_off_the_disappearing_launcher(cx: &mut gpui_kit
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn interrupted_batch_card_action_shows_an_error(cx: &mut gpui_kit::TestAppContext) {
+    let (_window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        let facade = crate::app_context::connect_interrupted_test_backend(cx);
+        cx.set_global(TestStudyBackend(facade));
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        study.update(cx, |ws, cx| {
+            let mut cards = ws.flashcards.as_mut(cx);
+            cards.transfer_error = None;
+            cards.selection.toggle(common::SelectedCardMeta {
+                id: Uuid::new_v4(),
+                version: 1,
+                tags_version: 1,
+                deck_ids: Vec::new(),
+            });
+            drop(cards);
+            ws.execute_batch_card_action(BatchCardAction::DeletePermanently, None, None, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let cards = study.read(cx).flashcards.read(cx);
+        assert_eq!(
+            cards.transfer_error.as_deref(),
+            Some(I18n::t(Locale::En, "app", "error.taskInterrupted"))
+        );
+        assert_eq!(
+            cards.selection.len(),
+            1,
+            "the selection is kept for a retry"
+        );
+    });
+}

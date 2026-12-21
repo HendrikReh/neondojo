@@ -36,7 +36,7 @@ impl StudyWorkspace {
                             match res {
                                 Ok(Ok(pip_res)) => s.result = Some(pip_res),
                                 Ok(Err(err)) => s.error = Some(format_domain_error(locale, &err)),
-                                Err(_) => {}
+                                Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                             }
                             cx.notify();
                         });
@@ -87,7 +87,7 @@ impl StudyWorkspace {
                                 s.sync_board(cx);
                             }
                             Ok(Err(err)) => s.error = Some(format_domain_error(locale, &err)),
-                            Err(_) => {}
+                            Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                         }
                         cx.notify();
                     });
@@ -139,7 +139,7 @@ impl StudyWorkspace {
                             match res {
                                 Ok(Ok(eval)) => s.evaluation = Some(eval),
                                 Ok(Err(err)) => s.error = Some(format_domain_error(locale, &err)),
-                                Err(_) => {}
+                                Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                             }
                             cx.notify();
                         });

@@ -76,7 +76,7 @@ impl StudyWorkspace {
                                 Ok(Err(err)) => {
                                     s.error = Some(format_domain_error(locale, &err));
                                 }
-                                Err(_) => {}
+                                Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                             }
                             cx.notify();
                         });
@@ -129,7 +129,7 @@ impl StudyWorkspace {
                                 Ok(Err(err)) => {
                                     s.error = Some(format_domain_error(locale, &err));
                                 }
-                                Err(_) => {}
+                                Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                             }
                             cx.notify();
                         });
@@ -239,7 +239,7 @@ impl StudyWorkspace {
                             match res {
                                 Ok(Ok(data)) => s.data = Some(data),
                                 Ok(Err(err)) => s.error = Some(format_domain_error(locale, &err)),
-                                Err(_) => {}
+                                Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                             }
                             cx.notify();
                         });
@@ -474,7 +474,7 @@ impl StudyWorkspace {
         );
     }
 
-    fn execute_batch_card_action(
+    pub(super) fn execute_batch_card_action(
         &mut self,
         action: BatchCardAction,
         source: Option<neondojo::learning::Deck>,
@@ -588,9 +588,7 @@ impl StudyWorkspace {
         });
 
         cx.spawn(async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 match res {
                     Ok(msg) => {
@@ -603,8 +601,7 @@ impl StudyWorkspace {
                         ws.load_overview(cx);
                     }
                     Err(err) => {
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
+                        ws.flashcards.as_mut(cx).transfer_error = Some(err);
                     }
                 }
                 cx.notify();

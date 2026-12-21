@@ -177,7 +177,10 @@ impl PlayersWorkspace {
                                 ws.error_message =
                                     Some(format_domain_error(current_locale(cx), &err).into())
                             }
-                            Err(_) => return,
+                            Err(err) => {
+                                ws.error_message =
+                                    Some(format_task_interruption(current_locale(cx), &err).into())
+                            }
                         }
                         ws.load_selected_matches(cx);
                         cx.notify();

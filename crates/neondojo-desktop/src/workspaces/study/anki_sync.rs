@@ -316,7 +316,9 @@ impl StudyWorkspace {
                                     Ok(Err(err)) => {
                                         s.error = Some(format_domain_error(locale, &err));
                                     }
-                                    Err(_) => {}
+                                    Err(err) => {
+                                        s.error = Some(format_task_interruption(locale, &err))
+                                    }
                                 }
                                 cx.notify();
                             });

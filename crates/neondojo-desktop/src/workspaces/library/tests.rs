@@ -3366,3 +3366,83 @@ fn narrow_inspector_respects_sort_custom_widths_and_expansion(cx: &mut gpui_kit:
         assert_eq!(ws.displayed_columns(), LibraryDataColumn::DEFAULT_VISIBLE);
     });
 }
+
+/// These actions disable no control, so their error is the only sign that they failed.
+#[gpui_kit::test]
+async fn interrupted_library_actions_show_an_error(cx: &mut gpui_kit::TestAppContext) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::configure_app(Default::default(), false, cx);
+        let opened = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap();
+        let facade = crate::app_context::connect_interrupted_test_backend(cx);
+        opened.1.update(cx, |ws, _| ws.facade = Some(facade));
+        opened
+    });
+    cx.run_until_parked();
+    let message = I18n::t(Locale::En, "app", "error.taskInterrupted");
+    type Action = fn(&mut LibraryWorkspace, &mut gpui_kit::Context<LibraryWorkspace>);
+    let actions: [(&str, Action); 3] = [
+        ("review state", |ws, cx| {
+            let target = neondojo::databases::MatchEditTarget {
+                id: Uuid::new_v4(),
+                version: 1,
+                annotation_version: 1,
+            };
+            ws.set_review_state(vec![target], neondojo::databases::ReviewState::Reviewed, cx);
+        }),
+        ("delete filter", |ws, cx| {
+            ws.delete_saved_filter(Uuid::new_v4(), 1, cx);
+        }),
+        ("cancel jobs", |ws, cx| {
+            ws.cancel_bulk_jobs(vec![Uuid::new_v4()], cx);
+        }),
+    ];
+    for (name, action) in actions {
+        workspace.update(cx, |ws, cx| {
+            ws.action_notice = None;
+            action(ws, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |ws, _| {
+            assert_eq!(ws.action_notice.as_deref(), Some(message), "{name}");
+        });
+    }
+
+    workspace.update(cx, |ws, cx| {
+        ws.load_error = None;
+        ws.analyze_unanalyzed_in_database(None, cx);
+    });
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.load_error.as_deref(), Some(message));
+    });
+
+    // Cancelling the preparation of a batch stays silent; an interruption does not.
+    for cancelled in [true, false] {
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.load_error = None;
+                ws.start_bulk_analysis(vec![Uuid::new_v4()], cx);
+                ws.flush_pending_window_actions(window, cx);
+                assert!(ws.bulk_preparation.is_some());
+                if cancelled {
+                    ws.bulk_preparation = None;
+                    ws.preparation_progress = None;
+                }
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        workspace.read_with(cx, |ws, _| {
+            assert!(ws.bulk_preparation.is_none() && ws.preparation_progress.is_none());
+            assert_eq!(
+                ws.load_error.as_deref(),
+                (!cancelled).then_some(message),
+                "cancelled: {cancelled}"
+            );
+        });
+    }
+}

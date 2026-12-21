@@ -6076,3 +6076,60 @@ async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestA
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn failed_catalog_and_card_suggestion_loads_show_an_error(cx: &mut TestAppContext) {
+    use crate::events::WorkspaceEvent;
+    use std::{cell::RefCell, rc::Rc};
+
+    let notices = Rc::new(RefCell::new(Vec::new()));
+    let seen = notices.clone();
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        crate::app_context::connect_interrupted_test_backend(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let ws = cx.new(|cx| AnalysisWorkspace::new(window, cx));
+            cx.subscribe(&ws, move |_, event: &WorkspaceEvent, cx| {
+                if let WorkspaceEvent::ShowNotice(notice) = event
+                    && ["catalog-load", "card-suggestions-load"].contains(&notice.id.as_ref())
+                {
+                    seen.borrow_mut()
+                        .push((notice.id.to_string(), notice.message.resolve(cx)));
+                }
+            })
+            .detach();
+            ws
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    notices.borrow_mut().clear();
+    let open = Uuid::new_v4();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.match_id = Some(open);
+            ws.selected_deck_id = Some(Uuid::new_v4());
+            // The older of two catalog reads is out of date and stays silent.
+            ws.refresh_catalog(open, None, window, cx);
+            ws.refresh_catalog(open, None, window, cx);
+            ws.refresh_card_suggestions(cx);
+            assert!(ws.catalog_loading && ws.card_suggestions_loading);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert!(!ws.catalog_loading && !ws.card_suggestions_loading);
+    });
+    let mut notices = notices.take();
+    notices.sort();
+    let message = neondojo_i18n::I18n::t(neondojo_i18n::Locale::En, "app", "error.taskInterrupted");
+    assert_eq!(
+        notices,
+        [
+            ("card-suggestions-load".to_string(), message.into()),
+            ("catalog-load".to_string(), message.into()),
+        ]
+    );
+}

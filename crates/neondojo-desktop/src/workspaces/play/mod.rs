@@ -47,7 +47,7 @@ pub mod turn;
 
 use crate::app_context::DesktopAppContext;
 use crate::events::{ChangedMatches, WorkspaceEvent};
-use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
+use crate::i18n::{current_locale, format_facade_task_result};
 use crate::keybindings::{
     CTX_BOARD_REVIEW, CTX_PLAY, CTX_PLAY_SETUP, OfferDouble, PrimaryPlayStep, RequestHint,
     ReturnToLiveGame, ShowFinalBoard, ShowInitialBoard, StartPlayMatch, UndoCheckerStep,
@@ -384,7 +384,7 @@ pub struct PlayWorkspace {
     /// Move history shown as a slim rail; restored from `LocalUiState`.
     history_collapsed: bool,
     _history_read: Option<gpui_kit::Task<()>>,
-    study_read: Option<ReadTask<()>>,
+    study_read: Option<gpui_kit::Task<()>>,
 
     // Automatic phase progression & money-game review de-duplication
     auto_money_reviews: HashSet<String>,
@@ -937,55 +937,54 @@ impl PlayWorkspace {
             Ok::<_, neondojo::domain_error::DomainError>(tokio::fs::write(&write_target, sgf).await)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(result) = write_task.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |_ws, _window, cx| match result {
-                Ok(Ok(())) => {
-                    let locale = current_locale(cx);
-                    cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
-                        id: SharedString::from(format!("play-sgf-{session_id}")),
-                        kind: BannerKind::Success,
-                        title: None,
-                        message: AppNoticeText::Literal(
-                            I18n::format(
-                                locale,
-                                "play",
-                                "sgfSaved",
-                                &[("path", target.display().to_string().into())],
-                            )
-                            .into(),
-                        ),
-                        dismissible: true,
-                    }));
-                }
-                Ok(Err(err)) => {
-                    let locale = current_locale(cx);
-                    cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
-                        id: SharedString::from(format!("play-sgf-{session_id}")),
-                        kind: BannerKind::Error,
-                        title: None,
-                        message: AppNoticeText::Literal(
-                            I18n::format(
-                                locale,
-                                "play",
-                                "sgfSaveError",
-                                &[("error", err.to_string().into())],
-                            )
-                            .into(),
-                        ),
-                        dismissible: true,
-                    }));
-                }
-                Err(err) => {
-                    let locale = current_locale(cx);
-                    cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
-                        id: SharedString::from("play-sgf-error"),
-                        kind: BannerKind::Error,
-                        title: None,
-                        message: AppNoticeText::Literal(format_domain_error(locale, &err).into()),
-                        dismissible: true,
-                    }));
+            let result = write_task.await;
+            let _ = this.update_in(cx, |_ws, _window, cx| {
+                match format_facade_task_result(current_locale(cx), result) {
+                    Ok(Ok(())) => {
+                        let locale = current_locale(cx);
+                        cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
+                            id: SharedString::from(format!("play-sgf-{session_id}")),
+                            kind: BannerKind::Success,
+                            title: None,
+                            message: AppNoticeText::Literal(
+                                I18n::format(
+                                    locale,
+                                    "play",
+                                    "sgfSaved",
+                                    &[("path", target.display().to_string().into())],
+                                )
+                                .into(),
+                            ),
+                            dismissible: true,
+                        }));
+                    }
+                    Ok(Err(err)) => {
+                        let locale = current_locale(cx);
+                        cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
+                            id: SharedString::from(format!("play-sgf-{session_id}")),
+                            kind: BannerKind::Error,
+                            title: None,
+                            message: AppNoticeText::Literal(
+                                I18n::format(
+                                    locale,
+                                    "play",
+                                    "sgfSaveError",
+                                    &[("error", err.to_string().into())],
+                                )
+                                .into(),
+                            ),
+                            dismissible: true,
+                        }));
+                    }
+                    Err(err) => {
+                        cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
+                            id: SharedString::from("play-sgf-error"),
+                            kind: BannerKind::Error,
+                            title: None,
+                            message: AppNoticeText::Literal(err.into()),
+                            dismissible: true,
+                        }));
+                    }
                 }
             });
         })

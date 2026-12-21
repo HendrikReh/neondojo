@@ -657,7 +657,7 @@ impl StudyWorkspace {
                                 s.load_current_question(Some(&facade_turns), cx);
                             }
                             Ok(Err(err)) => s.error = Some(format_domain_error(locale, &err)),
-                            Err(_) => {}
+                            Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                         }
                         cx.notify();
                     });
@@ -706,7 +706,7 @@ impl StudyWorkspace {
                                     s.sync_board(cx);
                                 }
                                 Ok(Err(err)) => s.error = Some(format_domain_error(locale, &err)),
-                                Err(_) => {}
+                                Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                             }
                             cx.notify();
                         });
@@ -745,7 +745,7 @@ impl StudyWorkspace {
                                     s.sync_board(cx);
                                 }
                                 Ok(Err(err)) => s.error = Some(format_domain_error(locale, &err)),
-                                Err(_) => {}
+                                Err(err) => s.error = Some(format_task_interruption(locale, &err)),
                             }
                             cx.notify();
                         });

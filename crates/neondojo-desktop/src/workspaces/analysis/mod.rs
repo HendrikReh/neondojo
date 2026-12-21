@@ -53,7 +53,9 @@ use self::state::{
 };
 use crate::app_context::DesktopAppContext;
 use crate::events::{ChangedMatches, WorkspaceEvent};
-use crate::i18n::{UiText, localized_input};
+use crate::i18n::{
+    UiText, current_locale, format_facade_task_result, format_task_interruption, localized_input,
+};
 use crate::keybindings::{
     AnalysisTabCards, AnalysisTabChecker, AnalysisTabCube, AnalysisTabNotes, AnalysisTabStatistics,
     AnalyzeGame, AnalyzeMatch, CTX_ANALYSIS, CopyPositionId, CycleBoardViewMode, NextError,
@@ -1563,13 +1565,22 @@ impl AnalysisWorkspace {
             move || async move { facade.get_position(position_id).await },
         );
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(pos)) = read.await else {
-                return;
-            };
+            let result = read.await;
             let _ = this.update_in(cx, |ws, window, cx| {
                 if ws.game_epoch != epoch {
                     return;
                 }
+                let pos = match format_facade_task_result(current_locale(cx), result) {
+                    Ok(pos) => pos,
+                    Err(err) => {
+                        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
+                            "position-load",
+                            BannerKind::Error,
+                            err,
+                        )));
+                        return;
+                    }
+                };
                 ws.positions = vec![pos];
                 ws.select_checker_position(position_id, window, cx);
             });
@@ -2218,23 +2229,30 @@ impl AnalysisWorkspace {
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(page)) = read.await else {
-                let _ = this.update_in(cx, |ws, window, cx| {
-                    if ws.match_id == Some(match_id) && ws.catalog_epoch == epoch {
-                        ws.catalog_loading = false;
-                        if !ws.catalog_initialized
-                            && let Some(id) = ws.active_checker_position_id()
-                        {
-                            ws.load_position_details(id, window, cx);
-                        } else {
-                            ws.load_visible_comparison(window, cx);
-                        }
-                        cx.notify();
-                    }
-                });
-                return;
-            };
+            let result = read.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                let page = match format_facade_task_result(current_locale(cx), result) {
+                    Ok(page) => page,
+                    Err(err) => {
+                        if ws.match_id == Some(match_id) && ws.catalog_epoch == epoch {
+                            cx.emit(WorkspaceEvent::ShowNotice(make_notice(
+                                "catalog-load",
+                                BannerKind::Error,
+                                err,
+                            )));
+                            ws.catalog_loading = false;
+                            if !ws.catalog_initialized
+                                && let Some(id) = ws.active_checker_position_id()
+                            {
+                                ws.load_position_details(id, window, cx);
+                            } else {
+                                ws.load_visible_comparison(window, cx);
+                            }
+                            cx.notify();
+                        }
+                        return;
+                    }
+                };
                 let first_page = !ws.catalog_initialized;
                 let previous_revision = ws.catalog_source_revision;
                 let previous_requested_id = ws.catalog_selected_id.clone();
@@ -2344,7 +2362,7 @@ impl AnalysisWorkspace {
                     || (notice_id == "select-analysis-err"
                         && err.kind == ErrorKind::UnprocessableEntity),
             ),
-            Err(err) => (err.to_string(), false),
+            Err(err) => (format_task_interruption(current_locale(cx), &err), false),
         };
         cx.emit(WorkspaceEvent::ShowNotice(make_notice(
             notice_id,
@@ -2495,7 +2513,8 @@ impl AnalysisWorkspace {
                 {
                     return;
                 }
-                if let Ok(Ok((last_page, page))) = result {
+                let result = format_facade_task_result(current_locale(cx), result);
+                if let Ok((last_page, page)) = result {
                     ws.cube_page = last_page;
                     ws.cube_next_cursor = page.next_cursor;
                     if let Some(total) = page.total {
@@ -2511,9 +2530,7 @@ impl AnalysisWorkspace {
                     {
                         ws.select_cube_index(index, window, cx);
                     }
-                } else if let Ok(Err(err)) = result {
-                    let message =
-                        crate::i18n::format_domain_error(crate::i18n::current_locale(cx), &err);
+                } else if let Err(message) = result {
                     cx.emit(WorkspaceEvent::ShowNotice(make_notice(
                         "cube-load",
                         BannerKind::Error,
@@ -2829,24 +2846,17 @@ impl AnalysisWorkspace {
                 {
                     return;
                 }
+                let result = format_facade_task_result(current_locale(cx), result);
                 let (page_no, mut page) = match result {
-                    Ok(Ok(page)) => page,
-                    Ok(Err(err)) => {
+                    Ok(page) => page,
+                    Err(message) => {
                         if target.is_some() || ws.active_tab == AnalysisDetailTab::Cube {
-                            let message = crate::i18n::format_domain_error(
-                                crate::i18n::current_locale(cx),
-                                &err,
-                            );
                             cx.emit(WorkspaceEvent::ShowNotice(make_notice(
                                 "cube-load",
                                 BannerKind::Error,
                                 message,
                             )));
                         }
-                        cx.notify();
-                        return;
-                    }
-                    Err(_) => {
                         cx.notify();
                         return;
                     }
@@ -3313,10 +3323,19 @@ impl AnalysisWorkspace {
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(latest)) = read.await else {
-                return;
-            };
+            let result = read.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                let latest = match format_facade_task_result(current_locale(cx), result) {
+                    Ok(latest) => latest,
+                    Err(err) => {
+                        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
+                            "note-conflict-err",
+                            BannerKind::Error,
+                            err,
+                        )));
+                        return;
+                    }
+                };
                 ws.apply_note_conflict_resolution(
                     key,
                     &requested_draft,
@@ -3385,21 +3404,24 @@ impl AnalysisWorkspace {
         });
 
         self.card_suggestions_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(suggestions)) = read.await else {
-                let _ = this.update(cx, |ws, cx| {
-                    if ws.match_id != Some(match_id) || ws.selected_deck_id != Some(deck_id) {
-                        return;
-                    }
-                    ws.card_suggestions_loading = false;
-                    cx.notify();
-                });
-                return;
-            };
+            let result = read.await;
             let _ = this.update(cx, |ws, cx| {
                 if ws.match_id != Some(match_id) || ws.selected_deck_id != Some(deck_id) {
                     return;
                 }
                 ws.card_suggestions_loading = false;
+                let suggestions = match format_facade_task_result(current_locale(cx), result) {
+                    Ok(suggestions) => suggestions,
+                    Err(err) => {
+                        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
+                            "card-suggestions-load",
+                            BannerKind::Error,
+                            err,
+                        )));
+                        cx.notify();
+                        return;
+                    }
+                };
                 let atlas = cx
                     .try_global::<DesktopAppContext>()
                     .map(|ctx| ctx.board_atlas.clone())
@@ -3479,7 +3501,10 @@ impl AnalysisWorkspace {
                     Ok(Err(err)) => {
                         ws.cards_status = Some(err.into());
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        ws.cards_status =
+                            Some(format_task_interruption(current_locale(cx), &err).into());
+                    }
                 }
                 cx.notify();
             });
@@ -3713,7 +3738,10 @@ impl AnalysisWorkspace {
                     Ok(Err(err)) => {
                         ws.cards_status = Some(err.into());
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        ws.cards_status =
+                            Some(format_task_interruption(current_locale(cx), &err).into());
+                    }
                 }
                 cx.notify();
             });
@@ -4248,7 +4276,14 @@ impl AnalysisWorkspace {
                             err.to_string(),
                         )));
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        let message = format_task_interruption(current_locale(cx), &err);
+                        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
+                            "cube-chances-err",
+                            BannerKind::Error,
+                            message,
+                        )));
+                    }
                 }
                 cx.notify();
             });

@@ -32,7 +32,7 @@ use crate::app_context::DesktopAppContext;
 use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{
     current_locale, format_domain_error, format_facade_reply, format_facade_task_result,
-    localized_input, task_interrupted_message,
+    format_task_interruption, localized_input, task_interrupted_message,
 };
 use crate::keybindings::{
     CTX_LIBRARY, SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset,
@@ -1266,17 +1266,23 @@ impl LibraryWorkspace {
             updated
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(updated) = task.await {
-                let _ = this.update(cx, |ws, cx| {
-                    for job in updated {
-                        ws.bulk_tracker.apply_single(job);
+            let result = task.await;
+            let _ = this.update(cx, |ws, cx| {
+                match result {
+                    Ok(updated) => {
+                        for job in updated {
+                            ws.bulk_tracker.apply_single(job);
+                        }
                     }
-                    ws.persist_library_prefs(cx);
-                    ws.sync_job_watcher(cx);
-                    ws.load_matches(cx);
-                    cx.notify();
-                });
-            }
+                    Err(err) => {
+                        ws.action_notice = Some(format_task_interruption(current_locale(cx), &err));
+                    }
+                }
+                ws.persist_library_prefs(cx);
+                ws.sync_job_watcher(cx);
+                ws.load_matches(cx);
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -1301,18 +1307,18 @@ impl LibraryWorkspace {
             facade.filtered_analysis_ids(query).await
         });
         cx.spawn(async move |this, cx| {
-            let Ok(result) = task.await else { return };
+            let result = task.await;
             let _ = this.update(cx, |ws, cx| {
                 if epoch != ws.matches_epoch {
                     return;
                 }
                 let locale = current_locale(cx);
-                match result {
+                match format_facade_task_result(locale, result) {
                     Ok(ids) if !ids.is_empty() => ws.start_bulk_analysis(ids, cx),
                     Ok(_) => {
                         ws.action_notice = Some(I18n::t(locale, "library", "noneEligible").into())
                     }
-                    Err(err) => ws.load_error = Some(format_domain_error(locale, &err).into()),
+                    Err(err) => ws.load_error = Some(err.into()),
                 }
                 cx.notify();
             });
@@ -1361,14 +1367,20 @@ impl LibraryWorkspace {
             facade.delete_library_filter(id, version).await
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(())) = task.await {
-                let _ = this.update(cx, |ws, cx| {
-                    if ws.active_saved_filter_id == Some(id) {
-                        ws.active_saved_filter_id = None;
+            let result = task.await;
+            let _ = this.update(cx, |ws, cx| {
+                match format_facade_task_result(current_locale(cx), result) {
+                    Ok(()) => {
+                        if ws.active_saved_filter_id == Some(id) {
+                            ws.active_saved_filter_id = None;
+                        }
                     }
-                    ws.load_saved_filters(cx);
-                });
-            }
+                    Err(err) => ws.action_notice = Some(err),
+                }
+                // A conflict means the list is stale, so reload it after a failure too.
+                ws.load_saved_filters(cx);
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -2058,6 +2070,11 @@ impl LibraryWorkspace {
                                 if !resolved.is_empty() {
                                     ws.open_bulk_analysis_modal(resolved, unavailable, window, cx);
                                 }
+                            } else {
+                                // Deleted matches end the read with an error, so a short result
+                                // means the task itself ended early.
+                                ws.load_error =
+                                    Some(task_interrupted_message(current_locale(cx)).into());
                             }
                             cx.notify();
                         });

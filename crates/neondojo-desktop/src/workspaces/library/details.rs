@@ -190,14 +190,14 @@ impl LibraryWorkspace {
                 .await
         });
         cx.spawn(async move |this, cx| {
-            let Ok(result) = task.await else { return };
+            let result = task.await;
             let _ = this.update(cx, |ws, cx| {
-                match result {
+                match format_facade_task_result(current_locale(cx), result) {
                     Ok(ids) => {
                         ws.selection.reviewed(&ids, state);
                         ws.on_library_mutation_completed(ChangedMatches::Some(ids), cx);
                     }
-                    Err(e) => ws.action_notice = Some(format_domain_error(current_locale(cx), &e)),
+                    Err(err) => ws.action_notice = Some(err),
                 }
                 cx.notify();
             });

@@ -26,7 +26,7 @@ use super::{
 };
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::{DecisionSearchPreset, WorkspaceEvent, open_player_by_name};
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
 use crate::local_state::LocalUiState;
 use crate::review::cube_details::format_cube_context_line;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
@@ -1604,7 +1604,9 @@ impl DecisionSearchView {
                     Ok(Err(err)) => {
                         view.error = Some(format_domain_error(locale, &err).into());
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        view.error = Some(format_task_interruption(locale, &err).into());
+                    }
                 }
                 cx.notify();
             });

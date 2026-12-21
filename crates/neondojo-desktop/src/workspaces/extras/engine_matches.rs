@@ -11,7 +11,9 @@
 //! - Open in Analysis emitting [`EngineMatchEvent::OpenMatchInAnalysis`]
 
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -1090,6 +1092,11 @@ impl EngineMatchWorkspace {
             let _ = this.update(cx, |ws, cx| {
                 ws.loading = false;
                 let mut refresh = std::mem::take(&mut ws.refresh_pending);
+                if let Err(err) = &response
+                    && refresh_engines
+                {
+                    ws.error_message = Some(format_task_interruption(locale, err).into());
+                }
                 if let Ok((engines, list, target_id, details)) = response {
                     if let Some(engines) = engines {
                         ws.engines = engines;

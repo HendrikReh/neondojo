@@ -1,6 +1,6 @@
 //! Settings → Analysis section & nested opening-book dialog.
 
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
 use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
@@ -367,7 +367,10 @@ impl OpeningBookDialogView {
                         let locale = current_locale(cx);
                         view.error_message = Some(format_domain_error(locale, &err).into());
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        view.error_message =
+                            Some(format_task_interruption(current_locale(cx), &err).into());
+                    }
                 }
                 cx.notify();
             });
@@ -393,7 +396,10 @@ impl OpeningBookDialogView {
                         let locale = current_locale(cx);
                         view.error_message = Some(format_domain_error(locale, &err).into());
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        view.error_message =
+                            Some(format_task_interruption(current_locale(cx), &err).into());
+                    }
                 }
                 cx.notify();
             });
@@ -419,7 +425,10 @@ impl OpeningBookDialogView {
                         let locale = current_locale(cx);
                         view.error_message = Some(format_domain_error(locale, &err).into());
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        view.error_message =
+                            Some(format_task_interruption(current_locale(cx), &err).into());
+                    }
                 }
                 cx.notify();
             });
@@ -464,7 +473,10 @@ impl OpeningBookDialogView {
                             format_domain_error(locale, &err).into()
                         });
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        view.error_message =
+                            Some(format_task_interruption(current_locale(cx), &err).into());
+                    }
                 }
                 cx.notify();
             });
