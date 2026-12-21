@@ -4973,6 +4973,8 @@ mod tests {
         let (window, shell) = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::configure_app(LocalUiState::default(), false, cx);
+            // The library file sheet inspects its rows on Tokio threads.
+            cx.background_executor().allow_parking();
             TokioBridge::init(cx).unwrap();
             cx.update_global::<DesktopAppContext, _>(|ctx, _| {
                 ctx.bootstrap.library = Some(original.clone());
