@@ -15,7 +15,8 @@ pub const POSITION_SELECTION_LIMIT: usize = 200;
 /// Maximum resizable column width in logical pixels (matches `LocalUiState::sanitize`).
 pub const MAX_COLUMN_WIDTH_PX: u32 = 2400;
 
-/// Default visible data columns for Saved Positions (`shared/configuration-options.json`).
+/// Default visible data columns for Saved Positions; a test keeps them equal to
+/// `default_position_columns` in `shared/configuration-options.json`.
 pub const DEFAULT_SAVED_VISIBLE_COLUMNS: &[SavedDataColumn] = &[
     SavedDataColumn::Origin,
     SavedDataColumn::Game,

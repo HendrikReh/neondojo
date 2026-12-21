@@ -1045,6 +1045,15 @@ mod tests {
     }
 
     #[test]
+    fn default_saved_columns_match_shared_options() {
+        let ids: Vec<&str> = DEFAULT_SAVED_VISIBLE_COLUMNS
+            .iter()
+            .map(|column| column.id())
+            .collect();
+        assert_eq!(ids, neondojo_rules::options::default_position_columns());
+    }
+
+    #[test]
     fn saved_columns_13_prefs_persist_and_guard_last_column() {
         assert_eq!(SavedPositionColumn::CONTENT_COLUMNS.len(), 13);
         let dir = tempdir().expect("tempdir");

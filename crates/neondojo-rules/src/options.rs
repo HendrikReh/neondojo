@@ -1,58 +1,97 @@
 //! Authoritative option tables embedded from `shared/configuration-options.json`.
 
+use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-/// Raw embedded `shared/configuration-options.json` document.
+/// Raw embedded `shared/configuration-options.json` document, for the
+/// sections the backend deserializes into its own types.
 pub static OPTIONS: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../shared/configuration-options.json"))
         .expect("valid embedded configuration options")
 });
 
+/// The sections of [`OPTIONS`] this crate serves, parsed once.
+#[derive(Deserialize)]
+struct SharedOptions {
+    default_position_columns: Vec<String>,
+    default_move_preview_arrow_color: String,
+    move_preview_arrow_colors: Vec<String>,
+    move_preview_arrow_opacity: DefaultedRange,
+    board_themes: Vec<String>,
+    analysis_board_width: Range,
+    engine_threads: BTreeMap<String, EngineThreads>,
+    match_file_extensions: Vec<String>,
+    parallel_analysis_jobs: DefaultedRange,
+    /// Engine -> purpose (`analysis`, `play`, `duel`) -> verified depths.
+    engine_profiles: BTreeMap<String, BTreeMap<String, Vec<i32>>>,
+}
+
+#[derive(Deserialize)]
+struct Range {
+    min: i32,
+    max: i32,
+}
+
+#[derive(Deserialize)]
+struct DefaultedRange {
+    min: i32,
+    max: i32,
+    default: i32,
+}
+
+#[derive(Deserialize)]
+struct EngineThreads {
+    min: i32,
+    /// Purpose (`analysis`, `play`) -> default thread count.
+    default: BTreeMap<String, i32>,
+}
+
+static SHARED: LazyLock<SharedOptions> = LazyLock::new(|| {
+    SharedOptions::deserialize(&*OPTIONS).expect("valid embedded configuration option tables")
+});
+
+fn strs(values: &'static [String]) -> Vec<&'static str> {
+    values.iter().map(String::as_str).collect()
+}
+
 /// Inclusive range and default for simultaneously running analysis jobs.
 pub fn parallel_analysis_jobs() -> (i32, i32, i32) {
-    let option = |name: &str| {
-        OPTIONS["parallel_analysis_jobs"][name]
-            .as_i64()
-            .and_then(|number| i32::try_from(number).ok())
-            .expect("parallel analysis job option is a valid integer")
-    };
-    (option("min"), option("max"), option("default"))
+    let jobs = &SHARED.parallel_analysis_jobs;
+    (jobs.min, jobs.max, jobs.default)
 }
 
 pub fn engine_min_threads(engine: &str) -> i32 {
-    OPTIONS["engine_threads"][engine]["min"]
-        .as_i64()
-        .and_then(|number| i32::try_from(number).ok())
+    SHARED
+        .engine_threads
+        .get(engine)
         .expect("valid embedded minimum thread count")
+        .min
 }
 
 pub fn engine_default_threads(engine: &str, purpose: &str) -> i32 {
-    OPTIONS["engine_threads"][engine]["default"][purpose]
-        .as_i64()
-        .and_then(|number| i32::try_from(number).ok())
+    SHARED
+        .engine_threads
+        .get(engine)
+        .and_then(|threads| threads.default.get(purpose))
+        .copied()
         .expect("valid embedded default thread count")
 }
 
 /// Verified provider profiles, shared with client normalization and catalogs.
 pub fn engine_depths(engine: &str, purpose: &str) -> Vec<i32> {
-    OPTIONS["engine_profiles"][engine][purpose]
-        .as_array()
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|v| v.as_i64().and_then(|n| i32::try_from(n).ok()))
-                .collect()
-        })
+    SHARED
+        .engine_profiles
+        .get(engine)
+        .and_then(|purposes| purposes.get(purpose))
+        .cloned()
         .unwrap_or_default()
 }
 
 /// Supported board theme identifiers in canonical gallery order.
 pub fn board_themes() -> Vec<&'static str> {
-    OPTIONS["board_themes"]
-        .as_array()
-        .map(|values| values.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
+    strs(&SHARED.board_themes)
 }
 
 /// Canonical archive stems are shared by profile validation and the ZIP importer.
@@ -68,46 +107,31 @@ pub fn valid_board_theme(id: &str) -> bool {
     if let Some(slug) = id.strip_prefix("bgblitz:") {
         valid_bgblitz_slug(slug)
     } else {
-        OPTIONS["board_themes"]
-            .as_array()
-            .expect("embedded board themes")
-            .iter()
-            .any(|theme| theme.as_str() == Some(id))
+        SHARED.board_themes.iter().any(|theme| theme == id)
     }
 }
 
 /// Default preset color for interactive hover move-preview arrows.
 pub fn default_move_preview_arrow_color() -> &'static str {
-    OPTIONS["default_move_preview_arrow_color"]
-        .as_str()
-        .expect("embedded default move preview arrow color")
+    &SHARED.default_move_preview_arrow_color
 }
 
 /// Supported preset colors for interactive hover move-preview arrows in display order.
 pub fn move_preview_arrow_colors() -> Vec<&'static str> {
-    OPTIONS["move_preview_arrow_colors"]
-        .as_array()
-        .map(|values| values.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
+    strs(&SHARED.move_preview_arrow_colors)
 }
 
 pub fn valid_move_preview_arrow_color(id: &str) -> bool {
-    OPTIONS["move_preview_arrow_colors"]
-        .as_array()
-        .expect("embedded move preview arrow colors")
+    SHARED
+        .move_preview_arrow_colors
         .iter()
-        .any(|color| color.as_str() == Some(id))
+        .any(|color| color == id)
 }
 
 /// Inclusive range and default (percentage `20..=100`) for interactive hover move-preview arrow opacity.
 pub fn move_preview_arrow_opacity_bounds() -> (i32, i32, i32) {
-    let option = |name: &str| {
-        OPTIONS["move_preview_arrow_opacity"][name]
-            .as_i64()
-            .and_then(|number| i32::try_from(number).ok())
-            .expect("valid embedded move preview arrow opacity option")
-    };
-    (option("min"), option("max"), option("default"))
+    let opacity = &SHARED.move_preview_arrow_opacity;
+    (opacity.min, opacity.max, opacity.default)
 }
 
 pub fn valid_move_preview_arrow_opacity(opacity: i32) -> bool {
@@ -117,21 +141,18 @@ pub fn valid_move_preview_arrow_opacity(opacity: i32) -> bool {
 
 /// Supported match file extensions (lowercase, with leading dot).
 pub fn match_file_extensions() -> Vec<&'static str> {
-    OPTIONS["match_file_extensions"]
-        .as_array()
-        .map(|values| values.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
+    strs(&SHARED.match_file_extensions)
+}
+
+/// Default visible data columns of Saved Positions, in display order.
+pub fn default_position_columns() -> Vec<&'static str> {
+    strs(&SHARED.default_position_columns)
 }
 
 /// Inclusive logical pixel width bounds for the Analysis board pane.
 pub fn analysis_board_width_bounds() -> (i32, i32) {
-    let bound = |name: &str| {
-        OPTIONS["analysis_board_width"][name]
-            .as_i64()
-            .and_then(|number| i32::try_from(number).ok())
-            .expect("valid embedded analysis board width bound")
-    };
-    (bound("min"), bound("max"))
+    let width = &SHARED.analysis_board_width;
+    (width.min, width.max)
 }
 
 #[cfg(test)]
@@ -191,5 +212,11 @@ mod tests {
         assert!(!valid_move_preview_arrow_opacity(19));
         assert!(!valid_move_preview_arrow_opacity(101));
         assert!(match_file_extensions().contains(&".xg"));
+        assert_eq!(
+            default_position_columns(),
+            vec!["origin", "game", "ply", "player", "dice", "score", "loss"]
+        );
+        assert!(engine_depths("unknown", "analysis").is_empty());
+        assert!(engine_depths("gnubg", "unknown").is_empty());
     }
 }
