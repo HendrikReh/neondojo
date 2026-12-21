@@ -18,6 +18,7 @@
 //! weight and bearoff files; a job whose files changed fails instead of
 //! silently evaluating with different weights.
 
+use super::asset_cache::LoadCache;
 use super::replay::{PreparedGame, PreparedMatch};
 use super::{PairedRolloutLine, PairedRolloutLines};
 use crate::backgammon::ids::{Field, MatchId};
@@ -33,11 +34,9 @@ use puretd_search::{
 };
 use puretd_sys::{BAR_SENTINEL, BoardState, MAX_PLAYS, OFF_SENTINEL, Play, get_legal_plays};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Overrides where PureTD's BGNV weights and bearoff tables are found.
@@ -165,7 +164,8 @@ impl PureTdSnapshot {
                 threads: threads.max(1),
                 cubeless: false,
             };
-            let loaded = load(&snapshot)?;
+            // The fingerprint was just computed from these files.
+            let loaded = load_with(&snapshot, true)?;
             check_evaluation(&loaded)?;
             Ok(snapshot)
         })
@@ -199,14 +199,7 @@ impl PureTdSnapshot {
 }
 
 fn fingerprint(home: &Path) -> Result<String> {
-    let mut hash = Sha256::new();
-    for path in data_files(home) {
-        let bytes = std::fs::read(&path)
-            .with_context(|| format!("PureTD cannot read {}", path.display()))?;
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(&bytes);
-    }
-    Ok(format!("{:x}", hash.finalize()))
+    super::asset_cache::fingerprint("PureTD", data_files(home))
 }
 
 struct LoadedPureTd {
@@ -220,16 +213,19 @@ struct LoadedPureTd {
 
 type CacheKey = (String, String, u32);
 
-fn cache() -> &'static Mutex<HashMap<CacheKey, Arc<LoadedPureTd>>> {
-    static CACHE: OnceLock<Mutex<HashMap<CacheKey, Arc<LoadedPureTd>>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
-}
+static CACHE: LoadCache<CacheKey, LoadedPureTd> = LoadCache::new("PureTD");
 
 fn search_err(err: SearchError) -> anyhow::Error {
     anyhow!("PureTD evaluation failed: {err}")
 }
 
 fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
+    load_with(snapshot, false)
+}
+
+/// `fingerprint_verified`: the caller computed `snapshot.weights_fingerprint`
+/// from these files itself, so a cache miss need not hash them again.
+fn load_with(snapshot: &PureTdSnapshot, fingerprint_verified: bool) -> Result<Arc<LoadedPureTd>> {
     // 0.1.6 batches match evaluations with the same weights. Older profiles
     // still require the same network and bearoff fingerprint below.
     ensure!(
@@ -253,25 +249,25 @@ fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
         snapshot.weights_fingerprint.clone(),
         snapshot.threads,
     );
-    let mut guard = cache()
-        .lock()
-        .map_err(|_| anyhow!("PureTD engine cache poisoned"))?;
-    if let Some(loaded) = guard.get(&key) {
-        return Ok(Arc::clone(loaded));
-    }
-    ensure!(
-        fingerprint(&home)? == snapshot.weights_fingerprint,
-        "The PureTD weights in {} changed since this profile was saved",
-        home.display()
-    );
+    CACHE.get_or_load(key, || {
+        ensure!(
+            fingerprint_verified || fingerprint(&home)? == snapshot.weights_fingerprint,
+            "The PureTD weights in {} changed since this profile was saved",
+            home.display()
+        );
+        open(&home, snapshot.threads)
+    })
+}
 
-    let [cf_path, p5_path, bo_path] = data_files(&home);
+/// Opens the three PureTD engines on the weight and bearoff files in `home`.
+fn open(home: &Path, threads: u32) -> Result<LoadedPureTd> {
+    let [cf_path, p5_path, bo_path] = data_files(home);
     let bearoff: Arc<dyn BearoffLookup> = Arc::new(
         BearoffStore::open(&bo_path)
             .map_err(|e| anyhow!("PureTD cannot open bearoff {}: {e}", bo_path.display()))?,
     );
     let met = Arc::new(MatchEquityTable::kazaross_xg2());
-    let threads = (snapshot.threads as usize).max(1);
+    let threads = (threads as usize).max(1);
 
     let mut cubeful_money = Engine::open(&cf_path)
         .map_err(search_err)?
@@ -310,13 +306,11 @@ fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
     p5_cl_cfg.janowski_x = 0.0;
     prob5_cubeless.set_config(p5_cl_cfg).map_err(search_err)?;
 
-    let loaded = Arc::new(LoadedPureTd {
+    Ok(LoadedPureTd {
         cubeful_money,
         prob5_match,
         prob5_cubeless,
-    });
-    guard.insert(key, Arc::clone(&loaded));
-    Ok(loaded)
+    })
 }
 
 /// Real opening-position sanity check: symmetric White == Black, plausible

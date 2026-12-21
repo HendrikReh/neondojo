@@ -7,6 +7,7 @@
 //! [`TachiSnapshot`] pins the install, weight set and a SHA-256 of the files
 //! the evaluator reads; a job whose files changed fails instead of
 //! evaluating with other weights.
+use super::asset_cache::LoadCache;
 use super::replay::{PreparedGame, PreparedMatch};
 use super::{PairedRolloutLine, PairedRolloutLines};
 use crate::backgammon::ids::{Field, MatchId};
@@ -20,10 +21,8 @@ use neondojo_tachiai::{
     Rollout, RolloutControl, RolloutPosition, RolloutSettings, RolloutStat, Scoring, Side,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Overrides where the BGBlitz install is found.
@@ -79,7 +78,8 @@ impl TachiSnapshot {
                 cubeless: false,
                 enhanced: false,
             };
-            check_evaluation(&*load(&snapshot)?)?;
+            // The fingerprint was just computed from these files.
+            check_evaluation(&*load_with(&snapshot, true)?)?;
             Ok(snapshot)
         })
         .await?
@@ -143,28 +143,24 @@ fn bgblitz_version(home: &Path) -> Option<String> {
 }
 
 fn fingerprint(home: &Path, set: &str) -> Result<String> {
-    let mut hash = Sha256::new();
-    for path in neondojo_tachiai::data_files(home, set) {
-        let bytes = std::fs::read(&path)
-            .with_context(|| format!("TachiAI cannot read {}", path.display()))?;
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(&bytes);
-    }
-    Ok(format!("{:x}", hash.finalize()))
+    super::asset_cache::fingerprint("TachiAI", neondojo_tachiai::data_files(home, set))
 }
 
 type CacheKey = (String, String, String, u32);
 
 /// Loaded evaluators by install, weight set, fingerprint and threads. Each
 /// was checked against its fingerprint when it was loaded.
-fn cache() -> &'static Mutex<HashMap<CacheKey, Arc<Evaluator>>> {
-    static CACHE: OnceLock<Mutex<HashMap<CacheKey, Arc<Evaluator>>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
-}
+static CACHE: LoadCache<CacheKey, Evaluator> = LoadCache::new("TachiAI");
 
 /// The evaluator for `snapshot`, loading it when its files still have the
 /// saved fingerprint.
 fn load(snapshot: &TachiSnapshot) -> Result<Arc<Evaluator>> {
+    load_with(snapshot, false)
+}
+
+/// `fingerprint_verified`: the caller computed `snapshot.weights_fingerprint`
+/// from these files itself, so a cache miss need not hash them again.
+fn load_with(snapshot: &TachiSnapshot, fingerprint_verified: bool) -> Result<Arc<Evaluator>> {
     ensure!(
         snapshot.port_version == neondojo_tachiai::VERSION
             || (!snapshot.enhanced && snapshot.port_version == "0.2.0"),
@@ -178,24 +174,19 @@ fn load(snapshot: &TachiSnapshot) -> Result<Arc<Evaluator>> {
         snapshot.weights_fingerprint.clone(),
         snapshot.threads,
     );
-    let mut cache = cache()
-        .lock()
-        .map_err(|_| anyhow!("TachiAI evaluator cache poisoned"))?;
-    if let Some(evaluator) = cache.get(&key) {
-        return Ok(Arc::clone(evaluator));
-    }
-    let home = Path::new(&snapshot.bgblitz_home);
-    ensure!(
-        fingerprint(home, &snapshot.weight_set)? == snapshot.weights_fingerprint,
-        "The BGBlitz weights in {} changed since this TachiAI profile was saved",
-        home.display()
-    );
-    let mut evaluator = Evaluator::load(home, &snapshot.weight_set)
-        .map_err(|error| anyhow!("TachiAI cannot load BGBlitz's weights: {error}"))?;
-    evaluator.set_threads(snapshot.threads as usize);
-    let evaluator = Arc::new(evaluator);
-    cache.insert(key, Arc::clone(&evaluator));
-    Ok(evaluator)
+    CACHE.get_or_load(key, || {
+        let home = Path::new(&snapshot.bgblitz_home);
+        ensure!(
+            fingerprint_verified
+                || fingerprint(home, &snapshot.weight_set)? == snapshot.weights_fingerprint,
+            "The BGBlitz weights in {} changed since this TachiAI profile was saved",
+            home.display()
+        );
+        let mut evaluator = Evaluator::load(home, &snapshot.weight_set)
+            .map_err(|error| anyhow!("TachiAI cannot load BGBlitz's weights: {error}"))?;
+        evaluator.set_threads(snapshot.threads as usize);
+        Ok(evaluator)
+    })
 }
 
 /// A real 1-ply evaluation of the opening position must give a valid,

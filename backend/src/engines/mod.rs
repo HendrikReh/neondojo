@@ -1,4 +1,5 @@
 //! Local analysis adapters. The selected engine supplies evaluations and bot decisions.
+mod asset_cache;
 pub(crate) mod context;
 mod dispatch;
 mod game;
