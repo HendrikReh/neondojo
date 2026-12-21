@@ -5,7 +5,7 @@
 //! - Virtual Profile Member (`VirtualProfileMemberDialogView`): search & add member + 409 reload recovery
 //! - Virtual Profile Delete (`VirtualProfileDeleteDialogView`): confirm delete + 409 reload recovery
 
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -946,9 +946,7 @@ impl PlayerMergeDialogView {
         cx.notify();
 
         self._search_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |dlg, cx| {
                 dlg.loading = false;
                 match res {
@@ -956,7 +954,7 @@ impl PlayerMergeDialogView {
                         dlg.candidates = page.items;
                     }
                     Err(err) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
+                        dlg.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1031,9 +1029,7 @@ impl PlayerMergeDialogView {
         cx.notify();
 
         self._action_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |dlg, cx| {
                 dlg.busy.set_busy_cx(false, cx);
                 match res {
@@ -1044,7 +1040,7 @@ impl PlayerMergeDialogView {
                         dlg.search_candidates(cx);
                     }
                     Err(err) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
+                        dlg.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1533,9 +1529,7 @@ impl VirtualProfileNameDialogView {
 
         let parent = self.parent.clone();
         self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update_in(cx, |dlg, window, cx| {
                 dlg.busy.set_busy_cx(false, cx);
                 match res {
@@ -1553,7 +1547,7 @@ impl VirtualProfileNameDialogView {
                         parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
                     }
                     Err(err) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
+                        dlg.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1841,14 +1835,12 @@ impl VirtualProfileMemberDialogView {
         cx.notify();
 
         self._search_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |dlg, cx| {
                 dlg.loading = false;
                 match res {
                     Ok(page) => dlg.candidates = page.items,
-                    Err(err) => dlg.error = Some(format_domain_error(locale, &err).into()),
+                    Err(err) => dlg.error = Some(err.into()),
                 }
                 cx.notify();
             });
@@ -1913,9 +1905,7 @@ impl VirtualProfileMemberDialogView {
 
         let parent = self.parent.clone();
         self._action_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |dlg, cx| {
                 dlg.busy.set_busy_cx(false, cx);
                 match res {
@@ -1927,7 +1917,7 @@ impl VirtualProfileMemberDialogView {
                         dlg.search_candidates(cx);
                     }
                     Err(err) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
+                        dlg.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -2244,9 +2234,7 @@ impl VirtualProfileDeleteDialogView {
 
         let parent = self.parent.clone();
         self._task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |dlg, cx| {
                 dlg.busy.set_busy_cx(false, cx);
                 match res {
@@ -2258,7 +2246,7 @@ impl VirtualProfileDeleteDialogView {
                         parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
                     }
                     Err(err) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
+                        dlg.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -3056,13 +3044,11 @@ impl InsightDecisionDeckDialogView {
         cx.notify();
 
         self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 view.creating = false;
                 view.busy.set_busy_cx(false, cx);
-                match res {
+                match format_facade_task_result(current_locale(cx), res) {
                     Ok(deck) => {
                         view.selected_deck_id = Some(deck.id);
                         view.decks.push(deck);
@@ -3070,7 +3056,7 @@ impl InsightDecisionDeckDialogView {
                             .update(cx, |s, cx| s.set_value(String::new(), window, cx));
                     }
                     Err(err) => {
-                        view.error = Some(format_domain_error(current_locale(cx), &err).into());
+                        view.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -3098,14 +3084,12 @@ impl InsightDecisionDeckDialogView {
         cx.notify();
 
         self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 view.submitting = false;
                 view.busy.set_busy_cx(false, cx);
                 let locale = current_locale(cx);
-                match res {
+                match format_facade_task_result(locale, res) {
                     Ok(outcome) => {
                         let summary = format_decision_deck_outcome(locale, &outcome);
                         let cb = Rc::clone(&view.on_done);
@@ -3113,7 +3097,7 @@ impl InsightDecisionDeckDialogView {
                         window.close_dialog(cx);
                     }
                     Err(err) => {
-                        view.error = Some(format_domain_error(locale, &err).into());
+                        view.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -3251,5 +3235,191 @@ mod tests {
         assert!(is_revision_conflict(&DomainError::conflict("stale")));
         assert!(is_revision_conflict(&DomainError::missing()));
         assert!(!is_revision_conflict(&DomainError::invalid("bad input")));
+    }
+
+    #[gpui_kit::test]
+    async fn interrupted_tasks_unlock_the_dialogs_and_show_an_error(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use neondojo::player_directory::PlayerProfile;
+
+        let (window, parent) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            let opened = gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| PlayersWorkspace::new(window, cx))
+            })
+            .unwrap();
+            crate::app_context::connect_interrupted_test_backend(cx);
+            opened
+        });
+        let message = I18n::t(Locale::En, "app", "error.taskInterrupted");
+        let player = PlayerDetails {
+            profile: PlayerProfile {
+                id: Uuid::new_v4(),
+                display_name: "Alpha".into(),
+                first_name: "Alpha".into(),
+                last_name: String::new(),
+                match_count: 1,
+                game_count: 1,
+                version: 1,
+                country_code: None,
+                virtual_profile: None,
+            },
+            birth_year: None,
+            profile_pr: None,
+            comment: String::new(),
+            tags: Vec::new(),
+            aliases: Vec::new(),
+            ratings: Vec::new(),
+            rating_history: Vec::new(),
+            rateable_match_count: 1,
+        };
+        let group = VirtualPlayerDetails {
+            profile: VirtualPlayerProfile {
+                id: Uuid::new_v4(),
+                name: "Me".into(),
+                is_me: true,
+                version: 1,
+                member_count: 0,
+                match_count: 0,
+                rateable_match_count: 0,
+                game_count: 0,
+            },
+            members: Vec::new(),
+            ratings: Vec::new(),
+            rating_history: Vec::new(),
+        };
+        let [merge_busy, rename_busy, member_busy, delete_busy, deck_busy] =
+            cx.update(|cx| [(); 5].map(|_| ModalBusyLock::new_entity(false, cx)));
+
+        let (merge, rename, member, delete, deck) = cx
+            .update_window(window, |_, window, cx| {
+                let mode = VirtualNameMode::Rename {
+                    id: group.profile.id,
+                    version: 1,
+                    original: "Me".into(),
+                };
+                (
+                    cx.new(|cx| {
+                        PlayerMergeDialogView::new(
+                            player,
+                            merge_busy.clone(),
+                            parent.clone(),
+                            window,
+                            cx,
+                        )
+                    }),
+                    cx.new(|cx| {
+                        VirtualProfileNameDialogView::new(
+                            mode,
+                            rename_busy.clone(),
+                            parent.clone(),
+                            window,
+                            cx,
+                        )
+                    }),
+                    cx.new(|cx| {
+                        VirtualProfileMemberDialogView::new(
+                            group.clone(),
+                            member_busy.clone(),
+                            parent.clone(),
+                            window,
+                            cx,
+                        )
+                    }),
+                    cx.new(|_| {
+                        VirtualProfileDeleteDialogView::new(
+                            &group,
+                            delete_busy.clone(),
+                            parent.clone(),
+                        )
+                    }),
+                    cx.new(|cx| {
+                        InsightDecisionDeckDialogView::new(
+                            Vec::new(),
+                            deck_busy.clone(),
+                            Rc::new(|_, _| panic!("an interrupted transfer must not finish")),
+                            window,
+                            cx,
+                        )
+                    }),
+                )
+            })
+            .unwrap();
+
+        // Both searches start when their dialog opens.
+        cx.read(|cx| assert!(merge.read(cx).loading && member.read(cx).loading));
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!merge.read(cx).loading && !member.read(cx).loading);
+            assert_eq!(merge.read(cx).error.as_deref(), Some(message));
+            assert_eq!(member.read(cx).error.as_deref(), Some(message));
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            merge.update(cx, |dlg, cx| {
+                dlg.error = None;
+                dlg.reload_after_conflict(cx);
+            });
+            rename.update(cx, |dlg, cx| dlg.reload_rename(window, cx));
+            member.update(cx, |dlg, cx| {
+                dlg.error = None;
+                dlg.reload_after_conflict(cx);
+            });
+            delete.update(cx, |dlg, cx| dlg.reload_after_conflict(cx));
+            deck.update(cx, |dlg, cx| {
+                dlg.new_deck_input
+                    .update(cx, |input, cx| input.set_value("Openings", window, cx));
+                dlg.create_deck(window, cx);
+                assert!(dlg.creating);
+            });
+            for busy in [
+                &merge_busy,
+                &rename_busy,
+                &member_busy,
+                &delete_busy,
+                &deck_busy,
+            ] {
+                assert!(busy.is_busy_cx(cx));
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            for busy in [
+                &merge_busy,
+                &rename_busy,
+                &member_busy,
+                &delete_busy,
+                &deck_busy,
+            ] {
+                assert!(!busy.is_busy_cx(cx));
+            }
+            for error in [
+                &merge.read(cx).error,
+                &rename.read(cx).error,
+                &member.read(cx).error,
+                &delete.read(cx).error,
+                &deck.read(cx).error,
+            ] {
+                assert_eq!(error.as_deref(), Some(message));
+            }
+            assert!(!deck.read(cx).creating);
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            deck.update(cx, |dlg, cx| {
+                dlg.selected_deck_id = Some(Uuid::new_v4());
+                dlg.submit(window, cx);
+                assert!(dlg.submitting && dlg.error.is_none());
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!deck.read(cx).submitting && !deck_busy.is_busy_cx(cx));
+            assert_eq!(deck.read(cx).error.as_deref(), Some(message));
+        });
     }
 }

@@ -22,7 +22,10 @@ use super::{
     ALL_GAME_PLANS, PreviewSplitterState, game_plan_label, spawn_facade_read, spawn_facade_write,
 };
 use crate::app_context::{DesktopAppContext, themed_board};
-use crate::i18n::{current_locale, format_domain_error, localized_input};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+    localized_input,
+};
 use crate::local_state::LocalUiState;
 use crate::review::severity::SeverityStyle;
 use crate::shell::{AppNotice, AppNoticeText};
@@ -430,6 +433,12 @@ impl SavedSearchesState {
             self.error = Some(msg);
             self.conflict_error = None;
         }
+    }
+
+    /// Reports a save or delete whose backend task never returned a result.
+    fn record_interruption(&mut self, locale: Locale, err: &tokio::task::JoinError) {
+        self.error = Some(format_task_interruption(locale, err).into());
+        self.conflict_error = None;
     }
 
     /// Applies a locally completed deletion, saving the item for one-click Undo.
@@ -1364,13 +1373,11 @@ impl SavedPositionsView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.removing = false;
                 let locale = current_locale(cx);
-                match res {
+                match format_facade_task_result(locale, res) {
                     Ok(_) => {
                         let removed_set: std::collections::HashSet<Uuid> =
                             ids.iter().copied().collect();
@@ -1385,7 +1392,7 @@ impl SavedPositionsView {
                             format!(
                                 "{} {}",
                                 I18n::t(locale, "position-browser", "removalFailed"),
-                                format_domain_error(locale, &err)
+                                err
                             )
                             .into(),
                         );
@@ -1425,18 +1432,20 @@ impl SavedPositionsView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(failure) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.restoring = false;
+                let locale = current_locale(cx);
+                let failure = match res {
+                    Ok(failure) => failure.map(|err| format_domain_error(locale, &err)),
+                    Err(err) => Some(format_task_interruption(locale, &err)),
+                };
                 if let Some(err) = failure {
-                    let locale = current_locale(cx);
                     view.remove_error = Some(
                         format!(
                             "{} {}",
                             I18n::t(locale, "position-browser", "restoreFailed"),
-                            format_domain_error(locale, &err)
+                            err
                         )
                         .into(),
                     );
@@ -1471,18 +1480,19 @@ impl SavedPositionsView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.saved_searches.busy = false;
                 let locale = current_locale(cx);
                 match res {
-                    Ok(()) => {
+                    Ok(Ok(())) => {
                         view.saved_searches.apply_deleted(active);
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         view.saved_searches.record_error(locale, &err);
+                    }
+                    Err(err) => {
+                        view.saved_searches.record_interruption(locale, &err);
                     }
                 }
                 cx.notify();
@@ -1519,18 +1529,19 @@ impl SavedPositionsView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.saved_searches.busy = false;
                 let locale = current_locale(cx);
                 match res {
-                    Ok(restored) => {
+                    Ok(Ok(restored)) => {
                         view.saved_searches.upsert_saved(restored);
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         view.saved_searches.record_error(locale, &err);
+                    }
+                    Err(err) => {
+                        view.saved_searches.record_interruption(locale, &err);
                     }
                 }
                 cx.notify();
@@ -3335,6 +3346,67 @@ mod tests {
     use super::*;
     use crate::workspaces::scope_picker::test_database;
     use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    async fn interrupted_tasks_release_the_saved_positions_controls(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (_window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            let facade = crate::app_context::connect_interrupted_test_backend(cx);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut view = SavedPositionsView::new(None, window, cx);
+                    view.facade = Some(facade);
+                    view
+                })
+            })
+            .unwrap()
+        });
+        let message = I18n::t(Locale::En, "app", "error.taskInterrupted");
+        let id = Uuid::new_v4();
+        let saved = SavedPositionFilter {
+            id,
+            name: "Blunders".into(),
+            definition: PositionFilterDefinition::default(),
+            version: 1,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            database_missing: false,
+        };
+
+        view.update(cx, |view, cx| {
+            view.batch_remove(vec![id], cx);
+            assert!(view.removing);
+            view.saved_searches.items = vec![saved];
+            view.saved_searches.active_id = Some(id);
+            view.delete_active_saved_search(cx);
+            assert!(view.saved_searches.busy);
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            assert!(!view.removing && !view.saved_searches.busy);
+            assert!(view.remove_error.as_ref().unwrap().ends_with(message));
+            assert_eq!(view.saved_searches.error.as_deref(), Some(message));
+            assert_eq!(view.saved_searches.items.len(), 1, "nothing was deleted");
+
+            view.last_removed_ids = vec![id];
+            view.undo_last_remove(cx);
+            assert!(view.restoring);
+            view.saved_searches.deleted_undo = view.saved_searches.active().map(clone_saved_filter);
+            view.saved_searches.conflict_error = Some("stale".into());
+            view.undo_delete_saved_search(cx);
+            assert!(view.saved_searches.busy);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(!view.restoring && !view.saved_searches.busy);
+            assert!(view.remove_error.as_ref().unwrap().ends_with(message));
+            assert_eq!(view.saved_searches.error.as_deref(), Some(message));
+            assert!(view.saved_searches.conflict_error.is_none());
+        });
+    }
 
     #[gpui_kit::test]
     async fn position_editor_saves_a_clicked_board_and_drags_a_checker_in_a_variant(

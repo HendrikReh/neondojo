@@ -47,7 +47,7 @@ pub mod turn;
 
 use crate::app_context::DesktopAppContext;
 use crate::events::{ChangedMatches, WorkspaceEvent};
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::keybindings::{
     CTX_BOARD_REVIEW, CTX_PLAY, CTX_PLAY_SETUP, OfferDouble, PrimaryPlayStep, RequestHint,
     ReturnToLiveGame, ShowFinalBoard, ShowInitialBoard, StartPlayMatch, UndoCheckerStep,
@@ -383,7 +383,7 @@ pub struct PlayWorkspace {
     pending_history_scroll_to_bottom: bool,
     /// Move history shown as a slim rail; restored from `LocalUiState`.
     history_collapsed: bool,
-    _history_read: Option<ReadTask<()>>,
+    _history_read: Option<gpui_kit::Task<()>>,
     study_read: Option<ReadTask<()>>,
 
     // Automatic phase progression & money-game review de-duplication

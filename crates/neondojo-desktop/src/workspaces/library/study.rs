@@ -28,22 +28,21 @@ impl LibraryWorkspace {
             self.page_size,
         );
         let epoch = self.matches_epoch;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.insights_task = Some(TokioBridge::read(cx, move || async move {
-            let _ = tx.send(facade.library_insights(query).await);
-        }));
-        cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.await else { return };
+        let read = TokioBridge::read(
+            cx,
+            move || async move { facade.library_insights(query).await },
+        );
+        // The stored task owns the read, so closing the summary drops both.
+        self.insights_task = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
             let _ = this.update(cx, |ws, cx| {
-                if epoch == ws.matches_epoch && ws.insights_task.is_some() {
+                if epoch == ws.matches_epoch {
                     ws.insights_task = None;
-                    ws.insights =
-                        Some(result.map_err(|e| format_domain_error(current_locale(cx), &e)));
+                    ws.insights = Some(format_facade_task_result(current_locale(cx), result));
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }));
         cx.notify();
     }
 

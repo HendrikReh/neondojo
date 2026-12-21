@@ -5,7 +5,9 @@
 
 use super::saved_positions::{SavedPositionsView, clone_saved_filter};
 use super::{spawn_facade_read, spawn_facade_write};
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -124,22 +126,20 @@ impl SaveSearchDialogView {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 view.saving = false;
                 view.busy.set_busy_cx(false, cx);
                 let locale = current_locale(cx);
                 match res {
-                    Ok(saved) => {
+                    Ok(Ok(saved)) => {
                         view.parent.update(cx, |parent, cx| {
                             parent.saved_searches.upsert_saved(saved);
                             cx.notify();
                         });
                         window.close_dialog(cx);
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         if err.kind == ErrorKind::Conflict {
                             view.parent.update(cx, |parent, cx| {
                                 parent.saved_searches.record_error(locale, &err);
@@ -147,6 +147,9 @@ impl SaveSearchDialogView {
                             });
                         }
                         view.error = Some(format_domain_error(locale, &err).into());
+                    }
+                    Err(err) => {
+                        view.error = Some(format_task_interruption(locale, &err).into());
                     }
                 }
                 cx.notify();
@@ -302,12 +305,18 @@ impl PositionDeckTransferDialog {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok((ready_res, decks_res)) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.checking = false;
                 let locale = current_locale(cx);
+                let (ready_res, decks_res) = match res {
+                    Ok(results) => results,
+                    Err(err) => {
+                        view.readiness_error = Some(format_task_interruption(locale, &err).into());
+                        cx.notify();
+                        return;
+                    }
+                };
                 match ready_res {
                     Ok(summary) => view.readiness = Some(summary),
                     Err(err) => {
@@ -349,13 +358,11 @@ impl PositionDeckTransferDialog {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 view.creating_deck = false;
                 view.busy.set_busy_cx(false, cx);
-                match res {
+                match format_facade_task_result(current_locale(cx), res) {
                     Ok(deck) => {
                         view.selected_deck_id = Some(deck.id);
                         view.decks.push(deck);
@@ -363,8 +370,7 @@ impl PositionDeckTransferDialog {
                             .update(cx, |s, cx| s.set_value(String::new(), window, cx));
                     }
                     Err(err) => {
-                        let locale = current_locale(cx);
-                        view.error = Some(format_domain_error(locale, &err).into());
+                        view.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -397,13 +403,11 @@ impl PositionDeckTransferDialog {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 view.transferring = false;
                 view.busy.set_busy_cx(false, cx);
-                match res {
+                match format_facade_task_result(current_locale(cx), res) {
                     Ok(outcome) => {
                         let names = view.names.clone();
                         if let Some(parent) = &view.parent {
@@ -416,8 +420,7 @@ impl PositionDeckTransferDialog {
                         window.close_dialog(cx);
                     }
                     Err(err) => {
-                        let locale = current_locale(cx);
-                        view.error = Some(format_domain_error(locale, &err).into());
+                        view.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -629,6 +632,102 @@ mod tests {
             version: 1,
             created_at: chrono::Utc::now(),
         }
+    }
+
+    #[gpui_kit::test]
+    async fn interrupted_tasks_unlock_the_saved_position_dialogs(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, parent, facade) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            let (window, parent) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| SavedPositionsView::new(None, window, cx))
+                })
+                .unwrap();
+            let facade = crate::app_context::connect_interrupted_test_backend(cx);
+            (window, parent, facade)
+        });
+        let message = I18n::t(neondojo_i18n::Locale::En, "app", "error.taskInterrupted");
+        let (transfer_busy, save_busy) = cx.update(|cx| {
+            (
+                ModalBusyLock::new_entity(false, cx),
+                ModalBusyLock::new_entity(false, cx),
+            )
+        });
+        let (transfer, save) = cx
+            .update_window(window, |_, window, cx| {
+                (
+                    cx.new(|cx| {
+                        PositionDeckTransferDialog::new(
+                            Some(facade.clone()),
+                            vec![Uuid::new_v4()],
+                            HashMap::new(),
+                            transfer_busy.clone(),
+                            Some(parent.clone()),
+                            window,
+                            cx,
+                        )
+                    }),
+                    cx.new(|cx| {
+                        SaveSearchDialogView::new(
+                            Some(facade),
+                            PositionFilterDefinition::default(),
+                            None,
+                            save_busy.clone(),
+                            parent,
+                            window,
+                            cx,
+                        )
+                    }),
+                )
+            })
+            .unwrap();
+        cx.read(|cx| assert!(transfer.read(cx).checking));
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!transfer.read(cx).checking);
+            assert_eq!(transfer.read(cx).readiness_error.as_deref(), Some(message));
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            transfer.update(cx, |view, cx| {
+                view.new_deck_input
+                    .update(cx, |input, cx| input.set_value("Openings", window, cx));
+                view.create_deck(window, cx);
+                assert!(view.creating_deck);
+            });
+            save.update(cx, |view, cx| {
+                view.name_input
+                    .update(cx, |input, cx| input.set_value("Blunders", window, cx));
+                view.submit(false, window, cx);
+                assert!(view.saving);
+            });
+            assert!(transfer_busy.is_busy_cx(cx) && save_busy.is_busy_cx(cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!transfer.read(cx).creating_deck && !save.read(cx).saving);
+            assert!(!transfer_busy.is_busy_cx(cx) && !save_busy.is_busy_cx(cx));
+            assert_eq!(transfer.read(cx).error.as_deref(), Some(message));
+            assert_eq!(save.read(cx).error.as_deref(), Some(message));
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            transfer.update(cx, |view, cx| {
+                view.selected_deck_id = Some(Uuid::new_v4());
+                view.transfer(window, cx);
+                assert!(view.transferring && view.error.is_none());
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!transfer.read(cx).transferring && !transfer_busy.is_busy_cx(cx));
+            assert_eq!(transfer.read(cx).error.as_deref(), Some(message));
+        });
     }
 
     #[gpui_kit::test]

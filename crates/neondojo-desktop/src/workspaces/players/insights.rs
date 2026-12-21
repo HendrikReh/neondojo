@@ -16,7 +16,7 @@ use super::insight_common::{
 use super::summary::PlayerSelection;
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::DecisionSearchPreset;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::local_state::{LocalUiState, TrainingView};
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
@@ -439,9 +439,7 @@ impl PlayerInsightsView {
         self.error = None;
         cx.notify();
         self._load_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(result) = task.await else {
-                return;
-            };
+            let result = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
                 match result {
@@ -450,7 +448,7 @@ impl PlayerInsightsView {
                         view.insights = Some(insights);
                         view.load_hits(cx);
                     }
-                    Err(error) => view.error = Some(format_domain_error(locale, &error).into()),
+                    Err(error) => view.error = Some(error.into()),
                 }
                 cx.notify();
             });
@@ -491,17 +489,13 @@ impl PlayerInsightsView {
         self.compare_loading = true;
         cx.notify();
         self._compare_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(result) = task.await else {
-                return;
-            };
+            let result = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |view, cx| {
                 view.comparison_query = result.as_ref().ok().map(|_| query);
                 view.compare_loading = false;
                 match result {
                     Ok(insights) => view.compare_insights = Some(insights),
-                    Err(error) => {
-                        view.comparison_error = Some(format_domain_error(locale, &error).into())
-                    }
+                    Err(error) => view.comparison_error = Some(error.into()),
                 }
                 cx.notify();
             });

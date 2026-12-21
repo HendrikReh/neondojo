@@ -229,6 +229,10 @@ pub(crate) fn format_job_error_text(locale: Locale, error: &str) -> String {
 
 pub(crate) fn format_task_interruption(locale: Locale, error: &tokio::task::JoinError) -> String {
     tracing::warn!(%error, "Backend task did not complete");
+    task_interrupted_message(locale)
+}
+
+pub(crate) fn task_interrupted_message(locale: Locale) -> String {
     I18n::t(locale, "app", "error.taskInterrupted").to_string()
 }
 
@@ -239,6 +243,19 @@ pub(crate) fn format_facade_task_result<T>(
     match result {
         Ok(result) => result.map_err(|error| format_domain_error(locale, &error)),
         Err(error) => Err(format_task_interruption(locale, &error)),
+    }
+}
+
+/// Like [`format_facade_task_result`], for a read that answers through a oneshot channel. A
+/// dropped sender means the task panicked, was cancelled or was replaced by a newer read, so
+/// callers must discard replies to superseded reads before showing the error.
+pub(crate) fn format_facade_reply<T>(
+    locale: Locale,
+    reply: Result<Result<T, DomainError>, tokio::sync::oneshot::error::RecvError>,
+) -> Result<T, String> {
+    match reply {
+        Ok(result) => result.map_err(|error| format_domain_error(locale, &error)),
+        Err(_) => Err(task_interrupted_message(locale)),
     }
 }
 

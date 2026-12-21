@@ -11,7 +11,7 @@
 //! - Open in Analysis emitting [`EngineMatchEvent::OpenMatchInAnalysis`]
 
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -1163,15 +1163,13 @@ impl EngineMatchWorkspace {
         cx.notify();
 
         self._older_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.loading_older = false;
                 match res {
                     Ok(page) => ws.older_pages.push(page),
                     Err(err) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
+                        ws.error_message = Some(err.into());
                     }
                 }
                 cx.notify();

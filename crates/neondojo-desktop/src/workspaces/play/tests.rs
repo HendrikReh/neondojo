@@ -2433,3 +2433,56 @@ async fn move_history_collapses_to_a_rail_widens_the_board_and_remembers_the_cho
     })
     .expect("expand move history at the newest move");
 }
+
+#[gpui_kit::test]
+async fn interrupted_history_read_shows_an_error_and_a_replaced_one_does_not(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut session = make_session(PlayPhase::Move, PlayMode::Coach);
+    session.history = vec![neondojo::play::PlayHistory {
+        player: 0,
+        dice: vec![3, 1],
+        notation: "8/5 6/5".into(),
+    }];
+    let (window, play) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::configure_app(Default::default(), false, cx);
+        crate::app_context::connect_interrupted_test_backend(cx);
+        gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+        })
+        .unwrap()
+    });
+    let message = I18n::t(neondojo_i18n::Locale::En, "app", "error.taskInterrupted");
+    // Accepting a session resets the review, so let that finish first.
+    play.update(cx, |ws, cx| {
+        ws.session_entity.update(cx, |entity, cx| {
+            entity.set_session_for_test(session.clone(), false, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        play.update(cx, |ws, cx| {
+            assert!(ws.review.select(&session, 0));
+            ws.fetch_history_snapshots(&session, window, cx);
+            assert!(ws.review.is_loading(Some(&session)));
+            // Replacing the read drops its observer along with it.
+            ws._history_read = None;
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        play.update(cx, |ws, cx| {
+            assert!(ws.review.is_loading(Some(&session)));
+            assert_eq!(ws.review.error_message(Some(&session)), None);
+            ws.fetch_history_snapshots(&session, window, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    play.read_with(cx, |ws, _| {
+        assert!(!ws.review.is_loading(Some(&session)));
+        assert_eq!(ws.review.error_message(Some(&session)), Some(message));
+    });
+}

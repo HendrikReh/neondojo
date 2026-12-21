@@ -11,7 +11,7 @@
 //!   live mode to `PlayMode::Competition`.
 
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, task_interrupted_message};
 use crate::local_state::LocalUiState;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::workspaces::play::interruption::{
@@ -319,7 +319,7 @@ impl PlaySessionEntity {
                 let _ = this.update_in(cx, |entity, _window, cx| {
                     if entity.generation == token {
                         entity.in_flight = InFlight::None;
-                        cx.notify();
+                        entity.report_interruption(cx);
                     }
                 });
                 return;
@@ -412,7 +412,9 @@ impl PlaySessionEntity {
                 }
                 entity.in_flight = InFlight::None;
                 let Ok(result) = result else {
-                    cx.notify();
+                    // Show the loaded session, still paused, so it can be resumed again.
+                    entity.accept_session(fallback_session, None, false, true, cx);
+                    entity.report_interruption(cx);
                     return;
                 };
                 match result {
@@ -641,7 +643,7 @@ impl PlaySessionEntity {
                 }
                 entity.in_flight = InFlight::None;
                 let Ok(result) = result else {
-                    cx.notify();
+                    entity.report_interruption(cx);
                     return;
                 };
                 match result {
@@ -669,6 +671,18 @@ impl PlaySessionEntity {
             action,
             _observer: observer,
         };
+        cx.notify();
+    }
+
+    /// Reports a backend task that ended without a result. The caller has already released
+    /// `in_flight`, so the controls work again.
+    fn report_interruption(&mut self, cx: &mut Context<Self>) {
+        let error = PlaySessionError::simple(
+            ErrorKind::Internal,
+            task_interrupted_message(current_locale(cx)),
+        );
+        self.error = Some(error.clone());
+        cx.emit(PlaySessionEvent::Error(error));
         cx.notify();
     }
 
@@ -763,6 +777,58 @@ mod tests {
     use gpui_kit::{AppContext, Entity, IntoElement, Render, TestAppContext, WindowOptions, div};
 
     use crate::workspaces::play::history::PlayHistoryReviewState;
+
+    #[gpui_kit::test]
+    async fn interrupted_tasks_release_the_session_and_show_an_error(cx: &mut TestAppContext) {
+        use crate::workspaces::play::tests::make_session;
+        use neondojo::play::PlayPhase;
+
+        let session = make_session(PlayPhase::Move, PlayMode::Coach);
+        let session_id = session.id;
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            crate::app_context::connect_interrupted_test_backend(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| SessionHost)
+            })
+            .unwrap()
+        });
+        // Tasks started with `spawn_in` need an entity created inside the window.
+        let entity = cx
+            .update_window(window, |_, _, cx| cx.new(|_| PlaySessionEntity::new(None)))
+            .unwrap();
+        let message =
+            neondojo_i18n::I18n::t(neondojo_i18n::Locale::En, "app", "error.taskInterrupted");
+
+        for load in [true, false] {
+            cx.update_window(window, |_, window, cx| {
+                entity.update(cx, |entity, cx| {
+                    if load {
+                        assert!(entity.load_session(session_id, false, false, window, cx));
+                    } else {
+                        entity.set_session_for_test(session.clone(), false, cx);
+                        assert!(entity.change_mode(PlayMode::Competition, None, window, cx));
+                    }
+                    assert!(entity.is_busy() && entity.error().is_none());
+                })
+            })
+            .unwrap();
+            cx.run_until_parked();
+            entity.read_with(cx, |entity, _| {
+                assert!(!entity.is_busy());
+                assert_eq!(entity.error().unwrap().message, message);
+                assert_eq!(entity.session().is_some(), !load);
+            });
+        }
+    }
+
+    struct SessionHost;
+    impl Render for SessionHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
 
     fn history_fixture(count: usize) -> (PlaySessionEntity, PlayHistoryReviewState) {
         use crate::workspaces::play::tests::make_session;

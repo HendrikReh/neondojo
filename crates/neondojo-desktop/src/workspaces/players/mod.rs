@@ -31,7 +31,10 @@ pub mod summary;
 
 use super::scope_picker::database_scope_choices;
 use crate::events::{PlayersTab, WorkspaceEvent};
-use crate::i18n::{current_locale, format_domain_error, localized_input};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+    localized_input,
+};
 use crate::keybindings::{
     CTX_PLAYERS, CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev, PlayersNavigateBack,
     PlayersNavigateForward, PlayersRefresh, PlayersTabInsights, PlayersTabProfile, PlayersTabStats,
@@ -678,11 +681,18 @@ impl PlayersWorkspace {
         cx.notify();
 
         self._virtuals_task = Some(cx.spawn(async move |this, cx| {
-            let Ok((vps_res, dbs_res)) = read_task.await else {
-                return;
-            };
+            let res = read_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.virtuals_loading = false;
+                let (vps_res, dbs_res) = match res {
+                    Ok(lists) => lists,
+                    Err(err) => {
+                        ws.error_message = Some(format_task_interruption(locale, &err).into());
+                        ws.select_initial_if_ready(cx);
+                        cx.notify();
+                        return;
+                    }
+                };
                 if let Ok(dbs) = dbs_res {
                     ws.databases = dbs;
                     if let Some((view, _)) = &ws.stats_view {
@@ -749,9 +759,7 @@ impl PlayersWorkspace {
         cx.notify();
 
         self._players_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.players_loading = false;
                 let requested_first = std::mem::take(&mut ws.open_first);
@@ -766,7 +774,7 @@ impl PlayersWorkspace {
                         ws.select_initial_if_ready(cx);
                     }
                     Err(err) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
+                        ws.error_message = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1245,9 +1253,7 @@ impl PlayersWorkspace {
         cx.notify();
 
         self._details_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.details_loading = false;
                 match res {
@@ -1260,7 +1266,7 @@ impl PlayersWorkspace {
                         ws.details = Some(det);
                     }
                     Err(err) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
+                        ws.error_message = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1372,9 +1378,7 @@ impl PlayersWorkspace {
         cx.notify();
 
         self._matches_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.matches_loading = false;
                 match res {
@@ -1388,7 +1392,7 @@ impl PlayersWorkspace {
                         }
                     }
                     Err(err) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
+                        ws.error_message = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1436,13 +1440,7 @@ impl PlayersWorkspace {
         cx.notify();
 
         self._analyze_unrated_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                let _ = this.update(cx, |ws, cx| {
-                    ws.analyzing_unrated = false;
-                    cx.notify();
-                });
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.analyzing_unrated = false;
                 if ws.selection != Some(selection) {
@@ -1459,7 +1457,7 @@ impl PlayersWorkspace {
                         ws.pending_bulk_analysis = Some(match_ids);
                     }
                     Err(err) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
+                        ws.error_message = Some(err.into());
                     }
                 }
                 cx.notify();

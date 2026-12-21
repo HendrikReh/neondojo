@@ -9,7 +9,7 @@
 //!   `ExtrasWorkspace` emits `WorkspaceEvent::TriggerAppReset { reason: "backup_restore" }`
 
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::shell::{AppShell, LibraryChange};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
@@ -200,15 +200,12 @@ impl RestoreReviewDialog {
         cx.notify();
 
         self._counts_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |dlg, cx| {
                 match res {
                     Ok(counts) => dlg.target_counts = TargetCountsState::Ready(counts),
                     Err(err) => {
-                        dlg.target_counts =
-                            TargetCountsState::Error(format_domain_error(locale, &err).into());
+                        dlg.target_counts = TargetCountsState::Error(err.into());
                     }
                 }
                 cx.notify();
@@ -756,9 +753,7 @@ impl DatabaseBackupWorkspace {
         };
 
         self._task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |ws, cx| {
                 match res {
                     Ok(BackupCheck {
@@ -779,8 +774,7 @@ impl DatabaseBackupWorkspace {
                         ));
                     }
                     Err(err) => {
-                        ws.check_phase =
-                            Some(CheckPhase::Error(format_domain_error(locale, &err).into()));
+                        ws.check_phase = Some(CheckPhase::Error(err.into()));
                     }
                 }
                 cx.notify();

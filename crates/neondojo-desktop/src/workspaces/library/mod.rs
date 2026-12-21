@@ -30,7 +30,10 @@ mod tests;
 
 use crate::app_context::DesktopAppContext;
 use crate::events::{ChangedMatches, WorkspaceEvent};
-use crate::i18n::{current_locale, format_domain_error, localized_input};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_reply, format_facade_task_result,
+    localized_input, task_interrupted_message,
+};
 use crate::keybindings::{
     CTX_LIBRARY, SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset,
     SplitterShrink, SplitterShrinkFast,
@@ -127,7 +130,7 @@ pub struct LibraryWorkspace {
     deck_busy: bool,
     action_notice: Option<String>,
     insights: Option<Result<neondojo::databases::LibraryInsights, String>>,
-    insights_task: Option<ReadTask<()>>,
+    insights_task: Option<gpui_kit::Task<()>>,
     preparation_epoch: u64,
     bulk_preparation: Option<ReadTask<()>>,
     preparation_progress: Option<(usize, usize)>,
@@ -1568,14 +1571,18 @@ impl LibraryWorkspace {
         self._matches_task = Some(read_task);
 
         cx.spawn(async move |this, cx| {
-            let Ok((result, styles)) = rx.await else {
-                return;
-            };
+            let reply = rx.await;
             let _ = this.update(cx, |ws, cx| {
                 if ws.matches_epoch != epoch {
                     return;
                 }
                 ws.loading_matches = false;
+                let Ok((result, styles)) = reply else {
+                    ws.load_error = Some(task_interrupted_message(locale).into());
+                    ws.sync_match_rows(cx);
+                    cx.notify();
+                    return;
+                };
                 if let Ok(styles) = styles {
                     ws.tag_styles = styles.into();
                 }
@@ -1661,9 +1668,7 @@ impl LibraryWorkspace {
         self._notes_task = Some(read_task);
 
         cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.await else {
-                return;
-            };
+            let result = format_facade_reply(locale, rx.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.notes_epoch != epoch {
                     return;
@@ -1677,7 +1682,7 @@ impl LibraryWorkspace {
                         ws.notes_search.error = None;
                     }
                     Err(err) => {
-                        ws.notes_search.error = Some(format_domain_error(locale, &err));
+                        ws.notes_search.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1740,9 +1745,7 @@ impl LibraryWorkspace {
         self._duplicates_task = Some(read_task);
 
         cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.await else {
-                return;
-            };
+            let result = format_facade_reply(locale, rx.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.duplicates_epoch != epoch {
                     return;
@@ -1763,7 +1766,7 @@ impl LibraryWorkspace {
                         ws.duplicates.error = None;
                     }
                     Err(err) => {
-                        ws.duplicates.error = Some(format_domain_error(locale, &err));
+                        ws.duplicates.error = Some(err);
                     }
                 }
                 cx.notify();

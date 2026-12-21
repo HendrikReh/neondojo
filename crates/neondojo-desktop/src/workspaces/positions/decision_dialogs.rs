@@ -6,7 +6,7 @@ use super::decision_search::{DecisionHitRow, DecisionSearchView};
 use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::app_context::themed_board;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::keybindings::{
     SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
     SplitterShrinkFast,
@@ -139,13 +139,11 @@ impl DecisionDeckDialogView {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = this.update_in(cx, |v, window, cx| {
                 v.creating = false;
                 v.busy.set_busy_cx(false, cx);
-                match res {
+                match format_facade_task_result(current_locale(cx), res) {
                     Ok(deck) => {
                         v.selected_deck_id = Some(deck.id);
                         v.decks.push(deck);
@@ -153,7 +151,7 @@ impl DecisionDeckDialogView {
                             .update(cx, |s, cx| s.set_value(String::new(), window, cx));
                     }
                     Err(err) => {
-                        v.error = Some(format_domain_error(current_locale(cx), &err).into());
+                        v.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -186,14 +184,12 @@ impl DecisionDeckDialogView {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = this.update_in(cx, |v, window, cx| {
                 v.submitting = false;
                 v.busy.set_busy_cx(false, cx);
                 let locale = current_locale(cx);
-                match res {
+                match format_facade_task_result(locale, res) {
                     Ok(outcome) => {
                         let summary = format_decision_deck_outcome(locale, &outcome);
                         v.parent.update(cx, |parent, cx| {
@@ -203,7 +199,7 @@ impl DecisionDeckDialogView {
                         window.close_dialog(cx);
                     }
                     Err(err) => {
-                        v.error = Some(format_domain_error(locale, &err).into());
+                        v.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -676,19 +672,17 @@ impl DecisionPracticeDialogView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |v, cx| {
                 v.submitting = false;
                 v.busy.set_busy_cx(false, cx);
-                match res {
+                match format_facade_task_result(current_locale(cx), res) {
                     Ok(ans) => {
                         v.outcome = Some(DecisionPracticeOutcome::Revealed(ans));
                         v.sync_board(cx);
                     }
                     Err(err) => {
-                        v.error = Some(format_domain_error(current_locale(cx), &err).into());
+                        v.error = Some(err.into());
                     }
                 }
                 cx.notify();

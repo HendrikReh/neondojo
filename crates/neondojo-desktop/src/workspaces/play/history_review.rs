@@ -73,21 +73,12 @@ impl PlayWorkspace {
         let version = session.version;
         let expected_len = session.history.len();
         self.review.mark_loading(session);
-        let (tx, rx) = tokio::sync::oneshot::channel();
         let read_task = TokioBridge::read(cx, move || async move {
-            let res = async move {
-                let f = facade;
-                f.play_history(session_id, version).await
-            }
-            .await;
-            let _ = tx.send(res);
+            facade.play_history(session_id, version).await
         });
-        self._history_read = Some(read_task);
-
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(result) = rx.await else {
-                return;
-            };
+        // The stored task owns the read, so a newer request drops both.
+        self._history_read = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = read_task.await;
             let _ = this.update_in(cx, |ws, window, cx| {
                 if !ws
                     .session(cx)
@@ -96,7 +87,7 @@ impl PlayWorkspace {
                     return;
                 }
                 let locale = current_locale(cx);
-                match result {
+                match format_facade_task_result(locale, result) {
                     Ok(snaps)
                         if snaps.session_id == session_id
                             && snaps.version == version
@@ -112,16 +103,14 @@ impl PlayWorkspace {
                         );
                     }
                     Err(err) => {
-                        ws.review
-                            .set_error(session_id, version, format_domain_error(locale, &err));
+                        ws.review.set_error(session_id, version, err);
                     }
                 }
                 ws.complete_replay(window, cx);
                 ws.push_stage_snapshot(cx);
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn exit_history_review(&mut self, cx: &mut Context<Self>) {

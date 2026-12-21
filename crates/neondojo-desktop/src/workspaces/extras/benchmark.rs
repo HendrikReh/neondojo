@@ -9,7 +9,9 @@
 //! - Emits [`BenchmarkEvent::BusyChanged`] while queued or running
 
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -576,11 +578,17 @@ impl BenchmarkWorkspace {
         cx.notify();
 
         self._load_task = Some(cx.spawn(async move |this, cx| {
-            let Ok((engines_res, history_res, settings)) = read_task.await else {
-                return;
-            };
+            let res = read_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.loading = false;
+                let (engines_res, history_res, settings) = match res {
+                    Ok(results) => results,
+                    Err(err) => {
+                        ws.error_message = Some(format_task_interruption(locale, &err).into());
+                        cx.notify();
+                        return;
+                    }
+                };
                 if let Some(settings) = settings {
                     ws.default_analysis_plies = settings.analysis_plies;
                     ws.default_play_plies = Some(settings.play_plies);
@@ -627,10 +635,7 @@ impl BenchmarkWorkspace {
         self.history_loading = true;
         self.refresh_pending = false;
         self._history_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                let _ = this.update(cx, |ws, _| ws.history_loading = false);
-                return;
-            };
+            let res = format_facade_task_result(locale, read_task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.history_loading = false;
                 let refresh_again = std::mem::take(&mut ws.refresh_pending);
@@ -645,7 +650,7 @@ impl BenchmarkWorkspace {
                         }
                     }
                     Err(err) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
+                        ws.error_message = Some(err.into());
                     }
                 }
                 if refresh_again && ws.visible {

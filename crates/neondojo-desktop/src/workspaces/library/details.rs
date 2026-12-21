@@ -147,7 +147,10 @@ impl LibraryWorkspace {
             let _ = tx.send(Details::read(facade, request, allow_analysis).await);
         }));
         cx.spawn(async move |this, cx| {
-            let Ok(detail) = rx.await else { return };
+            let detail = rx.await.unwrap_or_else(|_| Details {
+                errors: vec![task_interrupted_message(key.locale)],
+                ..Default::default()
+            });
             let _ = this.update(cx, |ws, cx| {
                 if ws.inspector_epoch != epoch {
                     return;

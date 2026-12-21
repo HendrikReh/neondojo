@@ -988,6 +988,28 @@ pub(crate) fn closed_test_facade(cx: &gpui_kit::App) -> BackendFacade {
     })
 }
 
+/// Connects a backend whose Tokio runtime has already shut down, so every task a view starts
+/// ends with a `JoinError`. Call it after `configure_app`.
+#[cfg(test)]
+pub(crate) fn connect_interrupted_test_backend(cx: &mut gpui_kit::App) -> BackendFacade {
+    use crate::tokio_bridge::TokioBridge;
+    use gpui_kit::BorrowAppContext;
+
+    cx.background_executor().allow_parking();
+    TokioBridge::init(cx).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let config = CoreConfig::on_library(dir.path().join("interrupted.sqlite3"));
+    let runtime = TokioBridge::handle(cx)
+        .block_on(CoreRuntime::start(config))
+        .unwrap();
+    let facade = runtime.facade();
+    cx.update_global::<DesktopAppContext, _>(|context, _| {
+        context.set_connected(Arc::new(runtime), facade.clone());
+    });
+    TokioBridge::use_shutdown_runtime_for_test(cx);
+    facade
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

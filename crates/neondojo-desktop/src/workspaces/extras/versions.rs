@@ -11,7 +11,7 @@
 
 use crate::app_context::DesktopAppContext;
 use crate::diagnostics::{DiagnosticEngines, DiagnosticsSnapshot, EngineDiagnostics};
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
 use crate::shell::{APP_COPYRIGHT, APP_LICENSE, AppShell, format_about_version};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
@@ -196,10 +196,18 @@ impl VersionInfoView {
         cx.notify();
 
         self._gnubg_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let res = read_task.await;
             let _ = this.update(cx, |v, cx| {
+                let res = match res {
+                    Ok(res) => res,
+                    // An interrupted check says nothing about whether GNUbg is available.
+                    Err(err) => {
+                        v.gnubg_check =
+                            CheckStatus::Error(format_task_interruption(locale, &err).into());
+                        cx.notify();
+                        return;
+                    }
+                };
                 let available = res.is_ok();
                 let _ = v
                     .shell

@@ -676,6 +676,74 @@ async fn delete_preview_scrolls_to_last_match_and_cancel_keeps_selection(
     .unwrap();
 }
 
+#[gpui_kit::test]
+async fn interrupted_reads_release_the_library_and_show_an_error(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (_window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::configure_app(Default::default(), false, cx);
+        let opened = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap();
+        let facade = crate::app_context::connect_interrupted_test_backend(cx);
+        opened.1.update(cx, |ws, _| ws.facade = Some(facade));
+        opened
+    });
+    let message = I18n::t(Locale::En, "app", "error.taskInterrupted");
+    let db = sample_database(Uuid::new_v4(), "League", false, false, 1);
+    let row = sample_match(Uuid::new_v4(), 1, db.id);
+    let match_id = row.id;
+
+    workspace.update(cx, |ws, cx| {
+        ws.load_matches(cx);
+        assert!(ws.loading_matches);
+        ws.load_duplicates(false, cx);
+        assert!(ws.duplicates.loading);
+    });
+    cx.run_until_parked();
+    workspace.update(cx, |ws, cx| {
+        assert!(!ws.loading_matches && !ws.duplicates.loading);
+        assert_eq!(ws.load_error.as_deref(), Some(message));
+        assert_eq!(ws.duplicates.error.as_deref(), Some(message));
+
+        ws.matches = vec![row].into();
+        ws.focused_row = Some(0);
+        ws.load_inspector_details(match_id, cx);
+        assert!(ws.inspector_loading);
+        ws.toggle_insights(cx);
+        assert!(ws.insights_task.is_some());
+    });
+    cx.run_until_parked();
+    workspace.update(cx, |ws, cx| {
+        assert!(!ws.inspector_loading && ws.insights_task.is_none());
+        assert_eq!(ws.details.errors, [message]);
+        assert!(
+            ws.detail_cache.is_empty(),
+            "an interrupted read is not cached"
+        );
+        assert_eq!(
+            ws.insights.as_ref().unwrap().as_ref().err().unwrap(),
+            message
+        );
+
+        // Closing the summary while it loads must not report the dropped read.
+        ws.toggle_insights(cx);
+        ws.toggle_insights(cx);
+        assert!(ws.insights_task.is_some());
+        ws.toggle_insights(cx);
+        // A newer inspector request discards the reply of the one it replaced.
+        ws.load_inspector_details(match_id, cx);
+        ws.stop_inspector();
+    });
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert!(ws.insights.is_none() && ws.insights_task.is_none());
+        assert!(ws.details.errors.is_empty());
+    });
+}
+
 #[test]
 fn mutually_exclusive_search_panels_switch_and_collapse() {
     let mut active: Option<SearchPanelKind> = None;

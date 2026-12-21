@@ -13,7 +13,7 @@ use super::rating_trend::{
     PlayerRatingTrendView, RATING_WINDOW, RatingPointContext, RatingTrendEvent,
 };
 use super::summary::{PlayerSelection, rating_histories_by_profile};
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
@@ -449,9 +449,7 @@ impl PlayerStatsView {
         self.error = None;
         cx.notify();
         self._load_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(result) = task.await else {
-                return;
-            };
+            let result = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
                 match result {
@@ -477,7 +475,7 @@ impl PlayerStatsView {
                             view.calculate_luck(cx);
                         }
                     }
-                    Err(error) => view.error = Some(format_domain_error(locale, &error).into()),
+                    Err(error) => view.error = Some(error.into()),
                 }
                 cx.notify();
             });
