@@ -176,7 +176,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     /// Answer one request with `reply` and return what the client sent and got.
-    /// Without a reply the connection stays open until the client gives up.
+    /// Without a reply the server stays silent, and what the client sent is unknown.
     async fn exchange_with(
         reply: Option<String>,
         headers: &[String],
@@ -186,6 +186,7 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let endpoint = format!("http://{}/path", listener.local_addr().unwrap());
         let length = body.map_or(0, str::len);
+        let silent = reply.is_none();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut received = Vec::new();
@@ -199,7 +200,7 @@ mod tests {
             match reply {
                 // The client may hang up early on a reply it does not want.
                 Some(reply) => drop(stream.write_all(reply.as_bytes()).await),
-                None => drop(stream.read_buf(&mut Vec::new()).await),
+                None => std::future::pending().await,
             }
             String::from_utf8(received).unwrap()
         });
@@ -211,6 +212,11 @@ mod tests {
             max_bytes: 1000,
         })
         .await;
+        if silent {
+            // On a busy Mac curl can give up before it connects, so nothing may ever arrive.
+            server.abort();
+            return (String::new(), result);
+        }
         (server.await.unwrap(), result)
     }
 
@@ -266,10 +272,8 @@ mod tests {
     #[tokio::test]
     async fn gives_up_on_a_silent_server() {
         let (_, result) = exchange_with(None, &[], None, Duration::from_millis(300)).await;
-        let Err(error) = result else {
-            panic!("a silent server must fail");
-        };
-        assert!(error.to_string().contains("timed out"), "{error}");
+        // curl's exit code for a request over its time limit.
+        assert!(matches!(result, Err(Error::Failed(failed)) if failed.exit == Some(28)));
     }
 
     #[tokio::test]
