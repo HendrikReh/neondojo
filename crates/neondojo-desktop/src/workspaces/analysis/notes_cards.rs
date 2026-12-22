@@ -680,9 +680,9 @@ pub fn open_move_notes_dialog(
             let cur_move = s.moves.get(s.selected_idx);
             let total = s.moves.len();
             let sel_idx = s.selected_idx;
-            // Tall enough for the board, tags and comment where the window allows it.
+            // Everything the window leaves after the dialog's title, padding and margins.
             let body_height =
-                (window.viewport_size().height - px(200.0)).clamp(px(520.0), px(760.0));
+                (window.viewport_size().height - px(140.0)).clamp(px(520.0), px(760.0));
 
             let move_list = div()
                 .id("move-notes-dialog-list")
@@ -742,13 +742,13 @@ pub fn open_move_notes_dialog(
                     s.status_msg.as_ref().map(|message| message.resolve(cx))
                 };
                 let pid_copy = mv.position_id.clone();
+                let board_height = px(250.0);
 
-                div()
+                let details = div()
                     .id("move-notes-detail-scroll")
+                    .test_support()
                     .v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .max_h(body_height)
+                    .min_h_0()
                     .overflow_y_scroll()
                     .gap(px(10.0))
                     .child(
@@ -812,16 +812,40 @@ pub fn open_move_notes_dialog(
                     )
                     .child(
                         div()
-                            .id("move-notes-board")
-                            .test_support()
-                            .w(px(390.0))
-                            .h(px(250.0))
+                            .h_flex()
+                            .items_start()
                             .flex_shrink_0()
-                            .rounded(px(8.0))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(p.border)
-                            .child(s.board_view.clone()),
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .id("move-notes-board")
+                                    .test_support()
+                                    .w(px(390.0))
+                                    .h(board_height)
+                                    .flex_shrink_0()
+                                    .rounded(px(8.0))
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .child(s.board_view.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id("move-notes-comment")
+                                    .test_support()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Textarea::new(&s.comment_input)
+                                            .h(board_height)
+                                            .aria_label(I18n::t(
+                                                current_locale(cx),
+                                                "annotation",
+                                                "comment",
+                                            ))
+                                            .disabled(saving),
+                                    ),
+                            ),
                     )
                     .when(mv.kind == "cube", |el| {
                         el.child(super::rollouts::cube_button(
@@ -912,21 +936,19 @@ pub fn open_move_notes_dialog(
                                         tag_badge(tag, tag_color(&s.tag_styles, tag), p)
                                     }),
                                 ))
-                            })
-                            .child(
-                                div().id("move-notes-comment").test_support().child(
-                                    Textarea::new(&s.comment_input)
-                                        .aria_label(I18n::t(
-                                            current_locale(cx),
-                                            "annotation",
-                                            "comment",
-                                        ))
-                                        .disabled(saving),
-                                ),
-                            ),
-                    )
+                            }),
+                    );
+
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(body_height)
+                    .gap(px(10.0))
+                    .child(details)
                     .child(
                         crate::ui::modal::dialog_footer_row(p)
+                            .flex_shrink_0()
                             .justify_between()
                             .child(
                                 div()
@@ -1002,6 +1024,7 @@ pub fn open_move_notes_dialog(
                 .id("move-notes-dialog-body")
                 .test_support()
                 .h_flex()
+                .items_start()
                 .gap(px(12.0))
                 .child(move_list)
                 .child(right_detail)
