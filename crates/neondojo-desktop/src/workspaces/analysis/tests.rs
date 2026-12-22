@@ -69,6 +69,62 @@ fn suggestion_thumbnails_use_the_applied_board_artwork(cx: &mut TestAppContext) 
     cx.read(|cx| assert_eq!(board.read(cx).theme_config().board_theme, "pelagic"));
 }
 
+#[gpui_kit::test]
+fn small_boards_show_the_whole_board(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(w, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let pos = sample_position(match_id, 1, 1);
+    let reference = super::SuggestionReference {
+        job_id: Uuid::new_v4(),
+        game_no: 1,
+        decision_no: 1,
+    };
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
+            ws.active_tab = AnalysisDetailTab::Cards;
+            let board = neondojo_board::BoardPosition {
+                board: initial_board(),
+                player: 0,
+                dice: vec![3, 1],
+                gnubg_match_id: String::new(),
+                notation: String::new(),
+            };
+            let names = ["Alice".into(), "Bob".into()];
+            let board = super::notes_cards::suggestion_board(0, board, &names, cx);
+            ws.suggestion_boards.insert(reference, board);
+            ws.card_suggestions = Some(super::CardSuggestions {
+                items: vec![neondojo::learning::CardSuggestion {
+                    reference,
+                    position: pos.clone(),
+                    player_name: "Alice".into(),
+                    mistake_kind: neondojo::recurring_mistakes::MistakeKind::Checker,
+                    game_plan: neondojo::game_plan::GamePlan::Opening,
+                    equity_loss: 0.1,
+                    recurring_matches: 1,
+                    card_id: None,
+                    in_deck: false,
+                }],
+                has_analysis: true,
+                history_available: true,
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let board = window.find("suggestion-mini-board-0").bounds();
+        assert!(board.size.height > gpui_kit::px(80.0));
+        assert!(board.size.height <= gpui_kit::px(94.0), "{board:?}");
+    })
+    .unwrap();
+}
+
 #[test]
 fn error_steps_start_at_the_current_move_and_wrap_across_games() {
     let mid = Uuid::new_v4();
@@ -3744,6 +3800,10 @@ async fn move_notes_editor_restores_multiline_drafts_when_changing_decisions(
         })
         .unwrap();
     cx.update_window(window, |_, window, cx| {
+        let frame = window.find("move-notes-board").bounds();
+        let board = window.find("move-notes-mini-board").bounds();
+        assert_eq!(frame.size.height, gpui_kit::px(250.0));
+        assert!(board.top() >= frame.top() && board.bottom() <= frame.bottom());
         window.click("move-notes-item-1", cx);
         window.render_frame(cx);
         assert!(window.find("rollout-cube").visible());

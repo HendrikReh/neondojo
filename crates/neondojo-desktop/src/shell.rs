@@ -1935,6 +1935,14 @@ impl AppShell {
                     positions.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
             }
+            WorkspaceEvent::MyPlayerProfileChanged => {
+                if let Some(study) = self.workspaces.study.clone() {
+                    study.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
+                if let Some(positions) = self.workspaces.positions.clone() {
+                    positions.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
+            }
             WorkspaceEvent::PlaySwitchedToCompetition { match_id } => {
                 if let Some(analysis) = self.workspaces.analysis.clone() {
                     analysis.update(cx, |ws, cx| ws.invalidate_match(match_id, cx));
@@ -2247,6 +2255,9 @@ impl AppShell {
                             // My player profile decides whose mistakes are shown.
                             ws.mark_dirty_or_refresh(cx);
                         });
+                    }
+                    if let Some(positions) = shell.workspaces.positions.clone() {
+                        positions.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                     }
                     shell.sync_window_title(window, cx);
                     shell.sync_menus(cx);
