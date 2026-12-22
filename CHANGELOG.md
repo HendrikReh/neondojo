@@ -6,6 +6,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Changed
+
+- **PureTD 0.1.7.** NeonDojo builds with the PureTD 0.1.7 crates. Both 5L-Wide networks and the bearoff table are unchanged from 0.1.6, so profiles saved with 0.1.6 stay usable. The faster money search in 0.1.7 covers a cube mode that NeonDojo does not use. [PureTD](docs/reference/settings.md#puretd)
+
 ### Fixed
 
 - **PureTD money reviews.** A money play outside PureTD's 3-ply shortlist is now valued with the same reply search as the best plays, so its equity loss is consistent. New reviews and practice answers can differ slightly from saved ones.

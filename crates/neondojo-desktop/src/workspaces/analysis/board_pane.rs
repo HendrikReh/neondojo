@@ -5,7 +5,7 @@
 //! Search-this-position, Copy Position ID, `CubeDecisionComparison` banner, and
 //! synchronous `GamePlanPanel` (`facade.classify_game_plans` / `game_plan::classify`).
 
-use super::candidate_data::CandidatePreview;
+use super::candidate_data::{CandidatePreview, route_label};
 use super::state::{ActionCb, ActiveBoardTarget, ClickCb};
 use crate::i18n::current_locale;
 use crate::review::preview_controls::PreviewBoardControls;
@@ -299,14 +299,16 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     let preview_move_label = if let Some(hyp) = &props.preview.hypothetical_dice {
         Some(format!(
             "{}–{}: {}",
-            hyp.dice[0], hyp.dice[1], hyp.best_notation
+            hyp.dice[0],
+            hyp.dice[1],
+            route_label(locale, &hyp.best_notation)
         ))
     } else if let Some(cand) = &effective_candidate {
-        Some(cand.caption())
+        Some(cand.caption(locale))
     } else {
         effective_pos
             .filter(|_| props.cube_decision.is_none())
-            .map(|pos| pos.notation.clone())
+            .map(|pos| route_label(locale, &pos.notation))
     };
 
     let mut root = div()

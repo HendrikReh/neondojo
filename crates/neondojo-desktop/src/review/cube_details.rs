@@ -587,7 +587,15 @@ impl RenderOnce for CubeDecisionDetailsView {
                         .justify_between()
                         .gap(px(8.0))
                         .flex_wrap()
-                        .child(div().text_meta().text_color(p.muted).child(caption))
+                        .child(
+                            div()
+                                .id("cube-outcomes-caption")
+                                .test_support()
+                                .min_w_0()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(caption),
+                        )
                         .when_some(unit_toggle, |el, toggle| el.child(toggle)),
                 )
                 .child(table::scroll("cube-outcomes-scroll", table));

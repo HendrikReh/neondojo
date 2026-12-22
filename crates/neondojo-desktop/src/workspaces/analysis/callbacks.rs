@@ -125,13 +125,7 @@ pub(super) fn board_callbacks(
                 ws.select_checker_position(pid, w, cx);
             }
         }),
-        on_open_move_notes: wire.click(|ws, w, cx| {
-            let mid = match ws.active_target {
-                Some(ActiveBoardTarget::RecordedCube { move_id, .. }) => Some(move_id),
-                _ => ws.active_cube_decision().and_then(|c| c.move_id),
-            };
-            ws.open_move_notes_for(mid, w, cx);
-        }),
+        on_open_move_notes: wire.click(|ws, w, cx| ws.open_move_notes(w, cx)),
     }
 }
 
@@ -344,7 +338,7 @@ pub(super) fn notes_callbacks(workspace: &Entity<AnalysisWorkspace>) -> NotesCal
         on_save_note: wire.click(|ws, w, cx| ws.save_current_note(w, cx)),
         on_load_latest_conflict: wire.click(|ws, w, cx| ws.resolve_note_conflict(false, w, cx)),
         on_rebase_and_save_conflict: wire.click(|ws, w, cx| ws.resolve_note_conflict(true, w, cx)),
-        on_open_move_notes_dialog: wire.click(|ws, w, cx| ws.open_move_notes_for(None, w, cx)),
+        on_open_move_notes_dialog: wire.click(|ws, w, cx| ws.open_move_notes(w, cx)),
     }
 }
 

@@ -2044,7 +2044,7 @@ fn render_compare_subtab(
                                         .flex_1()
                                         .items_stretch()
                                         .justify_start()
-                                        .accessibility_label(preview.caption())
+                                        .accessibility_label(preview.caption(locale))
                                         .aria_selected(selected)
                                         .border_1()
                                         .border_color(if selected { p.accent } else { p.surface })

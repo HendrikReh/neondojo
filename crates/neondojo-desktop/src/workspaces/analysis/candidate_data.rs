@@ -8,7 +8,7 @@ use neondojo::{
 };
 use neondojo_i18n::{
     CheckerPositionRef, I18n, Locale, format_decimal, format_equity_digits, format_percent,
-    format_ply, localize_decision_in_position,
+    format_ply, localize_decision, localize_decision_in_position,
 };
 use std::{cmp::Reverse, collections::HashMap};
 
@@ -27,11 +27,12 @@ impl CandidatePreview {
         }
     }
 
-    pub fn caption(&self) -> String {
+    pub fn caption(&self, locale: Locale) -> String {
+        let route = route_label(locale, &self.route);
         match self.comparison {
-            Some((slot, Some(rank))) => format!("{} · #{rank} · {}", slot.label(), self.route),
-            Some((slot, None)) => format!("{} · {}", slot.label(), self.route),
-            None => self.route.clone(),
+            Some((slot, Some(rank))) => format!("{} · #{rank} · {route}", slot.label()),
+            Some((slot, None)) => format!("{} · {route}", slot.label()),
+            None => route,
         }
     }
 }
@@ -365,6 +366,15 @@ pub fn comparison_options<'a>(
         .collect();
     options.sort_by_key(|e| Reverse((e.job.as_ref().map(|job| job.plies), e.created_at)));
     options
+}
+
+/// Translates a forced pass and leaves the exact route of a play as it is.
+pub fn route_label(locale: Locale, route: &str) -> String {
+    if route.contains('/') {
+        route.to_owned()
+    } else {
+        localize_decision(locale, route)
+    }
 }
 
 /// Format the label with the original position so intermediate hits survive compaction.
