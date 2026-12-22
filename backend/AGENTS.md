@@ -38,7 +38,7 @@ Foreground requests can overtake queued background work. They cannot interrupt a
 
 ## Engine integration
 
-Use [EngineId](src/engines/provider.rs) for names, capabilities and supported depths, and [AnalysisEngine](src/engines/dispatch.rs) for shared operations. Keep saved engine IDs stable. Add `--in-place` to engine verification commands for uncommitted edits.
+Use [EngineId](src/engines/provider.rs) for names, capabilities and supported depths, and [AnalysisEngine](src/engines/dispatch.rs) for shared operations. PureTD and TachiAI implement `Backend` for the [shared driver](src/engines/in_process.rs), which decodes decisions, walks games and grades played moves. Keep their adapters to board, score and ply conversion and engine calls. Keep saved engine IDs stable. Add `--in-place` to engine verification commands for uncommitted edits.
 
 For fast-moving first-party engines (`neongammon`, `puretd`), follow the [generalized sibling-pinned integration contract](../docs/development/architecture.md#integrating-fast-moving-engines): pin the upstream commit in `tools/<engine>/revision`, link the engine natively in process (Cargo path dependency for Rust engines or a thin `cc` FFI crate for C/C++ engines — never port or vendor engine internals into NeonDojo), keep model files out of Git with SHA-256 pinning, resolve env override → bundle `Resources/<engine>` → debug-only `local-data/` (failing closed in release outside the bundle), and verify CPU features, digests, and the opening position before serving a profile.
 

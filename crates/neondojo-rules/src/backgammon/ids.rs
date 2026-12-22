@@ -86,6 +86,20 @@ impl MatchId {
         });
         length == 0 || score + cube < length
     }
+
+    /// Whether this is the Crawford game. The Crawford game has no doubling, so
+    /// a turned or owned cube, or no player one point away, marks the flag as
+    /// impossible: the position is then played post-Crawford.
+    pub fn is_crawford_game(&self) -> bool {
+        let length = self.get(Field::LENGTH);
+        self.get(Field::CRAWFORD) == 1
+            && length > 0
+            && [Field::SCORE_0, Field::SCORE_1]
+                .into_iter()
+                .any(|score| length - self.get(score) == 1)
+            && self.get(Field::CUBE_LOG2) == 0
+            && self.get(Field::CUBE_OWNER) == 3
+    }
 }
 
 /// The player on roll in a Match ID.
@@ -333,6 +347,31 @@ mod tests {
         assert!(decode_board("AAAAAAAAAAAAAA", "AAAAAAAAAAAA").is_ok());
         assert!(decode_board("/////////////w", "AAAAAAAAAAAA").is_err());
         assert!(decode_board(OPENING, "AAAA").is_err());
+    }
+
+    #[test]
+    fn the_crawford_game_needs_a_centred_unit_cube_and_a_player_one_away() {
+        let crawford = |length, scores, value, owner, flag| {
+            MatchId::decode(&match_id(
+                length,
+                scores,
+                value,
+                owner,
+                flag,
+                false,
+                0,
+                [0, 0],
+            ))
+            .unwrap()
+            .is_crawford_game()
+        };
+        assert!(crawford(7, [6, 4], 1, 3, true));
+        assert!(crawford(7, [4, 6], 1, 3, true));
+        assert!(!crawford(7, [6, 4], 1, 3, false));
+        assert!(!crawford(7, [4, 4], 1, 3, true));
+        assert!(!crawford(7, [6, 4], 2, 3, true));
+        assert!(!crawford(7, [6, 4], 1, 0, true));
+        assert!(!crawford(0, [0, 0], 1, 3, true));
     }
 
     #[test]

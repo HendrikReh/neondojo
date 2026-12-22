@@ -19,13 +19,9 @@
 //! silently evaluating with different weights.
 
 use super::asset_cache::LoadCache;
-use super::replay::{PreparedGame, PreparedMatch};
+use super::in_process::{Backend, Cube, CubeChoice, InProcessEngine, LegalPlay, Scored, Stake};
 use super::{PairedRolloutLine, PairedRolloutLines};
-use crate::backgammon::ids::{Field, MatchId};
-use crate::engine::{Analysis, Candidate, CubeEquities};
-use crate::match_analysis::{
-    AnalyzedGame, decision, evaluated_cube_decision, requires_cube_analysis, unavailable_decision,
-};
+use crate::engine::{Candidate, CubeEquities};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use puretd_search::{
     AnalysisPreset, BearoffLookup, BearoffStore, CancelToken, CandidateRolloutStats, CubeLevels,
@@ -202,7 +198,7 @@ fn fingerprint(home: &Path) -> Result<String> {
     super::asset_cache::fingerprint("PureTD", data_files(home))
 }
 
-struct LoadedPureTd {
+pub(crate) struct LoadedPureTd {
     /// Cubeful money engine (`cubeful_money_768_768_512_256_256.bin` + bearoff).
     cubeful_money: Engine,
     /// Match-play engine (`cubeless_prob5_768_768_512_256_256.bin` + Kazaross-XG2 MET + bearoff).
@@ -487,40 +483,31 @@ pub(crate) fn match_mwc_to_emg(mwc: f64, ctx: &MatchContext, met: &MatchEquityTa
     }
 }
 
-/// Format PureTD `Play` steps into NeonDojo checker notation (marking hits).
+/// PureTD's `Play` as NeonDojo checker notation.
 fn play_notation(absolute: &[i32; 26], player: i32, play: &Play) -> String {
     let n = (play.num_moves.max(0) as usize).min(play.moves.len());
-    if n == 0 {
-        return "Cannot move".into();
-    }
-    let mut local = crate::backgammon::local_board(absolute, player);
-    let mut parts = Vec::with_capacity(n);
-    for step in &play.moves[..n] {
-        let from: usize = if step.src == BAR_SENTINEL {
-            25
-        } else if player == 0 {
-            (step.src + 1) as usize
+    // PureTD counts its points from White's ace point.
+    let point = |at: i32| {
+        if player == 0 {
+            (at + 1) as usize
         } else {
-            (24 - step.src) as usize
-        };
-        let to: usize = if step.dst == OFF_SENTINEL {
-            0
-        } else if player == 0 {
-            (step.dst + 1) as usize
-        } else {
-            (24 - step.dst) as usize
-        };
-        let hit = (1..25).contains(&to) && local[to] == -1;
-        local[from] -= 1;
-        if to > 0 {
-            if hit {
-                local[to] = 0;
-            }
-            local[to] += 1;
+            (24 - at) as usize
         }
-        parts.push(crate::backgammon::notation::format_step(from, to, hit));
-    }
-    parts.join(" ")
+    };
+    let steps = play.moves[..n].iter().map(|step| {
+        let from = if step.src == BAR_SENTINEL {
+            25
+        } else {
+            point(step.src)
+        };
+        let to = if step.dst == OFF_SENTINEL {
+            0
+        } else {
+            point(step.dst)
+        };
+        (from, to)
+    });
+    crate::backgammon::notation::format_play(absolute, player, steps)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -529,113 +516,48 @@ enum Scoring {
     Match { ctx: MatchContext },
 }
 
-#[derive(Clone)]
-struct Turn {
-    absolute: [i32; 26],
+/// A decision as PureTD sees it.
+pub(crate) struct Position {
     board: BoardState,
-    player: i32,
-    dice: Option<(i32, i32)>,
     scoring: Scoring,
-    can_double: bool,
 }
 
-impl Turn {
-    fn decode(position_id: &str, match_id: &str) -> Result<Self> {
-        let absolute: [i32; 26] = crate::backgammon::ids::decode_board(position_id, match_id)?
-            .try_into()
-            .ok()
-            .context("Invalid board length")?;
-        Self::at(absolute, match_id)
-    }
+type Turn = super::in_process::Turn<PureTdSnapshot>;
 
-    fn at(absolute: [i32; 26], match_id: &str) -> Result<Self> {
-        let id = MatchId::decode(match_id).context("Invalid GNUbg Match ID")?;
-        ensure!(
-            id.get(Field::GAME_STATE) == 1,
-            "PureTD requires an active game"
-        );
-        ensure!(
-            id.get(Field::RESIGNED) == 0,
-            "PureTD cannot evaluate a resignation"
-        );
-        let player = id.get(Field::ON_ROLL);
-        let board = board_from_absolute(&absolute, player)?;
-        let cube_val = 1u32 << id.get(Field::CUBE_LOG2);
-        let owner_raw = id.get(Field::CUBE_OWNER);
-        let length = id.get(Field::LENGTH);
-
-        let scoring = if length == 0 {
-            let owner = match owner_raw {
-                3 => CubeOwner::Centered,
-                0 => CubeOwner::White,
-                1 => CubeOwner::Black,
-                _ => bail!("Invalid cube owner"),
+fn scoring(player: i32, cube: Cube, stake: Stake) -> Result<Scoring> {
+    match stake {
+        Stake::Money { jacoby } => {
+            let owner = match cube.owner {
+                None => CubeOwner::Centered,
+                Some(0) => CubeOwner::White,
+                Some(_) => CubeOwner::Black,
             };
-            Scoring::Money {
-                cube: CubeState::new(owner, cube_val, id.get(Field::NO_JACOBY) == 0),
-            }
-        } else {
-            let scores = [id.get(Field::SCORE_0), id.get(Field::SCORE_1)];
-            ensure!(
-                scores.iter().all(|&score| score < length),
-                "Match has already ended"
-            );
-            let my_away = length - scores[player as usize];
-            let opp_away = length - scores[(1 - player) as usize];
+            Ok(Scoring::Money {
+                cube: CubeState::new(owner, cube.value as u32, jacoby),
+            })
+        }
+        Stake::Match { away, crawford } => {
+            let my_away = away[player as usize];
+            let opp_away = away[(1 - player) as usize];
             ensure!(
                 my_away.max(opp_away) <= MAX_AWAY,
                 "PureTD cannot evaluate {my_away}-away vs {opp_away}-away (supported up to {MAX_AWAY}-away per player)"
             );
-            let cube_owner = match owner_raw {
-                3 => MatchCubeOwner::Centered,
-                o if o == player => MatchCubeOwner::Mine,
-                o if o == 1 - player => MatchCubeOwner::Theirs,
-                _ => bail!("Invalid cube owner"),
-            };
-            let cube_u8 = u8::try_from(cube_val.min(64)).unwrap_or(64);
-            let crawford = id.get(Field::CRAWFORD) == 1
-                && (my_away == 1 || opp_away == 1)
-                && cube_val == 1
-                && cube_owner == MatchCubeOwner::Centered;
-            Scoring::Match {
+            Ok(Scoring::Match {
                 ctx: MatchContext {
                     my_away: my_away as u8,
                     opp_away: opp_away as u8,
-                    cube_value: cube_u8,
-                    cube_owner,
+                    cube_value: cube.value.min(64) as u8,
+                    cube_owner: match cube.owner {
+                        None => MatchCubeOwner::Centered,
+                        Some(owner) if owner == player => MatchCubeOwner::Mine,
+                        Some(_) => MatchCubeOwner::Theirs,
+                    },
                     crawford,
                 },
-            }
-        };
-
-        let dice = match (id.get(Field::DIE_0), id.get(Field::DIE_1)) {
-            (0, 0) => None,
-            (d1 @ 1..=6, d2 @ 1..=6) => Some((d1, d2)),
-            _ => bail!("Invalid Match ID dice"),
-        };
-
-        Ok(Self {
-            absolute,
-            board,
-            player,
-            dice,
-            scoring,
-            can_double: id.can_double(player),
-        })
+            })
+        }
     }
-}
-
-struct Scored {
-    candidate: Candidate,
-    after: [i32; 26],
-}
-
-fn ranked(mut scored: Vec<Scored>) -> Vec<Candidate> {
-    scored
-        .iter_mut()
-        .enumerate()
-        .for_each(|(i, s)| s.candidate.rank = i as i32 + 1);
-    scored.into_iter().map(|s| s.candidate).collect()
 }
 
 /// Evaluate a single successor board `after` (opponent's turn) from the mover's
@@ -650,7 +572,7 @@ fn evaluate_successor(
     let mut sc_p5 = loaded.prob5_match.new_scratch();
     let probs = successor_probabilities(&loaded.prob5_match, after, &mut sc_p5)?;
 
-    let equity = match turn.scoring {
+    let equity = match turn.position.scoring {
         Scoring::Money { cube } => {
             if after.is_game_over() {
                 let gr = after.game_result();
@@ -706,14 +628,6 @@ fn evaluate_successor(
     Ok((equity, probs))
 }
 
-/// The bot's cube actions in a position: whether the player on roll doubles
-/// (not "too good") and whether the opponent takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PureTdCubeChoice {
-    pub double: bool,
-    pub take: bool,
-}
-
 /// PureTD ranks match plays by depth first, then equity. A screened move
 /// retains its earlier score. Even at 4-ply, checker search caps at 3-ply.
 fn checker_plays(
@@ -731,7 +645,7 @@ fn checker_plays(
     let cancel = puretd_search::CancelToken::new();
 
     let mut out = Vec::new();
-    match turn.scoring {
+    match turn.position.scoring {
         Scoring::Money { cube } => {
             let (eng, cube_arg) = if cubeful {
                 (&loaded.cubeful_money, Some(cube))
@@ -740,7 +654,7 @@ fn checker_plays(
             };
             let moves = if checker_depth == 2 {
                 eng.analyze_moves_streaming(
-                    &turn.board,
+                    &turn.position.board,
                     dice,
                     cube_arg,
                     preset_2ply,
@@ -750,7 +664,7 @@ fn checker_plays(
                 .map_err(search_err)?
             } else {
                 let mut sc = eng.new_scratch();
-                eng.analyze_moves(&turn.board, dice, cube_arg, checker_depth, &mut sc)
+                eng.analyze_moves(&turn.position.board, dice, cube_arg, checker_depth, &mut sc)
                     .map_err(search_err)?
             };
             for m in moves {
@@ -786,7 +700,7 @@ fn checker_plays(
             let met = eng.met();
             let moves = if checker_depth == 2 {
                 eng.analyze_match_moves_streaming(
-                    &turn.board,
+                    &turn.position.board,
                     dice,
                     ctx,
                     preset_2ply,
@@ -795,7 +709,7 @@ fn checker_plays(
                 )
                 .map_err(search_err)?
             } else {
-                eng.analyze_match_moves_at_depth(&turn.board, dice, ctx, checker_depth)
+                eng.analyze_match_moves_at_depth(&turn.position.board, dice, ctx, checker_depth)
                     .map_err(search_err)?
             };
             for m in moves {
@@ -823,7 +737,7 @@ fn checker_plays(
 
     if out.is_empty() {
         // Forced pass: turn switches to opponent with the board unchanged.
-        let passed = turn.board.switched_turn();
+        let passed = turn.position.board.switched_turn();
         let (equity, probs) = evaluate_successor(loaded, turn, &passed, checker_depth, cubeful)?;
         out.push(Scored {
             candidate: Candidate {
@@ -844,20 +758,19 @@ fn checker_plays(
 /// Cube equities from the doubler's view, normalized to the current cube (EMG in
 /// match play, where Double/Pass = `+1.0`).
 fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Result<CubeEquities> {
-    ensure!(turn.can_double, "The player on roll cannot double");
     let depth = puretd_plies(neondojo_plies)?;
     let cancel = puretd_search::CancelToken::new();
     let mut sc_p5 = loaded.prob5_match.new_scratch();
-    let probs = board_probabilities(&loaded.prob5_match, &turn.board, &mut sc_p5)?;
+    let probs = board_probabilities(&loaded.prob5_match, &turn.position.board, &mut sc_p5)?;
 
-    let (no_double, take, pass) = match turn.scoring {
+    let (no_double, take, pass) = match turn.position.scoring {
         Scoring::Money { cube } => {
             let ev = if depth == 3 {
                 let mut sc = loaded.cubeful_money.new_scratch();
                 loaded
                     .cubeful_money
                     .analyze_cube_preset(
-                        &turn.board,
+                        &turn.position.board,
                         cube,
                         AnalysisPreset::Analysis3PlyCube,
                         &mut sc,
@@ -867,7 +780,7 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
                 loaded
                     .cubeful_money
                     .analyze_cube_streaming(
-                        &turn.board,
+                        &turn.position.board,
                         cube,
                         AnalysisPreset::Analysis2Ply,
                         &cancel,
@@ -878,7 +791,7 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
                 let mut sc = loaded.cubeful_money.new_scratch();
                 loaded
                     .cubeful_money
-                    .analyze_cube(&turn.board, cube, depth, &mut sc)
+                    .analyze_cube(&turn.position.board, cube, depth, &mut sc)
                     .map_err(search_err)?
             };
             (ev.v_no_double, ev.v_double_take, ev.v_double_pass)
@@ -891,13 +804,13 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
             let dec = if depth == 3 {
                 loaded
                     .prob5_match
-                    .analyze_match_cube(&turn.board, ctx, AnalysisPreset::Analysis3PlyCube)
+                    .analyze_match_cube(&turn.position.board, ctx, AnalysisPreset::Analysis3PlyCube)
                     .map_err(search_err)?
             } else if depth == 2 {
                 loaded
                     .prob5_match
                     .analyze_match_cube_streaming(
-                        &turn.board,
+                        &turn.position.board,
                         ctx,
                         AnalysisPreset::Analysis2Ply,
                         &cancel,
@@ -907,7 +820,7 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
             } else {
                 loaded
                     .prob5_match
-                    .analyze_match_cube_at_depth(&turn.board, ctx, depth)
+                    .analyze_match_cube_at_depth(&turn.position.board, ctx, depth)
                     .map_err(search_err)?
             };
             let met = loaded.prob5_match.met();
@@ -933,22 +846,17 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
 }
 
 /// Cube decision for bot play (uses PureTD's exact money/match cube rules).
-fn cube_choice(
-    loaded: &LoadedPureTd,
-    turn: &Turn,
-    neondojo_plies: i32,
-) -> Result<PureTdCubeChoice> {
-    ensure!(turn.can_double, "The player on roll cannot double");
+fn cube_choice(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Result<CubeChoice> {
     let depth = puretd_plies(neondojo_plies)?;
     ensure!(depth <= 2, "PureTD bot cube play supports 1..=3 ply");
     let cancel = puretd_search::CancelToken::new();
-    match turn.scoring {
+    match turn.position.scoring {
         Scoring::Money { cube } => {
             let ev = if depth == 2 {
                 loaded
                     .cubeful_money
                     .analyze_cube_streaming(
-                        &turn.board,
+                        &turn.position.board,
                         cube,
                         AnalysisPreset::Play2Ply,
                         &cancel,
@@ -959,10 +867,10 @@ fn cube_choice(
                 let mut sc = loaded.cubeful_money.new_scratch();
                 loaded
                     .cubeful_money
-                    .analyze_cube(&turn.board, cube, depth, &mut sc)
+                    .analyze_cube(&turn.position.board, cube, depth, &mut sc)
                     .map_err(search_err)?
             };
-            Ok(PureTdCubeChoice {
+            Ok(CubeChoice {
                 double: ev.should_double,
                 take: ev.should_take,
             })
@@ -976,7 +884,7 @@ fn cube_choice(
                 loaded
                     .prob5_match
                     .analyze_match_cube_streaming(
-                        &turn.board,
+                        &turn.position.board,
                         ctx,
                         AnalysisPreset::Play2Ply,
                         &cancel,
@@ -986,69 +894,15 @@ fn cube_choice(
             } else {
                 loaded
                     .prob5_match
-                    .analyze_match_cube_at_depth(&turn.board, ctx, depth)
+                    .analyze_match_cube_at_depth(&turn.position.board, ctx, depth)
                     .map_err(search_err)?
             };
-            Ok(PureTdCubeChoice {
+            Ok(CubeChoice {
                 double: dec.offer_double,
                 take: dec.take,
             })
         }
     }
-}
-
-/// Resignation value of `level` (1 single, 2 gammon, 3 backgammon) from
-/// `turn.player`'s perspective in NeonDojo's equity units (per cube value in
-/// money play, EMG at the current cube in match play).
-fn resignation_value(turn: &Turn, resigner: i32, level: i32, met: &MatchEquityTable) -> f64 {
-    match turn.scoring {
-        Scoring::Money { cube } => {
-            let sign = if turn.player == resigner { -1.0 } else { 1.0 };
-            let points = if cube.jacoby && cube.owner == CubeOwner::Centered {
-                1
-            } else {
-                level
-            };
-            sign * f64::from(points)
-        }
-        Scoring::Match { ctx } => {
-            let mwc = if turn.player == resigner {
-                ctx.terminal_loss_mwc(level, met)
-            } else {
-                ctx.terminal_win_mwc(level, met)
-            };
-            match_mwc_to_emg(mwc, &ctx, met)
-        }
-    }
-}
-
-fn path_notation(turn: &Turn, after: [i32; 26]) -> Option<String> {
-    let (d1, d2) = turn.dice?;
-    let path = crate::backgammon::checker_paths(&turn.absolute, turn.player, [d1, d2])
-        .ok()?
-        .into_iter()
-        .find(|path| path.board == after)?;
-    let mut local = crate::backgammon::local_board(&turn.absolute, turn.player);
-    let parts: Vec<String> = path
-        .steps
-        .iter()
-        .map(|&(from, to, _)| {
-            let hit = (1..25).contains(&to) && local[to] == -1;
-            local[from] -= 1;
-            if to > 0 {
-                if hit {
-                    local[to] = 0;
-                }
-                local[to] += 1;
-            }
-            crate::backgammon::notation::format_step(from, to, hit)
-        })
-        .collect();
-    Some(if parts.is_empty() {
-        "Cannot move".into()
-    } else {
-        parts.join(" ")
-    })
 }
 
 /// Match review and practice grade one board. Live feedback compares every
@@ -1091,11 +945,7 @@ fn graded_plays(
     if let Some(after) = played
         && !scored.iter().any(|s| s.after == after)
     {
-        let notation = if after == turn.absolute {
-            "Cannot move".into()
-        } else {
-            path_notation(turn, after).context("The played board is not a legal play")?
-        };
+        let notation = turn.notation_to(after)?;
         let (equity, probs) = evaluate(&after)?;
         scored.push(Scored {
             candidate: Candidate {
@@ -1121,526 +971,181 @@ fn graded_plays(
     Ok(scored)
 }
 
-/// Break exact equity ties in favor of the played move.
-fn with_played(
+/// The equity of playing on before the roll, with the cube when `cubeful`.
+fn before_roll(
     loaded: &LoadedPureTd,
     turn: &Turn,
     neondojo_plies: i32,
     cubeful: bool,
-    after: [i32; 26],
-) -> Result<(Vec<Candidate>, usize)> {
-    let mut scored = graded_plays(loaded, turn, neondojo_plies, cubeful, Some(after))?;
-    let mut played = scored
-        .iter()
-        .position(|s| s.after == after)
-        .context("PureTD omitted the played checker move")?;
-    if played > 0 && scored[played].candidate.equity == scored[0].candidate.equity {
-        scored[..=played].rotate_right(1);
-        played = 0;
-    }
-    Ok((ranked(scored), played))
-}
-
-pub(crate) struct PureTdLegalPlay {
-    pub after: [i32; 26],
-    pub equity: f64,
-    pub probabilities: Vec<f64>,
-}
-
-/// PureTD engine bound to an immutable [`PureTdSnapshot`].
-#[derive(Clone, Debug)]
-pub struct PureTdEngine {
-    snapshot: PureTdSnapshot,
-}
-
-impl PureTdEngine {
-    pub fn new(snapshot: PureTdSnapshot) -> Self {
-        Self { snapshot }
-    }
-
-    pub fn snapshot(&self) -> &PureTdSnapshot {
-        &self.snapshot
-    }
-
-    pub fn version(&self) -> String {
-        self.snapshot.name()
-    }
-
-    pub fn home(&self) -> &str {
-        &self.snapshot.puretd_home
-    }
-
-    /// Same installation valuing checker plays without the doubling cube.
-    pub(crate) fn for_cubeless_checker(mut self) -> Self {
-        self.snapshot.cubeless = true;
-        self
-    }
-
-    pub(crate) fn check_depth(plies: i32) -> Result<i32> {
-        ensure!(
-            super::EngineId::PureTd.depths("analysis").contains(&plies),
-            "PureTD does not analyse at {plies}-ply"
-        );
-        let _ = puretd_plies(plies)?;
-        Ok(plies)
-    }
-
-    pub(crate) fn check_play_depth(plies: i32) -> Result<i32> {
-        ensure!(
-            super::EngineId::PureTd.depths("play").contains(&plies),
-            "PureTD does not play at {plies}-ply"
-        );
-        let _ = puretd_plies(plies)?;
-        Ok(plies)
-    }
-
-    async fn run<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&LoadedPureTd) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        let snapshot = self.snapshot.clone();
-        tokio::task::spawn_blocking(move || {
-            let loaded = load(&snapshot)?;
-            work(&loaded)
-        })
-        .await
-        .context("PureTD evaluation stopped")?
-    }
-
-    /// Installation check: saved files load with matching fingerprint and pass
-    /// a real opening-position evaluation.
-    pub async fn verify(&self) -> Result<String> {
-        self.run(check_evaluation).await?;
-        Ok(self.version())
-    }
-
-    pub async fn analyze(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        dice: Option<[i32; 2]>,
-    ) -> Result<Analysis> {
-        Self::check_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        let dice = dice
-            .map(|[d1, d2]| (d1, d2))
-            .or(turn.dice)
-            .context("PureTD needs the dice to analyse checker plays")?;
-        ensure!(
-            (1..=6).contains(&dice.0) && (1..=6).contains(&dice.1),
-            "Invalid dice"
-        );
-        let cubeful = !self.snapshot.cubeless;
-        let scored = self
-            .run(move |loaded| {
-                checker_plays(
-                    loaded,
-                    &turn,
-                    dice,
-                    plies,
-                    cubeful,
-                    AnalysisPreset::Analysis2Ply,
-                )
-            })
-            .await?;
-        Ok(Analysis {
-            engine: self.version(),
-            plies,
-            cube_enabled: Some(cubeful),
-            candidates: ranked(scored),
-        })
-    }
-
-    pub async fn analyze_rolls<F>(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        rolls: &[[i32; 2]],
-        mut evaluated: impl FnMut(usize) -> F,
-    ) -> Result<Vec<Analysis>>
-    where
-        F: std::future::Future<Output = Result<()>>,
-    {
-        Self::check_depth(plies)?;
-        let mut analyses = Vec::with_capacity(rolls.len());
-        for &dice in rolls {
-            analyses.push(
-                self.analyze(position_id, match_id, plies, Some(dice))
-                    .await?,
-            );
-            evaluated(analyses.len()).await?;
-        }
-        Ok(analyses)
-    }
-
-    pub async fn analyze_checker_choices(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        forced_pass: bool,
-    ) -> Result<Analysis> {
-        let result = self.analyze(position_id, match_id, plies, None).await?;
-        ensure!(
-            !forced_pass
-                || result.candidates.len() == 1 && result.candidates[0].notation == "Cannot move",
-            "Expected a forced pass but PureTD returned playable moves"
-        );
-        Ok(result)
-    }
-
-    pub(crate) async fn legal_plays(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<Vec<PureTdLegalPlay>> {
-        Self::check_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        let dice = turn
-            .dice
-            .context("PureTD needs the dice to analyse checker plays")?;
-        ensure!(
-            (1..=6).contains(&dice.0) && (1..=6).contains(&dice.1),
-            "Invalid dice"
-        );
-        let cubeful = !self.snapshot.cubeless;
-        let scored = self
-            .run(move |loaded| graded_plays(loaded, &turn, plies, cubeful, None))
-            .await?;
-        Ok(scored
-            .into_iter()
-            .map(|s| PureTdLegalPlay {
-                after: s.after,
-                equity: s.candidate.equity,
-                probabilities: s.candidate.probabilities,
-            })
-            .collect())
-    }
-
-    /// Best legal checker play for bot play, returning its resulting absolute
-    /// board (or `None` on a forced pass).
-    pub(crate) async fn choose_checker(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<Option<[i32; 26]>> {
-        Self::check_play_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        let dice = turn.dice.context("PureTD needs the dice to play")?;
-        ensure!(
-            (1..=6).contains(&dice.0) && (1..=6).contains(&dice.1),
-            "Invalid dice"
-        );
-        let cubeful = !self.snapshot.cubeless;
-        self.run(move |loaded| {
-            let scored = checker_plays(
-                loaded,
-                &turn,
-                dice,
-                plies,
-                cubeful,
-                AnalysisPreset::Play2Ply,
-            )?;
-            Ok(scored
-                .first()
-                .filter(|best| best.candidate.path.is_some())
-                .map(|best| best.after))
-        })
-        .await
-    }
-
-    /// Bot cube decision before the roll (and while a double awaits response).
-    pub(crate) async fn choose_cube(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<PureTdCubeChoice> {
-        Self::check_play_depth(plies)?;
-        ensure!(
-            !self.snapshot.cubeless,
-            "A cubeless PureTD profile has no cube decisions"
-        );
-        let turn = Turn::decode(position_id, match_id)?;
-        ensure!(turn.can_double, "The player on roll cannot double");
-        self.run(move |loaded| cube_choice(loaded, &turn, plies))
-            .await
-    }
-
-    /// Whether the bot (`resigner`'s opponent) accepts a resignation of `level`
-    /// (1 single, 2 gammon, 3 backgammon) at `plies`.
-    pub(crate) async fn accepts_resignation(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        resigner: i32,
-        level: i32,
-    ) -> Result<bool> {
-        Self::check_play_depth(plies)?;
-        ensure!((1..=3).contains(&level), "Invalid resignation level");
-        ensure!(matches!(resigner, 0 | 1), "Invalid resigning player");
-        let id = MatchId::decode(match_id).context("Invalid GNUbg Match ID")?;
-        ensure!(
-            id.get(Field::DOUBLED) == 0,
-            "Cannot resign with cube response pending"
-        );
-        let turn = Turn::decode(position_id, match_id)?;
-        let depth = puretd_plies(plies)?;
-        let cubeful = !self.snapshot.cubeless;
-        self.run(move |loaded| {
-            let playing_on = match turn.dice {
-                Some(dice) => {
-                    checker_plays(
-                        loaded,
-                        &turn,
-                        dice,
-                        plies,
-                        cubeful,
-                        AnalysisPreset::Play2Ply,
-                    )?[0]
-                        .candidate
-                        .equity
-                }
-                None => match turn.scoring {
-                    Scoring::Money { cube } => {
-                        if cubeful {
-                            let mut sc = loaded.cubeful_money.new_scratch();
-                            loaded
-                                .cubeful_money
-                                .eval_pre_cube(&turn.board, Some(cube), depth, &mut sc)
-                                .map_err(search_err)?
-                        } else {
-                            let mut sc = loaded.prob5_cubeless.new_scratch();
-                            loaded
-                                .prob5_cubeless
-                                .eval_pre_cube(&turn.board, None, depth, &mut sc)
-                                .map_err(search_err)?
-                        }
-                    }
-                    Scoring::Match { ctx } => {
-                        let eng = if cubeful {
-                            &loaded.prob5_match
-                        } else {
-                            &loaded.prob5_cubeless
-                        };
-                        let mwc = eng
-                            .eval_match_pre_cube(&turn.board, ctx, depth)
-                            .map_err(search_err)?;
-                        match_mwc_to_emg(mwc, &ctx, eng.met())
-                    }
-                },
-            };
-            let resigned = resignation_value(&turn, resigner, level, loaded.prob5_match.met());
-            Ok(if turn.player == resigner {
-                resigned <= playing_on
+) -> Result<f64> {
+    let depth = puretd_plies(neondojo_plies)?;
+    let board = &turn.position.board;
+    match turn.position.scoring {
+        Scoring::Money { cube } => {
+            let (eng, cube) = if cubeful {
+                (&loaded.cubeful_money, Some(cube))
             } else {
-                resigned >= playing_on
-            })
-        })
-        .await
-    }
-
-    pub(crate) async fn cube_equities(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<(String, i32, CubeEquities)> {
-        Self::check_depth(plies)?;
-        ensure!(
-            !self.snapshot.cubeless,
-            "A cubeless PureTD profile has no cube decisions"
-        );
-        let turn = Turn::decode(position_id, match_id)?;
-        let equities = self
-            .run(move |loaded| cube_equities(loaded, &turn, plies))
-            .await?;
-        Ok((self.version(), plies, equities))
-    }
-
-    pub async fn analyze_game(&self, sgf: &str, game_no: i32, plies: i32) -> Result<AnalyzedGame> {
-        self.analyze_game_with_limit(sgf, game_no, plies, Some(super::GAME_TIMEOUT))
-            .await
-    }
-
-    pub async fn analyze_game_with_limit(
-        &self,
-        sgf: &str,
-        game_no: i32,
-        plies: i32,
-        limit: Option<Duration>,
-    ) -> Result<AnalyzedGame> {
-        let source = sgf.to_owned();
-        let replay = tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
-        self.analyze_prepared_game(&replay, game_no, plies, limit)
-            .await
-    }
-
-    pub(crate) async fn analyze_prepared_game(
-        &self,
-        replay: &PreparedMatch,
-        game_no: i32,
-        plies: i32,
-        limit: Option<Duration>,
-    ) -> Result<AnalyzedGame> {
-        Self::check_depth(plies)?;
-        let game = replay.game(game_no)?;
-        let cube_enabled = game.cube_rule.native_cube_enabled()?;
-        ensure!(
-            !(cube_enabled && self.snapshot.cubeless),
-            "Cubeless profile cannot analyze a cube-enabled game"
-        );
-        let work = self.game(game, plies, cube_enabled);
-        match limit {
-            Some(limit) => tokio::time::timeout(limit, work)
-                .await
-                .context("PureTD game analysis timed out")?,
-            None => work.await,
-        }
-    }
-
-    async fn game(
-        &self,
-        game: &PreparedGame,
-        plies: i32,
-        cube_enabled: bool,
-    ) -> Result<AnalyzedGame> {
-        let mut decisions = Vec::new();
-        let mut checkers = 0;
-        for event in &game.events {
-            if event.kind == "resign" {
-                continue;
-            }
-            let checker = event.kind == "checker";
-            let needs_cube = if checker {
-                requires_cube_analysis(game.position(event)?)?
-            } else {
-                ensure!(cube_enabled, "Unexpected cube action in cubeless game");
-                true
+                (&loaded.prob5_cubeless, None)
             };
-            if needs_cube {
-                let turn = Turn::decode(&event.position_id, &event.match_id)?;
-                let played = if checker {
-                    "no double".into()
-                } else {
-                    event.notation.to_ascii_lowercase()
-                };
-                if !checker && !turn.can_double {
-                    // A recorded double with a dead cube: importers keep it,
-                    // and PureTD's match cube model offers no double there.
-                    // The double and its answer stay unevaluated and the game
-                    // partial. Importers reject every other double
-                    // `can_double` refuses (the Crawford game, the opponent's
-                    // cube).
-                    decisions.push(unavailable_decision(event.player, "cube", &played));
-                    continue;
-                }
-                let cube = self
-                    .run(move |loaded| cube_equities(loaded, &turn, plies))
-                    .await?;
-                let response = matches!(played.as_str(), "take" | "drop");
-                let sign = if response { -1.0 } else { 1.0 };
-                let mut result = evaluated_cube_decision(
-                    event.player,
-                    &played,
-                    sign * cube.no_double,
-                    sign * cube.take,
-                    sign * cube.pass,
-                )?;
-                if let Some(evaluation) = &mut result.cube_evaluation {
-                    evaluation.probabilities = if response {
-                        cube.probabilities.map(crate::engine::flip_probabilities)
-                    } else {
-                        cube.probabilities
-                    };
-                }
-                if checker {
-                    result.checker_no = event.checker_ply;
-                }
-                decisions.push(result);
-            }
-            if checker {
-                checkers += 1;
-                decisions.push(self.checker_decision(event, plies, cube_enabled).await?);
-            }
+            let mut sc = eng.new_scratch();
+            eng.eval_pre_cube(board, cube, depth, &mut sc)
+                .map_err(search_err)
         }
-        ensure!(
-            checkers == game.positions.len(),
-            "Incomplete PureTD game coverage"
-        );
-        game.analyzed(self.version(), decisions)
+        Scoring::Match { ctx } => {
+            let eng = if cubeful {
+                &loaded.prob5_match
+            } else {
+                &loaded.prob5_cubeless
+            };
+            let mwc = eng
+                .eval_match_pre_cube(board, ctx, depth)
+                .map_err(search_err)?;
+            Ok(match_mwc_to_emg(mwc, &ctx, eng.met()))
+        }
+    }
+}
+
+impl Backend for PureTdSnapshot {
+    const ENGINE: super::EngineId = super::EngineId::PureTd;
+    type Position = Position;
+    type Loaded = LoadedPureTd;
+
+    fn version(&self) -> String {
+        self.name()
     }
 
-    async fn checker_decision(
+    fn home(&self) -> &str {
+        &self.puretd_home
+    }
+
+    fn cubeless(&self) -> bool {
+        self.cubeless
+    }
+
+    fn without_cube(self) -> Self {
+        Self {
+            cubeless: true,
+            ..self
+        }
+    }
+
+    fn load(&self) -> Result<Arc<LoadedPureTd>> {
+        load(self)
+    }
+
+    fn check_evaluation(loaded: &LoadedPureTd) -> Result<()> {
+        check_evaluation(loaded)
+    }
+
+    fn position(absolute: &[i32; 26], player: i32, cube: Cube, stake: Stake) -> Result<Position> {
+        Ok(Position {
+            board: board_from_absolute(absolute, player)?,
+            scoring: scoring(player, cube, stake)?,
+        })
+    }
+
+    fn checker_plays(
         &self,
-        event: &crate::import::sgf::SourceMove,
+        loaded: &LoadedPureTd,
+        turn: &Turn,
+        dice: (i32, i32),
         plies: i32,
         cubeful: bool,
-    ) -> Result<crate::match_analysis::Decision> {
-        let after: [i32; 26] = event
-            .after_board
-            .as_slice()
-            .try_into()
-            .context("Invalid played board")?;
-        let mut turn = Turn::decode(&event.position_id, &event.match_id)?;
-        let [d1, d2] = event.dice;
-        turn.dice = Some((d1, d2));
-        let (candidates, played_index) = self
-            .run(move |loaded| with_played(loaded, &turn, plies, cubeful, after))
-            .await?;
-        let forced = event.board == event.after_board;
-        let best = &candidates[0];
-        let played = &candidates[played_index];
-        let mut result = decision(
-            event.player,
-            "checker",
-            &event.notation,
-            &best.notation,
-            (!forced).then_some((played.equity, best.equity)),
-        );
-        result.checker_no = event.checker_ply;
-        result.dice = Some(event.dice);
-        if !forced {
-            result.checker_candidates = candidates;
-        }
-        Ok(result)
+    ) -> Result<Vec<Scored>> {
+        let preset = AnalysisPreset::Analysis2Ply;
+        checker_plays(loaded, turn, dice, plies, cubeful, preset)
     }
 
-    /// Checker plays for the dice in the Match ID, best first, with the play
-    /// leading to `after` included (for practice answer grading).
-    pub(crate) async fn analyze_played(
+    fn plays_including(
         &self,
-        position_id: &str,
-        match_id: &str,
+        loaded: &LoadedPureTd,
+        turn: &Turn,
         plies: i32,
+        cubeful: bool,
         after: [i32; 26],
-    ) -> Result<(Analysis, usize)> {
-        Self::check_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        ensure!(
-            turn.dice.is_some(),
-            "PureTD needs the dice to analyse checker plays"
-        );
-        let cubeful = !self.snapshot.cubeless;
-        let (candidates, played) = self
-            .run(move |loaded| with_played(loaded, &turn, plies, cubeful, after))
-            .await?;
-        Ok((
-            Analysis {
-                engine: self.version(),
-                plies,
-                cube_enabled: Some(cubeful),
-                candidates,
-            },
-            played,
-        ))
+    ) -> Result<Vec<Scored>> {
+        graded_plays(loaded, turn, plies, cubeful, Some(after))
     }
 
+    fn legal_plays(
+        &self,
+        loaded: &LoadedPureTd,
+        turn: &Turn,
+        _dice: (i32, i32),
+        plies: i32,
+        cubeful: bool,
+    ) -> Result<Vec<LegalPlay>> {
+        let plays = graded_plays(loaded, turn, plies, cubeful, None)?;
+        Ok(plays.into_iter().map(LegalPlay::from).collect())
+    }
+
+    fn cube_equities(
+        &self,
+        loaded: &LoadedPureTd,
+        turn: &Turn,
+        plies: i32,
+    ) -> Result<CubeEquities> {
+        cube_equities(loaded, turn, plies)
+    }
+
+    fn choose_checker(
+        &self,
+        loaded: &LoadedPureTd,
+        turn: &Turn,
+        dice: (i32, i32),
+        plies: i32,
+        cubeful: bool,
+    ) -> Result<Option<[i32; 26]>> {
+        let preset = AnalysisPreset::Play2Ply;
+        let plays = checker_plays(loaded, turn, dice, plies, cubeful, preset)?;
+        Ok(plays
+            .first()
+            .filter(|best| best.candidate.path.is_some())
+            .map(|best| best.after))
+    }
+
+    fn choose_cube(&self, loaded: &LoadedPureTd, turn: &Turn, plies: i32) -> Result<CubeChoice> {
+        cube_choice(loaded, turn, plies)
+    }
+
+    fn playing_on(
+        &self,
+        loaded: &LoadedPureTd,
+        turn: &Turn,
+        plies: i32,
+        cubeful: bool,
+    ) -> Result<f64> {
+        let Some(dice) = turn.dice else {
+            return before_roll(loaded, turn, plies, cubeful);
+        };
+        let preset = AnalysisPreset::Play2Ply;
+        let plays = checker_plays(loaded, turn, dice, plies, cubeful, preset)?;
+        Ok(plays[0].candidate.equity)
+    }
+
+    fn match_resignation(
+        loaded: &LoadedPureTd,
+        turn: &Turn,
+        resigner: i32,
+        level: i32,
+    ) -> Result<f64> {
+        let Scoring::Match { ctx } = turn.position.scoring else {
+            bail!("PureTD has no match equity in money play");
+        };
+        let met = loaded.prob5_match.met();
+        let mwc = if turn.player == resigner {
+            ctx.terminal_loss_mwc(level, met)
+        } else {
+            ctx.terminal_win_mwc(level, met)
+        };
+        Ok(match_mwc_to_emg(mwc, &ctx, met))
+    }
+}
+
+/// PureTD bound to an immutable [`PureTdSnapshot`].
+pub type PureTdEngine = InProcessEngine<PureTdSnapshot>;
+
+impl PureTdEngine {
     /// Physical core count used by PureTD's all-core rollout worker pool
     /// (e.g. 14 on M4 Pro: 10P + 4E, 0-ULP bit-identical to 1 thread).
     pub(crate) fn rollout_threads() -> u32 {
@@ -1700,7 +1205,7 @@ impl PureTdEngine {
                 "A PureTD rollout compares different plays"
             );
             let mut legal = vec![Play::default(); MAX_PLAYS];
-            let n = get_legal_plays(&turn.board, d1, d2, &mut legal);
+            let n = get_legal_plays(&turn.position.board, d1, d2, &mut legal);
             legal.truncate(n);
             targets
                 .iter()
@@ -1727,7 +1232,7 @@ impl PureTdEngine {
             playout_plies,
             stratified: true,
             seed: u64::from(request.seed),
-            threads: (self.snapshot.threads as usize).max(1),
+            threads: (self.snapshot().threads as usize).max(1),
             disable_playout_bearoff: false,
         };
         config.validate().map_err(search_err)?;
@@ -1741,7 +1246,7 @@ impl PureTdEngine {
         let work = self.run({
             let cancel = cancel.clone();
             let completed = Arc::clone(&completed);
-            move |loaded| {
+            move |_, loaded| {
                 rolled_out(
                     loaded,
                     &turn,
@@ -1838,11 +1343,11 @@ fn rolled_out(
         };
 
     let (lines, gap_error) = if candidates.is_empty() {
-        match turn.scoring {
+        match turn.position.scoring {
             Scoring::Money { cube } => {
                 let res = loaded
                     .cubeful_money
-                    .rollout_cube(&turn.board, cube, config, cancel, |prog| {
+                    .rollout_cube(&turn.position.board, cube, config, cancel, |prog| {
                         completed.store(prog.completed_trials, Ordering::Relaxed);
                     })
                     .map_err(search_err)?;
@@ -1865,7 +1370,7 @@ fn rolled_out(
                 );
                 let res = loaded
                     .prob5_match
-                    .rollout_match_cube(&turn.board, ctx, config, cancel, |prog| {
+                    .rollout_match_cube(&turn.position.board, ctx, config, cancel, |prog| {
                         completed.store(prog.completed_trials, Ordering::Relaxed);
                     })
                     .map_err(search_err)?;
@@ -1884,7 +1389,7 @@ fn rolled_out(
             }
         }
     } else {
-        match turn.scoring {
+        match turn.position.scoring {
             Scoring::Money { cube } => {
                 let (eng, cube_arg) = if cubeful {
                     (&loaded.cubeful_money, Some(cube))
@@ -1892,9 +1397,16 @@ fn rolled_out(
                     (&loaded.prob5_cubeless, None)
                 };
                 let res = eng
-                    .rollout_moves(&turn.board, cube_arg, candidates, config, cancel, |prog| {
-                        completed.store(prog.completed_trials, Ordering::Relaxed);
-                    })
+                    .rollout_moves(
+                        &turn.position.board,
+                        cube_arg,
+                        candidates,
+                        config,
+                        cancel,
+                        |prog| {
+                            completed.store(prog.completed_trials, Ordering::Relaxed);
+                        },
+                    )
                     .map_err(search_err)?;
                 ensure!(
                     !res.cancelled && res.completed_trials == config.trials,
@@ -1912,9 +1424,16 @@ fn rolled_out(
                     &loaded.prob5_cubeless
                 };
                 let res = eng
-                    .rollout_match_moves(&turn.board, ctx, candidates, config, cancel, |prog| {
-                        completed.store(prog.completed_trials, Ordering::Relaxed);
-                    })
+                    .rollout_match_moves(
+                        &turn.position.board,
+                        ctx,
+                        candidates,
+                        config,
+                        cancel,
+                        |prog| {
+                            completed.store(prog.completed_trials, Ordering::Relaxed);
+                        },
+                    )
                     .map_err(search_err)?;
                 ensure!(
                     !res.cancelled && res.completed_trials == config.trials,
@@ -1977,6 +1496,7 @@ fn order_candidate_stats(
 
 #[cfg(test)]
 mod tests {
+    use super::super::replay::PreparedMatch;
     use super::*;
     use crate::backgammon::ids;
 
@@ -2044,7 +1564,7 @@ mod tests {
         let money = Turn::decode(&pid, &money_mid).unwrap();
         assert_eq!(money.dice, Some((3, 1)));
         assert!(matches!(
-            money.scoring,
+            money.position.scoring,
             Scoring::Money {
                 cube: CubeState {
                     owner: CubeOwner::Centered,
@@ -2059,7 +1579,7 @@ mod tests {
         let m = Turn::decode(&pid_b, &match_mid).unwrap();
         assert_eq!(m.player, 1);
         assert_eq!(m.dice, Some((6, 5)));
-        match m.scoring {
+        match m.position.scoring {
             Scoring::Match { ctx } => {
                 assert_eq!(ctx.my_away, 3);
                 assert_eq!(ctx.opp_away, 5);
@@ -2119,7 +1639,7 @@ mod tests {
         let after = screened.after;
         // Independent reference: search every root move, keeping the same
         // reply filter as the streaming search.
-        let Scoring::Match { ctx } = turn.scoring else {
+        let Scoring::Match { ctx } = turn.position.scoring else {
             panic!("expected match play");
         };
         let eng = &loaded.prob5_match;
@@ -2129,7 +1649,7 @@ mod tests {
             .with_met(Arc::clone(eng.met()))
             .with_config(config)
             .unwrap()
-            .analyze_match_moves_at_depth(&turn.board, (3, 1), ctx, 2)
+            .analyze_match_moves_at_depth(&turn.position.board, (3, 1), ctx, 2)
             .unwrap();
         let expected = reference
             .iter()

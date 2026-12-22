@@ -206,6 +206,18 @@ pub struct NeonGammonCubeEvaluation {
     pub probabilities: Vec<f64>,
 }
 
+impl From<NeonGammonCubeEvaluation> for crate::engine::CubeEquities {
+    fn from(cube: NeonGammonCubeEvaluation) -> Self {
+        Self {
+            jacoby_cash: cube.jacoby_cash,
+            no_double: cube.no_double,
+            take: cube.take,
+            pass: cube.pass,
+            probabilities: cube.probabilities.as_slice().try_into().ok(),
+        }
+    }
+}
+
 /// Equities used for play in the doubler's perspective.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NeonGammonCubeDecision {

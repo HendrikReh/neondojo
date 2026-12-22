@@ -19,6 +19,36 @@ pub fn format_step(from: usize, to: usize, hit: bool) -> String {
     )
 }
 
+/// Formats a checker play by `player` from the absolute `board`, marking hits.
+/// `steps` are mover-relative `(from, to)` points in playing order; none is
+/// "Cannot move".
+pub fn format_play(
+    board: &[i32; 26],
+    player: i32,
+    steps: impl IntoIterator<Item = (usize, usize)>,
+) -> String {
+    let mut local = super::local_board(board, player);
+    let parts: Vec<String> = steps
+        .into_iter()
+        .map(|(from, to)| {
+            let hit = (1..25).contains(&to) && local[to] == -1;
+            local[from] -= 1;
+            if to > 0 {
+                if hit {
+                    local[to] = 0;
+                }
+                local[to] += 1;
+            }
+            format_step(from, to, hit)
+        })
+        .collect();
+    if parts.is_empty() {
+        "Cannot move".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
 /// Parses mover-relative checker notation such as `"24/20 13/8"`,
 /// `"bar/22* 6/4(2)"`, `"13/7/5"`, or `"Cannot move"` into `(from, to)` runs
 /// (`25` = bar, `0` = off). Rejects empty, overlong (>160 bytes), or >4-run
@@ -94,5 +124,20 @@ mod tests {
         assert_eq!(parse_steps(""), None);
         assert_eq!(parse_steps("6/5(5)"), None);
         assert_eq!(parse_steps("25/20"), None);
+    }
+
+    #[test]
+    fn plays_mark_hits_for_both_players() {
+        // White on roll, a Black blot on White's 20-point.
+        let mut board = crate::backgammon::initial_board();
+        board[20] = -1;
+        board[19] = -4;
+        assert_eq!(format_play(&board, 0, [(24, 20), (13, 11)]), "24/20* 13/11");
+        // Only the first checker to arrive hits.
+        assert_eq!(format_play(&board, 0, [(24, 20), (24, 20)]), "24/20* 24/20");
+        assert_eq!(format_play(&board, 0, []), "Cannot move");
+        let mirrored = crate::backgammon::local_board(&board, 1);
+        assert_eq!(format_play(&mirrored, 1, [(24, 20)]), "24/20*");
+        assert_eq!(format_play(&mirrored, 1, [(6, 0)]), "6/off");
     }
 }

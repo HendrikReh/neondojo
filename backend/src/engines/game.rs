@@ -4,33 +4,82 @@ use super::{
     process::CubeRequest,
     replay::{PreparedGame, PreparedMatch},
 };
+use crate::engine::CubeEquities;
+use crate::import::sgf::SourceMove;
 use crate::match_analysis::{
-    AnalyzedGame, decision, evaluated_cube_decision_with_cash, requires_cube_analysis,
+    AnalyzedGame, Decision, decision, evaluated_cube_decision_with_cash, requires_cube_analysis,
 };
 use anyhow::{Context, Result, ensure};
 use std::time::Duration;
 
 pub(crate) const GAME_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// On an exact 0.0 equity-loss tie, promote the played candidate to rank 1 so
-/// `decision.best` and `checker_candidates[0]` agree with the player's tied move.
-fn promote_tied_played(
-    candidates: &mut [super::NeonGammonCheckerCandidate],
-    after: [i32; 26],
-) -> Result<(usize, usize)> {
-    let best_equity = candidates
-        .first()
-        .context("NeonGammon omitted best checker move")?
-        .equity;
-    let mut played_index = candidates
-        .iter()
-        .position(|candidate| candidate.board == after)
-        .context("NeonGammon omitted played checker move")?;
-    if played_index > 0 && candidates[played_index].equity == best_equity {
-        candidates[..=played_index].rotate_right(1);
-        played_index = 0;
+/// The index of the played move among `plays` (best first). On an exact tie
+/// with the best, the played move ranks first, so that `decision.best` and the
+/// first candidate agree with the player's move.
+pub(super) fn promote_tied_played<T>(
+    plays: &mut [T],
+    is_played: impl Fn(&T) -> bool,
+    equity: impl Fn(&T) -> f64,
+) -> Option<usize> {
+    let played = plays.iter().position(is_played)?;
+    if played > 0 && equity(&plays[played]) == equity(&plays[0]) {
+        plays[..=played].rotate_right(1);
+        return Some(0);
     }
-    Ok((0, played_index))
+    Some(played)
+}
+
+/// The recorded checker play graded by its `(played, best)` equities; a play
+/// that leaves the board unchanged is forced and stays ungraded.
+pub(super) fn checker_decision(event: &SourceMove, best: &str, equities: (f64, f64)) -> Decision {
+    let forced = event.board == event.after_board;
+    let mut result = decision(
+        event.player,
+        "checker",
+        &event.notation,
+        best,
+        (!forced).then_some(equities),
+    );
+    result.checker_no = event.checker_ply;
+    result.dice = Some(event.dice);
+    result
+}
+
+/// The cube action `event` records: a checker play implies no double.
+pub(super) fn cube_action(event: &SourceMove) -> String {
+    if event.kind == "checker" {
+        "no double".into()
+    } else {
+        event.notation.to_ascii_lowercase()
+    }
+}
+
+/// The recorded cube action graded by `cube`, which is from the doubler's
+/// view. The answer to a double takes the responder's view.
+pub(super) fn cube_decision(event: &SourceMove, cube: &CubeEquities) -> Result<Decision> {
+    let played = cube_action(event);
+    let response = matches!(played.as_str(), "take" | "drop");
+    let sign = if response { -1.0 } else { 1.0 };
+    let mut result = evaluated_cube_decision_with_cash(
+        event.player,
+        &played,
+        sign * cube.no_double,
+        sign * cube.take,
+        sign * cube.pass,
+        if response { None } else { cube.jacoby_cash },
+    )?;
+    if let Some(evaluation) = &mut result.cube_evaluation {
+        evaluation.probabilities = if response {
+            cube.probabilities.map(crate::engine::flip_probabilities)
+        } else {
+            cube.probabilities
+        };
+    }
+    if event.kind == "checker" {
+        result.checker_no = event.checker_ply;
+    }
+    Ok(result)
 }
 
 impl NeonGammonEngine {
@@ -46,8 +95,7 @@ impl NeonGammonEngine {
         plies: i32,
         limit: Option<Duration>,
     ) -> Result<AnalyzedGame> {
-        let source = sgf.to_owned();
-        let replay = tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
+        let replay = PreparedMatch::prepare(sgf.to_owned()).await?;
         self.analyze_prepared_game(&replay, game_no, plies, limit)
             .await
     }
@@ -157,53 +205,22 @@ impl NeonGammonEngine {
                     .next()
                     .context("Missing NeonGammon checker row")?;
                 let mut candidates = Self::absolute_candidates(row, player)?;
-                let (best_index, played_index) = promote_tied_played(&mut candidates, after)?;
-                let best = &candidates[best_index];
-                let played = &candidates[played_index];
-                let forced = event.board == event.after_board;
-                let mut result = decision(
-                    event.player,
-                    "checker",
-                    &event.notation,
-                    &best.notation,
-                    (!forced).then_some((played.equity, best.equity)),
-                );
-                result.checker_no = event.checker_ply;
-                result.dice = Some(event.dice);
-                if !forced {
+                let played = promote_tied_played(
+                    &mut candidates,
+                    |candidate| candidate.board == after,
+                    |candidate| candidate.equity,
+                )
+                .context("NeonGammon omitted played checker move")?;
+                let best = &candidates[0];
+                let equities = (candidates[played].equity, best.equity);
+                let mut result = checker_decision(event, &best.notation, equities);
+                if result.played_equity.is_some() {
                     result.checker_candidates = self.ranked_candidates(candidates);
                 }
                 decisions.push(result);
             } else {
                 let cube = cube_results.next().context("Missing NeonGammon cube row")?;
-                let played = if event.kind == "checker" {
-                    "no double".into()
-                } else {
-                    event.notation.to_ascii_lowercase()
-                };
-                let response = matches!(played.as_str(), "take" | "drop");
-                let sign = if response { -1.0 } else { 1.0 };
-                let mut result = evaluated_cube_decision_with_cash(
-                    event.player,
-                    &played,
-                    sign * cube.no_double,
-                    sign * cube.take,
-                    sign * cube.pass,
-                    if response { None } else { cube.jacoby_cash },
-                )?;
-                if let Some(evaluation) = &mut result.cube_evaluation {
-                    let probabilities: Option<[f64; 6]> =
-                        cube.probabilities.as_slice().try_into().ok();
-                    evaluation.probabilities = if response {
-                        probabilities.map(crate::engine::flip_probabilities)
-                    } else {
-                        probabilities
-                    };
-                }
-                if event.kind == "checker" {
-                    result.checker_no = event.checker_ply;
-                }
-                decisions.push(result);
+                decisions.push(cube_decision(event, &cube.into())?);
             }
         }
         game.analyzed(self.version.clone(), decisions)
@@ -238,14 +255,16 @@ mod tests {
             equity,
             probabilities: vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         };
+        let promote = |plays: &mut [super::super::NeonGammonCheckerCandidate], after| {
+            promote_tied_played(plays, |play| play.board == after, |play| play.equity)
+        };
 
         let mut tied = vec![
             make(hit, "3/1* 1/off", 1.0),
             make(bearoff, "3/off", 1.0),
             make(weaker, "3/2 2/1", 0.8),
         ];
-        let (best_index, played_index) = promote_tied_played(&mut tied, bearoff).unwrap();
-        assert_eq!((best_index, played_index), (0, 0));
+        assert_eq!(promote(&mut tied, bearoff), Some(0));
         assert_eq!(tied[0].notation, "3/off");
         assert_eq!(tied[1].notation, "3/1* 1/off");
         assert_eq!(tied[2].notation, "3/2 2/1");
@@ -256,8 +275,7 @@ mod tests {
             make(bearoff, "3/off", 1.0),
             make(weaker, "3/2 2/1", 0.8),
         ];
-        let (best_index, played_index) = promote_tied_played(&mut untied, weaker).unwrap();
-        assert_eq!((best_index, played_index), (0, 2));
+        assert_eq!(promote(&mut untied, weaker), Some(2));
         assert_eq!(untied[0].notation, "3/1* 1/off");
         assert_eq!(untied[2].notation, "3/2 2/1");
     }

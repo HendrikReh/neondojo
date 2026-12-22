@@ -8,13 +8,9 @@
 //! the evaluator reads; a job whose files changed fails instead of
 //! evaluating with other weights.
 use super::asset_cache::LoadCache;
-use super::replay::{PreparedGame, PreparedMatch};
+use super::in_process::{Backend, Cube, CubeChoice, InProcessEngine, LegalPlay, Scored, Stake};
 use super::{PairedRolloutLine, PairedRolloutLines};
-use crate::backgammon::ids::{Field, MatchId};
-use crate::engine::{Analysis, Candidate, CubeEquities};
-use crate::match_analysis::{
-    AnalyzedGame, decision, evaluated_cube_decision, requires_cube_analysis, unavailable_decision,
-};
+use crate::engine::{Candidate, CubeEquities};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use neondojo_tachiai::{
     Board, CubeState, DEFAULT_WEIGHT_SET, Equity, Evaluator, MatchContext, Met, RankedPlay,
@@ -221,18 +217,14 @@ fn met() -> Arc<Met> {
     Arc::clone(MET.get_or_init(|| Arc::new(Met::default())))
 }
 
-/// A position as TachiAI sees it: player 0 is White.
-#[derive(Clone)]
-struct Turn {
-    /// The absolute board (`neondojo-rules`).
-    absolute: [i32; 26],
+/// A decision as TachiAI sees it: player 0 is White.
+pub(crate) struct Position {
     board: Board,
-    player: i32,
     side: Side,
-    dice: Option<(i32, i32)>,
     scoring: Scoring,
-    can_double: bool,
 }
+
+type Turn = super::in_process::Turn<TachiSnapshot>;
 
 fn side(player: i32) -> Side {
     if player == 0 {
@@ -242,106 +234,30 @@ fn side(player: i32) -> Side {
     }
 }
 
-impl Turn {
-    fn decode(position_id: &str, match_id: &str) -> Result<Self> {
-        let absolute: [i32; 26] = crate::backgammon::ids::decode_board(position_id, match_id)?
-            .try_into()
-            .ok()
-            .context("Invalid board length")?;
-        Self::at(absolute, match_id)
-    }
-
-    /// `absolute` in the context of `match_id`.
-    fn at(absolute: [i32; 26], match_id: &str) -> Result<Self> {
-        let id = MatchId::decode(match_id).context("Invalid GNUbg Match ID")?;
-        ensure!(
-            id.get(Field::GAME_STATE) == 1,
-            "TachiAI requires an active game"
-        );
-        ensure!(
-            id.get(Field::RESIGNED) == 0,
-            "TachiAI cannot evaluate a resignation"
-        );
-        let player = id.get(Field::ON_ROLL);
-        let board =
-            Board::from_absolute(&absolute).map_err(|error| anyhow!("Invalid board: {error}"))?;
-        let value = 1 << id.get(Field::CUBE_LOG2);
-        let owner = match id.get(Field::CUBE_OWNER) {
-            3 => None,
-            owner @ (0 | 1) => Some(side(owner)),
-            _ => bail!("Invalid cube owner"),
-        };
-        let length = id.get(Field::LENGTH);
-        let scoring = if length == 0 {
-            Scoring::Money {
-                cube: CubeState { value, owner },
-                jacoby: id.get(Field::NO_JACOBY) == 0,
-            }
-        } else {
-            let scores = [id.get(Field::SCORE_0), id.get(Field::SCORE_1)];
-            ensure!(
-                scores.iter().all(|&score| score < length),
-                "Match has already ended"
-            );
-            let (white, black) = (length - scores[0], length - scores[1]);
-            // The Crawford game has no doubling, so a turned or owned cube
-            // marks the flag as impossible: play post-Crawford, as the
-            // NeonGammon and PureTD decoders do.
-            let crawford = id.get(Field::CRAWFORD) == 1
-                && (white == 1 || black == 1)
-                && value == 1
-                && owner.is_none();
-            Scoring::Match {
-                game: MatchContext::new(met(), white, black, value, crawford),
+fn scoring(cube: Cube, stake: Stake) -> Scoring {
+    let owner = cube.owner.map(side);
+    match stake {
+        Stake::Money { jacoby } => Scoring::Money {
+            cube: CubeState {
+                value: cube.value,
                 owner,
-            }
-        };
-        let dice = (id.get(Field::DIE_0), id.get(Field::DIE_1));
-        let dice = match dice {
-            (0, 0) => None,
-            (d1 @ 1..=6, d2 @ 1..=6) => Some((d1, d2)),
-            _ => bail!("Invalid Match ID dice"),
-        };
-        Ok(Self {
-            absolute,
-            board,
-            player,
-            side: side(player),
-            dice,
-            scoring,
-            can_double: id.can_double(player),
-        })
+            },
+            jacoby,
+        },
+        Stake::Match {
+            away: [white, black],
+            crawford,
+        } => Scoring::Match {
+            game: MatchContext::new(met(), white, black, cube.value, crawford),
+            owner,
+        },
     }
 }
 
 /// `steps` (the mover's numbering) as checker notation, hits marked.
 fn notation(absolute: &[i32; 26], player: i32, steps: &[(i32, i32)]) -> String {
-    if steps.is_empty() {
-        return "Cannot move".into();
-    }
-    let mut local = crate::backgammon::local_board(absolute, player);
-    steps
-        .iter()
-        .map(|&(from, to)| {
-            let (from, to) = (from as usize, to as usize);
-            let hit = (1..25).contains(&to) && local[to] == -1;
-            local[from] -= 1;
-            if to > 0 {
-                if hit {
-                    local[to] = 0;
-                }
-                local[to] += 1;
-            }
-            crate::backgammon::notation::format_step(from, to, hit)
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// A ranked play as checker notation and the play's absolute board.
-struct Scored {
-    candidate: Candidate,
-    after: [i32; 26],
+    let steps = steps.iter().map(|&(from, to)| (from as usize, to as usize));
+    crate::backgammon::notation::format_play(absolute, player, steps)
 }
 
 fn scored(turn: &Turn, play: &RankedPlay) -> Scored {
@@ -359,14 +275,6 @@ fn scored(turn: &Turn, play: &RankedPlay) -> Scored {
     }
 }
 
-fn ranked(mut scored: Vec<Scored>) -> Vec<Candidate> {
-    scored
-        .iter_mut()
-        .enumerate()
-        .for_each(|(i, s)| s.candidate.rank = i as i32 + 1);
-    scored.into_iter().map(|s| s.candidate).collect()
-}
-
 /// The checker plays for `dice`, best first; a single "Cannot move" entry
 /// (the position valued as it stands) when no checker can move.
 fn checker_plays(
@@ -376,10 +284,14 @@ fn checker_plays(
     plies: u32,
     cubeful: bool,
 ) -> Result<Vec<Scored>> {
-    let plays =
-        evaluator.rank_plays(&turn.board, turn.side, dice, plies, &turn.scoring, cubeful)?;
+    let Position {
+        board,
+        side,
+        scoring,
+    } = &turn.position;
+    let plays = evaluator.rank_plays(board, *side, dice, plies, scoring, cubeful)?;
     let plays = if plays.is_empty() {
-        vec![evaluator.rank_position(&turn.board, turn.side, plies, &turn.scoring, cubeful)?]
+        vec![evaluator.rank_position(board, *side, plies, scoring, cubeful)?]
     } else {
         plays
     };
@@ -404,10 +316,10 @@ fn analyze_cube(
     };
     Ok(analyze(
         evaluator,
-        &turn.board,
-        turn.side,
+        &turn.position.board,
+        turn.position.side,
         plies,
-        &turn.scoring,
+        &turn.position.scoring,
     )?)
 }
 
@@ -419,7 +331,6 @@ fn cube_equities(
     plies: u32,
     enhanced: bool,
 ) -> Result<CubeEquities> {
-    ensure!(turn.can_double, "The player on roll cannot double");
     let cube = analyze_cube(evaluator, turn, plies, enhanced)?;
     let (Some(no_double), Some(take), Some(pass)) =
         (cube.no_double, cube.double_take, cube.double_pass)
@@ -442,414 +353,6 @@ fn cube_equities(
         pass,
         probabilities: Some(probabilities),
     })
-}
-
-/// TachiAI with a saved installation.
-#[derive(Clone, Debug)]
-pub struct TachiEngine {
-    snapshot: TachiSnapshot,
-}
-
-impl TachiEngine {
-    pub fn new(snapshot: TachiSnapshot) -> Self {
-        Self { snapshot }
-    }
-
-    pub fn snapshot(&self) -> &TachiSnapshot {
-        &self.snapshot
-    }
-
-    pub fn version(&self) -> String {
-        self.snapshot.name()
-    }
-
-    pub fn home(&self) -> &str {
-        &self.snapshot.bgblitz_home
-    }
-
-    /// The same installation valuing checker plays without the cube.
-    pub(crate) fn for_cubeless_checker(mut self) -> Self {
-        self.snapshot.cubeless = true;
-        self
-    }
-
-    /// A depth TachiAI plays at, in bot play or engine duels.
-    pub(crate) fn check_play_depth(plies: i32) -> Result<u32> {
-        let engine = super::EngineId::TachiAi;
-        ensure!(
-            engine.depths("play").contains(&plies) || engine.depths("duel").contains(&plies),
-            "TachiAI does not play at {plies}-ply"
-        );
-        Ok(plies as u32)
-    }
-
-    pub(crate) fn check_depth(plies: i32) -> Result<u32> {
-        ensure!(
-            super::EngineId::TachiAi.depths("analysis").contains(&plies),
-            "TachiAI does not analyse at {plies}-ply"
-        );
-        Ok(plies as u32)
-    }
-
-    /// Runs `work` on the blocking pool with the evaluator, loading it first.
-    async fn run<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Evaluator) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        let snapshot = self.snapshot.clone();
-        tokio::task::spawn_blocking(move || work(&*load(&snapshot)?))
-            .await
-            .context("TachiAI evaluation stopped")?
-    }
-
-    /// The installation check: the saved files load and evaluate a real
-    /// position.
-    pub async fn verify(&self) -> Result<String> {
-        self.run(check_evaluation).await?;
-        Ok(self.version())
-    }
-
-    pub async fn analyze(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        dice: Option<[i32; 2]>,
-    ) -> Result<Analysis> {
-        let depth = Self::check_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        let dice = dice
-            .map(|[d1, d2]| (d1, d2))
-            .or(turn.dice)
-            .context("TachiAI needs the dice to analyse checker plays")?;
-        ensure!(
-            (1..=6).contains(&dice.0) && (1..=6).contains(&dice.1),
-            "Invalid dice"
-        );
-        let cubeful = !self.snapshot.cubeless;
-        let scored = self
-            .run(move |evaluator| checker_plays(evaluator, &turn, dice, depth, cubeful))
-            .await?;
-        Ok(self.analysis(plies, scored))
-    }
-
-    fn analysis(&self, plies: i32, scored: Vec<Scored>) -> Analysis {
-        Analysis {
-            engine: self.version(),
-            plies,
-            cube_enabled: Some(!self.snapshot.cubeless),
-            candidates: ranked(scored),
-        }
-    }
-
-    /// One analysis per roll, in the given order, reporting the number of
-    /// evaluated rolls after each.
-    pub async fn analyze_rolls<F>(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        rolls: &[[i32; 2]],
-        mut evaluated: impl FnMut(usize) -> F,
-    ) -> Result<Vec<Analysis>>
-    where
-        F: std::future::Future<Output = Result<()>>,
-    {
-        Self::check_depth(plies)?;
-        let mut analyses = Vec::with_capacity(rolls.len());
-        for &dice in rolls {
-            analyses.push(
-                self.analyze(position_id, match_id, plies, Some(dice))
-                    .await?,
-            );
-            evaluated(analyses.len()).await?;
-        }
-        Ok(analyses)
-    }
-
-    pub async fn analyze_checker_choices(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        forced_pass: bool,
-    ) -> Result<Analysis> {
-        let result = self.analyze(position_id, match_id, plies, None).await?;
-        ensure!(
-            !forced_pass
-                || result.candidates.len() == 1 && result.candidates[0].notation == "Cannot move",
-            "Expected a forced pass but TachiAI returned playable moves"
-        );
-        Ok(result)
-    }
-
-    /// Cube equities from the doubler's view, with the engine name and depth.
-    pub(crate) async fn cube_equities(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<(String, i32, CubeEquities)> {
-        let depth = Self::check_depth(plies)?;
-        ensure!(
-            !self.snapshot.cubeless,
-            "A cubeless TachiAI profile has no cube decisions"
-        );
-        let turn = Turn::decode(position_id, match_id)?;
-        let enhanced = self.snapshot.enhanced;
-        let equities = self
-            .run(move |evaluator| cube_equities(evaluator, &turn, depth, enhanced))
-            .await?;
-        Ok((self.version(), plies, equities))
-    }
-
-    pub async fn analyze_game(&self, sgf: &str, game_no: i32, plies: i32) -> Result<AnalyzedGame> {
-        self.analyze_game_with_limit(sgf, game_no, plies, Some(super::GAME_TIMEOUT))
-            .await
-    }
-
-    pub async fn analyze_game_with_limit(
-        &self,
-        sgf: &str,
-        game_no: i32,
-        plies: i32,
-        limit: Option<Duration>,
-    ) -> Result<AnalyzedGame> {
-        let source = sgf.to_owned();
-        let replay = tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
-        self.analyze_prepared_game(&replay, game_no, plies, limit)
-            .await
-    }
-
-    /// One game of a prepared match. A time limit stops the analysis after
-    /// the decision in progress.
-    pub(crate) async fn analyze_prepared_game(
-        &self,
-        replay: &PreparedMatch,
-        game_no: i32,
-        plies: i32,
-        limit: Option<Duration>,
-    ) -> Result<AnalyzedGame> {
-        let depth = Self::check_depth(plies)?;
-        let game = replay.game(game_no)?;
-        let cube_enabled = game.cube_rule.native_cube_enabled()?;
-        ensure!(
-            !(cube_enabled && self.snapshot.cubeless),
-            "Cubeless profile cannot analyze a cube-enabled game"
-        );
-        let work = self.game(game, depth, cube_enabled);
-        match limit {
-            Some(limit) => tokio::time::timeout(limit, work)
-                .await
-                .context("TachiAI game analysis timed out")?,
-            None => work.await,
-        }
-    }
-
-    async fn game(
-        &self,
-        game: &PreparedGame,
-        depth: u32,
-        cube_enabled: bool,
-    ) -> Result<AnalyzedGame> {
-        let mut decisions = Vec::new();
-        let mut checkers = 0;
-        for event in &game.events {
-            if event.kind == "resign" {
-                continue;
-            }
-            let checker = event.kind == "checker";
-            let needs_cube = if checker {
-                requires_cube_analysis(game.position(event)?)?
-            } else {
-                ensure!(cube_enabled, "Unexpected cube action in cubeless game");
-                true
-            };
-            if needs_cube {
-                let turn = Turn::decode(&event.position_id, &event.match_id)?;
-                let played = if checker {
-                    "no double".into()
-                } else {
-                    event.notation.to_ascii_lowercase()
-                };
-                if !checker && !turn.can_double {
-                    // A recorded double with a dead cube: importers keep it,
-                    // and BGBlitz's cube model has no decision for it. The
-                    // double and its answer stay unevaluated and the game
-                    // partial. Importers reject every other double `can_double`
-                    // refuses (the Crawford game, the opponent's cube).
-                    decisions.push(unavailable_decision(event.player, "cube", &played));
-                    continue;
-                }
-                let enhanced = self.snapshot.enhanced;
-                let cube = self
-                    .run(move |evaluator| cube_equities(evaluator, &turn, depth, enhanced))
-                    .await?;
-                let response = matches!(played.as_str(), "take" | "drop");
-                let sign = if response { -1.0 } else { 1.0 };
-                let mut result = evaluated_cube_decision(
-                    event.player,
-                    &played,
-                    sign * cube.no_double,
-                    sign * cube.take,
-                    sign * cube.pass,
-                )?;
-                if let Some(evaluation) = &mut result.cube_evaluation {
-                    evaluation.probabilities = if response {
-                        cube.probabilities.map(crate::engine::flip_probabilities)
-                    } else {
-                        cube.probabilities
-                    };
-                }
-                if checker {
-                    result.checker_no = event.checker_ply;
-                }
-                decisions.push(result);
-            }
-            if checker {
-                checkers += 1;
-                decisions.push(self.checker_decision(event, depth, cube_enabled).await?);
-            }
-        }
-        ensure!(
-            checkers == game.positions.len(),
-            "Incomplete TachiAI game coverage"
-        );
-        game.analyzed(self.version(), decisions)
-    }
-
-    async fn checker_decision(
-        &self,
-        event: &crate::import::sgf::SourceMove,
-        depth: u32,
-        cubeful: bool,
-    ) -> Result<crate::match_analysis::Decision> {
-        let after: [i32; 26] = event
-            .after_board
-            .as_slice()
-            .try_into()
-            .context("Invalid played board")?;
-        let mut turn = Turn::decode(&event.position_id, &event.match_id)?;
-        let [d1, d2] = event.dice;
-        turn.dice = Some((d1, d2));
-        let (candidates, played_index) = self
-            .run(move |evaluator| with_played(evaluator, &turn, depth, cubeful, after))
-            .await?;
-        let forced = event.board == event.after_board;
-        let best = &candidates[0];
-        let played = &candidates[played_index];
-        let mut result = decision(
-            event.player,
-            "checker",
-            &event.notation,
-            &best.notation,
-            (!forced).then_some((played.equity, best.equity)),
-        );
-        result.checker_no = event.checker_ply;
-        result.dice = Some(event.dice);
-        if !forced {
-            result.checker_candidates = candidates;
-        }
-        Ok(result)
-    }
-
-    /// The checker plays for the dice in the Match ID, best first, with the
-    /// play that leads to `after` among them, and its index (practice).
-    pub(crate) async fn analyze_played(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        after: [i32; 26],
-    ) -> Result<(Analysis, usize)> {
-        let depth = Self::check_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        ensure!(
-            turn.dice.is_some(),
-            "TachiAI needs the dice to analyse checker plays"
-        );
-        let cubeful = !self.snapshot.cubeless;
-        let (candidates, played) = self
-            .run(move |evaluator| with_played(evaluator, &turn, depth, cubeful, after))
-            .await?;
-        Ok((
-            Analysis {
-                engine: self.version(),
-                plies,
-                cube_enabled: Some(cubeful),
-                candidates,
-            },
-            played,
-        ))
-    }
-
-    /// Every legal play for the dice in the Match ID, for play feedback,
-    /// which grades every legal move. The plays the search keeps at `plies`
-    /// carry the search's values, as in an analysis. A play the search
-    /// drops is valued alone at [`FEEDBACK_DROPPED_PLIES`] at most and never
-    /// above the weakest kept play: valuing each of them at the full depth
-    /// takes tens of seconds for a doubles roll at 4-ply. A forced pass
-    /// gives the position as it stands.
-    pub(crate) async fn legal_plays(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<Vec<LegalPlay>> {
-        let depth = Self::check_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        let (d1, d2) = turn
-            .dice
-            .context("TachiAI needs the dice to analyse checker plays")?;
-        let cubeful = !self.snapshot.cubeless;
-        self.run(move |evaluator| {
-            let mut boards: Vec<[i32; 26]> =
-                crate::backgammon::checker_paths(&turn.absolute, turn.player, [d1, d2])?
-                    .into_iter()
-                    .map(|path| path.board)
-                    .collect();
-            boards.sort_unstable();
-            boards.dedup();
-            let kept = checker_plays(evaluator, &turn, (d1, d2), depth, cubeful)?;
-            let weakest = kept
-                .iter()
-                .map(|play| play.candidate.equity)
-                .fold(f64::INFINITY, f64::min);
-            let mut plays: Vec<LegalPlay> = kept
-                .into_iter()
-                .map(|play| LegalPlay {
-                    after: play.after,
-                    equity: play.candidate.equity,
-                    probabilities: play.candidate.probabilities,
-                })
-                .collect();
-            let dropped_depth = depth.min(FEEDBACK_DROPPED_PLIES);
-            for after in boards {
-                if plays.iter().any(|play| play.after == after) {
-                    continue;
-                }
-                let board = Board::from_absolute(&after)
-                    .map_err(|error| anyhow!("Invalid legal board: {error}"))?;
-                let play = evaluator.rank_position(
-                    &board,
-                    turn.side,
-                    dropped_depth,
-                    &turn.scoring,
-                    cubeful,
-                )?;
-                let probabilities = probabilities(&play.probabilities);
-                super::validate_evaluation(play.equity, &probabilities)
-                    .context("Invalid TachiAI evaluation")?;
-                plays.push(LegalPlay {
-                    after,
-                    equity: play.equity.min(weakest),
-                    probabilities,
-                });
-            }
-            Ok(plays)
-        })
-        .await
-    }
 }
 
 /// A rollout job, rolled out as BGBlitz rolls out.
@@ -917,7 +420,11 @@ impl TachiEngine {
                 .all(|(i, board)| !after[..i].contains(board)),
             "A TachiAI rollout compares different plays"
         );
-        let position = RolloutPosition::new(turn.board, turn.side, &turn.scoring);
+        let position = RolloutPosition::new(
+            turn.position.board,
+            turn.position.side,
+            &turn.position.scoring,
+        );
         let settings = RolloutSettings {
             trials: request.trials,
             ply: u32::try_from(request.plies).context("Invalid rollout depth")?,
@@ -932,7 +439,7 @@ impl TachiEngine {
         let total = trials.saturating_mul(u32::try_from(after.len().max(1))?);
         let work = self.run({
             let control = Arc::clone(&control);
-            move |evaluator| rolled_out(evaluator, &position, &after, &settings, &control)
+            move |_, evaluator| rolled_out(evaluator, &position, &after, &settings, &control)
         });
         tokio::pin!(work);
         let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -1022,164 +529,9 @@ fn rolled_out(
     })
 }
 
-impl TachiEngine {
-    /// The board after the checker play BGBlitz's bot makes with the dice
-    /// in the Match ID (`chooseMove` at `plies`: cubeless equity in money
-    /// play, match equity in match play); `None` when no checker can move.
-    pub(crate) async fn choose_checker(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<Option<[i32; 26]>> {
-        let depth = Self::check_play_depth(plies)?;
-        let turn = Turn::decode(position_id, match_id)?;
-        let dice = turn.dice.context("TachiAI needs the dice to play")?;
-        self.run(move |evaluator| {
-            let game = match &turn.scoring {
-                Scoring::Money { .. } => None,
-                Scoring::Match { game, .. } => Some(game),
-            };
-            let plays =
-                evaluator.choose_move(&turn.board, turn.side, turn.side, dice, depth, 1, game);
-            Ok(plays.first().map(|play| play.position.to_absolute()))
-        })
-        .await
-    }
-
-    /// BGBlitz's cube decision before the roll of the player on roll: the
-    /// doubler, also while a double awaits the answer. Whether it doubles
-    /// (a double or redouble, not "too good"), and whether the opponent
-    /// takes.
-    pub(crate) async fn choose_cube(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-    ) -> Result<CubeChoice> {
-        let depth = Self::check_play_depth(plies)?;
-        ensure!(
-            !self.snapshot.cubeless,
-            "A cubeless TachiAI profile has no cube decisions"
-        );
-        let turn = Turn::decode(position_id, match_id)?;
-        ensure!(turn.can_double, "The player on roll cannot double");
-        let enhanced = self.snapshot.enhanced;
-        self.run(move |evaluator| {
-            let cube = analyze_cube(evaluator, &turn, depth, enhanced)?;
-            ensure!(
-                cube.no_double.is_some(),
-                "TachiAI computed no cube decision for this position"
-            );
-            Ok(CubeChoice {
-                double: cube.decision.is_double(),
-                take: cube.decision.response == neondojo_tachiai::CubeResponse::Take,
-            })
-        })
-        .await
-    }
-
-    /// Whether the bot, `resigner`'s opponent, accepts a resignation of
-    /// `level` (1 single, 2 gammon, 3 backgammon): when the points it is
-    /// offered are worth at least the cubeful equity of playing on at
-    /// `plies`, the best play's when the dice are rolled.
-    pub(crate) async fn accepts_resignation(
-        &self,
-        position_id: &str,
-        match_id: &str,
-        plies: i32,
-        resigner: i32,
-        level: i32,
-    ) -> Result<bool> {
-        let depth = Self::check_play_depth(plies)?;
-        ensure!((1..=3).contains(&level), "Invalid resignation level");
-        ensure!(matches!(resigner, 0 | 1), "Invalid resigning player");
-        let id = MatchId::decode(match_id).context("Invalid GNUbg Match ID")?;
-        ensure!(
-            id.get(Field::DOUBLED) == 0,
-            "Cannot resign with cube response pending"
-        );
-        let turn = Turn::decode(position_id, match_id)?;
-        let cubeful = !self.snapshot.cubeless;
-        let enhanced = self.snapshot.enhanced;
-        self.run(move |evaluator| {
-            let playing_on = match turn.dice {
-                Some(dice) => {
-                    checker_plays(evaluator, &turn, dice, depth, cubeful)?[0]
-                        .candidate
-                        .equity
-                }
-                None => {
-                    let cube = analyze_cube(evaluator, &turn, depth, enhanced)?;
-                    match &turn.scoring {
-                        Scoring::Money { .. } => cube.decision.cubeful,
-                        Scoring::Match { game, .. } => {
-                            game.emg(turn.side).to_money(cube.decision.cubeful)
-                        }
-                    }
-                }
-            };
-            let resigned = resignation_value(&turn, side(resigner), level);
-            Ok(if turn.player == resigner {
-                resigned <= playing_on
-            } else {
-                resigned >= playing_on
-            })
-        })
-        .await
-    }
-}
-
-/// What a resignation of `level` by `resigner` is worth to the player on
-/// roll, in [`Candidate::equity`]'s units: per cube in money play (a
-/// centred cube under the Jacoby rule counts it single), EMG in match play.
-fn resignation_value(turn: &Turn, resigner: Side, level: i32) -> f64 {
-    let sign = if turn.side == resigner { -1.0 } else { 1.0 };
-    match &turn.scoring {
-        Scoring::Money { cube, jacoby } => {
-            let points = if *jacoby && cube.owner.is_none() {
-                1
-            } else {
-                level
-            };
-            sign * f64::from(points)
-        }
-        Scoring::Match { game, .. } => {
-            let won = Equity {
-                win: 1.0,
-                gammon: if level >= 2 { 1.0 } else { 0.0 },
-                backgammon: if level >= 3 { 1.0 } else { 0.0 },
-                lose: 0.0,
-                gammon_lost: 0.0,
-                backgammon_lost: 0.0,
-                equity: f64::from(level),
-            };
-            let winner = resigner.opponent();
-            let mwc = game.match_equity(&won, winner);
-            let mwc = if turn.side == winner { mwc } else { 1.0 - mwc };
-            game.emg(turn.side).to_money(mwc)
-        }
-    }
-}
-
-/// The bot's cube actions in a position: whether the player on roll doubles
-/// and whether the opponent takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CubeChoice {
-    pub double: bool,
-    pub take: bool,
-}
-
 /// The deepest valuation of a legal play the search dropped, in play
 /// feedback.
 const FEEDBACK_DROPPED_PLIES: u32 = 2;
-
-/// A legal play's position and value, for play feedback.
-pub(crate) struct LegalPlay {
-    pub after: [i32; 26],
-    pub equity: f64,
-    pub probabilities: Vec<f64>,
-}
 
 /// The board `after` valued alone at `ply`, with the notation of a legal
 /// path to it when there is one.
@@ -1192,12 +544,14 @@ fn value_position(
 ) -> Result<Scored> {
     let board =
         Board::from_absolute(&after).map_err(|error| anyhow!("Invalid played board: {error}"))?;
-    let play = evaluator.rank_position(&board, turn.side, ply, &turn.scoring, cubeful)?;
-    let notation = if after == turn.absolute {
-        "Cannot move".into()
-    } else {
-        path_notation(turn, after).context("The played board is not a legal play")?
-    };
+    let play = evaluator.rank_position(
+        &board,
+        turn.position.side,
+        ply,
+        &turn.position.scoring,
+        cubeful,
+    )?;
+    let notation = turn.notation_to(after)?;
     let scored = Scored {
         candidate: Candidate {
             rank: 0,
@@ -1214,56 +568,231 @@ fn value_position(
     Ok(scored)
 }
 
-/// Notation of a legal path from the turn's board to `after`.
-fn path_notation(turn: &Turn, after: [i32; 26]) -> Option<String> {
-    let (d1, d2) = turn.dice?;
-    let path = crate::backgammon::checker_paths(&turn.absolute, turn.player, [d1, d2])
-        .ok()?
-        .into_iter()
-        .find(|path| path.board == after)?;
-    let steps: Vec<(i32, i32)> = path
-        .steps
-        .iter()
-        .map(|&(from, to, _)| (from as i32, to as i32))
-        .collect();
-    Some(notation(&turn.absolute, turn.player, &steps))
+impl Backend for TachiSnapshot {
+    const ENGINE: super::EngineId = super::EngineId::TachiAi;
+    type Position = Position;
+    type Loaded = Evaluator;
+
+    fn version(&self) -> String {
+        self.name()
+    }
+
+    fn home(&self) -> &str {
+        &self.bgblitz_home
+    }
+
+    fn cubeless(&self) -> bool {
+        self.cubeless
+    }
+
+    fn without_cube(self) -> Self {
+        Self {
+            cubeless: true,
+            ..self
+        }
+    }
+
+    fn load(&self) -> Result<Arc<Evaluator>> {
+        load(self)
+    }
+
+    fn check_evaluation(evaluator: &Evaluator) -> Result<()> {
+        check_evaluation(evaluator)
+    }
+
+    fn position(absolute: &[i32; 26], player: i32, cube: Cube, stake: Stake) -> Result<Position> {
+        Ok(Position {
+            board: Board::from_absolute(absolute)
+                .map_err(|error| anyhow!("Invalid board: {error}"))?,
+            side: side(player),
+            scoring: scoring(cube, stake),
+        })
+    }
+
+    fn checker_plays(
+        &self,
+        evaluator: &Evaluator,
+        turn: &Turn,
+        dice: (i32, i32),
+        plies: i32,
+        cubeful: bool,
+    ) -> Result<Vec<Scored>> {
+        checker_plays(evaluator, turn, dice, plies as u32, cubeful)
+    }
+
+    /// A play the search left out is valued alone at the depth the others
+    /// reached.
+    fn plays_including(
+        &self,
+        evaluator: &Evaluator,
+        turn: &Turn,
+        plies: i32,
+        cubeful: bool,
+        after: [i32; 26],
+    ) -> Result<Vec<Scored>> {
+        let dice = turn.dice.context("Missing dice")?;
+        let mut scored = checker_plays(evaluator, turn, dice, plies as u32, cubeful)?;
+        if !scored.iter().any(|s| s.after == after) {
+            let ply = scored[0].candidate.plies.unwrap_or(plies) as u32;
+            let played = value_position(evaluator, turn, ply, cubeful, after)?;
+            let index = scored
+                .iter()
+                .position(|s| s.candidate.equity < played.candidate.equity)
+                .unwrap_or(scored.len());
+            scored.insert(index, played);
+        }
+        Ok(scored)
+    }
+
+    /// The plays the search keeps at `plies` carry the search's values, as in
+    /// an analysis. A play the search drops is valued alone at
+    /// [`FEEDBACK_DROPPED_PLIES`] at most and never above the weakest kept
+    /// play: valuing each of them at the full depth takes tens of seconds for
+    /// a doubles roll at 4-ply.
+    fn legal_plays(
+        &self,
+        evaluator: &Evaluator,
+        turn: &Turn,
+        (d1, d2): (i32, i32),
+        plies: i32,
+        cubeful: bool,
+    ) -> Result<Vec<LegalPlay>> {
+        let depth = plies as u32;
+        let mut boards: Vec<[i32; 26]> =
+            crate::backgammon::checker_paths(&turn.absolute, turn.player, [d1, d2])?
+                .into_iter()
+                .map(|path| path.board)
+                .collect();
+        boards.sort_unstable();
+        boards.dedup();
+        let kept = checker_plays(evaluator, turn, (d1, d2), depth, cubeful)?;
+        let weakest = kept
+            .iter()
+            .map(|play| play.candidate.equity)
+            .fold(f64::INFINITY, f64::min);
+        let mut plays: Vec<LegalPlay> = kept.into_iter().map(LegalPlay::from).collect();
+        let dropped_depth = depth.min(FEEDBACK_DROPPED_PLIES);
+        let Position { side, scoring, .. } = &turn.position;
+        for after in boards {
+            if plays.iter().any(|play| play.after == after) {
+                continue;
+            }
+            let board = Board::from_absolute(&after)
+                .map_err(|error| anyhow!("Invalid legal board: {error}"))?;
+            let play = evaluator.rank_position(&board, *side, dropped_depth, scoring, cubeful)?;
+            let probabilities = probabilities(&play.probabilities);
+            super::validate_evaluation(play.equity, &probabilities)
+                .context("Invalid TachiAI evaluation")?;
+            plays.push(LegalPlay {
+                after,
+                equity: play.equity.min(weakest),
+                probabilities,
+            });
+        }
+        Ok(plays)
+    }
+
+    fn cube_equities(
+        &self,
+        evaluator: &Evaluator,
+        turn: &Turn,
+        plies: i32,
+    ) -> Result<CubeEquities> {
+        cube_equities(evaluator, turn, plies as u32, self.enhanced)
+    }
+
+    /// The checker play BGBlitz's bot makes (`chooseMove` at `plies`: cubeless
+    /// equity in money play, match equity in match play).
+    fn choose_checker(
+        &self,
+        evaluator: &Evaluator,
+        turn: &Turn,
+        dice: (i32, i32),
+        plies: i32,
+        _cubeful: bool,
+    ) -> Result<Option<[i32; 26]>> {
+        let Position {
+            board,
+            side,
+            scoring,
+        } = &turn.position;
+        let game = match scoring {
+            Scoring::Money { .. } => None,
+            Scoring::Match { game, .. } => Some(game),
+        };
+        let plays = evaluator.choose_move(board, *side, *side, dice, plies as u32, 1, game);
+        Ok(plays.first().map(|play| play.position.to_absolute()))
+    }
+
+    fn choose_cube(&self, evaluator: &Evaluator, turn: &Turn, plies: i32) -> Result<CubeChoice> {
+        let cube = analyze_cube(evaluator, turn, plies as u32, self.enhanced)?;
+        ensure!(
+            cube.no_double.is_some(),
+            "TachiAI computed no cube decision for this position"
+        );
+        Ok(CubeChoice {
+            double: cube.decision.is_double(),
+            take: cube.decision.response == neondojo_tachiai::CubeResponse::Take,
+        })
+    }
+
+    fn playing_on(
+        &self,
+        evaluator: &Evaluator,
+        turn: &Turn,
+        plies: i32,
+        cubeful: bool,
+    ) -> Result<f64> {
+        if let Some(dice) = turn.dice {
+            let plays = checker_plays(evaluator, turn, dice, plies as u32, cubeful)?;
+            return Ok(plays[0].candidate.equity);
+        }
+        let cube = analyze_cube(evaluator, turn, plies as u32, self.enhanced)?;
+        Ok(match &turn.position.scoring {
+            Scoring::Money { .. } => cube.decision.cubeful,
+            Scoring::Match { game, .. } => {
+                game.emg(turn.position.side).to_money(cube.decision.cubeful)
+            }
+        })
+    }
+
+    fn match_resignation(
+        _evaluator: &Evaluator,
+        turn: &Turn,
+        resigner: i32,
+        level: i32,
+    ) -> Result<f64> {
+        match_resignation(turn, side(resigner), level)
+    }
 }
 
-/// The ranked plays with the one leading to `after` among them (valued
-/// alone at the depth the others reached when the search left it out),
-/// and its index. On an exact tie the played move ranks first, so that
-/// `best` and the first candidate agree with the player's move.
-fn with_played(
-    evaluator: &Evaluator,
-    turn: &Turn,
-    depth: u32,
-    cubeful: bool,
-    after: [i32; 26],
-) -> Result<(Vec<Candidate>, usize)> {
-    let dice = turn.dice.context("Missing dice")?;
-    let mut scored = checker_plays(evaluator, turn, dice, depth, cubeful)?;
-    if !scored.iter().any(|s| s.after == after) {
-        let ply = scored[0].candidate.plies.map_or(depth, |p| p as u32);
-        let played = value_position(evaluator, turn, ply, cubeful, after)?;
-        let index = scored
-            .iter()
-            .position(|s| s.candidate.equity < played.candidate.equity)
-            .unwrap_or(scored.len());
-        scored.insert(index, played);
-    }
-    let mut played = scored
-        .iter()
-        .position(|s| s.after == after)
-        .context("TachiAI omitted the played checker move")?;
-    if played > 0 && scored[played].candidate.equity == scored[0].candidate.equity {
-        scored[..=played].rotate_right(1);
-        played = 0;
-    }
-    Ok((ranked(scored), played))
+/// The EMG value to the player on roll of a resignation in match play.
+fn match_resignation(turn: &Turn, resigner: Side, level: i32) -> Result<f64> {
+    let Position { side, scoring, .. } = &turn.position;
+    let Scoring::Match { game, .. } = scoring else {
+        bail!("TachiAI has no match equity in money play");
+    };
+    let won = Equity {
+        win: 1.0,
+        gammon: if level >= 2 { 1.0 } else { 0.0 },
+        backgammon: if level >= 3 { 1.0 } else { 0.0 },
+        lose: 0.0,
+        gammon_lost: 0.0,
+        backgammon_lost: 0.0,
+        equity: f64::from(level),
+    };
+    let winner = resigner.opponent();
+    let mwc = game.match_equity(&won, winner);
+    let mwc = if *side == winner { mwc } else { 1.0 - mwc };
+    Ok(game.emg(*side).to_money(mwc))
 }
+
+/// TachiAI bound to its saved installation.
+pub type TachiEngine = InProcessEngine<TachiSnapshot>;
 
 #[cfg(test)]
 mod tests {
+    use super::super::replay::PreparedMatch;
     use super::*;
 
     #[test]
@@ -1285,12 +814,15 @@ mod tests {
         let mid = crate::backgammon::ids::match_id(0, [0, 0], 1, 3, false, true, 0, [0, 0]);
         let money = Turn::decode("4HPwATDgc/ABMA", &mid).unwrap();
         assert_eq!(money.dice, None);
-        assert!(matches!(money.scoring, Scoring::Money { jacoby: true, .. }));
+        assert!(matches!(
+            money.position.scoring,
+            Scoring::Money { jacoby: true, .. }
+        ));
         let mid = crate::backgammon::ids::match_id(7, [3, 5], 2, 1, false, false, 1, [3, 1]);
         let turn = Turn::decode("4HPwATDgc/ABMA", &mid).unwrap();
-        assert_eq!(turn.side, Side::Black);
+        assert_eq!(turn.position.side, Side::Black);
         assert_eq!(turn.dice, Some((3, 1)));
-        let Scoring::Match { game, owner } = &turn.scoring else {
+        let Scoring::Match { game, owner } = &turn.position.scoring else {
             panic!("match scoring");
         };
         assert_eq!(game.aways(Side::White), (4, 2));
@@ -1313,7 +845,7 @@ mod tests {
                 [3, 1],
             );
             let turn = Turn::decode("4HPwATDgc/ABMA", &mid).unwrap();
-            let Scoring::Match { game, .. } = &turn.scoring else {
+            let Scoring::Match { game, .. } = &turn.position.scoring else {
                 panic!("match scoring");
             };
             game.game_state()
@@ -1643,12 +1175,12 @@ mod tests {
         // A dropped play: its own 2-ply value, never above the weakest kept.
         let weakest = kept.last().unwrap().equity;
         let turn = Turn::decode(&pid, &mid).unwrap();
-        let cubeful = !engine.snapshot.cubeless;
+        let cubeful = !engine.snapshot().cubeless;
         let dropped: Vec<(f64, f64)> = engine
             .run({
                 let afters: Vec<[i32; 26]> =
                     plays[kept.len()..].iter().map(|play| play.after).collect();
-                move |evaluator| {
+                move |_, evaluator| {
                     afters
                         .into_iter()
                         .map(|after| {
@@ -2032,35 +1564,17 @@ mod tests {
     }
 
     #[test]
-    fn resignations_are_valued_in_the_analysis_units() {
+    fn match_resignations_are_valued_in_emg() {
         let start = crate::backgammon::initial_board();
-        let turn = |length, jacoby, owner| {
-            let mid = crate::backgammon::ids::match_id(
-                length,
-                [0, 0],
-                if owner == 3 { 1 } else { 2 },
-                owner,
-                false,
-                jacoby,
-                0,
-                [0, 0],
-            );
-            Turn::decode(&crate::backgammon::ids::position_id(&start, 0), &mid).unwrap()
-        };
-        // Money: per cube; the Jacoby rule counts a centred-cube gammon single.
-        let money = turn(0, false, 3);
-        assert_eq!(resignation_value(&money, Side::Black, 2), 2.0);
-        assert_eq!(resignation_value(&money, Side::White, 3), -3.0);
-        let jacoby = turn(0, true, 3);
-        assert_eq!(resignation_value(&jacoby, Side::Black, 2), 1.0);
-        assert_eq!(resignation_value(&turn(0, true, 0), Side::Black, 2), 2.0);
-        // Match: EMG, where a single game is worth exactly one.
-        let game = turn(5, false, 3);
-        let single = resignation_value(&game, Side::Black, 1);
-        let gammon = resignation_value(&game, Side::Black, 2);
+        let mid = crate::backgammon::ids::match_id(5, [0, 0], 1, 3, false, false, 0, [0, 0]);
+        let game = Turn::decode(&crate::backgammon::ids::position_id(&start, 0), &mid).unwrap();
+        // A single game is worth exactly one.
+        let single = match_resignation(&game, Side::Black, 1).unwrap();
+        let gammon = match_resignation(&game, Side::Black, 2).unwrap();
         assert!((single - 1.0).abs() < 1e-12, "{single}");
         assert!(gammon > single);
-        assert!((resignation_value(&game, Side::White, 1) + 1.0).abs() < 1e-12);
+        let lost = match_resignation(&game, Side::White, 1).unwrap();
+        assert!((lost + 1.0).abs() < 1e-12, "{lost}");
     }
 
     #[test]

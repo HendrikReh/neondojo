@@ -21,19 +21,13 @@ impl<'a> MatchEvaluator<'a> {
         Ok(match engine {
             super::AnalysisEngine::Gnubg(engine) => Self::Gnubg(engine, source),
             super::AnalysisEngine::NeonGammon(engine) => {
-                let replay =
-                    tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
-                Self::NeonGammon(engine, replay)
+                Self::NeonGammon(engine, PreparedMatch::prepare(source).await?)
             }
             super::AnalysisEngine::TachiAi(engine) => {
-                let replay =
-                    tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
-                Self::TachiAi(engine, replay)
+                Self::TachiAi(engine, PreparedMatch::prepare(source).await?)
             }
             super::AnalysisEngine::PureTd(engine) => {
-                let replay =
-                    tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
-                Self::PureTd(engine, replay)
+                Self::PureTd(engine, PreparedMatch::prepare(source).await?)
             }
         })
     }
@@ -82,6 +76,11 @@ pub(super) struct PreparedGame {
 }
 
 impl PreparedMatch {
+    /// [`Self::parse`] on the blocking pool.
+    pub(crate) async fn prepare(source: String) -> Result<Self> {
+        tokio::task::spawn_blocking(move || Self::parse(&source)).await?
+    }
+
     pub(crate) fn parse(source: &str) -> Result<Self> {
         let (imported, contexts, moves) = parse_sgf_events(source)?;
         let mut games: Vec<_> = imported

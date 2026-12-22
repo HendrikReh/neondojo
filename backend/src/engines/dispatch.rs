@@ -188,17 +188,7 @@ impl AnalysisEngine {
                 let name = engine
                     .saved_version()
                     .context("NeonGammon did not report its version")?;
-                Ok((
-                    name.to_owned(),
-                    plies,
-                    crate::engine::CubeEquities {
-                        jacoby_cash: cube.jacoby_cash,
-                        no_double: cube.no_double,
-                        take: cube.take,
-                        pass: cube.pass,
-                        probabilities: cube.probabilities.as_slice().try_into().ok(),
-                    },
-                ))
+                Ok((name.to_owned(), plies, cube.into()))
             }
             Self::TachiAi(engine) => engine.cube_equities(position_id, match_id, plies).await,
             Self::PureTd(engine) => engine.cube_equities(position_id, match_id, plies).await,

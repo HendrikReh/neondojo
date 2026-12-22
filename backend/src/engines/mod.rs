@@ -3,6 +3,7 @@ mod asset_cache;
 pub(crate) mod context;
 mod dispatch;
 mod game;
+mod in_process;
 mod native;
 mod neongammon;
 mod process;

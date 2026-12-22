@@ -82,17 +82,12 @@ impl Context {
         } else {
             CubeOwner::Opponent
         };
-        let is_crawford = id.get(Field::CRAWFORD) == 1
-            && length > 0
-            && (away1 == 1 || away2 == 1)
-            && cube_value == 1
-            && cube_owner == CubeOwner::Centered;
         Ok(Self {
             cube_value,
             cube_owner,
             away1,
             away2,
-            is_crawford,
+            is_crawford: id.is_crawford_game(),
             jacoby: length == 0 && id.get(Field::NO_JACOBY) == 0,
             player,
             dice,
