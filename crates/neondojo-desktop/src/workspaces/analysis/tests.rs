@@ -3897,6 +3897,60 @@ async fn move_notes_comment_and_save_need_no_scrolling_in_the_smallest_window(
 }
 
 #[gpui_kit::test]
+async fn notes_header_keeps_move_notes_button_whole_in_the_smallest_window(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{Bounds, WindowBounds};
+    init_headless_test_env(cx);
+    let minimum = crate::window_size::minimum_content();
+    let (window, workspace) = cx
+        .update(|cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    minimum,
+                ))),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, |w, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(w, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let mut pos = sample_position(match_id, 1, 7);
+    pos.notation = "bar/24*/18*/12* 13/7*/1*".into();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
+            ws.current_game_id = Some(Uuid::new_v4());
+            *ws.positions = vec![pos.clone()];
+            ws.select_checker_position(pos.id, window, cx);
+            ws.select_detail_tab(AnalysisDetailTab::Notes, window, cx);
+        });
+        for locale in [neondojo_i18n::Locale::De, neondojo_i18n::Locale::En] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            let inspector = window.find("analysis-notes-inspector").bounds();
+            let tab = window.find("notes-scope-position").bounds();
+            let button = window.find("open-move-notes-dialog-btn").bounds();
+            assert!(
+                button.right() <= inspector.right(),
+                "{button:?} {inspector:?}"
+            );
+            assert!(button.left() >= tab.right(), "{button:?} {tab:?}");
+            let caption = window.find("notes-target-caption").bounds();
+            assert!(caption.top() >= tab.bottom(), "{caption:?} {tab:?}");
+            assert!(
+                caption.right() <= inspector.right(),
+                "{caption:?} {inspector:?}"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn over_limit_note_survives_match_switch_and_delayed_conflict_resolution(
     cx: &mut TestAppContext,
 ) {

@@ -166,6 +166,16 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
     let has_conflict = props.draft.is_some_and(|d| d.has_conflict);
     let comment_len = props.comment_input.read(cx).value().chars().count();
 
+    let target_caption = props
+        .position
+        .map(|pos| position_caption(pos, cx))
+        .or_else(|| {
+            props
+                .recorded_move
+                .map(|mv| neondojo_i18n::localize_decision(locale, &mv.notation).to_string())
+        })
+        .filter(|_| props.scope == AnnotationKind::Position);
+
     let mut root = div()
         .id("analysis-notes-inspector")
         .test_support()
@@ -180,24 +190,6 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                 .border_b_1()
                 .border_color(p.border)
                 .child(scope_nav)
-                .when_some(
-                    props
-                        .position
-                        .filter(|_| props.scope == AnnotationKind::Position),
-                    |el, pos| el.child(div().text_meta().child(position_caption(pos, cx))),
-                )
-                .when_some(
-                    props
-                        .recorded_move
-                        .filter(|_| props.scope == AnnotationKind::Position),
-                    |el, mv| {
-                        el.child(
-                            div()
-                                .text_meta()
-                                .child(neondojo_i18n::localize_decision(locale, &mv.notation)),
-                        )
-                    },
-                )
                 .when(props.has_game_target, |el| {
                     el.child(
                         ActionButton::new("open-move-notes-dialog-btn")
@@ -207,7 +199,17 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                             .on_click(move |ev, w, cx| on_move_notes(ev, w, cx)),
                     )
                 }),
-        );
+        )
+        // On its own line: long notation would push the button out of the inspector.
+        .when_some(target_caption, |el, caption| {
+            el.child(
+                div()
+                    .id("notes-target-caption")
+                    .test_support()
+                    .text_meta()
+                    .child(caption),
+            )
+        });
 
     // 409 optimistic-concurrency conflict banner preserving the user's draft
     if has_conflict {
