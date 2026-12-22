@@ -427,6 +427,11 @@ impl BoardView {
         cx.notify();
     }
 
+    /// Artwork the board currently draws with.
+    pub fn theme_config(&self) -> &BoardThemeConfig {
+        &self.theme_config
+    }
+
     pub fn set_theme_config(&mut self, config: BoardThemeConfig, cx: &mut Context<Self>) {
         if self.theme_config == config {
             return;
