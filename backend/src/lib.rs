@@ -2,6 +2,7 @@ pub mod api;
 mod async_temp_dir;
 pub use neondojo_rules::backgammon;
 pub mod cube_context;
+mod curl;
 mod cursor;
 pub mod domain_error;
 pub mod engine;

@@ -1,18 +1,21 @@
 //! Assessments own their queue because the source is a saved report, not a library match.
 mod evidence;
-mod openai;
 mod prompts;
+mod protocol;
+mod provider;
 mod sqlite;
-pub use openai::{
-    ANTHROPIC_BASE_URL, AssessmentProvider, DEFAULT_ANTHROPIC_MODEL,
-    DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
-    DEFAULT_REASONING_EFFORT, GenerationTelemetry, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
-    TextCompletion, is_anthropic_url, is_loopback_url,
-};
 pub use prompts::{
     AssessmentPrompt, AssessmentPrompts, BASE_SYSTEM_PROMPT, BASE_SYSTEM_PROMPT_VERSION,
     compose_system_prompt,
 };
+pub use protocol::{GenerationTelemetry, ProviderKind, TextCompletion};
+pub use provider::{
+    ANTHROPIC_BASE_URL, AssessmentProvider, DEFAULT_ANTHROPIC_MODEL,
+    DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
+    DEFAULT_REASONING_EFFORT, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
+};
+
+pub use crate::curl::is_loopback_url;
 
 use crate::domain_error::{DomainError, DomainResult};
 use crate::{api::AppState, configuration::ConfigurationLocale, play::PlaySession};
@@ -25,7 +28,7 @@ const PROMPT_VERSION: i32 = 2;
 /// A running job's lease outlasts the provider request, so a slow but valid
 /// report is still saved and only a stopped worker's job is marked interrupted.
 const LEASE_SECONDS: i32 = 660;
-const _: () = assert!(LEASE_SECONDS as u64 > openai::REQUEST_DEADLINE_SECONDS + 30);
+const _: () = assert!(LEASE_SECONDS as u64 > provider::REQUEST_DEADLINE_SECONDS + 30);
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -142,7 +142,7 @@ The `user` message is the compact JSON snapshot containing `match_context`, `ana
 
 ## Phase 5 — Provider Transport (`oMLX + Splash + DFlash2 + Qwen4` & Anthropic / OpenAI Cloud)
 
-Implemented in `backend/src/match_assessment/openai.rs`:
+Provider settings and requests are implemented in `backend/src/match_assessment/provider.rs`, the request and reply formats of each API in `protocol.rs` next to it, and the curl call they share with NeonJudge in `backend/src/curl.rs`:
 
 ### Default Provider Resolution Order
 

@@ -233,7 +233,7 @@ async fn main() -> Result<()> {
         manifest.benchmark_name,
         total_items,
         cli.samples,
-        provider.provider_kind(),
+        provider.provider_kind().as_str(),
         provider.base_url(),
         provider.model(),
         cli.prompt_label,
@@ -325,7 +325,7 @@ async fn main() -> Result<()> {
         .map_or("item_default", ExplainerFraming::as_str);
     let mut import_req = build_import_request(
         manifest.benchmark_id,
-        provider.provider_kind(),
+        provider.provider_kind().as_str(),
         provider.model(),
         provider.reasoning_effort().map(|e| e.as_str().to_owned()),
         cli.prompt_label,
