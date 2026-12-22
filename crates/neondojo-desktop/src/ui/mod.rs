@@ -25,6 +25,7 @@ pub mod splitter;
 pub mod table;
 pub(crate) mod tags;
 pub mod text_nav;
+pub(crate) mod wire;
 
 use crate::theme::{CONTROL_HEIGHT, NeonTypographyExt, TABLE_CHECKBOX_TARGET_SIZE};
 use crate::ui::choice::{Choice, ChoiceGroup};

@@ -9,6 +9,7 @@
 //!   Recurring Mistake Practice, and Practice History with `canvas()` trend chart.
 
 mod anki_sync;
+mod card_actions;
 pub mod common;
 mod deck_dialogs;
 mod deck_transfer;
@@ -39,9 +40,9 @@ use self::common::{
 };
 use self::flashcards::{
     AnkiSyncOverviewCallbacks, AnkiSyncOverviewModalState, BatchCardAction, BatchDeckPicker,
-    DeckManageModalState, DuplicateCardsModalState, FlashcardsCallbacks, FlashcardsState,
-    open_anki_sync_overview_modal, open_deck_management_dialog, open_duplicate_cards_dialog,
-    render_flashcards_browser,
+    DeckManageModalState, DuplicateCardsModalState, FlashcardsBrowserProps, FlashcardsCallbacks,
+    FlashcardsState, open_anki_sync_overview_modal, open_deck_management_dialog,
+    open_duplicate_cards_dialog, render_flashcards_browser,
 };
 use self::fsrs_review::{
     FsrsReviewCallbacks, FsrsReviewState, PipPracticeModalState, PracticeRoundCallbacks,
