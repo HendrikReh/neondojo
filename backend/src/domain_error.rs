@@ -1,11 +1,10 @@
-//! Transport-agnostic domain errors shared by the in-process [`crate::facade::BackendFacade`]
-//! and the HTTP [`crate::api::ApiError`] adapter.
+//! The errors of the backend's services and of [`crate::facade::BackendFacade`].
 
-use crate::api::{ApiError, ErrorBody};
-use axum::http::StatusCode;
+use crate::configuration::ConfigurationIssue;
+use serde::Serialize;
 use std::fmt;
 
-/// Semantic error category independent of HTTP transport.
+/// What kind of problem a [`DomainError`] reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     BadRequest,
@@ -23,45 +22,28 @@ pub enum ErrorKind {
     Internal,
 }
 
-impl ErrorKind {
-    pub fn from_status(status: StatusCode) -> Self {
-        match status {
-            StatusCode::BAD_REQUEST => Self::BadRequest,
-            StatusCode::FORBIDDEN => Self::Forbidden,
-            StatusCode::NOT_FOUND => Self::NotFound,
-            StatusCode::METHOD_NOT_ALLOWED => Self::MethodNotAllowed,
-            StatusCode::REQUEST_TIMEOUT => Self::RequestTimeout,
-            StatusCode::CONFLICT => Self::Conflict,
-            StatusCode::PAYLOAD_TOO_LARGE => Self::PayloadTooLarge,
-            StatusCode::UNSUPPORTED_MEDIA_TYPE => Self::UnsupportedMediaType,
-            StatusCode::UNPROCESSABLE_ENTITY => Self::UnprocessableEntity,
-            StatusCode::TOO_MANY_REQUESTS => Self::TooManyRequests,
-            StatusCode::SERVICE_UNAVAILABLE => Self::ServiceUnavailable,
-            StatusCode::GATEWAY_TIMEOUT => Self::GatewayTimeout,
-            _ => Self::Internal,
-        }
-    }
-
-    pub fn status_code(self) -> StatusCode {
-        match self {
-            Self::BadRequest => StatusCode::BAD_REQUEST,
-            Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::NotFound => StatusCode::NOT_FOUND,
-            Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
-            Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
-            Self::Conflict => StatusCode::CONFLICT,
-            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::UnprocessableEntity => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
-            Self::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
-            Self::GatewayTimeout => StatusCode::GATEWAY_TIMEOUT,
-            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+/// What went wrong, in words and, where a caller needs it, as data.
+#[derive(Debug, Serialize)]
+pub struct ErrorBody {
+    pub error: String,
+    /// A stable identifier of the problem, where the operation defines one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The configuration values that caused the error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issues: Option<Vec<ConfigurationIssue>>,
+}
+impl<T: Into<String>> From<T> for ErrorBody {
+    fn from(error: T) -> Self {
+        Self {
+            error: error.into(),
+            code: None,
+            issues: None,
         }
     }
 }
 
-/// Structured error returned by transport-agnostic backend services.
+/// Structured error returned by backend services.
 #[derive(Debug)]
 pub struct DomainError {
     pub kind: ErrorKind,
@@ -108,6 +90,8 @@ impl DomainError {
     }
 }
 
+pub(crate) type DomainResult<T> = Result<T, DomainError>;
+
 impl fmt::Display for DomainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(code) = &self.body.code {
@@ -120,24 +104,9 @@ impl fmt::Display for DomainError {
 
 impl std::error::Error for DomainError {}
 
-impl From<DomainError> for ApiError {
-    fn from(error: DomainError) -> Self {
-        ApiError(error.kind.status_code(), error.body)
-    }
-}
-
-impl From<ApiError> for DomainError {
-    fn from(error: ApiError) -> Self {
-        Self {
-            kind: ErrorKind::from_status(error.0),
-            body: error.1,
-        }
-    }
-}
-
 impl From<crate::configuration::ConfigurationError> for DomainError {
     fn from(error: crate::configuration::ConfigurationError) -> Self {
-        ApiError::from(error).into()
+        Self::new(error.0, error.1)
     }
 }
 
@@ -162,50 +131,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trips_status_codes_and_structured_body() {
-        let cases = [
-            (ErrorKind::BadRequest, StatusCode::BAD_REQUEST),
-            (ErrorKind::Forbidden, StatusCode::FORBIDDEN),
-            (ErrorKind::NotFound, StatusCode::NOT_FOUND),
-            (ErrorKind::MethodNotAllowed, StatusCode::METHOD_NOT_ALLOWED),
-            (ErrorKind::RequestTimeout, StatusCode::REQUEST_TIMEOUT),
-            (ErrorKind::Conflict, StatusCode::CONFLICT),
-            (ErrorKind::PayloadTooLarge, StatusCode::PAYLOAD_TOO_LARGE),
-            (
-                ErrorKind::UnsupportedMediaType,
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            ),
-            (
-                ErrorKind::UnprocessableEntity,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (ErrorKind::TooManyRequests, StatusCode::TOO_MANY_REQUESTS),
-            (
-                ErrorKind::ServiceUnavailable,
-                StatusCode::SERVICE_UNAVAILABLE,
-            ),
-            (ErrorKind::GatewayTimeout, StatusCode::GATEWAY_TIMEOUT),
-            (ErrorKind::Internal, StatusCode::INTERNAL_SERVER_ERROR),
-        ];
-        for (kind, status) in cases {
-            assert_eq!(kind.status_code(), status);
-            assert_eq!(ErrorKind::from_status(status), kind);
-        }
+    fn displays_the_code_before_the_message() {
+        let mut error = DomainError::conflict("stale revision");
+        assert_eq!(error.to_string(), "stale revision");
+        error.body.code = Some("revision_conflict".into());
+        assert_eq!(error.to_string(), "[revision_conflict] stale revision");
+    }
 
-        let err = DomainError {
-            kind: ErrorKind::Conflict,
-            body: ErrorBody {
-                error: "stale revision".into(),
-                code: Some("revision_conflict".into()),
-                issues: None,
-            },
-        };
-        assert_eq!(err.to_string(), "[revision_conflict] stale revision");
-        let api_err: ApiError = err.into();
-        assert_eq!(api_err.0, StatusCode::CONFLICT);
-        assert_eq!(api_err.1.code.as_deref(), Some("revision_conflict"));
-        let back: DomainError = api_err.into();
-        assert_eq!(back.kind, ErrorKind::Conflict);
-        assert_eq!(back.body.error, "stale revision");
+    #[test]
+    fn unexpected_errors_hide_their_details() {
+        let error = DomainError::from(anyhow::anyhow!("disk I/O error in /private/library"));
+        assert_eq!(error.kind, ErrorKind::Internal);
+        assert_eq!(error.body.error, "Internal server error; see backend log");
     }
 }

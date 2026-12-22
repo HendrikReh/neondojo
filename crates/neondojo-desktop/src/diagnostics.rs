@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn diagnostics_formatter_redacts_credentials_and_excludes_user_payloads() {
-        use neondojo::api::ErrorBody;
+        use neondojo::domain_error::ErrorBody;
         use neondojo::domain_error::ErrorKind;
 
         // Record a DomainError whose raw message contains sensitive player/match text;

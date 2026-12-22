@@ -53,7 +53,7 @@ fn write_error(error: rusqlite::Error) -> DomainError {
     if matches!(&error, rusqlite::Error::SqliteFailure(failure, _)
         if failure.extended_code == ffi::SQLITE_CONSTRAINT_UNIQUE)
     {
-        conflict("A position filter with this name already exists").into()
+        conflict("A position filter with this name already exists")
     } else {
         error.into()
     }

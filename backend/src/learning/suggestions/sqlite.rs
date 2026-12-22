@@ -2,19 +2,17 @@
 //! from the recurring mistakes' loaders, which read a library too.
 
 use super::MatchScope;
-use crate::{
-    api::{ApiError, ApiResult},
-    sqlite_store::{
-        Store,
-        codec::{Id, Json},
-    },
+use crate::domain_error::{DomainError, DomainResult};
+use crate::sqlite_store::{
+    Store,
+    codec::{Id, Json},
 };
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 use uuid::Uuid;
 
 /// [`match_scope`](super::match_scope) on a library.
-pub(super) async fn match_scope(library: &Store, id: Uuid) -> ApiResult<MatchScope> {
+pub(super) async fn match_scope(library: &Store, id: Uuid) -> DomainResult<MatchScope> {
     library
         .read(move |db| {
             db.query_row(
@@ -29,7 +27,7 @@ pub(super) async fn match_scope(library: &Store, id: Uuid) -> ApiResult<MatchSco
                 },
             )
             .optional()?
-            .ok_or_else(ApiError::missing)
+            .ok_or_else(DomainError::missing)
         })
         .await
 }
@@ -39,7 +37,7 @@ pub(super) async fn existing(
     library: &Store,
     deck_id: Uuid,
     signatures: Vec<String>,
-) -> ApiResult<HashMap<String, (Uuid, bool)>> {
+) -> DomainResult<HashMap<String, (Uuid, bool)>> {
     library
         .read(move |db| {
             Ok(db

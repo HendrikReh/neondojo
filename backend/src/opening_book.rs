@@ -1,7 +1,8 @@
 //! BackgammonDB's immutable, score-aware SQLite opening book.
 //! The wire format is documented at https://github.com/chalkstreamdev/bgdb-opening-book/blob/main/book-format.md.
 
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::AppState;
+use crate::domain_error::DomainResult;
 use crate::engine::Candidate;
 use crate::model::Position;
 use anyhow::{Context, Result, ensure};

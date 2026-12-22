@@ -84,7 +84,7 @@ fn time(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<DateTime<Utc>>> 
 }
 
 /// The decks linked to Anki, before their status.
-pub(super) async fn linked_decks(library: &Store) -> ApiResult<Vec<LinkedAnkiDeck>> {
+pub(super) async fn linked_decks(library: &Store) -> DomainResult<Vec<LinkedAnkiDeck>> {
     library
         .read(|db| {
             Ok(db
@@ -125,7 +125,7 @@ pub(super) async fn history(
     library: &Store,
     id: Uuid,
     limit: i64,
-) -> ApiResult<Vec<AnkiSyncHistoryEntry>> {
+) -> DomainResult<Vec<AnkiSyncHistoryEntry>> {
     library
         .read(move |db| {
             let linked: bool = db.query_row(
@@ -134,7 +134,7 @@ pub(super) async fn history(
                 |row| row.get(0),
             )?;
             if !linked {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             Ok(db
                 .prepare(
@@ -163,7 +163,7 @@ pub(super) async fn history(
 
 /// The link of the deck `id`, empty while it has none, or `None` for a
 /// missing deck.
-pub(super) async fn settings(library: &Store, id: Uuid) -> ApiResult<Option<AutoSyncSettings>> {
+pub(super) async fn settings(library: &Store, id: Uuid) -> DomainResult<Option<AutoSyncSettings>> {
     library
         .read(move |db| {
             Ok(db
@@ -194,7 +194,7 @@ pub(super) async fn link(
     id: Uuid,
     profile: String,
     key: String,
-) -> ApiResult<Option<AutoSyncSettings>> {
+) -> DomainResult<Option<AutoSyncSettings>> {
     library
         .write(move |tx| {
             let now = Micros(tx.now());
@@ -228,7 +228,7 @@ pub(super) async fn link(
 }
 
 /// Remove the link of the deck `id`. Its history stays, unlisted.
-pub(super) async fn unlink(library: &Store, id: Uuid) -> ApiResult<()> {
+pub(super) async fn unlink(library: &Store, id: Uuid) -> DomainResult<()> {
     library
         .write(move |tx| {
             tx.execute("DELETE FROM anki_auto_sync WHERE deck_id = ?1", [Id(id)])?;
@@ -237,7 +237,7 @@ pub(super) async fn unlink(library: &Store, id: Uuid) -> ApiResult<()> {
         .await
 }
 
-pub(super) async fn set_paused(library: &Store, id: Uuid, paused: bool) -> ApiResult<()> {
+pub(super) async fn set_paused(library: &Store, id: Uuid, paused: bool) -> DomainResult<()> {
     library
         .write(move |tx| {
             let changed = tx.execute(
@@ -248,7 +248,7 @@ pub(super) async fn set_paused(library: &Store, id: Uuid, paused: bool) -> ApiRe
                 params![Id(id), paused, Micros(tx.now())],
             )?;
             if changed == 0 {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             Ok(())
         })
@@ -256,7 +256,7 @@ pub(super) async fn set_paused(library: &Store, id: Uuid, paused: bool) -> ApiRe
 }
 
 /// The Anki collection the deck `id` is linked to.
-pub(super) async fn collection_key(library: &Store, id: Uuid) -> ApiResult<Option<String>> {
+pub(super) async fn collection_key(library: &Store, id: Uuid) -> DomainResult<Option<String>> {
     library
         .read(move |db| {
             Ok(db
@@ -271,7 +271,7 @@ pub(super) async fn collection_key(library: &Store, id: Uuid) -> ApiResult<Optio
 }
 
 /// Whether any deck is linked to Anki.
-pub(super) async fn any_linked(library: &Store) -> ApiResult<bool> {
+pub(super) async fn any_linked(library: &Store) -> DomainResult<bool> {
     library
         .read(|db| {
             Ok(
@@ -288,7 +288,7 @@ pub(super) async fn claim(
     key: String,
     requested: Option<Uuid>,
     retry: Retry,
-) -> ApiResult<Option<ClaimedSync>> {
+) -> DomainResult<Option<ClaimedSync>> {
     let retry_of = match retry {
         Retry::Entry(id) => Some(id),
         _ => None,
@@ -344,7 +344,7 @@ pub(super) async fn finish(
     problem: Option<SyncProblem>,
     detail: Option<String>,
     limit: i64,
-) -> ApiResult<SyncAttemptResult> {
+) -> DomainResult<SyncAttemptResult> {
     library
         .write_background(move |tx| {
             let now = Micros(tx.now());

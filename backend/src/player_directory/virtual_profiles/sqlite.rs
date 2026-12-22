@@ -12,7 +12,6 @@ use super::{
     VirtualPlayerProfile, VirtualPlayerRef, already_member, changed, taken,
 };
 use crate::{
-    api::ApiError,
     domain_error::DomainError,
     player_directory::{
         PlayerAlias,
@@ -67,7 +66,7 @@ pub(super) fn details(db: &Connection, id: Uuid) -> Result<VirtualPlayerDetails,
             profile,
         )
         .optional()?
-        .ok_or_else(ApiError::missing)?;
+        .ok_or_else(DomainError::missing)?;
     let members = members(db, id)?;
     let (ratings, rating_history) = ratings(db, id, true)?;
     Ok(VirtualPlayerDetails {
@@ -90,7 +89,7 @@ pub(super) fn list_members(
             |row| row.get::<_, bool>(0),
         )?
     {
-        return Err(ApiError::missing().into());
+        return Err(DomainError::missing());
     }
     Ok(members)
 }
@@ -124,7 +123,7 @@ fn write_error(error: rusqlite::Error) -> DomainError {
     if matches!(&error, rusqlite::Error::SqliteFailure(failure, _)
         if failure.extended_code == ffi::SQLITE_CONSTRAINT_UNIQUE)
     {
-        taken().into()
+        taken()
     } else {
         error.into()
     }
@@ -141,7 +140,7 @@ fn check(db: &Connection, id: Uuid, version: i64) -> Result<(), DomainError> {
         .optional()?;
     match current {
         None => Err(DomainError::missing()),
-        Some(current) if current != version => Err(changed().into()),
+        Some(current) if current != version => Err(changed()),
         Some(_) => Ok(()),
     }
 }
@@ -167,7 +166,7 @@ pub(super) async fn create(
                 params![Id(id), name],
             )?;
             if added == 0 {
-                return Err(taken().into());
+                return Err(taken());
             }
             details(tx, id)
         })
@@ -234,7 +233,7 @@ pub(super) async fn add_member(
                 .map(|id| id.0);
             match current {
                 Some(current) if current == id => {}
-                Some(_) => return Err(already_member().into()),
+                Some(_) => return Err(already_member()),
                 None => {
                     tx.execute(
                         "INSERT INTO virtual_player_members (profile_id, virtual_id)

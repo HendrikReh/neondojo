@@ -12,12 +12,11 @@
 
 use super::{OpenError, SCHEMA, derived, functions};
 use crate::{
-    api::ErrorBody,
     database_backup::{
         BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts,
         parse_backup_filename_timestamp,
     },
-    domain_error::{DomainError, ErrorKind},
+    domain_error::{DomainError, ErrorBody, ErrorKind},
     engine_matches::ENGINE_DUELS_DATABASE_ID,
     jobs::RESTORE_INTERRUPTED_ERROR,
     play::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID},

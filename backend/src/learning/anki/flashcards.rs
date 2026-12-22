@@ -474,7 +474,9 @@ pub(super) fn study_tags(values: Vec<String>) -> Result<BTreeSet<String>> {
     for tag in values {
         // A comma separates terms in the NeonDojo topic filter.
         let tag = tag.replace(',', " ");
-        tags.extend(topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?);
+        tags.extend(
+            topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.body.error))?,
+        );
     }
     Ok(tags)
 }
@@ -674,7 +676,7 @@ async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> 
     let mut decks = Vec::new();
     for deck in manifest.decks {
         check_deck_size(&deck)?;
-        deck_name(&deck.name).map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+        deck_name(&deck.name).map_err(|error| anyhow::anyhow!("{}", error.body.error))?;
         ensure!(
             counts.insert(deck.name.clone(), (deck.cards, 0)).is_none(),
             "Duplicate source deck"

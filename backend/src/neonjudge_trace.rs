@@ -6,6 +6,7 @@
 //! deterministic code evaluators, blinded Open -> Axial Coding studio, and analytics.
 
 use crate::{
+    curl,
     match_assessment::{BASE_SYSTEM_PROMPT_VERSION, is_loopback_url},
     position_explainer::{
         CandidateMoveInput, DEFAULT_BOARD_REP, EXPLAINER_TEMPLATE_VERSION, ExplainerFraming,
@@ -13,11 +14,13 @@ use crate::{
     },
     position_facts::{FACTS_SCHEMA_VERSION, MatchContextInput},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::process::Stdio;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::time::Duration;
+
+/// Far above any benchmark export.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct NeonJudgeBoardPayload {
@@ -231,7 +234,7 @@ pub async fn fetch_benchmark_inputs(
 ) -> Result<NeonJudgeExportManifest> {
     let base = neonjudge_url.trim().trim_end_matches('/');
     let endpoint = format!("{base}/api/benchmarks/{benchmark_id}/export-inputs");
-    let body = curl_json_request("GET", &endpoint, None).await?;
+    let body = curl_json_request(&endpoint, None).await?;
     serde_json::from_slice(&body).context("failed to parse NeonJudge export-inputs manifest")
 }
 
@@ -243,81 +246,30 @@ pub async fn push_traces_to_neonjudge(
     let base = neonjudge_url.trim().trim_end_matches('/');
     let endpoint = format!("{base}/api/experiments/import-traces");
     let json_body = serde_json::to_string(payload)?;
-    let body = curl_json_request("POST", &endpoint, Some(&json_body)).await?;
+    let body = curl_json_request(&endpoint, Some(&json_body)).await?;
     serde_json::from_slice(&body).context("failed to parse NeonJudge import-traces response")
 }
 
-async fn curl_json_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Vec<u8>> {
-    let loopback = is_loopback_url(endpoint);
-    if !loopback && !endpoint.starts_with("https://") {
+/// `POST` the JSON `body`, or `GET` without one.
+async fn curl_json_request(endpoint: &str, body: Option<&str>) -> Result<Vec<u8>> {
+    if !is_loopback_url(endpoint) && !endpoint.starts_with("https://") {
         bail!("refusing non-loopback HTTP NeonJudge URL: {endpoint}");
     }
-    let mut cmd = tokio::process::Command::new("/usr/bin/curl");
-    cmd.arg("-q").args([
-        "--silent",
-        "--show-error",
-        "--max-time",
-        "120",
-        "--connect-timeout",
-        "10",
-        "--proto",
-        if loopback { "=http,https" } else { "=https" },
-        "-X",
-        method,
-        "--header",
-        "Content-Type: application/json",
-        "--write-out",
-        "\n%{http_code}",
-        "--globoff",
-    ]);
-    if loopback {
-        cmd.args(["--noproxy", "*"]);
-    }
-    if body.is_some() {
-        cmd.args(["--data-binary", "@-"]);
-    }
-    let mut child = cmd
-        .arg(endpoint)
-        .stdin(if body.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("failed to spawn /usr/bin/curl")?;
-    if let Some(payload) = body
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        stdin.write_all(payload.as_bytes()).await?;
-    }
-    let mut raw = Vec::new();
-    let mut err_buf = Vec::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        stdout.read_to_end(&mut raw).await?;
-    }
-    if let Some(mut stderr) = child.stderr.take() {
-        stderr.read_to_end(&mut err_buf).await?;
-    }
-    let status = child.wait().await?;
-    ensure!(
-        status.success(),
-        "curl {method} {endpoint} failed: {}",
-        String::from_utf8_lossy(&err_buf)
-    );
-    let split = raw
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .context("missing HTTP status line from curl")?;
-    let resp_body = &raw[..split];
-    let http_code: u16 = std::str::from_utf8(&raw[split + 1..])?.trim().parse()?;
-    ensure!(
-        (200..300).contains(&http_code),
-        "NeonJudge returned HTTP {http_code}: {}",
-        String::from_utf8_lossy(resp_body)
-    );
-    Ok(resp_body.to_vec())
+    let request = curl::Request {
+        endpoint,
+        headers: &[],
+        body,
+        max_time: Duration::from_secs(120),
+        max_bytes: MAX_RESPONSE_BYTES,
+    };
+    curl::send(request).await.map_err(|error| match error {
+        curl::Error::Failed(failed) if !matches!(failed.status, 0 | 200..300) => anyhow!(
+            "NeonJudge returned HTTP {}: {}",
+            failed.status,
+            String::from_utf8_lossy(&failed.body)
+        ),
+        error => anyhow!("request to {endpoint} failed: {error}"),
+    })
 }
 
 #[cfg(test)]

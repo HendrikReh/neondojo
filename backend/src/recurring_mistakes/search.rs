@@ -6,11 +6,8 @@ use super::{
     MistakeKind, MistakePracticeQuestion, kind as mistake_kind, source::SourceDecision,
     validate_loss, validate_player,
 };
-use crate::{
-    api::{ApiError, ApiResult, AppState},
-    cube_context::cube_context,
-    game_plan::GamePlan,
-};
+use crate::domain_error::{DomainError, DomainResult};
+use crate::{api::AppState, cube_context::cube_context, game_plan::GamePlan};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -162,7 +159,7 @@ impl LossDirection {
     }
 }
 
-/// Native decision-table columns. The HTTP search retains loss ordering.
+/// Native decision-table columns. Other searches keep the loss ordering.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DecisionSearchSort {
     Match,
@@ -316,7 +313,7 @@ impl Search {
     /// validated name it asks for; the caller resolves it to the profile's
     /// names, then checks the database. Name resolution cannot refuse, so the
     /// refusals keep their order.
-    pub(super) fn validated(q: DecisionSearchQuery) -> ApiResult<Self> {
+    pub(super) fn validated(q: DecisionSearchQuery) -> DomainResult<Self> {
         let player = match q.player.as_deref() {
             Some(raw) if !raw.trim().is_empty() => Some(vec![validate_player(raw)?]),
             _ => None,
@@ -325,14 +322,14 @@ impl Search {
         if q.max_loss
             .is_some_and(|max| !max.is_finite() || max < min_loss)
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "max_loss must be finite and at least min_loss",
             ));
         }
         if let (Some(from), Some(to)) = (q.played_from, q.played_to)
             && from > to
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "played_from must be on or before played_to",
             ));
         }
@@ -343,7 +340,7 @@ impl Search {
             || q.cube_value
                 .is_some_and(|value| !crate::backgammon::board::is_valid_cube_value(value))
         {
-            return Err(ApiError::invalid(format!(
+            return Err(DomainError::invalid(format!(
                 "Away scores must be 1 to 64 and the cube value a power of two up to {}",
                 crate::backgammon::board::MAX_CUBE_VALUE
             )));
@@ -354,7 +351,7 @@ impl Search {
             .checked_sub(1)
             .and_then(|index| index.checked_mul(limit));
         if !(1..=MAX_LIMIT).contains(&limit) || skipped.is_none_or(|skipped| skipped > MAX_OFFSET) {
-            return Err(ApiError::invalid(format!(
+            return Err(DomainError::invalid(format!(
                 "limit must be 1 to {MAX_LIMIT} and page must start within the first {MAX_OFFSET} decisions"
             )));
         }
@@ -393,7 +390,7 @@ impl Search {
     }
 }
 
-pub(crate) fn validate_search_query(q: &DecisionSearchQuery) -> ApiResult<()> {
+pub(crate) fn validate_search_query(q: &DecisionSearchQuery) -> DomainResult<()> {
     let mut probe = q.clone();
     probe.page = None;
     probe.limit = None;

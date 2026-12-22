@@ -4,7 +4,7 @@ pub(crate) use anki::OperationLimits;
 pub(crate) use anki::auto_sync::AnkiConnection;
 pub use anki::auto_sync::{
     AnkiConnectStatus, AnkiSyncHistoryEntry, AutoSyncSettings, LinkedAnkiDeck, OverviewStatus,
-    SetAutoSync, SyncAction, SyncActionRequest, SyncAttemptResult, SyncOutcome, SyncProblem,
+    SyncAction, SyncActionRequest, SyncAttemptResult, SyncOutcome, SyncProblem,
 };
 pub(crate) use anki::auto_sync::{
     act_service as anki_auto_sync_act_service, history_service as anki_sync_history_service,
@@ -60,9 +60,7 @@ pub struct DecisionHistory {
 }
 mod rounds;
 pub(crate) use rounds::sqlite::{start_cards, start_mixed};
-pub use rounds::{
-    PracticeRound, RoundAdvance, RoundAnswer, RoundResult, RoundSummary, RoundVersion,
-};
+pub use rounds::{PracticeRound, RoundAdvance, RoundAnswer, RoundResult, RoundSummary};
 pub(crate) use rounds::{
     advance_round_service, answer_round_service, mark_round_service, read_round_service,
     retry_round_service, start_round_service,
@@ -84,6 +82,7 @@ pub(crate) use topics::{
     suggest_tags_service,
 };
 mod transfer;
+use crate::domain_error::{DomainError, DomainResult, ErrorKind};
 use crate::practice::evaluation::{self, PracticeAnswer, PracticeEvaluation, SavedEvaluation};
 pub(crate) use content::saved_checker_move;
 pub(crate) use content::sqlite::saved_position_cards as saved_position_cards_on_library;
@@ -96,14 +95,7 @@ pub use transfer::{TransferRequest, TransferSummary};
 pub(crate) use transfer::{start_transfer_service, transfer_history_service};
 
 use crate::configuration::ConfigurationLocale;
-use crate::json_errors::{Json, Path, Query};
-use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
-    engine::Candidate,
-    match_analysis::Decision,
-    model::Position,
-};
-use axum::{extract::State, http::StatusCode};
+use crate::{api::AppState, engine::Candidate, match_analysis::Decision, model::Position};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -227,9 +219,11 @@ pub struct AddPositions {
     pub position_ids: Vec<Uuid>,
 }
 impl AddPositions {
-    pub(crate) fn validated_ids(self) -> ApiResult<Vec<Uuid>> {
+    pub(crate) fn validated_ids(self) -> DomainResult<Vec<Uuid>> {
         if !(1..=200).contains(&self.position_ids.len()) {
-            return Err(ApiError::invalid("position_ids must contain 1..200 UUIDs"));
+            return Err(DomainError::invalid(
+                "position_ids must contain 1..200 UUIDs",
+            ));
         }
         Ok(self.position_ids)
     }
@@ -268,9 +262,11 @@ pub struct AddDecisions {
     pub decisions: Vec<crate::recurring_mistakes::MistakeReference>,
 }
 impl AddDecisions {
-    pub(crate) fn validated(self) -> ApiResult<Vec<crate::recurring_mistakes::MistakeReference>> {
+    pub(crate) fn validated(
+        self,
+    ) -> DomainResult<Vec<crate::recurring_mistakes::MistakeReference>> {
         if !(1..=200).contains(&self.decisions.len()) {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "decisions must contain 1..200 references",
             ));
         }
@@ -279,7 +275,7 @@ impl AddDecisions {
             .iter()
             .any(|r| r.job_id.is_some() == r.imported_analysis_id.is_some())
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Supply exactly one of job_id or imported_analysis_id per decision",
             ));
         }
@@ -288,7 +284,7 @@ impl AddDecisions {
             .iter()
             .any(|r| r.game_no < 1 || r.decision_no < 1)
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "game_no and decision_no must be positive",
             ));
         }
@@ -673,7 +669,7 @@ impl AttemptRow {
         }
     }
 
-    fn confirm_request(&self, request: &CardAttemptRequest) -> ApiResult<()> {
+    fn confirm_request(&self, request: &CardAttemptRequest) -> DomainResult<()> {
         if self.request_id != request.request_id
             || serde_json::to_value(&self.submitted).map_err(anyhow::Error::from)?
                 != serde_json::to_value(&request.answer).map_err(anyhow::Error::from)?
@@ -686,6 +682,6 @@ impl AttemptRow {
     }
 }
 
-fn conflict(message: &str) -> ApiError {
-    ApiError(StatusCode::CONFLICT, message.into())
+fn conflict(message: &str) -> DomainError {
+    DomainError::new(ErrorKind::Conflict, message)
 }

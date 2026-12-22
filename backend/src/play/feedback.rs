@@ -147,7 +147,7 @@ pub(super) fn stage_choice(
     action: &str,
     move_index: Option<usize>,
     alternatives: Vec<PlayAlternative>,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     let decision = session
         .pending_decision
         .get_or_insert_with(|| empty_decision(alternatives));
@@ -157,7 +157,7 @@ pub(super) fn stage_choice(
         .alternatives
         .iter()
         .find(|a| a.action == action && a.move_index == move_index)
-        .ok_or_else(|| ApiError::invalid("Analysis did not cover the selected decision"))?;
+        .ok_or_else(|| DomainError::invalid("Analysis did not cover the selected decision"))?;
     let loss = chosen.loss;
     let mark = session.error_thresholds.classify(loss).as_str();
     let rating_decisions = chosen.rating_decisions;

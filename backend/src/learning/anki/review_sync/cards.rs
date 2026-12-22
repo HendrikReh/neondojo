@@ -4,14 +4,14 @@ use super::*;
 pub(in crate::learning::anki) async fn deck_cards(
     state: &AppState,
     id: Uuid,
-) -> ApiResult<HashMap<String, Uuid>> {
+) -> DomainResult<HashMap<String, Uuid>> {
     let rows = sqlite::deck_card_rows(state.library(), id).await?;
     identities(rows)
 }
 
-fn identities(rows: Vec<CardRow>) -> ApiResult<HashMap<String, Uuid>> {
+fn identities(rows: Vec<CardRow>) -> DomainResult<HashMap<String, Uuid>> {
     let unsupported =
-        || ApiError::invalid("Select a non-empty native NeonDojo deck with at most 1000 cards");
+        || DomainError::invalid("Select a non-empty native NeonDojo deck with at most 1000 cards");
     if rows.is_empty()
         || rows.len() > MAX_CARDS as usize
         || rows.iter().any(|row| row.decision().is_none())
@@ -25,7 +25,7 @@ fn identities(rows: Vec<CardRow>) -> ApiResult<HashMap<String, Uuid>> {
         if !identity.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'/' | b'+' | b'=' | b'_')
         }) {
-            return Err(ApiError::invalid("Invalid NeonDojo card identity"));
+            return Err(DomainError::invalid("Invalid NeonDojo card identity"));
         }
         if cards
             .insert(apkg::identity_field(&identity), row.id)

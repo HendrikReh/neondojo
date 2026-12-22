@@ -1,8 +1,9 @@
 pub mod catalog;
 mod sqlite;
 // Read-only statistics for exactly one native analysis job and its durable games.
+use crate::domain_error::DomainResult;
 use crate::{
-    api::{ApiResult, AppState},
+    api::AppState,
     model::{Job, MatchAnalysisSummary},
 };
 use anyhow::Context;
@@ -86,7 +87,7 @@ async fn source_game_rows(
     sgf: String,
     checkpoints: Vec<(i32, serde_json::Value)>,
     game_no: Option<i32>,
-) -> ApiResult<Vec<GameRow>> {
+) -> DomainResult<Vec<GameRow>> {
     let games =
         tokio::task::spawn_blocking(move || crate::import::parse_sgf(&sgf).map(|m| m.games))
             .await
@@ -158,7 +159,7 @@ fn build_game_statistics(
 pub(crate) async fn load_statistics(
     state: &AppState,
     id: Uuid,
-) -> ApiResult<JobAnalysisStatistics> {
+) -> DomainResult<JobAnalysisStatistics> {
     sqlite::statistics(state, state.library(), id).await
 }
 
@@ -169,7 +170,7 @@ fn assemble(
     job: Job,
     rows: Vec<GameRow>,
     totals: Vec<DecisionTotals>,
-) -> ApiResult<JobAnalysisStatistics> {
+) -> DomainResult<JobAnalysisStatistics> {
     let summary: Option<MatchAnalysisSummary> = job
         .result
         .map(serde_json::from_value)

@@ -9,7 +9,8 @@ use super::{
     search::{DecisionHit, context, owner_filter},
     source::SourceDecision,
 };
-use crate::{api::ApiResult, databases::MatchDate};
+use crate::databases::MatchDate;
+use crate::domain_error::DomainResult;
 use uuid::Uuid;
 
 /// Bump when the stored columns or the hit format change.
@@ -90,7 +91,7 @@ pub(super) fn checker_theme(row: &SourceDecision) -> Option<crate::checker_theme
 
 /// The index rows of a match's projected decisions: those with a cube
 /// context and a named deciding player, numbered in order.
-pub(super) fn index_rows(rows: Vec<SourceDecision>) -> ApiResult<Vec<IndexRow>> {
+pub(super) fn index_rows(rows: Vec<SourceDecision>) -> DomainResult<Vec<IndexRow>> {
     let mut indexed = Vec::new();
     for row in rows {
         let Some(context) = context(&row) else {
@@ -178,7 +179,7 @@ pub(super) const GROUP_SQL: &str = "opportunities AS (
 /// [`analysis_statistics`](crate::analysis_statistics): each store adds them
 /// in an order of its own, PostgreSQL without compensation, so their binary
 /// noise differs, and the order is decided on the rounded sums.
-pub(super) fn assemble(rows: Vec<GroupRow>) -> ApiResult<Vec<super::MistakeGroup>> {
+pub(super) fn assemble(rows: Vec<GroupRow>) -> DomainResult<Vec<super::MistakeGroup>> {
     let count = |value: i64| usize::try_from(value).unwrap_or(0);
     let mut rows = rows;
     for row in &mut rows {

@@ -14,7 +14,7 @@
 //! match is calculated again.
 use super::{PlayerStatsQuery, ROLLS, roll_index, sqlite};
 use crate::{
-    api::{ApiError, AppState},
+    api::AppState,
     backgammon::initial_board,
     domain_error::DomainError,
     engines::context::Context,
@@ -418,15 +418,15 @@ pub(crate) async fn calculate_service(
     max_matches: usize,
 ) -> Result<LuckProgress, DomainError> {
     if !(1..=MAX_BATCH).contains(&max_matches) {
-        return Err(
-            ApiError::invalid(format!("max_matches must be between 1 and {MAX_BATCH}")).into(),
-        );
+        return Err(DomainError::invalid(format!(
+            "max_matches must be between 1 and {MAX_BATCH}"
+        )));
     }
     let library = state.library();
     let pending = library
         .read(move |db| -> Result<Vec<Uuid>, DomainError> {
             sqlite::require(db, query.player)?;
-            Ok(sqlite::pending_luck(db, &query, max_matches)?)
+            sqlite::pending_luck(db, &query, max_matches)
         })
         .await?;
     let assets = if pending.is_empty() {

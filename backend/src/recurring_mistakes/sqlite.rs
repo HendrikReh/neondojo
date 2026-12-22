@@ -8,8 +8,8 @@ use super::{
     search::{DecisionSearchSort, LossDirection, Search},
     source::{Game, MAX_DECISIONS, MAX_GAMES, MAX_SOURCE_BYTES, Row, SavedDecisions, TOO_BROAD},
 };
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult},
     import::MatchFormat,
     model::MatchSummary,
     play::ACTIVE_COMPETITION_SQLITE,
@@ -96,9 +96,9 @@ impl Scope {
     }
 }
 
-fn require_database(db: &Connection, id: Uuid) -> ApiResult<()> {
+fn require_database(db: &Connection, id: Uuid) -> DomainResult<()> {
     if !crate::databases::sqlite::library_database_exists(db, id)? {
-        return Err(ApiError::invalid("Choose an existing database"));
+        return Err(DomainError::invalid("Choose an existing database"));
     }
     Ok(())
 }
@@ -109,7 +109,7 @@ fn read_saved_decisions(
     database: Option<Uuid>,
     match_id: Option<Uuid>,
     player: Option<&[String]>,
-) -> ApiResult<SavedDecisions> {
+) -> DomainResult<SavedDecisions> {
     if let Some(id) = database {
         require_database(db, id)?;
     }
@@ -124,7 +124,7 @@ fn read_saved_decisions(
 }
 
 /// `source::native_rows`.
-fn native_rows(db: &Connection, scope: &Scope) -> ApiResult<(Vec<Game>, Vec<Row>)> {
+fn native_rows(db: &Connection, scope: &Scope) -> DomainResult<(Vec<Game>, Vec<Row>)> {
     // Rebuilding a scope runs the same view-heavy queries once per match.
     // Reuse compiled statements on each connection, binding fresh scope values.
     let chosen = chosen(scope);
@@ -137,7 +137,7 @@ fn native_rows(db: &Connection, scope: &Scope) -> ApiResult<(Vec<Game>, Vec<Row>
             Ok((row.get(0)?, row.get(1)?))
         })?;
     if games > MAX_GAMES as i64 || bytes > MAX_SOURCE_BYTES {
-        return Err(ApiError::invalid(TOO_BROAD));
+        return Err(DomainError::invalid(TOO_BROAD));
     }
     let games = db
         .prepare_cached(&format!(
@@ -182,7 +182,7 @@ fn native_rows(db: &Connection, scope: &Scope) -> ApiResult<(Vec<Game>, Vec<Row>
                 row.get::<_, String>(7)?,
             ))
         })?
-        .map(|row| -> ApiResult<Row> {
+        .map(|row| -> DomainResult<Row> {
             let (job_id, game_no, decision_no, position_uuid, player, kind, equity_loss, data) =
                 row?;
             Ok(Row {
@@ -196,9 +196,9 @@ fn native_rows(db: &Connection, scope: &Scope) -> ApiResult<(Vec<Game>, Vec<Row>
                 data: serde_json::from_str(&data).context("Invalid saved decision")?,
             })
         })
-        .collect::<ApiResult<Vec<_>>>()?;
+        .collect::<DomainResult<Vec<_>>>()?;
     if rows.len() > MAX_DECISIONS {
-        return Err(ApiError::invalid(TOO_BROAD));
+        return Err(DomainError::invalid(TOO_BROAD));
     }
     Ok((games, rows))
 }
@@ -209,7 +209,7 @@ fn imported_rows(
     scope: &Scope,
     native_games: usize,
     native_decisions: usize,
-) -> ApiResult<imported::Imported> {
+) -> DomainResult<imported::Imported> {
     let selected = "EXISTS (SELECT 1 FROM effective_analysis_selections selected
         WHERE selected.match_id = m.id AND selected.source = 'imported')";
     let foreign = format!(
@@ -221,7 +221,7 @@ fn imported_rows(
         .prepare_cached(&format!("{eligible} SELECT count(*) {foreign}"))?
         .query_row(scope.values().as_slice(), |row| row.get(0))?;
     if count + native_games as i64 > MAX_GAMES as i64 {
-        return Err(ApiError::invalid(TOO_BROAD));
+        return Err(DomainError::invalid(TOO_BROAD));
     }
     let games = db
         .prepare_cached(&format!(
@@ -238,7 +238,7 @@ fn imported_rows(
                 row.get(5)?,
             ))
         })?
-        .map(|row| -> ApiResult<ImportedGame> {
+        .map(|row| -> DomainResult<ImportedGame> {
             let (match_id, game_no, cube_enabled, format, white, black) = row?;
             Ok(ImportedGame {
                 cube_enabled,
@@ -250,7 +250,7 @@ fn imported_rows(
                 black,
             })
         })
-        .collect::<ApiResult<Vec<_>>>()?;
+        .collect::<DomainResult<Vec<_>>>()?;
     let events = db
         .prepare_cached(&format!(
             "{eligible} SELECT {}, p.ply FROM eligible m JOIN match_moves e ON e.match_uuid = m.id
@@ -270,7 +270,7 @@ fn imported_rows(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if events.len() > MAX_DECISIONS {
-        return Err(ApiError::invalid(TOO_BROAD));
+        return Err(DomainError::invalid(TOO_BROAD));
     }
     let rows = db
         .prepare_cached(&format!(
@@ -292,7 +292,7 @@ fn imported_rows(
                 row.get::<_, String>(6)?,
             ))
         })?
-        .map(|row| -> ApiResult<ImportedRow> {
+        .map(|row| -> DomainResult<ImportedRow> {
             let (id, match_id, position_uuid, game_no, source_move_no, kind, data) = row?;
             Ok(ImportedRow {
                 id,
@@ -304,9 +304,9 @@ fn imported_rows(
                 data: serde_json::from_str(&data).context("Invalid imported analysis")?,
             })
         })
-        .collect::<ApiResult<Vec<_>>>()?;
+        .collect::<DomainResult<Vec<_>>>()?;
     if rows.len() + native_decisions > MAX_DECISIONS {
-        return Err(ApiError::invalid(TOO_BROAD));
+        return Err(DomainError::invalid(TOO_BROAD));
     }
     Ok(imported::Imported {
         games,
@@ -321,7 +321,7 @@ pub(crate) async fn load(
     database: Option<Uuid>,
     match_id: Option<Uuid>,
     player: Option<Vec<String>>,
-) -> ApiResult<Vec<SourceDecision>> {
+) -> DomainResult<Vec<SourceDecision>> {
     library
         .read(move |db| read_saved_decisions(db, database, match_id, player.as_deref()))
         .await?
@@ -334,7 +334,7 @@ pub(crate) async fn load(
 pub(crate) async fn load_native_match(
     library: &Store,
     match_id: Uuid,
-) -> ApiResult<(bool, Vec<SourceDecision>)> {
+) -> DomainResult<(bool, Vec<SourceDecision>)> {
     let (games, rows) = library
         .read(move |db| native_rows(db, &Scope::new(None, Some(match_id), None)))
         .await?;
@@ -346,7 +346,7 @@ pub(crate) async fn load_native_match(
 }
 
 /// `source::players`: the player choices of the scope's matches.
-fn players(db: &Connection, database: Option<Uuid>) -> ApiResult<Vec<String>> {
+fn players(db: &Connection, database: Option<Uuid>) -> DomainResult<Vec<String>> {
     if let Some(id) = database {
         require_database(db, id)?;
     }
@@ -362,7 +362,7 @@ fn players(db: &Connection, database: Option<Uuid>) -> ApiResult<Vec<String>> {
         .query_map(scope.values().as_slice(), |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if names.len() > 10000 {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Too many available players; choose a database to narrow this request",
         ));
     }
@@ -439,7 +439,7 @@ fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
     Ok((candidate, stale))
 }
 
-fn candidate_on(db: &Connection, id: Uuid) -> ApiResult<Option<Candidate>> {
+fn candidate_on(db: &Connection, id: Uuid) -> DomainResult<Option<Candidate>> {
     Ok(db
         .prepare_cached(&candidates_sql("WHERE match_id = ?1", "AND m.id = ?1"))?
         .query_row([Id(id)], candidate)
@@ -480,7 +480,7 @@ pub(crate) async fn refresh_scope(
     database: Option<Uuid>,
     names: Vec<String>,
     independent_only: bool,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     refresh_scope_opt(library, database, Some(names), independent_only).await
 }
 
@@ -489,9 +489,9 @@ pub(crate) async fn refresh_scope_opt(
     database: Option<Uuid>,
     names: Option<Vec<String>>,
     independent_only: bool,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     let stale = library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             let player_clause = if names.is_some() {
                 "AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
                       OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))"
@@ -519,7 +519,7 @@ pub(crate) async fn refresh_scope_opt(
     publish_stale(library, stale).await
 }
 
-pub(crate) async fn publish_stale(library: &Store, stale: Vec<Uuid>) -> ApiResult<()> {
+pub(crate) async fn publish_stale(library: &Store, stale: Vec<Uuid>) -> DomainResult<()> {
     for id in stale {
         publish(library, id).await?;
     }
@@ -530,11 +530,11 @@ pub(crate) async fn publish_stale(library: &Store, stale: Vec<Uuid>) -> ApiResul
 /// saved decisions. The decisions are projected outside the write, which
 /// stores them only if the match still has the fingerprint they were read
 /// under.
-pub(super) async fn publish(library: &Store, id: Uuid) -> ApiResult<()> {
+pub(super) async fn publish(library: &Store, id: Uuid) -> DomainResult<()> {
     for _ in 0..index::MAX_PUBLISH_ATTEMPTS {
         let read = library
             .read(
-                move |db| -> ApiResult<Option<(Candidate, SavedDecisions)>> {
+                move |db| -> DomainResult<Option<(Candidate, SavedDecisions)>> {
                     let Some(candidate) = candidate_on(db, id)?.filter(|c| !c.is_current()) else {
                         return Ok(None);
                     };
@@ -556,11 +556,11 @@ pub(super) async fn publish(library: &Store, id: Uuid) -> ApiResult<()> {
             return Ok(());
         }
     }
-    Err(ApiError::invalid(index::CHANGED))
+    Err(DomainError::invalid(index::CHANGED))
 }
 
 /// `index::store` inside the library's single write.
-fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResult<Published> {
+fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> DomainResult<Published> {
     let Some(current) = candidate_on(tx, candidate.id)? else {
         return Ok(Published::Current);
     };
@@ -660,7 +660,7 @@ fn groups(
     independent_only: bool,
     theme: Option<crate::checker_themes::CheckerTheme>,
     score_situation: Option<crate::player_insights::ScoreSituation>,
-) -> ApiResult<(Vec<super::MistakeGroup>, usize, usize)> {
+) -> DomainResult<(Vec<super::MistakeGroup>, usize, usize)> {
     let plan = plan.map(crate::position_game_plans::label);
     let theme = theme.map(crate::checker_themes::CheckerTheme::label);
     let score_situation = score_situation.map(crate::player_insights::ScoreSituation::label);
@@ -734,7 +734,7 @@ fn coverage(
     database: Option<Uuid>,
     names: &[String],
     independent_only: bool,
-) -> ApiResult<(usize, usize)> {
+) -> DomainResult<(usize, usize)> {
     let (matches, unanalyzed): (i64, i64) = db.query_row(
         &format!(
             "SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (
@@ -760,7 +760,7 @@ pub(super) async fn mistakes(
     let database = query.database_id;
     let resolve = query.resolve.clone();
     let (players, resolved) = library
-        .read(move |db| -> ApiResult<(Vec<String>, Option<String>)> {
+        .read(move |db| -> DomainResult<(Vec<String>, Option<String>)> {
             let players = players(db, database)?;
             let configured = resolve.as_deref().map(super::validate_player).transpose()?;
             let shown = crate::player_scope::sqlite::my_choice(db, configured)?;
@@ -792,7 +792,7 @@ pub(super) async fn mistakes(
     let theme = query.theme;
     let score_situation = query.score_situation;
     let (groups, decisions, matches, coverage) = library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             let (groups, decisions, matches) = groups(
                 db,
                 database,
@@ -815,9 +815,9 @@ pub(super) async fn mistakes(
 }
 
 /// The lowercase match names of a player choice: `player_scope::names`.
-pub(super) async fn names(library: &Store, player: String) -> ApiResult<Vec<String>> {
+pub(super) async fn names(library: &Store, player: String) -> DomainResult<Vec<String>> {
     library
-        .read(move |db| -> ApiResult<_> { Ok(crate::player_scope::sqlite::names(db, &player)?) })
+        .read(move |db| -> DomainResult<_> { Ok(crate::player_scope::sqlite::names(db, &player)?) })
         .await
 }
 
@@ -829,14 +829,14 @@ pub(super) async fn unanalyzed_matches(
     database: Option<Uuid>,
     independent_only: bool,
     limit: i64,
-) -> ApiResult<Vec<MatchSummary>> {
+) -> DomainResult<Vec<MatchSummary>> {
     if let Some(id) = database {
         library.read(move |db| require_database(db, id)).await?;
     }
     let names = names(library, player).await?;
     refresh_scope(library, database, names.clone(), independent_only).await?;
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             Ok(db
                 .prepare(&format!(
                     "SELECT m.id, NOT m.collection_only, m.filename, m.format, m.white, m.black,
@@ -862,7 +862,7 @@ pub(super) async fn practice_rows(
     database: Option<Uuid>,
     names: Vec<String>,
     independent_only: bool,
-) -> ApiResult<Vec<SourceDecision>> {
+) -> DomainResult<Vec<SourceDecision>> {
     let mut rows = load(library, database, None, Some(names)).await?;
     if independent_only {
         let matches: Vec<Uuid> = rows
@@ -872,7 +872,7 @@ pub(super) async fn practice_rows(
             .into_iter()
             .collect();
         let independent: std::collections::HashSet<Uuid> = library
-            .read(move |db| -> ApiResult<_> {
+            .read(move |db| -> DomainResult<_> {
                 Ok(db
                     .prepare(&format!(
                         "SELECT m.id FROM matches m
@@ -901,10 +901,10 @@ pub(super) async fn practice_rows(
 pub(super) async fn reference_match(
     library: &Store,
     reference: &MistakeReference,
-) -> ApiResult<Option<Uuid>> {
+) -> DomainResult<Option<Uuid>> {
     let (job_id, imported_id) = (reference.job_id, reference.imported_analysis_id);
     library
-        .read(move |db| -> ApiResult<Option<Uuid>> {
+        .read(move |db| -> DomainResult<Option<Uuid>> {
             Ok(match job_id {
                 Some(job_id) => db
                     .query_row(
@@ -933,11 +933,11 @@ pub(super) async fn record_attempt(
     library: &Store,
     row: &SourceDecision,
     evaluation: &PracticeEvaluation,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     let (verdict, loss) = evaluation.outcome();
     let attempt = super::history::Attempt::of(row, verdict, loss);
     library
-        .write(move |tx| -> ApiResult<()> {
+        .write(move |tx| -> DomainResult<()> {
             tx.execute(
                 "INSERT INTO mistake_practice_attempts (id, attempted_at, player, game_plan,
                      mistake_kind, verdict, equity_loss)
@@ -959,9 +959,9 @@ pub(super) async fn record_attempt(
 
 /// Group native attempts by the Mac's local day. Standalone imports already
 /// supply a calendar day, which the importer encodes as noon UTC.
-pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory> {
+pub(super) async fn history(library: &Store) -> DomainResult<MistakePracticeHistory> {
     let items = library
-        .read(|db| -> ApiResult<Vec<MistakePracticeDay>> {
+        .read(|db| -> DomainResult<Vec<MistakePracticeDay>> {
             db.prepare(
                 "SELECT CASE game_plan
                          WHEN 'Standalone' THEN date(attempted_at / 1000000, 'unixepoch')
@@ -984,7 +984,7 @@ pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory
                     row.get(6)?,
                 ))
             })?
-            .map(|row| -> ApiResult<MistakePracticeDay> {
+            .map(|row| -> DomainResult<MistakePracticeDay> {
                 let (day, player, game_plan, mistake_kind, attempts, best, total) = row?;
                 Ok(MistakePracticeDay {
                     day: NaiveDate::parse_from_str(&day, "%Y-%m-%d")
@@ -1221,7 +1221,7 @@ fn search_values(search: &Search) -> [Box<dyn ToSql + '_>; 19] {
 }
 
 /// `Search::read` inside a library read: the page and the total.
-fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::Value>, usize)> {
+fn search_read(db: &Connection, search: &Search) -> DomainResult<(Vec<serde_json::Value>, usize)> {
     let (count, page) = search_sql(search);
     let filters = search_values(search);
     let mut values: Vec<&dyn ToSql> = filters.iter().map(|value| &**value as &dyn ToSql).collect();
@@ -1250,7 +1250,7 @@ fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::V
                 row.get::<_, String>(3)?,
             ))
         })?
-        .map(|row| -> ApiResult<serde_json::Value> {
+        .map(|row| -> DomainResult<serde_json::Value> {
             let (hit_str, theme, theme_notes, played_on) = row?;
             let mut val: serde_json::Value =
                 serde_json::from_str(&hit_str).context("Invalid indexed decision")?;
@@ -1269,7 +1269,7 @@ fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::V
             }
             Ok(val)
         })
-        .collect::<ApiResult<_>>()?;
+        .collect::<DomainResult<_>>()?;
     Ok((items, total))
 }
 
@@ -1278,14 +1278,14 @@ fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::V
 pub(super) async fn search(
     library: &Store,
     mut search: Search,
-) -> ApiResult<(Vec<serde_json::Value>, usize, Search)> {
+) -> DomainResult<(Vec<serde_json::Value>, usize, Search)> {
     if let Some(id) = search.database {
         library.read(move |db| require_database(db, id)).await?;
     }
     if let Some(report) = &search.report {
         let report = *report;
         let stale = library
-            .read(move |db| -> ApiResult<_> {
+            .read(move |db| -> DomainResult<_> {
                 use crate::player_insights::sqlite::{ScopeParams, scope_sql};
                 let params = ScopeParams::from_query(&report);
                 Ok(stale_matches(
@@ -1309,7 +1309,7 @@ pub(super) async fn search(
         .await?;
     }
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             let (items, total) = search_read(db, &search)?;
             Ok((items, total, search))
         })
@@ -1351,7 +1351,7 @@ mod tests {
         }).await.unwrap();
         check_writer_work(store, "one decision index source", async || {
             store
-                .write(|tx| -> ApiResult<()> {
+                .write(|tx| -> DomainResult<()> {
                     let id = Uuid::from_u128(1);
                     let candidate = candidate_on(tx, id)?.unwrap();
                     assert_eq!(candidate.id, id);
@@ -1369,7 +1369,7 @@ mod tests {
         .await;
         // Rebind the same cached statements to a match with an explicit imported selection.
         store
-            .write(|db| -> ApiResult<()> {
+            .write(|db| -> DomainResult<()> {
                 let id = Uuid::from_u128(2);
                 let saved = read_saved_decisions(db, None, Some(id), None)?;
                 assert!(saved.rows.is_empty());
@@ -1390,7 +1390,7 @@ mod tests {
         query: crate::recurring_mistakes::DecisionSearchQuery,
         sort: DecisionSearchSort,
         names: Vec<String>,
-    ) -> ApiResult<[Vec<String>; 2]> {
+    ) -> DomainResult<[Vec<String>; 2]> {
         let mut search = Search::validated(query)?;
         search.sort = sort;
         search.player = (!names.is_empty()).then_some(names);
@@ -1447,7 +1447,7 @@ mod tests {
             .id;
         let store = library.store();
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 let micros =
                     |time| Micros(chrono::DateTime::parse_from_rfc3339(time).unwrap().to_utc());
                 for (time, plan, verdict, loss) in [
@@ -1522,7 +1522,7 @@ mod tests {
 
         publish(store, match_id).await.unwrap();
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 let row = candidate_on(tx, match_id)?.unwrap();
                 // The old index wrote UTC days and omitted the resolved date from its fingerprint.
                 let suffix = format!("|{}", row.played);
@@ -1547,7 +1547,7 @@ mod tests {
         publish(store, match_id).await.unwrap();
         let assert_index_day = |expected: &'static str| async move {
             store
-                .read(move |db| -> ApiResult<()> {
+                .read(move |db| -> DomainResult<()> {
                     let dates = db
                         .prepare(
                             "SELECT DISTINCT played_on FROM decision_index WHERE match_id = ?1",
@@ -1563,7 +1563,7 @@ mod tests {
         assert_index_day("2026-12-07").await;
 
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 tx.execute(
                     "UPDATE matches SET played_on = '2014-08-10' WHERE id = ?1",
                     [Id(match_id)],
@@ -1582,7 +1582,7 @@ mod tests {
         let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
         library
             .store()
-            .read(|db| -> ApiResult<()> {
+            .read(|db| -> DomainResult<()> {
                 let query = serde_json::from_value(serde_json::json!({"player":"Alice"})).unwrap();
                 let [count, page] = search_plans(
                     db,
@@ -1625,7 +1625,7 @@ mod tests {
         let now = Utc::now();
 
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 tx.execute(
                     "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
                          position_count, created_at, match_no, original, sgf)
@@ -1719,7 +1719,7 @@ mod tests {
         assert_eq!(parsed_q.score_situation, Some(ScoreSituation::Dmp));
 
         store
-            .read(|db| -> ApiResult<()> {
+            .read(|db| -> DomainResult<()> {
                 let names = vec!["alice".to_owned()];
 
                 // Filter by Bearoff theme only -> matches rows 1 & 3 (racing/checker count = 2)
@@ -1779,7 +1779,7 @@ mod tests {
         let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
         library
             .store()
-            .read(|db| -> ApiResult<()> {
+            .read(|db| -> DomainResult<()> {
                 let query = serde_json::from_value(serde_json::json!({
                     "player": "Alice",
                     "theme": "bearoff"
@@ -1817,7 +1817,7 @@ mod tests {
         let now = Utc::now();
 
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 tx.execute(
                     "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
                          position_count, created_at, match_no, original, sgf)
@@ -1898,7 +1898,7 @@ mod tests {
             .unwrap();
 
         store
-            .read(|db| -> ApiResult<()> {
+            .read(|db| -> DomainResult<()> {
                 // Optional player: None returns both Alice & Bob
                 let search = Search::validated(DecisionSearchQuery {
                     player: None,

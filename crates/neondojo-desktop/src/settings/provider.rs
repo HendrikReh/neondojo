@@ -494,7 +494,7 @@ fn effort_label(effort: ReasoningEffort) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use neondojo::match_assessment::OPENAI_BASE_URL;
+    use neondojo::match_assessment::{OPENAI_BASE_URL, ProviderKind};
 
     #[test]
     fn model_changes_keep_the_key_only_on_the_saved_base_url() {
@@ -641,7 +641,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(saved.configured());
-        assert_eq!(saved.provider_kind(), "anthropic");
+        assert_eq!(saved.provider_kind(), ProviderKind::Anthropic);
         assert_eq!(saved.base_url(), ANTHROPIC_BASE_URL);
         assert_eq!(saved.model(), DEFAULT_ANTHROPIC_MODEL);
         assert_eq!(
@@ -649,7 +649,7 @@ mod tests {
             Some(DEFAULT_ANTHROPIC_REASONING_EFFORT)
         );
         let loaded = load_credentials(&path).unwrap().unwrap();
-        assert_eq!(loaded.provider_kind(), "anthropic");
+        assert_eq!(loaded.provider_kind(), ProviderKind::Anthropic);
         assert_eq!(loaded.model(), DEFAULT_ANTHROPIC_MODEL);
         assert_eq!(
             loaded.reasoning_effort(),

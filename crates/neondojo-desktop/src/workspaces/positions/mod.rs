@@ -1175,7 +1175,7 @@ mod tests {
         state.upsert_saved(clone_saved_filter(&saved));
         assert_eq!(state.active_id, Some(saved_id));
 
-        // Simulate HTTP 409 revision conflict
+        // Simulate a revision conflict
         let conflict = DomainError::new(
             ErrorKind::Conflict,
             "Position filter was changed; reload before saving",

@@ -14,9 +14,9 @@ use super::{
     decode_review_cursor, filtered_decision, finish_scan, hit_of, hit_page_ids,
     projection::MatchContext, review_bounds, scan_batch, scope_key, single_position_review,
 };
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
     analysis_catalog::{SelectedAnalysis, sqlite::resolve_selection},
-    api::{ApiError, ApiResult},
     import::MatchFormat,
     move_catalog::sqlite::{columns as move_columns, review_blocked, stored_move},
     sqlite_store::{
@@ -31,11 +31,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// Require a cataloged, reviewable match.
-pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()> {
+pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> DomainResult<()> {
     let found = library
         .read(move |db| {
             review_blocked(db, id)?;
-            Ok::<_, ApiError>(db.query_row(
+            Ok::<_, DomainError>(db.query_row(
                 "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1)",
                 [Id(id)],
                 |row| row.get::<_, bool>(0),
@@ -43,7 +43,7 @@ pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()
         })
         .await?;
     if !found {
-        return Err(ApiError::missing());
+        return Err(DomainError::missing());
     }
     Ok(())
 }
@@ -56,12 +56,12 @@ pub(crate) fn all_review(
     analysis_id: &str,
     game_no: Option<i32>,
     kind: Option<String>,
-) -> ApiResult<Vec<ReviewDecision>> {
+) -> DomainResult<Vec<ReviewDecision>> {
     let query = all_review_query(analysis_id, game_no, kind);
     let (limit, offset) = review_bounds(&query, ALL_REVIEW_MAX)?;
     let (page, _) = read_review(db, id, &query, limit, offset, false)?;
     if page.total.is_some_and(|total| total > ALL_REVIEW_MAX) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Analysis exceeds supported decision count",
         ));
     }
@@ -76,7 +76,7 @@ pub(crate) async fn review(
     library: &Store,
     id: Uuid,
     query: ReviewQuery,
-) -> ApiResult<ReviewDecisionPage> {
+) -> DomainResult<ReviewDecisionPage> {
     let (limit, offset) = review_bounds(&query, 100)?;
     require_cataloged(library, id).await?;
     let (page, stale) = library
@@ -85,7 +85,7 @@ pub(crate) async fn review(
     if let Some(analysis_id) = stale
         && let Err(error) = refresh_hits(library, id, analysis_id.clone()).await
     {
-        tracing::warn!(%id, %analysis_id, error = %error.1.error, "Failed to refresh review hit set");
+        tracing::warn!(%id, %analysis_id, error = %error.body.error, "Failed to refresh review hit set");
     }
     Ok(page)
 }
@@ -99,7 +99,7 @@ fn read_review(
     limit: i64,
     offset: Option<i64>,
     track_stale: bool,
-) -> ApiResult<(ReviewDecisionPage, Option<String>)> {
+) -> DomainResult<(ReviewDecisionPage, Option<String>)> {
     let resolved = resolve_review_scope(db, id, query)?;
     let cursor = decode_review_cursor(query.after.as_deref(), &resolved.scope)?;
     if let Some(job) = resolved.job.as_ref().filter(|j| j.kind == "analysis") {
@@ -143,7 +143,7 @@ fn hits_fingerprint(
     match_id: Uuid,
     analysis_id: &str,
     job_id: Option<Uuid>,
-) -> ApiResult<String> {
+) -> DomainResult<String> {
     // Join all five fields, including empty ones, to preserve existing hit fingerprints.
     let parts: [String; 5] = db.query_row(
         "SELECT CAST(m.source_revision AS TEXT), m.format,
@@ -179,7 +179,7 @@ fn stored_fingerprint(
     db: &Connection,
     match_id: Uuid,
     analysis_id: &str,
-) -> ApiResult<Option<String>> {
+) -> DomainResult<Option<String>> {
     Ok(db
         .query_row(
             "SELECT fingerprint FROM review_hit_sets WHERE match_id = ?1 AND analysis_id = ?2",
@@ -200,7 +200,7 @@ fn hit_page(
     analysis_id: &str,
     offset: i64,
     limit: i64,
-) -> ApiResult<Option<ReviewDecisionPage>> {
+) -> DomainResult<Option<ReviewDecisionPage>> {
     let job_id = resolved.job.as_ref().map(|j| j.id);
     let current = hits_fingerprint(db, id, analysis_id, job_id)?;
     if stored_fingerprint(db, id, analysis_id)?.as_deref() != Some(current.as_str()) {
@@ -273,10 +273,10 @@ pub(crate) async fn refresh_hits(
     library: &Store,
     match_id: Uuid,
     analysis_id: String,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     let key = analysis_id.clone();
     let built = library
-        .read(move |db| -> ApiResult<Option<Built>> {
+        .read(move |db| -> DomainResult<Option<Built>> {
             let format: Option<String> = db
                 .query_row(
                     "SELECT format FROM matches WHERE id = ?1",
@@ -313,7 +313,7 @@ pub(crate) async fn refresh_hits(
         return Ok(());
     };
     library
-        .write_background(move |tx| -> ApiResult<()> {
+        .write_background(move |tx| -> DomainResult<()> {
             if hits_fingerprint(tx, match_id, &analysis_id, job_id)? != fingerprint
                 || stored_fingerprint(tx, match_id, &analysis_id)?.as_deref()
                     == Some(fingerprint.as_str())
@@ -363,7 +363,7 @@ fn all_rows(
     match_id: Uuid,
     job_id: Option<Uuid>,
     imported: bool,
-) -> ApiResult<Vec<Row>> {
+) -> DomainResult<Vec<Row>> {
     let mut rows = Vec::new();
     let mut cursor: Option<Cursor> = None;
     loop {
@@ -402,7 +402,11 @@ fn all_rows(
     }
 }
 
-fn resolve_review_scope(db: &Connection, id: Uuid, query: &ReviewQuery) -> ApiResult<ReviewScope> {
+fn resolve_review_scope(
+    db: &Connection,
+    id: Uuid,
+    query: &ReviewQuery,
+) -> DomainResult<ReviewScope> {
     let (format, revision, has_original): (String, i64, bool) = db.query_row(
         "SELECT format, source_revision, length(original) > 0 FROM matches WHERE id = ?1",
         [Id(id)],
@@ -423,7 +427,7 @@ fn resolve_review_scope(db: &Connection, id: Uuid, query: &ReviewQuery) -> ApiRe
             |row| row.get(0),
         )?;
         if !exists {
-            return Err(ApiError::missing());
+            return Err(DomainError::missing());
         }
     }
     let checkpoints: i64 = db.query_row(
@@ -594,7 +598,7 @@ struct Slice<'a> {
     ids: Option<&'a [String]>,
 }
 
-fn review_rows(db: &Connection, slice: &Slice<'_>) -> ApiResult<Vec<Row>> {
+fn review_rows(db: &Connection, slice: &Slice<'_>) -> DomainResult<Vec<Row>> {
     let ids = slice
         .ids
         .map(serde_json::to_string)
@@ -632,7 +636,7 @@ fn scan(
     mut cursor: Option<Cursor>,
     limit: i64,
     offset: Option<i64>,
-) -> ApiResult<ReviewDecisionPage> {
+) -> DomainResult<ReviewDecisionPage> {
     let spec = ScanSpec::of(id, query, resolved, limit, offset);
     let mut items = Vec::new();
     let mut matched = 0;

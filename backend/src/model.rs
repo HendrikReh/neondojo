@@ -156,7 +156,7 @@ pub struct JobEvent {
     pub created_at: DateTime<Utc>,
 }
 
-/// JSON encoded in the `data:` line of each job SSE message.
+/// The payload of a job event.
 #[derive(Debug, Serialize)]
 pub struct JobProgress {
     pub status: JobStatus,

@@ -11,8 +11,9 @@
 //!
 //! The record itself is defined once, by the database function
 //! `played_record_fingerprint`, and stored in `matches.played_record_fingerprint`.
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::AppState;
 use crate::databases::DatabaseMatch;
+use crate::domain_error::{DomainError, DomainResult};
 use crate::play::PAUSED_MATCHES_DATABASE_ID;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -73,15 +74,15 @@ struct GroupRow {
     total_matches: i64,
 }
 
-pub async fn find_in(state: &AppState, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
+pub async fn find_in(state: &AppState, q: DuplicateMatchQuery) -> DomainResult<DuplicateMatchPage> {
     sqlite::find(state.library(), q).await
 }
 
 /// The page size and the cursor of a request.
-fn page_request(q: &DuplicateMatchQuery) -> ApiResult<(i64, Option<i64>)> {
+fn page_request(q: &DuplicateMatchQuery) -> DomainResult<(i64, Option<i64>)> {
     let limit = q.limit.unwrap_or(DEFAULT_GROUPS);
     if !(1..=MAX_GROUPS).contains(&limit) {
-        return Err(ApiError::invalid("limit must be between 1 and 100"));
+        return Err(DomainError::invalid("limit must be between 1 and 100"));
     }
     let after = q
         .after
@@ -91,7 +92,7 @@ fn page_request(q: &DuplicateMatchQuery) -> ApiResult<(i64, Option<i64>)> {
                 .parse::<i64>()
                 .ok()
                 .filter(|n| *n > 0)
-                .ok_or_else(|| ApiError::invalid("Invalid cursor"))
+                .ok_or_else(|| DomainError::invalid("Invalid cursor"))
         })
         .transpose()?;
     Ok((limit, after))

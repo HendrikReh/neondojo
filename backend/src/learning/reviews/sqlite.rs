@@ -6,8 +6,8 @@
 //! with the time a read starts, as PostgreSQL's `now()` is its
 //! transaction's start time.
 
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult},
     learning::{
         AttemptData, AttemptRow, AttemptedCard, CardAttemptRequest, CardRow, Deck, LearningSummary,
         NextCard, RevealedCard, ReviewActivity, ReviewCard, ReviewCounts, ReviewResult, StudyDeck,
@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 /// Count an Anki review when its ID, expressed in milliseconds, is at or before the review
 /// time.
-pub(in crate::learning) fn allowance(db: &Connection) -> ApiResult<NewCardAllowance> {
+pub(in crate::learning) fn allowance(db: &Connection) -> DomainResult<NewCardAllowance> {
     let (per_day, introduced_today) = db.query_row(
         include_str!("daily_allowance.sql"),
         [Micros(local_day_start())],
@@ -41,7 +41,7 @@ pub(in crate::learning) fn allowance(db: &Connection) -> ApiResult<NewCardAllowa
 }
 
 /// [`read_preferences`](super::super::daily::read_preferences) on a library.
-pub(in crate::learning) async fn new_cards_per_day(library: &Store) -> ApiResult<i32> {
+pub(in crate::learning) async fn new_cards_per_day(library: &Store) -> DomainResult<i32> {
     library
         .read(|db| {
             Ok(db.query_row(
@@ -58,7 +58,7 @@ pub(in crate::learning) async fn new_cards_per_day(library: &Store) -> ApiResult
 pub(in crate::learning) async fn set_new_cards_per_day(
     library: &Store,
     value: i32,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     library
         .write(move |tx| {
             tx.execute(
@@ -174,10 +174,10 @@ pub(in crate::learning) fn fill_deck_counts(
     preset: &[Uuid],
     only: Option<Uuid>,
     now: Micros,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     let remaining = allowance(db)?.remaining();
     let mut by_id: std::collections::HashMap<_, _> = decks.iter_mut().map(|d| (d.id, d)).collect();
-    let mut fill = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> ApiResult<()> {
+    let mut fill = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> DomainResult<()> {
         let mut statement = db.prepare_cached(sql)?;
         let mut rows = statement.query(args)?;
         while let Some(row) = rows.next()? {
@@ -208,7 +208,7 @@ pub(in crate::learning) fn queue(
     deck: Option<Id>,
     now: Micros,
     native_remaining: i64,
-) -> ApiResult<Queue> {
+) -> DomainResult<Queue> {
     Ok(db
         .prepare_cached(queue_sql(db)?)?
         .query_row(params![deck, now, native_remaining], |r| {
@@ -260,13 +260,13 @@ const REVIEW_STREAK_SQL: &str = "
           AND reviewed_at <  unixepoch(?1, '+1 day', 'utc') * 1000000
     ) FROM streak";
 
-fn review_streak(db: &Connection, today: NaiveDate) -> ApiResult<u64> {
+fn review_streak(db: &Connection, today: NaiveDate) -> DomainResult<u64> {
     Ok(db
         .prepare_cached(REVIEW_STREAK_SQL)?
         .query_row([today.to_string()], |row| row.get(0))?)
 }
 
-fn review_log_summary(db: &Connection) -> ApiResult<(Option<f64>, u64, ReviewActivity)> {
+fn review_log_summary(db: &Connection) -> DomainResult<(Option<f64>, u64, ReviewActivity)> {
     let today = Local::now().date_naive();
     let mut activity = ReviewActivity::default();
     let start_7d = local_midnight_utc(today - Duration::days(6));
@@ -325,7 +325,7 @@ fn review_log_summary(db: &Connection) -> ApiResult<(Option<f64>, u64, ReviewAct
 }
 
 /// [`summary`](super::super::queue::summary) on a library.
-pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningSummary> {
+pub(in crate::learning) async fn summary(library: &Store) -> DomainResult<LearningSummary> {
     library
         .read(|db| {
             let allowance = allowance(db)?;
@@ -371,7 +371,7 @@ pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningS
 }
 
 /// The saved first attempt of the card `card`'s version.
-fn active_attempt(db: &Connection, card: &CardRow) -> ApiResult<Option<AttemptRow>> {
+fn active_attempt(db: &Connection, card: &CardRow) -> DomainResult<Option<AttemptRow>> {
     Ok(db
         .query_row(
             "SELECT id, attempt_request_id, attempt_input, attempt_result FROM review_sessions
@@ -389,7 +389,7 @@ fn active_attempt(db: &Connection, card: &CardRow) -> ApiResult<Option<AttemptRo
         .optional()?)
 }
 
-pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<NextCard> {
+pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> DomainResult<NextCard> {
     library
         .read(move |db| {
             let exists: bool = db.query_row(
@@ -398,7 +398,7 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
                 |row| row.get(0),
             )?;
             if !exists {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             let allowance = allowance(db)?;
             let now = Micros(Utc::now());
@@ -440,11 +440,11 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
 }
 
 /// Refuse a card whose match is in a running competition.
-fn require_review_available(db: &Connection, card: &CardRow) -> ApiResult<()> {
+fn require_review_available(db: &Connection, card: &CardRow) -> DomainResult<()> {
     if let Some(content) = card.decision()
         && crate::play::review_blocked(db, content.source.match_id)?
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Complete the competition match before requesting analysis",
         ));
     }
@@ -455,7 +455,7 @@ pub(crate) async fn decision_history(
     library: &Store,
     position: crate::model::Position,
     kind: String,
-) -> ApiResult<Option<crate::learning::DecisionHistory>> {
+) -> DomainResult<Option<crate::learning::DecisionHistory>> {
     let signature = crate::learning::card_writes::decision_signature(&position, &kind);
     library
         .read(move |db| {
@@ -469,7 +469,7 @@ pub(crate) async fn decision_history(
             let Some(id) = id else {
                 return Ok(None);
             };
-            let row = read_card(db, id.0)?.ok_or_else(ApiError::missing)?;
+            let row = read_card(db, id.0)?.ok_or_else(DomainError::missing)?;
             require_review_available(db, &row)?;
             let mut statement = db.prepare(
                 "SELECT reviewed_at, rating FROM card_reviews WHERE card_id=?1
@@ -490,10 +490,10 @@ pub(crate) async fn decision_history(
 pub(in crate::learning) async fn preview(
     library: &Store,
     id: Uuid,
-) -> ApiResult<crate::learning::CardAnswer> {
+) -> DomainResult<crate::learning::CardAnswer> {
     library
         .read(move |db| {
-            let row = read_card(db, id)?.ok_or_else(ApiError::missing)?;
+            let row = read_card(db, id)?.ok_or_else(DomainError::missing)?;
             require_review_available(db, &row)?;
             answer(db, &row)
         })
@@ -510,7 +510,7 @@ fn revealed(
     row: &CardRow,
     session_id: Uuid,
     now: DateTime<Utc>,
-) -> ApiResult<RevealedCard> {
+) -> DomainResult<RevealedCard> {
     let intervals = match super::preset::Home::load(db, row)? {
         Some(home) => home.previews(row, now)?,
         None => scheduler::previews(row, now)?,
@@ -524,7 +524,7 @@ fn revealed(
     })
 }
 
-fn attempted(db: &Connection, row: &CardRow, attempt: AttemptData) -> ApiResult<AttemptedCard> {
+fn attempted(db: &Connection, row: &CardRow, attempt: AttemptData) -> DomainResult<AttemptedCard> {
     Ok(AttemptedCard {
         revealed: revealed(db, row, attempt.session_id, Utc::now())?,
         submitted: attempt.submitted,
@@ -537,10 +537,10 @@ pub(in crate::learning) async fn reveal(
     library: &Store,
     id: Uuid,
     expected_version: i64,
-) -> ApiResult<RevealedCard> {
+) -> DomainResult<RevealedCard> {
     library
         .write(move |tx| {
-            let row = read_card(tx, id)?.ok_or_else(ApiError::missing)?;
+            let row = read_card(tx, id)?.ok_or_else(DomainError::missing)?;
             if row.version != expected_version {
                 return Err(conflict("Card changed; reload it before revealing"));
             }
@@ -564,7 +564,7 @@ pub(in crate::learning) async fn rate(
     library: &Store,
     id: Uuid,
     body: ReviewCard,
-) -> ApiResult<ReviewResult> {
+) -> DomainResult<ReviewResult> {
     Ok(rate_with_undo(library, id, body).await?.0)
 }
 
@@ -588,10 +588,10 @@ pub(crate) async fn rate_with_undo(
     library: &Store,
     id: Uuid,
     body: ReviewCard,
-) -> ApiResult<(ReviewResult, Option<RatingUndo>)> {
+) -> DomainResult<(ReviewResult, Option<RatingUndo>)> {
     library
         .write(move |tx| {
-            let row = read_card(tx, id)?.ok_or_else(ApiError::missing)?;
+            let row = read_card(tx, id)?.ok_or_else(DomainError::missing)?;
             let previous = tx
                 .query_row(
                     "SELECT session_id, rating, result FROM card_reviews
@@ -686,11 +686,11 @@ pub(crate) async fn rate_with_undo(
 
 /// Anki reserves outgoing IDs in a writer transaction before sending. Refuse an
 /// exported rating even when the network request has not yet finished.
-pub(crate) async fn undo_rating(library: &Store, receipt: RatingUndo) -> ApiResult<()> {
+pub(crate) async fn undo_rating(library: &Store, receipt: RatingUndo) -> DomainResult<()> {
     library
         .write(move |tx| {
             let id = Id(receipt.card);
-            let row = read_card(tx, receipt.card)?.ok_or_else(ApiError::missing)?;
+            let row = read_card(tx, receipt.card)?.ok_or_else(DomainError::missing)?;
             if row.version != receipt.version
                 || row.anki_review_count != receipt.imported
                 || row.review_count != receipt.reviews + 1
@@ -747,8 +747,8 @@ pub(in crate::learning) fn attempt_card(
     db: &Connection,
     id: Uuid,
     expected_version: i64,
-) -> ApiResult<CardRow> {
-    let row = read_card(db, id)?.ok_or_else(ApiError::missing)?;
+) -> DomainResult<CardRow> {
+    let row = read_card(db, id)?.ok_or_else(DomainError::missing)?;
     if row.version != expected_version {
         return Err(conflict("Card changed; reload it before answering"));
     }
@@ -769,7 +769,7 @@ pub(in crate::learning) async fn start_attempt(
     library: &Store,
     id: Uuid,
     body: CardAttemptRequest,
-) -> ApiResult<AttemptStart> {
+) -> DomainResult<AttemptStart> {
     library
         .read(move |db| {
             let row = attempt_card(db, id, body.expected_version)?;
@@ -782,7 +782,7 @@ pub(in crate::learning) async fn start_attempt(
                 )?)));
             }
             if row.decision().is_none() {
-                return Err(ApiError::invalid("Reveal the Anki card before rating"));
+                return Err(DomainError::invalid("Reveal the Anki card before rating"));
             }
             require_review_available(db, &row)?;
             Ok(AttemptStart::Evaluate(Box::new(row)))
@@ -798,7 +798,7 @@ pub(in crate::learning) async fn finish_attempt(
     id: Uuid,
     body: CardAttemptRequest,
     evaluation: PracticeEvaluation,
-) -> ApiResult<AttemptedCard> {
+) -> DomainResult<AttemptedCard> {
     library
         .write(move |tx| {
             let row = attempt_card(tx, id, body.expected_version)?;

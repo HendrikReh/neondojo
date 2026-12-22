@@ -37,10 +37,13 @@ const GROUPS: &str = "WITH members AS (
     ORDER BY first_match_no
     LIMIT ?5";
 
-pub(super) async fn find(library: &Store, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
+pub(super) async fn find(
+    library: &Store,
+    q: DuplicateMatchQuery,
+) -> DomainResult<DuplicateMatchPage> {
     let (limit, after) = page_request(&q)?;
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             if let Some(id) = q.database_id {
                 let exists: bool = db.query_row(
                     "SELECT EXISTS (SELECT 1 FROM databases WHERE id = ?1 AND NOT collection_only)",
@@ -48,7 +51,7 @@ pub(super) async fn find(library: &Store, q: DuplicateMatchQuery) -> ApiResult<D
                     |row| row.get(0),
                 )?;
                 if !exists {
-                    return Err(ApiError::missing());
+                    return Err(DomainError::missing());
                 }
             }
             let rows = db

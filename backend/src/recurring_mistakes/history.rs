@@ -1,9 +1,7 @@
 //! Checked practice answers by day and mistake group.
 use super::{MistakeKind, kind, source::SourceDecision};
-use crate::{
-    api::{ApiResult, AppState},
-    practice::evaluation::PracticeEvaluation,
-};
+use crate::domain_error::DomainResult;
+use crate::{api::AppState, practice::evaluation::PracticeEvaluation};
 use chrono::NaiveDate;
 use serde::Serialize;
 
@@ -51,7 +49,7 @@ pub(super) async fn record(
     state: &AppState,
     row: &SourceDecision,
     evaluation: &PracticeEvaluation,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     super::sqlite::record_attempt(state.library(), row, evaluation).await
 }
 
@@ -78,7 +76,7 @@ pub struct MistakePracticeHistory {
 pub(crate) async fn list_history_service(
     s: &AppState,
 ) -> Result<MistakePracticeHistory, crate::domain_error::DomainError> {
-    Ok(super::sqlite::history(s.library()).await?)
+    super::sqlite::history(s.library()).await
 }
 
 /// The mean of a group's saved losses, the same on both stores: the sum at

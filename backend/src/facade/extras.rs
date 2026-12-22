@@ -134,7 +134,7 @@ impl BackendFacade {
     }
 
     /// Exports a full portable NeonDojo database backup directly to a local file
-    /// path (or directory) without streaming through HTTP.
+    /// path (or directory).
     pub fn export_backup_to_path<'a>(&'a self, destination: &'a Path) -> FacadeFuture<'a, PathBuf> {
         Box::pin(async move { database_backup::export_to_path(&self.state, destination).await })
     }

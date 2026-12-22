@@ -1,5 +1,5 @@
 //! Bounded URL-safe Base64 JSON pagination cursors.
-use crate::api::{ApiError, ApiResult};
+use crate::domain_error::{DomainError, DomainResult};
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Serialize, de::DeserializeOwned};
@@ -14,14 +14,14 @@ pub(crate) fn decode<T: DeserializeOwned>(
     raw: &str,
     max_len: usize,
     invalid_message: &str,
-) -> ApiResult<T> {
+) -> DomainResult<T> {
     if raw.len() > max_len {
-        return Err(ApiError::invalid(invalid_message));
+        return Err(DomainError::invalid(invalid_message));
     }
     let bytes = URL_SAFE_NO_PAD
         .decode(raw)
-        .map_err(|_| ApiError::invalid(invalid_message))?;
-    serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid(invalid_message))
+        .map_err(|_| DomainError::invalid(invalid_message))?;
+    serde_json::from_slice(&bytes).map_err(|_| DomainError::invalid(invalid_message))
 }
 
 #[cfg(test)]
@@ -46,14 +46,17 @@ mod tests {
         assert_eq!(decoded, value);
 
         let err = decode::<SampleCursor>(&encoded, encoded.len() - 1, "too long").unwrap_err();
-        assert_eq!(err.0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(err.1.error, "too long");
+        assert_eq!(
+            err.kind,
+            crate::domain_error::ErrorKind::UnprocessableEntity
+        );
+        assert_eq!(err.body.error, "too long");
 
         let err = decode::<SampleCursor>("!!!not-base64!!!", 64, "bad b64").unwrap_err();
-        assert_eq!(err.1.error, "bad b64");
+        assert_eq!(err.body.error, "bad b64");
 
         let invalid_json = URL_SAFE_NO_PAD.encode(b"{not json");
         let err = decode::<SampleCursor>(&invalid_json, 64, "bad json").unwrap_err();
-        assert_eq!(err.1.error, "bad json");
+        assert_eq!(err.body.error, "bad json");
     }
 }

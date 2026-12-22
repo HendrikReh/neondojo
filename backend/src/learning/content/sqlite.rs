@@ -8,8 +8,7 @@ use super::{
 };
 use crate::{
     analysis_catalog::{SelectedAnalysis, sqlite::resolve_selection},
-    api::ApiResult,
-    domain_error::DomainError,
+    domain_error::{DomainError, DomainResult},
     import::MatchFormat,
     model::{Job, Position},
     play::ACTIVE_COMPETITION_SQLITE,
@@ -154,13 +153,13 @@ fn format(text: &str) -> anyhow::Result<MatchFormat> {
     MatchFormat::from_extension(text).context("Unknown stored match format")
 }
 
-pub(super) async fn job(library: &Store, id: Uuid) -> ApiResult<Option<Job>> {
+pub(super) async fn job(library: &Store, id: Uuid) -> DomainResult<Option<Job>> {
     Ok(library
         .read(move |db| crate::jobs::sqlite::get_job(db, id))
         .await?)
 }
 
-pub(super) async fn position(library: &Store, id: Uuid) -> ApiResult<Option<Position>> {
+pub(super) async fn position(library: &Store, id: Uuid) -> DomainResult<Option<Position>> {
     Ok(library
         .read(move |db| crate::store::matches_sqlite::get_position(db, id))
         .await?)
@@ -170,10 +169,10 @@ pub(super) async fn selection(
     library: &Store,
     match_id: Uuid,
     requested: Option<String>,
-) -> ApiResult<Option<SelectedAnalysis>> {
-    Ok(library
+) -> DomainResult<Option<SelectedAnalysis>> {
+    library
         .read(move |db| resolve_selection(db, match_id, requested.as_deref()))
-        .await?)
+        .await
 }
 
 /// [`imported_decision_cards`](super::imported_decision_cards)' rows on the
@@ -185,7 +184,7 @@ pub(super) async fn imported_decision_rows(
     game_no: Option<i32>,
     player: Option<i32>,
     ids: Option<Vec<Uuid>>,
-) -> ApiResult<Vec<ImportedDecisionRow>> {
+) -> DomainResult<Vec<ImportedDecisionRow>> {
     library
         .read(move |db| {
             let sql = format!(
@@ -241,7 +240,7 @@ pub(super) async fn match_source(
     library: &Store,
     match_id: Uuid,
     job_id: Uuid,
-) -> ApiResult<Option<MatchSource>> {
+) -> DomainResult<Option<MatchSource>> {
     library
         .read(move |db| {
             let Some((sgf, white, black, engine)) = db
@@ -280,7 +279,7 @@ pub(super) async fn decision_rows(
     library: &Store,
     job_id: Uuid,
     game_no: Option<i32>,
-) -> ApiResult<Vec<DecisionRow>> {
+) -> DomainResult<Vec<DecisionRow>> {
     library
         .read(move |db| {
             Ok(db
@@ -306,7 +305,7 @@ pub(super) async fn decision_rows(
 pub(super) async fn imported_owners(
     library: &Store,
     ids: Vec<Uuid>,
-) -> ApiResult<Vec<(Uuid, Uuid, i32)>> {
+) -> DomainResult<Vec<(Uuid, Uuid, i32)>> {
     library
         .read(move |db| {
             Ok(db

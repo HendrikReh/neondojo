@@ -4,7 +4,7 @@ pub(super) async fn evaluate_card(
     state: &AppState,
     card: &CardContent,
     answer: &PracticeAnswer,
-) -> ApiResult<PracticeEvaluation> {
+) -> DomainResult<PracticeEvaluation> {
     if let Some(context) = &card.source.xg2anki {
         let best = card
             .solution
@@ -42,7 +42,7 @@ pub(super) async fn submit_card_attempt(
     state: &AppState,
     id: Uuid,
     body: CardAttemptRequest,
-) -> ApiResult<AttemptedCard> {
+) -> DomainResult<AttemptedCard> {
     use super::reviews::sqlite::{AttemptStart, finish_attempt, start_attempt};
     let row = match start_attempt(state.library(), id, body.clone()).await? {
         AttemptStart::Done(attempted) => return Ok(*attempted),

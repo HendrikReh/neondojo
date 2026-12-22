@@ -2,7 +2,7 @@
 use super::{
     super::*,
     apkg,
-    connect::{self, Client, upstream_error},
+    connect::{self, AnkiResult, Client, upstream_error},
 };
 use anyhow::ensure;
 use serde_json::{Value, json};
@@ -31,11 +31,11 @@ pub(super) struct Collection {
 }
 
 impl Collection {
-    pub(super) async fn open(client: &Client) -> ApiResult<Self> {
+    pub(super) async fn open(client: &Client) -> AnkiResult<Self> {
         client.rpc("collection.get", json!({})).await
     }
 
-    pub(super) async fn collection_key(&self, client: &Client) -> ApiResult<String> {
+    pub(super) async fn collection_key(&self, client: &Client) -> AnkiResult<String> {
         use sha2::{Digest, Sha256};
         #[derive(Deserialize)]
         struct MediaDirectory {
@@ -176,10 +176,7 @@ struct LocalReview {
     export_id: Option<i64>,
 }
 
-pub(crate) async fn sync_deck_service(
-    state: &AppState,
-    id: Uuid,
-) -> Result<SyncResult, crate::domain_error::DomainError> {
+pub(crate) async fn sync_deck_service(state: &AppState, id: Uuid) -> DomainResult<SyncResult> {
     let _permit = connect::reserve(state)?;
     let cards = deck_cards(state, id).await?;
     let client = Client::from_state(state);
@@ -194,7 +191,7 @@ pub(super) async fn sync_deck(
     collection: &Collection,
     cards: &HashMap<String, Uuid>,
     auto_link: Option<Uuid>,
-) -> ApiResult<SyncResult> {
+) -> AnkiResult<SyncResult> {
     let matched = collection.matches(client, cards).await?;
     let remote = read_reviews(client, &collection.session, &matched).await?;
     let (received, outgoing) = reconcile_in(state, id, &matched, &remote, auto_link).await?;
@@ -203,9 +200,7 @@ pub(super) async fn sync_deck(
         if let Some(link) = auto_link
             && !linked(state, id, link).await?
         {
-            return Err(conflict(
-                "The automatic Anki link changed during synchronization",
-            ));
+            return Err(conflict("The automatic Anki link changed during synchronization").into());
         }
         write_reviews(client, &collection.session, batch).await?;
         if let Some(link) = auto_link {
@@ -222,12 +217,12 @@ pub(super) async fn sync_deck(
 }
 
 /// Whether `link` still links the deck `id` to Anki.
-async fn linked(state: &AppState, id: Uuid, link: Uuid) -> ApiResult<bool> {
+async fn linked(state: &AppState, id: Uuid, link: Uuid) -> DomainResult<bool> {
     sqlite::linked(state.library(), id, link).await
 }
 
 /// Count `sent` reviews towards the link `link` of the deck `id`.
-async fn count_sent(state: &AppState, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
+async fn count_sent(state: &AppState, id: Uuid, link: Uuid, sent: i64) -> DomainResult<()> {
     sqlite::count_sent(state.library(), id, link, sent).await
 }
 
@@ -236,7 +231,7 @@ impl Collection {
         &self,
         client: &Client,
         cards: &HashMap<String, Uuid>,
-    ) -> ApiResult<HashMap<Uuid, String>> {
+    ) -> AnkiResult<HashMap<Uuid, String>> {
         match_cards(client, &self.session, cards).await
     }
 }
@@ -245,7 +240,7 @@ async fn match_cards(
     client: &Client,
     session: &str,
     cards: &HashMap<String, Uuid>,
-) -> ApiResult<HashMap<Uuid, String>> {
+) -> AnkiResult<HashMap<Uuid, String>> {
     let mut matched = HashMap::new();
     let identities = cards.keys().collect::<Vec<_>>();
     for batch in identities.chunks(50) {
@@ -261,9 +256,9 @@ async fn match_cards(
             )
             .await?;
         if page.next_cursor.is_some() {
-            return Err(conflict(
-                "Resolve duplicate NeonDojo notes in Anki before synchronizing",
-            ));
+            return Err(
+                conflict("Resolve duplicate NeonDojo notes in Anki before synchronizing").into(),
+            );
         }
         if page.values.ids.is_empty() {
             continue;
@@ -280,14 +275,15 @@ async fn match_cards(
                 continue;
             };
             let [remote] = note.card_ids.as_slice() else {
-                return Err(conflict(
-                    "An exported NeonDojo note must have exactly one Anki card",
-                ));
+                return Err(
+                    conflict("An exported NeonDojo note must have exactly one Anki card").into(),
+                );
             };
             if matched.insert(*card, remote.clone()).is_some() {
                 return Err(conflict(
                     "Resolve duplicate NeonDojo notes in Anki before synchronizing",
-                ));
+                )
+                .into());
             }
         }
     }
@@ -298,7 +294,7 @@ async fn read_reviews(
     client: &Client,
     session: &str,
     matched: &HashMap<Uuid, String>,
-) -> ApiResult<HashMap<i64, RemoteReview>> {
+) -> AnkiResult<HashMap<i64, RemoteReview>> {
     if matched.is_empty() {
         return Ok(HashMap::new());
     }
@@ -323,9 +319,10 @@ async fn read_reviews(
             }
         }
         if reviews.len() > MAX_REVIEWS {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "The selected deck has more than 100000 Anki review records",
-            ));
+            )
+            .into());
         }
         if page.next_cursor.is_none() {
             return Ok(reviews);
@@ -345,7 +342,7 @@ async fn reconcile_in(
     matched: &HashMap<Uuid, String>,
     remote: &HashMap<i64, RemoteReview>,
     auto_link: Option<Uuid>,
-) -> ApiResult<(usize, Vec<OutgoingReview>)> {
+) -> DomainResult<(usize, Vec<OutgoingReview>)> {
     sqlite::reconcile(
         state.library(),
         deck_id,
@@ -384,7 +381,7 @@ fn plan(
     mut occupied: BTreeSet<i64>,
     matched: &HashMap<Uuid, String>,
     remote: &HashMap<i64, RemoteReview>,
-) -> ApiResult<Plan> {
+) -> DomainResult<Plan> {
     let mut echoed = BTreeSet::new();
     let mut outgoing = Vec::new();
     let mut reserved = Vec::new();
@@ -531,7 +528,7 @@ struct OperationError {
     message: String,
 }
 
-async fn write_reviews(client: &Client, session: &str, batch: &[OutgoingReview]) -> ApiResult<()> {
+async fn write_reviews(client: &Client, session: &str, batch: &[OutgoingReview]) -> AnkiResult<()> {
     let handle: OperationHandle = client
         .rpc(
             "advanced.reviews.import",
@@ -555,15 +552,17 @@ async fn write_reviews(client: &Client, session: &str, batch: &[OutgoingReview])
             Operation::WaitingForUser => {
                 return Err(conflict(
                     "Complete the pending operation in Anki Desktop and synchronize again",
-                ));
+                )
+                .into());
             }
             Operation::Queued | Operation::Running => {
                 tokio::time::sleep(Duration::from_millis(250)).await
             }
         }
     }
-    Err(ApiError(
-        StatusCode::GATEWAY_TIMEOUT,
-        "AnkiConnect did not confirm the review import in time".into(),
-    ))
+    Err(DomainError::new(
+        ErrorKind::GatewayTimeout,
+        "AnkiConnect did not confirm the review import in time",
+    )
+    .into())
 }

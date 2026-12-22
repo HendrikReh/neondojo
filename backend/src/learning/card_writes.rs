@@ -62,7 +62,7 @@ pub(super) async fn write_match_cards(
     deck_id: Uuid,
     contents: BTreeMap<String, CardContent>,
     tags: &BTreeSet<String>,
-) -> ApiResult<AddCardsResult> {
+) -> DomainResult<AddCardsResult> {
     Ok(write_cards(state, deck_id, contents, tags).await?.summary())
 }
 
@@ -99,7 +99,7 @@ pub(super) async fn write_cards(
     deck_id: Uuid,
     unique: BTreeMap<String, CardContent>,
     tags: &BTreeSet<String>,
-) -> ApiResult<WrittenCards> {
+) -> DomainResult<WrittenCards> {
     let entries = unique
         .into_iter()
         .map(|(signature, content)| (signature, (content, tags.clone())))
@@ -112,6 +112,6 @@ pub(super) async fn write_cards_with_policy(
     deck_id: Uuid,
     unique: BTreeMap<String, (CardContent, BTreeSet<String>)>,
     policy: CardConflictPolicy,
-) -> ApiResult<WrittenCards> {
+) -> DomainResult<WrittenCards> {
     super::sqlite::write_cards(state.library(), deck_id, unique, policy).await
 }

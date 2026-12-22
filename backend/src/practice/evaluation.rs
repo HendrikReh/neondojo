@@ -1,6 +1,7 @@
 //! Grade a submitted answer against a saved decision or one fresh engine run.
+use crate::domain_error::{DomainError, DomainResult, ErrorKind};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     configuration::ErrorThresholds,
     engine::{Candidate, CubeEquities},
     engines::AnalysisEngine,
@@ -14,7 +15,6 @@ use crate::{
     practice::{self, CubeContext},
 };
 use anyhow::{Context, Result};
-use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -269,12 +269,16 @@ enum CheckedAnswer {
     },
 }
 
-fn validate(kind: &str, position: &Position, answer: &PracticeAnswer) -> ApiResult<CheckedAnswer> {
+fn validate(
+    kind: &str,
+    position: &Position,
+    answer: &PracticeAnswer,
+) -> DomainResult<CheckedAnswer> {
     if let ("checker", PracticeAnswer::Checker { steps }) = (kind, answer) {
         practice::validate_checker_context(position)
-            .map_err(|_| ApiError::invalid("This question has no valid checker context"))?;
+            .map_err(|_| DomainError::invalid("This question has no valid checker context"))?;
         let board = practice::checker_turn(position, steps)
-            .ok_or_else(|| ApiError::invalid("Play a complete legal checker move"))?;
+            .ok_or_else(|| DomainError::invalid("Play a complete legal checker move"))?;
         return Ok(if steps.is_empty() {
             CheckedAnswer::ForcedPass
         } else {
@@ -284,10 +288,14 @@ fn validate(kind: &str, position: &Position, answer: &PracticeAnswer) -> ApiResu
     let answer = match (kind, answer) {
         ("cube_offer", PracticeAnswer::CubeOffer { action }) => CubeAnswer::Offer(*action),
         ("cube_response", PracticeAnswer::CubeResponse { action }) => CubeAnswer::Response(*action),
-        _ => return Err(ApiError::invalid("Answer does not match the question type")),
+        _ => {
+            return Err(DomainError::invalid(
+                "Answer does not match the question type",
+            ));
+        }
     };
     let context = practice::cube_context(position, matches!(answer, CubeAnswer::Response(_)))
-        .map_err(|_| ApiError::invalid("This question has no valid cube context"))?;
+        .map_err(|_| DomainError::invalid("This question has no valid cube context"))?;
     Ok(CheckedAnswer::Cube { context, answer })
 }
 
@@ -582,7 +590,7 @@ pub(crate) async fn evaluate(
     position: &Position,
     solution: SavedEvaluation<'_>,
     answer: &PracticeAnswer,
-) -> ApiResult<PracticeEvaluation> {
+) -> DomainResult<PracticeEvaluation> {
     if kind != "checker" {
         require_cube_game(state, position).await?;
     }
@@ -607,7 +615,7 @@ pub(crate) async fn evaluate_xg2anki(
     rules: &crate::learning::Xg2AnkiContext,
     best: &str,
     answer: &PracticeAnswer,
-) -> ApiResult<PracticeEvaluation> {
+) -> DomainResult<PracticeEvaluation> {
     let checked = validate(kind, position, answer)?;
     let agrees = match &checked {
         CheckedAnswer::Checker { board } => after_play(position, best).as_ref() == Some(board),
@@ -633,7 +641,7 @@ pub(crate) async fn evaluate_xg2anki(
     let thresholds = practice_thresholds(state).await?;
     let (plies, snapshot) = crate::settings::snapshot_for_practice(state).await?;
     if snapshot.engine_id != "neongammon" && xg2anki_needs_extended_cube_rules(position, rules)? {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Select NeonGammon to evaluate this card’s imported cube cap or beaver setting",
         ));
     }
@@ -664,14 +672,14 @@ pub(crate) async fn evaluate_xg2anki(
 fn xg2anki_needs_extended_cube_rules(
     position: &Position,
     rules: &crate::learning::Xg2AnkiContext,
-) -> ApiResult<bool> {
+) -> DomainResult<bool> {
     use crate::backgammon::ids::{Field, MatchId};
 
     if position.cube_enabled == Some(false) {
         return Ok(false);
     }
     let id = MatchId::decode(&position.gnubg_match_id)
-        .ok_or_else(|| ApiError::invalid("This question has no valid match context"))?;
+        .ok_or_else(|| DomainError::invalid("This question has no valid match context"))?;
     let length = id.get(Field::LENGTH);
     let largest_away = length - id.get(Field::SCORE_0).min(id.get(Field::SCORE_1));
     // Once the cube covers both players' away scores it is already dead.
@@ -687,7 +695,7 @@ pub(crate) async fn evaluate_now(
     kind: &str,
     position: &Position,
     answer: &PracticeAnswer,
-) -> ApiResult<PracticeEvaluation> {
+) -> DomainResult<PracticeEvaluation> {
     let checked = validate(kind, position, answer)?;
     if matches!(checked, CheckedAnswer::ForcedPass) {
         return Ok(PracticeEvaluation::forced_pass());
@@ -702,7 +710,7 @@ pub(crate) async fn evaluate_with_snapshot(
     position: &Position,
     answer: &PracticeAnswer,
     snapshot: (i32, crate::settings::EngineSnapshot),
-) -> ApiResult<PracticeEvaluation> {
+) -> DomainResult<PracticeEvaluation> {
     let checked = validate(kind, position, answer)?;
     let thresholds = practice_thresholds(state).await?;
     evaluate_fresh(state, position, checked, Some(snapshot), thresholds).await
@@ -717,11 +725,11 @@ pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresho
         .await
 }
 
-async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
+async fn practice_cube_enabled(state: &AppState, position: &Position) -> DomainResult<bool> {
     let rule =
-        { crate::store::matches_sqlite::evaluation_cube_rule(state.library(), position).await? };
+        crate::store::matches_sqlite::evaluation_cube_rule(state.library(), position).await?;
     rule.native_cube_enabled()
-        .map_err(|error| ApiError::invalid(error.to_string()))
+        .map_err(|error| DomainError::invalid(error.to_string()))
 }
 
 async fn evaluate_fresh(
@@ -730,10 +738,10 @@ async fn evaluate_fresh(
     checked: CheckedAnswer,
     snapshot: Option<(i32, crate::settings::EngineSnapshot)>,
     thresholds: ErrorThresholds,
-) -> ApiResult<PracticeEvaluation> {
+) -> DomainResult<PracticeEvaluation> {
     let cube_enabled = practice_cube_enabled(state, position).await?;
     if matches!(checked, CheckedAnswer::Cube { .. }) && !cube_enabled {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "The game was played without the doubling cube",
         ));
     }
@@ -752,11 +760,11 @@ async fn evaluate_fresh(
     .await
 }
 
-pub(crate) async fn require_cube_game(state: &AppState, position: &Position) -> ApiResult<()> {
+pub(crate) async fn require_cube_game(state: &AppState, position: &Position) -> DomainResult<()> {
     if practice_cube_enabled(state, position).await? {
         Ok(())
     } else {
-        Err(ApiError::invalid(
+        Err(DomainError::invalid(
             "The game was played without the doubling cube",
         ))
     }
@@ -777,10 +785,10 @@ pub(crate) async fn cube_chances(
     state: &AppState,
     position: &Position,
     response: bool,
-) -> ApiResult<CubeChances> {
+) -> DomainResult<CubeChances> {
     require_cube_game(state, position).await?;
     let context = practice::cube_context(position, response)
-        .map_err(|_| ApiError::invalid("The position does not permit this cube decision"))?;
+        .map_err(|_| DomainError::invalid("The position does not permit this cube decision"))?;
     with_practice_engine(state, None, |engine, plies| async move {
         let (engine, plies, equities) = cube_equities(engine, plies, &context).await?;
         let chances = equities
@@ -806,15 +814,15 @@ async fn with_practice_engine<T, F, Fut>(
     state: &AppState,
     snapshot: Option<(i32, crate::settings::EngineSnapshot)>,
     work: F,
-) -> ApiResult<T>
+) -> DomainResult<T>
 where
     F: FnOnce(AnalysisEngine, i32) -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
 {
     let _permit = state.practice_evaluation.try_lock().map_err(|_| {
-        ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "An exercise is already being evaluated; try again".into(),
+        DomainError::new(
+            ErrorKind::TooManyRequests,
+            "An exercise is already being evaluated; try again",
         )
     })?;
     let result = tokio::time::timeout(
@@ -829,16 +837,16 @@ where
     )
     .await
     .map_err(|_| {
-        ApiError(
-            StatusCode::GATEWAY_TIMEOUT,
-            "Exercise evaluation timed out; try again".into(),
+        DomainError::new(
+            ErrorKind::GatewayTimeout,
+            "Exercise evaluation timed out; try again",
         )
     })?;
     result.map_err(|error| {
         tracing::warn!(%error, "Could not evaluate study answer");
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Exercise evaluation is unavailable".into(),
+        DomainError::new(
+            ErrorKind::ServiceUnavailable,
+            "Exercise evaluation is unavailable",
         )
     })
 }
@@ -924,7 +932,7 @@ mod tests {
         .await;
         drop(analysis);
         // It reached its own worker, which this profile cannot start.
-        assert_eq!(answer.err().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(answer.err().unwrap().kind, ErrorKind::ServiceUnavailable);
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 

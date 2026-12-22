@@ -1,7 +1,6 @@
 //! Import the structured decision model emitted by NeonDojo APKG exports.
 use super::super::*;
 use super::collection_file::{MAX_DB_BYTES, with_notes_table};
-use crate::domain_error::DomainError;
 use std::{
     fs::Metadata,
     io::{self, Cursor},
@@ -15,20 +14,16 @@ use tokio::{
 async fn import_deck_apkg_bytes(
     state: &AppState,
     id: Uuid,
-    bytes: axum::body::Bytes,
+    bytes: Vec<u8>,
     permit: tokio::sync::OwnedSemaphorePermit,
-) -> Result<AddCardsResult, crate::domain_error::DomainError> {
+) -> DomainResult<AddCardsResult> {
     let cards = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         read_package(&bytes)
     })
     .await
     .map_err(anyhow::Error::from)?
-    .map_err(|error| {
-        crate::domain_error::DomainError::invalid(format!(
-            "Cannot import this Anki package: {error}"
-        ))
-    })?;
+    .map_err(|error| DomainError::invalid(format!("Cannot import this Anki package: {error}")))?;
     let unique: BTreeMap<_, _> = cards
         .into_iter()
         .map(|(content, tags)| (card_signature(&content), (content, tags)))
@@ -47,7 +42,7 @@ pub(crate) async fn import_deck_apkg_from_path(
     state: &AppState,
     id: Uuid,
     path: &Path,
-) -> Result<AddCardsResult, DomainError> {
+) -> DomainResult<AddCardsResult> {
     check_package_path(path, MAX_DB_BYTES).await?;
     require_deck_in(state, id).await?;
     let permit = state
@@ -55,17 +50,13 @@ pub(crate) async fn import_deck_apkg_from_path(
         .decision_imports
         .clone()
         .try_acquire_owned()
-        .map_err(|_| {
-            crate::domain_error::DomainError::too_many_requests(
-                "Two Anki imports are already in progress",
-            )
-        })?;
+        .map_err(|_| DomainError::too_many_requests("Two Anki imports are already in progress"))?;
     let mut bytes = Vec::new();
     copy_package_from_path(path, &mut bytes, MAX_DB_BYTES).await?;
-    import_deck_apkg_bytes(state, id, axum::body::Bytes::from(bytes), permit).await
+    import_deck_apkg_bytes(state, id, bytes, permit).await
 }
 
-pub(super) async fn check_package_path(path: &Path, limit: u64) -> Result<(), DomainError> {
+pub(super) async fn check_package_path(path: &Path, limit: u64) -> DomainResult<()> {
     let metadata = tokio::fs::metadata(path).await.map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             DomainError::missing()
@@ -80,7 +71,7 @@ pub(super) async fn copy_package_from_path(
     path: &Path,
     destination: &mut (impl AsyncWrite + Unpin),
     limit: u64,
-) -> Result<(), DomainError> {
+) -> DomainResult<()> {
     let mut options = File::options();
     options.read(true);
     // The path can change after the early metadata check. Opening a replacement
@@ -93,7 +84,7 @@ pub(super) async fn copy_package_from_path(
     copy_package(source, destination, limit).await
 }
 
-fn check_package_metadata(metadata: &Metadata, limit: u64) -> Result<(), DomainError> {
+fn check_package_metadata(metadata: &Metadata, limit: u64) -> DomainResult<()> {
     if !metadata.is_file() {
         return Err(DomainError::invalid("Select an Anki package file"));
     }
@@ -107,7 +98,7 @@ async fn copy_package(
     source: impl AsyncRead + Unpin,
     destination: &mut (impl AsyncWrite + Unpin),
     limit: u64,
-) -> Result<(), DomainError> {
+) -> DomainResult<()> {
     let mut bounded = source.take(limit);
     let copied = tokio::io::copy(&mut bounded, destination)
         .await
@@ -158,7 +149,7 @@ fn read_decisions(
         CardSource::strip_local_refs(&mut content);
         let tags: String = row.get(1)?;
         let tags = topics::tags(tags.split_whitespace().map(str::to_owned).collect())
-            .map_err(|e| anyhow::anyhow!("{}", e.1.error))?;
+            .map_err(|e| anyhow::anyhow!("{}", e.body.error))?;
         cards.insert(card_signature(&content), (content, tags));
     }
     anyhow::ensure!(

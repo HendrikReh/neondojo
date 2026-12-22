@@ -1,12 +1,11 @@
 //! Reproducible engine timing; independent of the match library. Saved runs
 //! are immutable snapshots that the user may delete once they are finished.
-use crate::api::{ApiError, ApiResult, AppState};
-use crate::domain_error::DomainError;
+use crate::api::AppState;
+use crate::domain_error::{DomainError, DomainResult, ErrorKind};
 use crate::engine::{GnubgMoveFilter, resolve_binary_async};
 use crate::engines::EngineId;
 use crate::sqlite_store::codec::Micros;
 use anyhow::Context;
-use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -279,7 +278,7 @@ pub(crate) async fn start_analysis_benchmarks(
             "Select an available engine and distinct analysis depths it supports",
         ));
     }
-    Ok(enqueue(state, &request.engine_id, Workload::Analysis(request.plies)).await?)
+    enqueue(state, &request.engine_id, Workload::Analysis(request.plies)).await
 }
 
 pub(crate) async fn start_play_benchmark(
@@ -319,11 +318,11 @@ async fn enqueue(
     state: &AppState,
     engine_id: &str,
     workload: Workload,
-) -> ApiResult<Vec<BenchmarkRun>> {
+) -> DomainResult<Vec<BenchmarkRun>> {
     if has_active_run_in(state).await? {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            sqlite::ALREADY_RUNNING.into(),
+        return Err(DomainError::new(
+            ErrorKind::Conflict,
+            sqlite::ALREADY_RUNNING,
         ));
     }
     let settings = crate::settings::load(state).await?;
@@ -357,7 +356,7 @@ async fn enqueue(
             depth,
         )
         .await
-        .map_err(|e| ApiError::invalid(format!("Engine unavailable: {e:#}")))?;
+        .map_err(|e| DomainError::invalid(format!("Engine unavailable: {e:#}")))?;
         snapshot.gnubg_move_filter = move_filter;
         // The protocols name TachiAI's thread counts, whatever the host budget.
         if let Some(tachiai) = snapshot.tachiai.as_mut() {
@@ -378,7 +377,7 @@ async fn enqueue(
         let path = engine
             .resolved_binary()
             .await
-            .map_err(|e| ApiError::invalid(format!("Engine unavailable: {e:#}")))?;
+            .map_err(|e| DomainError::invalid(format!("Engine unavailable: {e:#}")))?;
         // snapshot_for just verified the exact NeonGammon profile. GNUbg's
         // snapshot only reads its version and still needs a real evaluation.
         let version = if engine.id().requires_verified_profile() {
@@ -390,7 +389,7 @@ async fn enqueue(
             engine
                 .check_installation()
                 .await
-                .map_err(|e| ApiError::invalid(format!("Engine check failed: {e:#}")))?
+                .map_err(|e| DomainError::invalid(format!("Engine check failed: {e:#}")))?
         };
         let rules_version = if engine.id().is_rules_engine() {
             Some(version.clone())

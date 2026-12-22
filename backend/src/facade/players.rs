@@ -57,7 +57,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, ()> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(crate::databases::visit_player_matches(self.state.library(), query, visit).await?)
+            crate::databases::visit_player_matches(self.state.library(), query, visit).await
         })
     }
 

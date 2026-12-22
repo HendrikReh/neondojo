@@ -107,9 +107,9 @@ pub(crate) fn sort_spec(sort: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-pub(super) fn bounded_text(value: &Option<String>) -> ApiResult<()> {
+pub(super) fn bounded_text(value: &Option<String>) -> DomainResult<()> {
     if value.as_ref().is_some_and(|v| v.chars().count() > 240) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Filter text is limited to 240 characters",
         ));
     }
@@ -152,7 +152,7 @@ impl BrowsePlan {
     }
 }
 
-fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<String>)> {
+fn prepare_browse_plan(p: &mut LibraryQuery) -> DomainResult<(BrowsePlan, Option<String>)> {
     for v in [
         &p.q,
         &p.player,
@@ -173,55 +173,58 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     if p.position_id.is_none()
         && ["occurrence_database", "occurrence_game", "occurrence_move"].contains(&sort.as_str())
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Occurrence sorting requires a position filter",
         ));
     }
     let sort_uses_player = ["opponent", "player_score", "player_pr"].contains(&sort.as_str());
     if sort_uses_player && p.player_scope().is_none() {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Player-relative sorting requires a player profile",
         ));
     }
-    let (_expr, cast) = sort_spec(&sort).ok_or_else(|| ApiError::invalid("Unknown sort field"))?;
+    let (_expr, cast) =
+        sort_spec(&sort).ok_or_else(|| DomainError::invalid("Unknown sort field"))?;
     let direction = p.direction.clone().unwrap_or("desc".into());
     if !["asc", "desc"].contains(&direction.as_str()) {
-        return Err(ApiError::invalid("direction must be asc or desc"));
+        return Err(DomainError::invalid("direction must be asc or desc"));
     }
     let date_field = p.date_field.clone().unwrap_or("played".into());
     if !DATE_FIELDS.contains(&date_field.as_str()) {
-        return Err(ApiError::invalid("date_field must be played or imported"));
+        return Err(DomainError::invalid(
+            "date_field must be played or imported",
+        ));
     }
     if p.date_from.zip(p.date_to).is_some_and(|(a, b)| a > b) {
-        return Err(ApiError::invalid("date_from must not exceed date_to"));
+        return Err(DomainError::invalid("date_from must not exceed date_to"));
     }
     if !valid_match_points_range(p.match_points_min, p.match_points_max) {
-        return Err(ApiError::invalid("Invalid match points range"));
+        return Err(DomainError::invalid("Invalid match points range"));
     }
     if !valid_pr_range(p.pr_min, p.pr_max) {
-        return Err(ApiError::invalid("Invalid PR range"));
+        return Err(DomainError::invalid("Invalid PR range"));
     }
     if p.analysis_status
         .as_deref()
         .is_some_and(|v| !ANALYSIS_STATUS_FILTERS.contains(&v))
     {
-        return Err(ApiError::invalid("Invalid analysis_status filter"));
+        return Err(DomainError::invalid("Invalid analysis_status filter"));
     }
     if p.match_type
         .as_deref()
         .is_some_and(|v| !MATCH_TYPES.contains(&v))
     {
-        return Err(ApiError::invalid("match_type must be match or money"));
+        return Err(DomainError::invalid("match_type must be match or money"));
     }
     if p.result
         .as_deref()
         .is_some_and(|v| !RESULT_STATES.contains(&v))
     {
-        return Err(ApiError::invalid("Invalid result state"));
+        return Err(DomainError::invalid("Invalid result state"));
     }
     let limit = p.limit.unwrap_or(50);
     if !(1..=200).contains(&limit) {
-        return Err(ApiError::invalid("limit must be between 1 and 200"));
+        return Err(DomainError::invalid("limit must be between 1 and 200"));
     }
     let after = p.after.take();
     let offset = crate::search::page_offset(p.page.take(), after.is_some(), limit)?;
@@ -284,12 +287,12 @@ const NULLABLE_SORTS: &[&str] = &[
 fn decode_browse_cursor(
     after: Option<String>,
     plan: &BrowsePlan,
-) -> ApiResult<Option<LibraryCursor>> {
+) -> DomainResult<Option<LibraryCursor>> {
     let Some(raw) = after else {
         return Ok(None);
     };
     if raw.len() > crate::cursor::DEFAULT_MAX_LEN {
-        return Err(ApiError::invalid("Cursor is too long"));
+        return Err(DomainError::invalid("Cursor is too long"));
     }
     let c: LibraryCursor = crate::cursor::decode(
         &raw,
@@ -297,7 +300,7 @@ fn decode_browse_cursor(
         "Cursor is invalid or belongs to different filters",
     )?;
     if c.scope != plan.scope {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Cursor is invalid or belongs to different filters",
         ));
     }
@@ -306,13 +309,13 @@ fn decode_browse_cursor(
         || c.occurrence.is_some() != plan.occurrences
         || c.occurrence.as_ref().is_some_and(|o| o.ordinal < 0)
     {
-        return Err(ApiError::invalid("Cursor contains an invalid anchor"));
+        return Err(DomainError::invalid("Cursor contains an invalid anchor"));
     }
     Ok(Some(c))
 }
 
 /// Refuse a cursor key that the sort cannot produce.
-fn check_cursor_key(c: &LibraryCursor, plan: &BrowsePlan) -> ApiResult<()> {
+fn check_cursor_key(c: &LibraryCursor, plan: &BrowsePlan) -> DomainResult<()> {
     let valid = match c.key.as_deref() {
         None => NULLABLE_SORTS.contains(&plan.sort.as_str()),
         Some(key) => match plan.cast {
@@ -326,7 +329,9 @@ fn check_cursor_key(c: &LibraryCursor, plan: &BrowsePlan) -> ApiResult<()> {
         },
     };
     if !valid {
-        return Err(ApiError::invalid("Cursor contains an invalid sort value"));
+        return Err(DomainError::invalid(
+            "Cursor contains an invalid sort value",
+        ));
     }
     Ok(())
 }
@@ -344,7 +349,7 @@ fn assemble_page(
     rows: Vec<BrowseRow>,
     plan: &BrowsePlan,
     total: Option<i64>,
-) -> ApiResult<LibraryPage> {
+) -> DomainResult<LibraryPage> {
     let more = rows.len() > plan.limit as usize;
     let mut items = Vec::new();
     let mut last = None;

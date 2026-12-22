@@ -3,7 +3,7 @@ use crate::domain_error::DomainError;
 use std::path::{Path as FsPath, PathBuf};
 
 pub(crate) async fn list_databases_service(state: &AppState) -> Result<Vec<Database>, DomainError> {
-    Ok(sqlite::list(state.library()).await?)
+    sqlite::list(state.library()).await
 }
 
 pub(crate) async fn create_database_service(
@@ -11,7 +11,7 @@ pub(crate) async fn create_database_service(
     w: DatabaseWrite,
 ) -> Result<Database, DomainError> {
     validate_database(&w)?;
-    Ok(sqlite::create(state.library(), w.name.trim(), &w.description).await?)
+    sqlite::create(state.library(), w.name.trim(), &w.description).await
 }
 
 pub(crate) async fn update_database_service(
@@ -24,7 +24,7 @@ pub(crate) async fn update_database_service(
         .version
         .filter(|v| *v > 0)
         .ok_or_else(|| DomainError::invalid("version is required"))?;
-    Ok(sqlite::rename(state.library(), id, w.name.trim(), &w.description, version).await?)
+    sqlite::rename(state.library(), id, w.name.trim(), &w.description, version).await
 }
 
 pub(crate) async fn delete_database_service(
@@ -64,7 +64,7 @@ pub(crate) async fn get_metadata_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<DatabaseMatch, DomainError> {
-    Ok(match_row(state, id).await?)
+    match_row(state, id).await
 }
 
 pub(crate) async fn update_metadata_service(
@@ -88,7 +88,7 @@ pub(crate) async fn update_metadata_service(
     {
         sqlite::write_match_metadata(state.library(), id, w).await?
     }
-    Ok(match_row(state, id).await?)
+    match_row(state, id).await
 }
 
 pub(crate) async fn apply_actions_service(
@@ -108,7 +108,7 @@ pub(crate) async fn apply_actions_service(
         .add_tags
         .iter()
         .map(|s| normalize_tag(s))
-        .collect::<ApiResult<Vec<_>>>()?
+        .collect::<DomainResult<Vec<_>>>()?
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect();
@@ -116,7 +116,7 @@ pub(crate) async fn apply_actions_service(
         .remove_tags
         .iter()
         .map(|s| normalize_tag(s))
-        .collect::<ApiResult<Vec<_>>>()?;
+        .collect::<DomainResult<Vec<_>>>()?;
     let a = std::sync::Arc::new(a);
     let mut seen = HashSet::new();
     let mut results = Vec::new();
@@ -143,12 +143,12 @@ pub(crate) async fn apply_actions_service(
         results.push(match outcome {
             Ok(item) => item,
             Err(error) => {
-                // Converting the storage error into `ApiError` already logged
+                // Converting the storage error into `DomainError` already logged
                 // its cause; this entry names the match and the batch.
                 tracing::warn!(
                     match_id = %id,
                     action = %a.action,
-                    status = %error.0,
+                    kind = ?error.kind,
                     "Library batch action stopped"
                 );
                 stopped = true;
@@ -183,7 +183,7 @@ async fn build_export_service(
         return Err(DomainError::invalid("Duplicate match IDs are not allowed"));
     }
     let sources =
-        { sqlite::load_export_sources(state.library(), r.match_ids.clone(), r.format).await? };
+        sqlite::load_export_sources(state.library(), r.match_ids.clone(), r.format).await?;
     let files = match sources {
         ExportSources::Files(files) => files,
         ExportSources::Xg(sources) => {
@@ -202,13 +202,13 @@ async fn build_export_service(
                         };
                         match crate::import::sgf_to_xg(&source.sgf, &meta) {
                             Ok(bytes) => Ok((source.id, source.filename, bytes)),
-                            Err(error) => Err(ApiError::invalid(format!(
+                            Err(error) => Err(DomainError::invalid(format!(
                                 "{} cannot be exported as XG: {error:#}",
                                 source.filename
                             ))),
                         }
                     })
-                    .collect::<Result<Vec<_>, ApiError>>()
+                    .collect::<Result<Vec<_>, DomainError>>()
             })
             .await
             .map_err(anyhow::Error::from)??

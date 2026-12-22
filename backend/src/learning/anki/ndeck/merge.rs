@@ -166,22 +166,19 @@ fn card(
     let signature = text(r, 1)?.to_owned();
     content(db, r)?;
     let by_id = db
-        .query_row(
-            "SELECT signature FROM learning_cards WHERE id=?",
-            [Id(source)],
-            |r| r.get::<_, String>(0),
-        )
+        .prepare_cached("SELECT signature FROM learning_cards WHERE id=?")?
+        .query_row([Id(source)], |r| r.get::<_, String>(0))
         .optional()?;
     ensure!(
         by_id.is_none_or(|s| s == signature),
         "Card UUID belongs to a different local card"
     );
-    let existing=db.query_row("SELECT id,review_count+anki_review_count>0 OR last_review IS NOT NULL OR EXISTS(SELECT 1 FROM anki_imported_progress p WHERE p.card_id=c.id) OR EXISTS(SELECT 1 FROM anki_local_card_schedules s WHERE s.card_id=c.id) FROM learning_cards c WHERE signature=?",[&signature],|r|Ok((r.get::<_,Id>(0)?.0,r.get::<_,bool>(1)?))).optional()?;
+    let existing=db.prepare_cached("SELECT id,review_count+anki_review_count>0 OR last_review IS NOT NULL OR EXISTS(SELECT 1 FROM anki_imported_progress p WHERE p.card_id=c.id) OR EXISTS(SELECT 1 FROM anki_local_card_schedules s WHERE s.card_id=c.id) FROM learning_cards c WHERE signature=?")?.query_row([&signature],|r|Ok((r.get::<_,Id>(0)?.0,r.get::<_,bool>(1)?))).optional()?;
     let id = if let Some((id, studied)) = existing {
         if studied {
             ids.keep_progress.insert(id);
         } else if progress {
-            db.execute("UPDATE learning_cards SET stability=?,difficulty=?,last_review=?,due_at=?,version=max(version,?),review_count=?,anki_review_count=? WHERE id=?",params![r[3],r[4],r[5],r[6],r[7],r[8],r[13],Id(id)])?;
+            db.prepare_cached("UPDATE learning_cards SET stability=?,difficulty=?,last_review=?,due_at=?,version=max(version,?),review_count=?,anki_review_count=? WHERE id=?")?.execute(params![r[3],r[4],r[5],r[6],r[7],r[8],r[13],Id(id)])?;
         }
         id
     } else {
@@ -302,7 +299,7 @@ pub(super) fn restore(db: &WriteTx<'_>, pkg: Opened, progress: bool, now: i64) -
                         } else {
                             "UPDATE learning_cards SET anki_review_count=anki_review_count+1, version=version+1 WHERE id=?"
                         };
-                        db.execute(sql, [Id(id)])?;
+                        db.prepare_cached(sql)?.execute([Id(id)])?;
                     }
                 }
                 if t.name == "deck_cards" && inserted > 0 {
@@ -313,11 +310,8 @@ pub(super) fn restore(db: &WriteTx<'_>, pkg: Opened, progress: bool, now: i64) -
                 }
                 if t.name == "review_sessions" && inserted == 0 {
                     ensure!(
-                        db.query_row(
-                            "SELECT card_id=?2 FROM review_sessions WHERE id=?1",
-                            params![r[0], r[1]],
-                            |r| r.get::<_, bool>(0)
-                        )?,
+                        db.prepare_cached("SELECT card_id=?2 FROM review_sessions WHERE id=?1")?
+                            .query_row(params![r[0], r[1]], |r| r.get::<_, bool>(0))?,
                         "Review session UUID collision"
                     );
                 }
@@ -327,7 +321,7 @@ pub(super) fn restore(db: &WriteTx<'_>, pkg: Opened, progress: bool, now: i64) -
     }
     let deck_id = mapped(&ids.decks, pkg.manifest.deck)?;
     super::super::super::sqlite::check_deck_capacity(db, deck_id)
-        .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+        .map_err(|error| anyhow::anyhow!("{}", error.body.error))?;
     for id in ids.edited_decks {
         db.execute("UPDATE decks SET version=version+1 WHERE id=?", [Id(id)])?;
     }
@@ -335,9 +329,9 @@ pub(super) fn restore(db: &WriteTx<'_>, pkg: Opened, progress: bool, now: i64) -
         let pkg = namespaces
             .get(&source)
             .context("Media has no source card")?;
-        let inserted=db.execute("INSERT INTO anki_media(package,name,content_type,content) VALUES (?,?,?,?) ON CONFLICT(package,name) DO NOTHING",params![pkg,name,ct,bytes])?;
+        let inserted=db.prepare_cached("INSERT INTO anki_media(package,name,content_type,content) VALUES (?,?,?,?) ON CONFLICT(package,name) DO NOTHING")?.execute(params![pkg,name,ct,bytes])?;
         if inserted == 0 {
-            ensure!(db.query_row("SELECT content_type=?3 AND content=?4 FROM anki_media WHERE package=?1 AND name=?2",params![pkg,name,ct,bytes],|r|r.get::<_,bool>(0))?,"A different local file uses this source media name");
+            ensure!(db.prepare_cached("SELECT content_type=?3 AND content=?4 FROM anki_media WHERE package=?1 AND name=?2")?.query_row(params![pkg,name,ct,bytes],|r|r.get::<_,bool>(0))?,"A different local file uses this source media name");
         }
     }
     Ok(deck_id)

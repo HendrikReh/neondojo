@@ -1,13 +1,13 @@
 use super::*;
 use crate::domain_error::DomainError;
 
-pub(super) fn validate_path(path: &str) -> ApiResult<()> {
+pub(super) fn validate_path(path: &str) -> DomainResult<()> {
     if path.is_empty()
         || path.len() > 4096
         || path.chars().any(char::is_control)
         || !FsPath::new(path).is_absolute()
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Opening book path must be absolute, nonempty, at most 4096 bytes and contain no control characters",
         ));
     }
@@ -134,7 +134,7 @@ pub(crate) async fn lookup_position_book(
             .await?);
     }
     let rule =
-        { crate::store::matches_sqlite::evaluation_cube_rule(state.library(), &position).await? };
+        crate::store::matches_sqlite::evaluation_cube_rule(state.library(), &position).await?;
     if rule != crate::import::EvaluationCubeRule::Standard {
         let mut result = BookLookup::miss("The opening book does not cover this game's cube rules");
         result.provider = config.provider;

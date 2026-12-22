@@ -7,8 +7,8 @@
 //! uses its database collation.
 
 use super::{CardQuery, CardReviewState, CardRows, CardTableSort, PageRows};
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult},
     learning::{
         CardAnswer, CardRow,
         sqlite::{CARD, card_row},
@@ -174,7 +174,7 @@ const GAME_PLAN_BATCHES: [i64; 9] = [512, 512, 512, 512, 512, 512, 512, 512, 1];
 pub(in crate::learning) async fn prepare_game_plans(
     library: &Store,
     query: &CardQuery,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     if query.game_plan.is_none() {
         return Ok(());
     }
@@ -198,7 +198,7 @@ pub(in crate::learning) async fn prepare_game_plans(
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 if rows.is_empty() {
-                    return Ok::<_, ApiError>(false);
+                    return Ok::<_, DomainError>(false);
                 }
                 if batch == GAME_PLAN_BATCHES.len() - 1 {
                     return Ok(true);
@@ -221,7 +221,7 @@ pub(in crate::learning) async fn prepare_game_plans(
         })
         .await?;
     if left {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Game plan filtering is preparing this collection. Retry to continue.",
         ));
     }
@@ -321,7 +321,7 @@ pub(super) async fn page(
     offset: Option<i64>,
     sort: Option<(CardTableSort, bool)>,
     exact: bool,
-) -> ApiResult<PageRows> {
+) -> DomainResult<PageRows> {
     library
         .read(move |db| {
             if let Some(id) = deck {
@@ -389,7 +389,7 @@ pub(super) async fn page(
         .await
 }
 
-pub(super) async fn count(library: &Store, query: CardQuery) -> ApiResult<i64> {
+pub(super) async fn count(library: &Store, query: CardQuery) -> DomainResult<i64> {
     prepare_game_plans(library, &query).await?;
     library
         .read(move |db| {
@@ -408,7 +408,7 @@ pub(super) async fn count(library: &Store, query: CardQuery) -> ApiResult<i64> {
         .await
 }
 
-pub(in crate::learning) fn require_deck(db: &Connection, id: Uuid) -> ApiResult<()> {
+pub(in crate::learning) fn require_deck(db: &Connection, id: Uuid) -> DomainResult<()> {
     let exists: bool = db.query_row(
         "SELECT EXISTS (SELECT 1 FROM decks WHERE id = ?1)",
         [Id(id)],
@@ -417,12 +417,12 @@ pub(in crate::learning) fn require_deck(db: &Connection, id: Uuid) -> ApiResult<
     if exists {
         Ok(())
     } else {
-        Err(ApiError::missing())
+        Err(DomainError::missing())
     }
 }
 
 /// The card `id` on `db`, if there is one.
-pub(in crate::learning) fn read_card(db: &Connection, id: Uuid) -> ApiResult<Option<CardRow>> {
+pub(in crate::learning) fn read_card(db: &Connection, id: Uuid) -> DomainResult<Option<CardRow>> {
     Ok(db
         .query_row(
             &format!("SELECT {CARD} FROM learning_cards c WHERE c.id = ?1"),
@@ -433,7 +433,7 @@ pub(in crate::learning) fn read_card(db: &Connection, id: Uuid) -> ApiResult<Opt
 }
 
 /// The tags and comments of the notes of the card `id`.
-fn notes(db: &Connection, id: Uuid) -> ApiResult<Vec<(Vec<String>, String)>> {
+fn notes(db: &Connection, id: Uuid) -> DomainResult<Vec<(Vec<String>, String)>> {
     let live = db
         .prepare(&format!(
             "SELECT a.tags, a.comment FROM learning_cards c JOIN annotations a ON {NOTE_SCOPE}
@@ -456,7 +456,7 @@ fn notes(db: &Connection, id: Uuid) -> ApiResult<Vec<(Vec<String>, String)>> {
     Ok(live)
 }
 
-pub(super) async fn card(library: &Store, id: Uuid) -> ApiResult<Option<CardRows>> {
+pub(super) async fn card(library: &Store, id: Uuid) -> DomainResult<Option<CardRows>> {
     library
         .read(move |db| {
             let Some(row) = read_card(db, id)? else {
@@ -483,7 +483,7 @@ pub(super) async fn card(library: &Store, id: Uuid) -> ApiResult<Option<CardRows
         .await
 }
 
-pub(in crate::learning) fn answer(db: &Connection, row: &CardRow) -> ApiResult<CardAnswer> {
+pub(in crate::learning) fn answer(db: &Connection, row: &CardRow) -> DomainResult<CardAnswer> {
     let Some(content) = row.decision() else {
         return Ok(row.anki_answer());
     };

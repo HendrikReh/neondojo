@@ -48,7 +48,7 @@ pub(super) async fn match_statistics(
     if let Some(SelectedAnalysis::Job(job)) = &selected
         && job.kind == "match"
     {
-        return Ok(summarize_native_entry(state, job.id, analysis_id, query.game_no).await?);
+        return summarize_native_entry(state, job.id, analysis_id, query.game_no).await;
     }
     // A single-position result has no match statistics, even if it contains a loss.
     if !matches!(selected, Some(SelectedAnalysis::Imported { .. })) {

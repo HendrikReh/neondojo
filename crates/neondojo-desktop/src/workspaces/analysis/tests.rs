@@ -6,7 +6,7 @@
 //! - 5-tab board width clamping (`320..=1680`), keyboard splitter undo/reset,
 //!   and `LocalUiState` atomic persistence
 //! - Cube-only (`position_count == 0`) games in move list, selector, and rendering
-//! - Persistent notes drafts surviving navigation + HTTP 409 conflict preservation
+//! - Persistent notes drafts surviving navigation + conflict preservation
 //! - 3-engine candidate alignment & `|Δ|` sorting, monotonic 1s ETA timer,
 //!   once-per-tab-visit Cube auto-select, responsive ≥1050px Statistics layout
 //! - Headless GPUI rendering of Welcome Drop, 3-pane Analysis, all 5 tabs,
@@ -673,7 +673,7 @@ fn notes_drafts_survive_navigation_enforce_limits_and_preserve_draft_on_409_conf
     assert_eq!(merged_a.base_version, 1);
     assert!(merged_a.server_latest.is_some());
 
-    // Saving with stale expected_version=1 produces HTTP 409 Conflict -> draft STILL preserved!
+    // Saving with stale expected_version=1 produces a conflict -> draft STILL preserved!
     let conflict = DomainError::conflict("Annotation version conflict");
     assert!(cache.mark_conflict(key_a, &conflict));
     let after_409 = cache.get(key_a).unwrap();

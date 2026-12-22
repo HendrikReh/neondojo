@@ -31,37 +31,25 @@ pub struct TransferSummary {
 
 pub(crate) async fn start_transfer_service(
     state: &AppState,
-    body: TransferRequest,
-) -> Result<rounds::PracticeRound, crate::domain_error::DomainError> {
-    let (_, Json(round)) = start(State(state.clone()), Json(body)).await?;
-    Ok(round)
-}
-
-pub(crate) async fn transfer_history_service(
-    state: &AppState,
-) -> Result<Vec<TransferSummary>, crate::domain_error::DomainError> {
-    let Json(rows) = history(State(state.clone())).await?;
-    Ok(rows)
-}
-
-pub(super) async fn start(
-    State(state): State<AppState>,
-    Json(mut body): Json<TransferRequest>,
-) -> ApiResult<(StatusCode, Json<rounds::PracticeRound>)> {
+    mut body: TransferRequest,
+) -> DomainResult<rounds::PracticeRound> {
     body.player = body.player.trim().to_owned();
     if body.player.is_empty()
         || body.player.chars().count() > 240
         || body.player.chars().any(char::is_control)
     {
-        return Err(ApiError::invalid("Choose a valid exact player name"));
+        return Err(DomainError::invalid("Choose a valid exact player name"));
     }
-    {
-        let (player, candidates, trained) =
-            sqlite::candidates(state.library(), body.player.clone(), body.database_id).await?;
-        let questions = questions(candidates, &player, &body, &trained);
-        let round = sqlite::start(state.library(), body, questions).await?;
-        Ok((StatusCode::CREATED, Json(round)))
-    }
+    let (player, candidates, trained) =
+        sqlite::candidates(state.library(), body.player.clone(), body.database_id).await?;
+    let questions = questions(candidates, &player, &body, &trained);
+    sqlite::start(state.library(), body, questions).await
+}
+
+pub(crate) async fn transfer_history_service(
+    state: &AppState,
+) -> DomainResult<Vec<TransferSummary>> {
+    sqlite::history(state.library()).await
 }
 
 /// The questions of the candidates `candidates` in the request's scope,
@@ -116,14 +104,14 @@ fn choose(
     questions: Vec<CardContent>,
     mut seen: HashSet<String>,
     kind: CardKind,
-) -> ApiResult<Vec<CardContent>> {
+) -> DomainResult<Vec<CardContent>> {
     let mut groups: HashMap<String, Vec<CardContent>> = HashMap::new();
     for card in questions {
         let decision = card
             .solution
             .decision
             .as_ref()
-            .ok_or_else(|| ApiError::invalid("Missing transfer analysis"))?;
+            .ok_or_else(|| DomainError::invalid("Missing transfer analysis"))?;
         let key = if card.kind == "checker" {
             "checker"
         } else {
@@ -153,16 +141,10 @@ fn choose(
         left
     };
     if selected.is_empty() {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "There are not enough unseen comparable positions with saved analysis",
         ));
     }
     selected.sort_by_cached_key(|_| Uuid::new_v4());
     Ok(selected)
-}
-
-pub(super) async fn history(
-    State(state): State<AppState>,
-) -> ApiResult<Json<Vec<TransferSummary>>> {
-    Ok(Json(sqlite::history(state.library()).await?))
 }

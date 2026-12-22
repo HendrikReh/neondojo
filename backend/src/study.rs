@@ -1,8 +1,6 @@
 //! Read-only archive of learning reports already durably stored with completed sessions.
-use crate::{
-    api::{ApiError, ApiResult, AppState},
-    play::PlaySession,
-};
+use crate::domain_error::{DomainError, DomainResult};
+use crate::{api::AppState, play::PlaySession};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -109,7 +107,7 @@ pub(crate) async fn list_reports_service(
             "Report cursor uses a different grouping",
         ));
     }
-    let mut rows = { sqlite::report_rows(state.library(), cursor, limit, grouped).await? };
+    let mut rows = sqlite::report_rows(state.library(), cursor, limit, grouped).await?;
     let mut group_ids = Vec::new();
     for row in &rows {
         if group_ids.last() != Some(&row.page_id) {
@@ -146,10 +144,10 @@ pub(crate) async fn get_report_service(
 pub(crate) async fn report_checkpoint(
     state: &AppState,
     id: Uuid,
-) -> ApiResult<(PlaySession, String)> {
+) -> DomainResult<(PlaySession, String)> {
     sqlite::report_checkpoint(state.library(), id)
         .await?
-        .ok_or_else(ApiError::missing)
+        .ok_or_else(DomainError::missing)
 }
 /// The saved report and its SGF on the library `library`, or `None` when the
 /// report no longer exists.

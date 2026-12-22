@@ -89,9 +89,7 @@ pub(crate) async fn job_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<
 
 pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
     let job = job_in(state, id).await?.ok_or_else(DomainError::missing)?;
-    crate::play::require_job_review_available_in(state, &job)
-        .await
-        .map_err(DomainError::from)?;
+    crate::play::require_job_review_available_in(state, &job).await?;
     Ok(job)
 }
 
@@ -183,14 +181,14 @@ impl AppState {
                                 match last {
                                     Ok(Some(last)) if last > after => continue,
                                     Ok(_) => return,
-                                    Err(error) => tracing::warn!(%error, "SSE final event lookup failed"),
+                                    Err(error) => tracing::warn!(%error, "Final job event lookup failed"),
                                 }
                             }
                             Ok(Some(_)) => {}
-                            Err(error) => tracing::warn!(%error, "SSE job lookup failed"),
+                            Err(error) => tracing::warn!(%error, "Job event stream could not read the job"),
                         }
                     }
-                    Err(error) => { tracing::warn!(%error, "SSE database read failed"); return; }
+                    Err(error) => { tracing::warn!(%error, "Job event stream could not read events"); return; }
                 }
                 tokio::select! {
                     _ = state.shutdown.cancelled() => return,
@@ -224,7 +222,7 @@ pub(crate) async fn watch_job_events_checked(
     after: i64,
 ) -> Result<impl Stream<Item = JobEvent> + Send + 'static + use<>, DomainError> {
     if after < 0 {
-        return Err(DomainError::invalid("Invalid Last-Event-ID"));
+        return Err(DomainError::invalid("Invalid job event ID"));
     }
     let _job = get_job_by_id(state, id).await?;
     Ok(state.watch_job_events(id, after))

@@ -4,8 +4,8 @@
 //! `BEGIN IMMEDIATE` replaces PostgreSQL's selection lock.
 
 use super::{TransferRequest, TransferSummary, choose};
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult},
     learning::{CardContent, card_signature, rounds::PracticeRound},
     recurring_mistakes::source::SourceDecision,
     sqlite_store::{
@@ -22,9 +22,9 @@ pub(super) async fn candidates(
     library: &Store,
     player: String,
     database: Option<Uuid>,
-) -> ApiResult<(Vec<String>, Vec<SourceDecision>, HashSet<Uuid>)> {
+) -> DomainResult<(Vec<String>, Vec<SourceDecision>, HashSet<Uuid>)> {
     let names = library
-        .read(move |db| Ok::<_, ApiError>(crate::player_scope::sqlite::names(db, &player)?))
+        .read(move |db| Ok::<_, DomainError>(crate::player_scope::sqlite::names(db, &player)?))
         .await?;
     let candidates =
         crate::recurring_mistakes::sqlite::load(library, database, None, Some(names.clone()))
@@ -37,7 +37,7 @@ pub(super) async fn candidates(
         .collect();
     let trained = library
         .read(move |db| {
-            Ok::<_, ApiError>(
+            Ok::<_, DomainError>(
                 db.prepare(
                     "SELECT DISTINCT unhex(replace(payload ->> '$.source.match_id', '-', ''))
                      FROM learning_cards
@@ -57,7 +57,7 @@ pub(super) async fn start(
     library: &Store,
     body: TransferRequest,
     questions: Vec<CardContent>,
-) -> ApiResult<PracticeRound> {
+) -> DomainResult<PracticeRound> {
     let signatures: Vec<String> = questions.iter().map(card_signature).collect();
     let metadata = serde_json::to_value(&body).map_err(anyhow::Error::from)?;
     library
@@ -91,7 +91,7 @@ pub(super) async fn start(
 /// [`history`](super::history) on a library: the last 100 completed
 /// transfer rounds. A first-pass item counts as scored when it was
 /// evaluated, and as unsure when its confidence is JSON `false`.
-pub(super) async fn history(library: &Store) -> ApiResult<Vec<TransferSummary>> {
+pub(super) async fn history(library: &Store) -> DomainResult<Vec<TransferSummary>> {
     library
         .read(|db| {
             let rows = db

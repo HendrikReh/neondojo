@@ -31,10 +31,10 @@ pub(super) struct MatchCardSource {
 }
 
 impl MatchCardSource {
-    pub(super) async fn load(state: &AppState, id: Uuid) -> ApiResult<Arc<Self>> {
-        let job = get_job(state, id).await?.ok_or_else(ApiError::missing)?;
+    pub(super) async fn load(state: &AppState, id: Uuid) -> DomainResult<Arc<Self>> {
+        let job = get_job(state, id).await?.ok_or_else(DomainError::missing)?;
         if job.kind != "match" {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "job_id must refer to a saved match analysis",
             ));
         }
@@ -42,7 +42,9 @@ impl MatchCardSource {
         let source = super::sqlite::match_source(state.library(), match_id, id)
             .await?
             .ok_or_else(|| {
-                ApiError::invalid("The source match was removed; add its saved positions instead")
+                DomainError::invalid(
+                    "The source match was removed; add its saved positions instead",
+                )
             })?;
         let replay = tokio::task::spawn_blocking(move || {
             crate::import::sgf::parse_sgf_with_context(&source.sgf).map(|(_, games)| games)
@@ -67,10 +69,12 @@ impl MatchCardSource {
         state: &AppState,
         game_no: Option<i32>,
         keep: impl Fn(&Decision) -> bool + Send + 'static,
-    ) -> ApiResult<Vec<(i32, Result<CardContent, String>)>> {
+    ) -> DomainResult<Vec<(i32, Result<CardContent, String>)>> {
         if let Some(game) = game_no {
             if self.scope.is_some_and(|scope| scope != game) {
-                return Err(ApiError::invalid("game_no does not match this job's scope"));
+                return Err(DomainError::invalid(
+                    "game_no does not match this job's scope",
+                ));
             }
             // Older matches may not have a persisted game catalog yet.
             let outside = if self.catalog_games.is_empty() {
@@ -83,19 +87,19 @@ impl MatchCardSource {
                 !self.catalog_games.contains(&game)
             };
             if outside {
-                return Err(ApiError::invalid("game_no is outside this match"));
+                return Err(DomainError::invalid("game_no is outside this match"));
             }
         }
-        let rows = { super::sqlite::decision_rows(state.library(), self.job_id, game_no).await? };
+        let rows = super::sqlite::decision_rows(state.library(), self.job_id, game_no).await?;
         if rows.len() > 200000 {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Analysis exceeds supported decision count",
             ));
         }
         let engine = self
             .engine
             .clone()
-            .ok_or_else(|| ApiError::invalid("The selected analysis is no longer available"))?;
+            .ok_or_else(|| DomainError::invalid("The selected analysis is no longer available"))?;
         let source = Arc::clone(self);
         tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             let contexts = source
@@ -149,6 +153,6 @@ impl MatchCardSource {
         })
         .await
         .map_err(anyhow::Error::from)?
-        .map_err(|error| ApiError::invalid(error.to_string()))
+        .map_err(|error| DomainError::invalid(error.to_string()))
     }
 }

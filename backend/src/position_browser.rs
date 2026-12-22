@@ -1,10 +1,10 @@
 //! Saved checker occurrences with context-preserving search and durable filter definitions.
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     model::{MatchSummary, MoveSeverity, Position},
     search::literal_pattern,
 };
-use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -114,9 +114,9 @@ impl Default for PositionFilterDefinition {
 }
 
 impl PositionFilterDefinition {
-    pub(crate) fn validate(mut self) -> ApiResult<Self> {
+    pub(crate) fn validate(mut self) -> DomainResult<Self> {
         if self.schema_version != 1 {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Unsupported position filter schema_version; expected 1",
             ));
         }
@@ -132,7 +132,7 @@ impl PositionFilterDefinition {
             if let Some(value) = text {
                 *value = value.trim().to_owned();
                 if value.chars().count() > max || value.chars().any(char::is_control) {
-                    return Err(ApiError::invalid(
+                    return Err(DomainError::invalid(
                         "Position filter text is too long or contains control characters",
                     ));
                 }
@@ -152,7 +152,7 @@ impl PositionFilterDefinition {
             .as_deref()
             .is_some_and(|id| !crate::engine::valid_id(id, 14))
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "position_id must be a 14-character GNUbg checker ID",
             ));
         }
@@ -170,7 +170,7 @@ impl PositionFilterDefinition {
                 .zip(self.match_points_max)
                 .is_some_and(|(min, max)| min > max)
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Match points and scores must be 0–32767 with minimum <= maximum",
             ));
         }
@@ -179,14 +179,14 @@ impl PositionFilterDefinition {
             .flatten()
             .any(|n| !(1..=64).contains(&n))
         {
-            return Err(ApiError::invalid("Away scores must be 1–64"));
+            return Err(DomainError::invalid("Away scores must be 1–64"));
         }
         if [self.die1, self.die2]
             .into_iter()
             .flatten()
             .any(|n| !(1..=6).contains(&n))
         {
-            return Err(ApiError::invalid("Dice must be 1–6"));
+            return Err(DomainError::invalid("Dice must be 1–6"));
         }
         if self.die1.zip(self.die2).is_some_and(|(a, b)| a > b) {
             std::mem::swap(&mut self.die1, &mut self.die2);
@@ -195,7 +195,7 @@ impl PositionFilterDefinition {
             .cube_value
             .is_some_and(|n| !crate::backgammon::board::is_valid_cube_value(n))
         {
-            return Err(ApiError::invalid(format!(
+            return Err(DomainError::invalid(format!(
                 "cube_value must be a power of two from 1 to {}",
                 crate::backgammon::board::MAX_CUBE_VALUE
             )));
@@ -209,7 +209,7 @@ impl PositionFilterDefinition {
                 .zip(self.max_loss)
                 .is_some_and(|(min, max)| min > max)
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Loss bounds must be finite, 0–1000, with minimum <= maximum",
             ));
         }
@@ -357,14 +357,14 @@ impl DecisionFilterDefinition {
         }
     }
 
-    pub(crate) fn validate(mut self) -> ApiResult<Self> {
+    pub(crate) fn validate(mut self) -> DomainResult<Self> {
         if self.schema_version != 1 {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Unsupported decision filter schema_version; expected 1",
             ));
         }
         if self.scope != "decisions" {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Unsupported decision filter scope; expected 'decisions'",
             ));
         }
@@ -426,14 +426,14 @@ impl LibraryFilterDefinition {
         }
     }
 
-    pub(crate) fn validate(mut self) -> ApiResult<Self> {
+    pub(crate) fn validate(mut self) -> DomainResult<Self> {
         if self.schema_version != 1 {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Unsupported library filter schema_version; expected 1",
             ));
         }
         if self.scope != "library" {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Unsupported library filter scope; expected 'library'",
             ));
         }
@@ -447,16 +447,16 @@ impl LibraryFilterDefinition {
             .zip(self.query.date_to)
             .is_some_and(|(a, b)| a > b)
         {
-            return Err(ApiError::invalid("date_from must not exceed date_to"));
+            return Err(DomainError::invalid("date_from must not exceed date_to"));
         }
         if !crate::databases::valid_match_points_range(
             self.query.match_points_min,
             self.query.match_points_max,
         ) {
-            return Err(ApiError::invalid("Invalid match points range"));
+            return Err(DomainError::invalid("Invalid match points range"));
         }
         if !crate::databases::valid_pr_range(self.query.pr_min, self.query.pr_max) {
-            return Err(ApiError::invalid("Invalid PR range"));
+            return Err(DomainError::invalid("Invalid PR range"));
         }
         if self
             .query
@@ -464,7 +464,7 @@ impl LibraryFilterDefinition {
             .as_deref()
             .is_some_and(|v| !crate::databases::ANALYSIS_STATUS_FILTERS.contains(&v))
         {
-            return Err(ApiError::invalid("Invalid analysis_status filter"));
+            return Err(DomainError::invalid("Invalid analysis_status filter"));
         }
         Ok(self)
     }

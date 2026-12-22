@@ -1,25 +1,24 @@
 //! Assessments own their queue because the source is a saved report, not a library match.
 mod evidence;
-mod openai;
 mod prompts;
+mod protocol;
+mod provider;
 mod sqlite;
-pub use openai::{
-    ANTHROPIC_BASE_URL, AssessmentProvider, DEFAULT_ANTHROPIC_MODEL,
-    DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
-    DEFAULT_REASONING_EFFORT, GenerationTelemetry, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
-    TextCompletion, is_anthropic_url, is_loopback_url,
-};
 pub use prompts::{
     AssessmentPrompt, AssessmentPrompts, BASE_SYSTEM_PROMPT, BASE_SYSTEM_PROMPT_VERSION,
     compose_system_prompt,
 };
-
-use crate::domain_error::DomainError;
-use crate::{
-    api::{ApiResult, AppState},
-    configuration::ConfigurationLocale,
-    play::PlaySession,
+pub use protocol::{GenerationTelemetry, ProviderKind, TextCompletion};
+pub use provider::{
+    ANTHROPIC_BASE_URL, AssessmentProvider, DEFAULT_ANTHROPIC_MODEL,
+    DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
+    DEFAULT_REASONING_EFFORT, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
 };
+
+pub use crate::curl::is_loopback_url;
+
+use crate::domain_error::{DomainError, DomainResult};
+use crate::{api::AppState, configuration::ConfigurationLocale, play::PlaySession};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -29,7 +28,7 @@ const PROMPT_VERSION: i32 = 2;
 /// A running job's lease outlasts the provider request, so a slow but valid
 /// report is still saved and only a stopped worker's job is marked interrupted.
 const LEASE_SECONDS: i32 = 660;
-const _: () = assert!(LEASE_SECONDS as u64 > openai::REQUEST_DEADLINE_SECONDS + 30);
+const _: () = assert!(LEASE_SECONDS as u64 > provider::REQUEST_DEADLINE_SECONDS + 30);
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -228,7 +227,7 @@ pub(crate) async fn get_assessment_service(
 ) -> Result<AssessmentState, DomainError> {
     let (session, _) = crate::study::report_checkpoint(state, id).await?;
     let language = crate::configuration::validation::enum_string(&language);
-    Ok(load(state, id, &session, &language).await?)
+    load(state, id, &session, &language).await
 }
 
 pub(crate) async fn start_assessment_service(
@@ -292,7 +291,7 @@ pub(crate) async fn start_assessment_service(
         .await?;
         state.assessment_wake.notify_one();
         state.notify_assessment_update(AssessmentUpdate::JobChanged(id));
-        Ok(load(state, id, &session, &language).await?)
+        load(state, id, &session, &language).await
     }
 }
 
@@ -301,7 +300,7 @@ async fn load(
     id: Uuid,
     session: &PlaySession,
     language: &str,
-) -> ApiResult<AssessmentState> {
+) -> DomainResult<AssessmentState> {
     let jobs = sqlite::jobs(state.library(), id, session.version, language).await?;
     let mut prompts = Vec::new();
     if let Some(library) = state.assessment_prompts() {
