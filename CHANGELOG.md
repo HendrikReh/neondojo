@@ -6,6 +6,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Fixed
+
+- **PureTD money reviews.** A money play outside PureTD's 3-ply shortlist is now valued with the same reply search as the best plays, so its equity loss is consistent. New reviews and practice answers can differ slightly from saved ones.
+
 ### Removed
 
 - **Retired Stage 12 research tools.** Removed the 47 Stage 12, Snake and suite scripts from `tools/neongammon/` and their 17 `tools/test_*.py` files. They built example binaries that 3.0.0 no longer has. Run them from a checkout of `v2.12.0`. [Experimental Stage 12](docs/neongammon-native.md#experimental-stage-12)

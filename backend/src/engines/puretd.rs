@@ -572,7 +572,8 @@ fn with_analysis_replies(engine: &Engine) -> Result<Engine> {
 }
 
 /// Evaluate a single successor board `after` (opponent's turn) from the mover's
-/// view at `puretd_depth` (`0..=2`), in NeonDojo's equity units.
+/// view at `puretd_depth` (`0..=2`), in NeonDojo's equity units. A 3-ply value
+/// uses the reply filter of the analysis search, so the two compare.
 fn evaluate_successor(
     loaded: &LoadedPureTd,
     turn: &Turn,
@@ -582,6 +583,14 @@ fn evaluate_successor(
 ) -> Result<(f64, [f64; 6])> {
     let mut sc_p5 = loaded.prob5_match.new_scratch();
     let probs = successor_probabilities(&loaded.prob5_match, after, &mut sc_p5)?;
+    let before_reply = |engine: &Engine, cube: Option<CubeState>| -> Result<f64> {
+        let engine = with_analysis_replies(engine)?;
+        let mut scratch = engine.new_scratch();
+        let opponent = engine
+            .eval_pre_cube(after, cube, puretd_depth, &mut scratch)
+            .map_err(search_err)?;
+        Ok(-opponent)
+    };
 
     let equity = match turn.position.scoring {
         Scoring::Money { cube } => {
@@ -593,19 +602,9 @@ fn evaluate_successor(
                     1.0
                 }
             } else if cubeful {
-                let mut sc_cf = loaded.cubeful_money.new_scratch();
-                let opp_v = loaded
-                    .cubeful_money
-                    .eval_pre_cube(after, Some(cube), puretd_depth, &mut sc_cf)
-                    .map_err(search_err)?;
-                -opp_v
+                before_reply(&loaded.cubeful_money, Some(cube))?
             } else {
-                let mut sc_cl = loaded.prob5_cubeless.new_scratch();
-                let opp_v = loaded
-                    .prob5_cubeless
-                    .eval_pre_cube(after, None, puretd_depth, &mut sc_cl)
-                    .map_err(search_err)?;
-                -opp_v
+                before_reply(&loaded.prob5_cubeless, None)?
             }
         }
         Scoring::Match { ctx } => {
@@ -619,12 +618,10 @@ fn evaluate_successor(
                 ctx.terminal_win_mwc(after.game_result(), met)
             } else {
                 let opp = ctx.flipped();
-                let opp_mwc = if puretd_depth == 2 {
-                    with_analysis_replies(eng)?.eval_match_pre_cube(after, opp, puretd_depth)
-                } else {
-                    eng.eval_match_pre_cube(after, opp, puretd_depth)
-                };
-                1.0 - opp_mwc.map_err(search_err)?
+                let opp_mwc = with_analysis_replies(eng)?
+                    .eval_match_pre_cube(after, opp, puretd_depth)
+                    .map_err(search_err)?;
+                1.0 - opp_mwc
             };
             match_mwc_to_emg(mover_mwc, &ctx, met)
         }
@@ -1705,6 +1702,41 @@ mod tests {
         for play in kept {
             let choice = feedback.iter().find(|c| c.after == play.after).unwrap();
             assert!((choice.equity - play.candidate.equity).abs() < 1e-10);
+        }
+    }
+
+    /// In both positions the reply filter changes the value of a play that the
+    /// search drops.
+    #[tokio::test]
+    async fn real_puretd_grades_a_dropped_money_play_like_the_searched_ones() {
+        if puretd_home().is_none() {
+            return;
+        }
+        let loaded = load(&PureTdSnapshot::probe(2).await.unwrap()).unwrap();
+        for (pid, mid, notation, cubeful) in [
+            ("d6oCwAP3xhcAAA", "MAEFAAAAAAAA", "6/4 3/2", false),
+            ("4HPwATDgc/ABMA", "MAEPAAAAAAAA", "8/2 8/5", true),
+        ] {
+            let turn = Turn::decode(pid, mid).unwrap();
+            let dice = turn.dice.unwrap();
+            let every = checker_plays(&loaded, &turn, dice, 3, cubeful, FullDepth::EveryPlay);
+            let expected = every
+                .unwrap()
+                .into_iter()
+                .find(|play| play.candidate.notation == notation)
+                .unwrap();
+            let screen = FullDepth::Screened(AnalysisPreset::Analysis2Ply);
+            let kept = checker_plays(&loaded, &turn, dice, 3, cubeful, screen).unwrap();
+            assert!(kept.iter().all(|play| play.after != expected.after));
+
+            let graded = graded_plays(&loaded, &turn, 3, cubeful, expected.after).unwrap();
+            let played = graded.iter().find(|p| p.after == expected.after).unwrap();
+            assert_eq!(played.candidate.plies, Some(3));
+            let difference = played.candidate.equity - expected.candidate.equity;
+            assert!(
+                difference.abs() < 1e-10,
+                "{notation} is off by {difference}"
+            );
         }
     }
 
