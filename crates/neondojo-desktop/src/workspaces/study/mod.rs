@@ -21,6 +21,7 @@ pub mod mistakes;
 mod navigation;
 pub mod overview;
 mod practice;
+mod question_board;
 mod report_actions;
 pub mod reports;
 mod review_session;

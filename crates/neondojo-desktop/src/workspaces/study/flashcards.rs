@@ -16,10 +16,10 @@ use super::common::{
     UiCallback, UiCallback2, UiCallback3, UiCallback4, UiCallback5, WITHOUT_DECK_ID,
     card_kind_label, card_kind_str_label, clamp_preview_width, clamp_preview_width_for_viewport,
     format_card_due_badge, format_card_position_summary, format_cards_count, format_interval,
-    game_plan_label, merged_card_tags, position_to_board_position, preview_for_notation,
-    render_match_context_strip, study_board_height_px,
+    game_plan_label, merged_card_tags, render_match_context_strip, study_board_height_px,
 };
-use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
+use super::question_board::{show_anki_face, show_card_preview};
+use crate::anki_webview::AnkiCardFaceView;
 use crate::i18n::{current_locale, localized_input};
 use crate::keybindings::CTX_SPLITTER;
 use crate::theme::{CONTROL_HEIGHT, NeonPalette, NeonTheme, NeonTypographyExt};
@@ -58,7 +58,7 @@ use neondojo::learning::{
     CardBrowseItem, CardKind, CardPage, CardQuery, CardQuestion, CardReviewState, CardTopic, Deck,
     DuplicatePage, LinkedAnkiDeck, OverviewStatus, SyncOutcome,
 };
-use neondojo_board::{BoardView, BoardViewMode};
+use neondojo_board::BoardView;
 use neondojo_i18n::{
     I18n, Locale, Param, format_datetime_short_local, format_int, localize_decision,
 };
@@ -478,58 +478,19 @@ impl FlashcardsState {
     /// Synchronizes preview `BoardView` or strictly scoped `AnkiCardFaceView` (`kind == "anki"` only).
     pub fn sync_preview_visuals(&self, visible: bool, cx: &mut App) {
         let Some(item) = self.preview_item() else {
-            self.preview_anki_view
-                .update(cx, |v, cx| v.set_request(None, cx));
+            show_anki_face(&self.preview_anki_view, None, cx);
             return;
         };
-        if item.card.kind == "anki" {
-            let side = if self.preview_answer.is_some() {
-                AnkiCardSide::Back
-            } else {
-                AnkiCardSide::Front
-            };
-            self.preview_anki_view.update(cx, |v, cx| {
-                v.set_visible(visible, cx);
-                v.set_request(Some(AnkiCardFaceRequest::new(item.card.id, side)), cx);
-            });
-            return;
-        }
-        self.preview_anki_view
-            .update(cx, |v, cx| v.set_request(None, cx));
-        if let Some(pos) = &item.card.position {
-            let bp = position_to_board_position(pos);
-            let preview = if item.card.kind == "checker" {
-                self.preview_answer
-                    .as_ref()
-                    .and_then(|a| a.solution.as_ref())
-                    .and_then(|s| {
-                        s.decision
-                            .as_ref()
-                            .map(|d| d.best.as_str())
-                            .or_else(|| s.candidates.first().map(|c| c.notation.as_str()))
-                    })
-                    .and_then(|n| preview_for_notation(pos, n))
-            } else {
-                None
-            };
-            let mode = if preview.is_some() {
-                BoardViewMode::Arrows
-            } else {
-                BoardViewMode::Before
-            };
-            self.preview_board_view.update(cx, |bv, cx| {
-                bv.set_players(
-                    item.card.players[0].clone(),
-                    item.card.players[1].clone(),
-                    cx,
-                );
-                bv.set_cube_offer_pending(item.card.kind == "cube_response", cx);
-                bv.set_show_pip_counts(true, cx);
-                bv.set_position(bp, cx);
-                bv.set_interaction(None, cx);
-                bv.set_preview(preview, mode, cx);
-            });
-        }
+        let answer = self.preview_answer.as_ref();
+        show_card_preview(
+            &item.card,
+            answer,
+            answer.is_some(),
+            &self.preview_board_view,
+            &self.preview_anki_view,
+            visible,
+            cx,
+        );
     }
 
     pub fn last_page(&self) -> usize {

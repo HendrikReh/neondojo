@@ -509,6 +509,19 @@ impl BoardView {
         cx.notify();
     }
 
+    pub fn position(&self) -> &BoardPosition {
+        &self.position
+    }
+
+    pub fn interaction(&self) -> Option<&BoardInteractionState> {
+        self.interaction.as_ref()
+    }
+
+    /// The move shown on the board and how it is shown.
+    pub fn preview(&self) -> (Option<&MovePreview>, BoardViewMode) {
+        (self.preview.as_ref(), self.view_mode)
+    }
+
     pub fn cube_offer_pending(&self) -> bool {
         self.cube_offer_pending
     }
@@ -2925,7 +2938,8 @@ fn paint_triangle(
     }
 }
 
-fn paint_circle(
+/// Paints a filled circle around `center`, with an optional outline of the given color and width.
+pub fn paint_circle(
     window: &mut Window,
     center: Point<Pixels>,
     radius: Pixels,

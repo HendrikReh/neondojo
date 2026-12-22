@@ -8,12 +8,15 @@ use crate::{
         action_button::ActionButton,
         banners::{BannerKind, StatusBanner},
         icons::{ActionIconName, action_icon},
-        modal::{ModalBusyLock, ModalConfig, ModalSize, dialog_section_card, open_modal_dialog},
+        modal::{
+            ModalBusyLock, ModalConfig, ModalSize, dialog_preset_chip, dialog_section_card,
+            open_modal_dialog,
+        },
     },
 };
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, CursorStyle, Entity,
-    FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
     Styled, Subscription, TestSupportExt, WeakEntity, Window,
     base::StyledExt,
@@ -923,25 +926,25 @@ impl Render for PositionEditor {
             .items_center()
             .gap(px(5.0))
             .child(div().text_meta().text_color(p.muted).child(t("templates")))
-            .child(preset_chip(
-                "position-editor-tpl-bearoff".into(),
-                t("templateBearoff").into(),
+            .child(dialog_preset_chip(
+                "position-editor-tpl-bearoff",
+                t("templateBearoff"),
                 self.setup.board == template_bearoff(),
                 busy,
                 p,
                 cx.listener(|editor, _, _, cx| editor.replace_board(template_bearoff(), cx)),
             ))
-            .child(preset_chip(
-                "position-editor-tpl-holding".into(),
-                t("templateHolding").into(),
+            .child(dialog_preset_chip(
+                "position-editor-tpl-holding",
+                t("templateHolding"),
                 self.setup.board == template_holding(),
                 busy,
                 p,
                 cx.listener(|editor, _, _, cx| editor.replace_board(template_holding(), cx)),
             ))
-            .child(preset_chip(
-                "position-editor-tpl-backgame".into(),
-                t("templateBackgame").into(),
+            .child(dialog_preset_chip(
+                "position-editor-tpl-backgame",
+                t("templateBackgame"),
                 self.setup.board == template_backgame(),
                 busy,
                 p,
@@ -1140,7 +1143,7 @@ impl Render for PositionEditor {
                 SharedString::from(length.to_string())
             };
             let active = parsed_length == Some(length);
-            length_presets = length_presets.child(preset_chip(
+            length_presets = length_presets.child(dialog_preset_chip(
                 SharedString::from(format!("position-editor-length-preset-{length}")),
                 label,
                 active,
@@ -1204,7 +1207,7 @@ impl Render for PositionEditor {
         let mut cube_presets = div().h_flex().flex_wrap().items_center().gap(px(5.0));
         for value in CUBE_VALUE_PRESETS {
             let active = !cube_locked && parsed_cube_value == Some(value);
-            cube_presets = cube_presets.child(preset_chip(
+            cube_presets = cube_presets.child(dialog_preset_chip(
                 SharedString::from(format!("position-editor-cube-preset-{value}")),
                 SharedString::from(value.to_string()),
                 active,
@@ -1447,46 +1450,6 @@ fn crawford_eligible(length: i32, scores: [i32; 2]) -> bool {
     length >= 2
         && scores.iter().all(|&s| (0..length).contains(&s))
         && scores.iter().filter(|&&s| s == length - 1).count() == 1
-}
-
-fn preset_chip(
-    id: SharedString,
-    label: SharedString,
-    active: bool,
-    disabled: bool,
-    p: NeonPalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let (bg, border, fg) = if disabled {
-        (p.surface_alt, p.border, p.muted)
-    } else if active {
-        (p.selected, p.accent, p.accent)
-    } else {
-        (p.surface, p.control_border, p.text)
-    };
-    div()
-        .id(id)
-        .test_support()
-        .h(px(24.0))
-        .px(px(8.0))
-        .h_flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_meta()
-        .tabular_nums()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(fg)
-        .when(disabled, |el| el.opacity(0.6).cursor(CursorStyle::Arrow))
-        .when(!disabled, |el| {
-            el.cursor_pointer()
-                .hover(move |s| s.bg(p.selected).border_color(p.accent))
-                .on_click(on_click)
-        })
-        .child(label)
 }
 
 fn labeled(label: &'static str, p: NeonPalette) -> gpui_kit::Div {

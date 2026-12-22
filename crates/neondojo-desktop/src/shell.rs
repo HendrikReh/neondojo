@@ -635,16 +635,11 @@ impl AppShell {
         .detach();
 
         let version = version_info();
-        let initial_locale = current_locale(cx);
-        let initial_palette = NeonTheme::current_palette(cx);
         let shell_weak = cx.weak_entity();
         let initial_header_state = ShellHeaderState {
             view: AppView::Home,
             profile: ProfileHeaderSummary::default(),
             open_popover: None,
-            locale: initial_locale,
-            palette_id: initial_palette.id,
-            mode: initial_palette.mode,
         };
         let header_view =
             cx.new(|cx| ShellHeaderView::new(shell_weak.clone(), initial_header_state, cx));
@@ -652,9 +647,6 @@ impl AppShell {
             engine_status: FooterEngineStatus::default(),
             active_jobs: 0,
             release: SharedString::from(version.release),
-            locale: initial_locale,
-            palette_id: initial_palette.id,
-            mode: initial_palette.mode,
         };
         let footer_view =
             cx.new(|cx| ShellFooterView::new(shell_weak.clone(), initial_footer_state, cx));
@@ -2885,30 +2877,20 @@ impl AppShell {
     }
 
     fn sync_header_chrome(&self, cx: &mut Context<Self>) {
-        let locale = current_locale(cx);
-        let p = NeonTheme::current_palette(cx);
         let header_state = ShellHeaderState {
             view: self.view,
             profile: self.profile.clone(),
             open_popover: self.open_popover,
-            locale,
-            palette_id: p.id,
-            mode: p.mode,
         };
         self.header_view
             .update(cx, |header, cx| header.sync(header_state, cx));
     }
 
     fn sync_footer_chrome(&self, cx: &mut Context<Self>) {
-        let locale = current_locale(cx);
-        let p = NeonTheme::current_palette(cx);
         let footer_state = ShellFooterState {
             engine_status: self.engine_status.clone(),
             active_jobs: self.active_jobs,
             release: SharedString::from(self.version.release),
-            locale,
-            palette_id: p.id,
-            mode: p.mode,
         };
         self.footer_view
             .update(cx, |footer, cx| footer.sync(footer_state, cx));
@@ -3141,45 +3123,57 @@ impl AppShell {
     }
 }
 
-/// Fixed-height header chrome cached via `Entity::cached` under `gpui-fast`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ShellHeaderState {
-    view: AppView,
-    profile: ProfileHeaderSummary,
-    open_popover: Option<HeaderPopover>,
+/// The language and colors the shell chrome was last drawn with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChromeStyle {
     locale: Locale,
     palette_id: NeonPaletteId,
     mode: ResolvedMode,
 }
 
-struct ShellHeaderView {
-    shell: WeakEntity<AppShell>,
-    state: ShellHeaderState,
+impl ChromeStyle {
+    fn current(cx: &App) -> Self {
+        let p = NeonTheme::current_palette(cx);
+        Self {
+            locale: current_locale(cx),
+            palette_id: p.id,
+            mode: p.mode,
+        }
+    }
 }
 
-impl ShellHeaderView {
-    fn new(shell: WeakEntity<AppShell>, state: ShellHeaderState, cx: &mut Context<Self>) -> Self {
-        cx.observe_global::<LocaleGlobal>(|this, cx| {
-            let locale = current_locale(cx);
-            if this.state.locale != locale {
-                this.state.locale = locale;
-                cx.notify();
-            }
-        })
-        .detach();
-        cx.observe_global::<NeonTheme>(|this, cx| {
-            let p = NeonTheme::current_palette(cx);
-            if this.state.palette_id != p.id || this.state.mode != p.mode {
-                this.state.palette_id = p.id;
-                this.state.mode = p.mode;
-                cx.notify();
-            }
-        })
-        .detach();
-        Self { shell, state }
+/// The header or footer. It redraws only when its state, the language or the colors change.
+struct ShellChromeView<S> {
+    shell: WeakEntity<AppShell>,
+    state: S,
+    style: ChromeStyle,
+}
+
+type ShellHeaderView = ShellChromeView<ShellHeaderState>;
+type ShellFooterView = ShellChromeView<ShellFooterState>;
+
+impl<S: PartialEq + 'static> ShellChromeView<S> {
+    fn new(shell: WeakEntity<AppShell>, state: S, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<LocaleGlobal>(Self::sync_style).detach();
+        cx.observe_global::<NeonTheme>(Self::sync_style).detach();
+        let style = ChromeStyle::current(cx);
+        Self {
+            shell,
+            state,
+            style,
+        }
     }
 
-    fn sync(&mut self, next: ShellHeaderState, cx: &mut Context<Self>) {
+    fn sync_style(&mut self, cx: &mut Context<Self>) {
+        let style = ChromeStyle::current(cx);
+        if self.style != style {
+            self.style = style;
+            cx.notify();
+        }
+    }
+
+    fn sync(&mut self, next: S, cx: &mut Context<Self>) {
+        self.sync_style(cx);
         if self.state != next {
             self.state = next;
             cx.notify();
@@ -3187,9 +3181,17 @@ impl ShellHeaderView {
     }
 }
 
+/// Fixed-height header chrome cached via `Entity::cached` under `gpui-fast`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellHeaderState {
+    view: AppView,
+    profile: ProfileHeaderSummary,
+    open_popover: Option<HeaderPopover>,
+}
+
 impl Render for ShellHeaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = self.state.locale;
+        let locale = self.style.locale;
         let p = NeonTheme::current_palette(cx);
         let active_ws_id = match self.state.view {
             AppView::Home => None,
@@ -3547,49 +3549,11 @@ struct ShellFooterState {
     engine_status: FooterEngineStatus,
     active_jobs: usize,
     release: SharedString,
-    locale: Locale,
-    palette_id: NeonPaletteId,
-    mode: ResolvedMode,
-}
-
-struct ShellFooterView {
-    shell: WeakEntity<AppShell>,
-    state: ShellFooterState,
-}
-
-impl ShellFooterView {
-    fn new(shell: WeakEntity<AppShell>, state: ShellFooterState, cx: &mut Context<Self>) -> Self {
-        cx.observe_global::<LocaleGlobal>(|this, cx| {
-            let locale = current_locale(cx);
-            if this.state.locale != locale {
-                this.state.locale = locale;
-                cx.notify();
-            }
-        })
-        .detach();
-        cx.observe_global::<NeonTheme>(|this, cx| {
-            let p = NeonTheme::current_palette(cx);
-            if this.state.palette_id != p.id || this.state.mode != p.mode {
-                this.state.palette_id = p.id;
-                this.state.mode = p.mode;
-                cx.notify();
-            }
-        })
-        .detach();
-        Self { shell, state }
-    }
-
-    fn sync(&mut self, next: ShellFooterState, cx: &mut Context<Self>) {
-        if self.state != next {
-            self.state = next;
-            cx.notify();
-        }
-    }
 }
 
 impl Render for ShellFooterView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = self.state.locale;
+        let locale = self.style.locale;
         let p = NeonTheme::current_palette(cx);
         let status = &self.state.engine_status;
         let engines = [
