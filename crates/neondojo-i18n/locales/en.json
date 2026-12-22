@@ -1718,6 +1718,7 @@
     "pauseDraftHelp": "Unconfirmed checker steps will be discarded.",
     "pauseMatch": "Pause match",
     "playerName": "Your name",
+    "playerOffersDouble": "{player} offers a double",
     "point": "Point",
     "presetEngineUnavailable": "NeonGammon is unavailable because its networks are missing. Reinstall NeonDojo.",
     "ready": "Click the dice pair to confirm your turn.",

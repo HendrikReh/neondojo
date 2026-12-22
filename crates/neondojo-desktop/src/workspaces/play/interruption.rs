@@ -353,10 +353,15 @@ pub fn compute_play_turn_status(
         PlayPhase::OpeningResult => I18n::t(locale, "play", "opening_result").to_string(),
         PlayPhase::DoubleResponse => {
             if session.is_human_vs_human() {
-                format!(
-                    "{} · {}",
-                    player_name(session.position.player),
-                    I18n::t(locale, "play", "double_response")
+                // The position belongs to the player who has to answer.
+                I18n::format(
+                    locale,
+                    "play",
+                    "playerOffersDouble",
+                    &[(
+                        "player",
+                        Param::from(player_name(1 - session.position.player)),
+                    )],
                 )
             } else {
                 I18n::t(locale, "play", "double_response").to_string()

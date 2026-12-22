@@ -4,7 +4,8 @@ use crate::theme::{NeonPaletteId, ThemeMode};
 use crate::workspaces::play::board_dialog::{clamp_dialog_center, clamp_drag_offset};
 use crate::workspaces::play::dialogs::project_resignation;
 use crate::workspaces::play::interruption::{
-    double_unavailable_reason_key, is_resignation_declined, native_steps,
+    PlayTurnStatusContext, compute_play_turn_status, double_unavailable_reason_key,
+    is_resignation_declined, native_steps,
 };
 use crate::workspaces::play::turn::{PlayTurnEntity, synchronous_checker_turns};
 use gpui_kit::test::TestWindowExt;
@@ -17,6 +18,7 @@ use neondojo::play::{
     OpeningRoll, PlayDecision, PlayEngine, PlayHistory, PlayMove, PlayPhase, PlayStep,
 };
 use neondojo_board::{DieUsage, checker_frame};
+use neondojo_i18n::Locale;
 use neondojo_rules::backgammon::initial_board;
 use std::time::{Duration, Instant};
 
@@ -131,6 +133,38 @@ pub(crate) fn make_pending_decision(action: &str, warning: bool, severity: &str)
         attempts: Vec::new(),
         committed: false,
     }
+}
+
+#[test]
+fn double_status_names_the_player_who_offers_the_cube() {
+    let mut session = make_session(PlayPhase::DoubleResponse, PlayMode::Competition);
+    let status = |session: &PlaySession, locale| {
+        compute_play_turn_status(
+            locale,
+            &PlayTurnStatusContext {
+                session: Some(session),
+                review_active: false,
+                paused: false,
+                visual: None,
+                opening_phase: false,
+                pending_roll: None,
+                busy: false,
+                hint_open: false,
+                awaiting_feedback: false,
+                forced_pass: false,
+            },
+            |player| if player == 0 { "Alice" } else { "Bob" }.to_string(),
+        )
+    };
+    assert_eq!(status(&session, Locale::En), "The bot offers a double");
+
+    // The position belongs to the player who has to answer.
+    session.opponent = neondojo::play::PlayOpponent::Human;
+    session.position.player = 0;
+    assert_eq!(status(&session, Locale::En), "Bob offers a double");
+    session.position.player = 1;
+    assert_eq!(status(&session, Locale::En), "Alice offers a double");
+    assert_eq!(status(&session, Locale::De), "Alice bietet ein Doppel an");
 }
 
 #[test]

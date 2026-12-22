@@ -1718,6 +1718,7 @@
     "pauseDraftHelp": "Unbestätigte Zugschritte werden beim Pausieren verworfen.",
     "pauseMatch": "Match pausieren",
     "playerName": "Dein Name",
+    "playerOffersDouble": "{player} bietet ein Doppel an",
     "point": "Punkt",
     "presetEngineUnavailable": "NeonGammon ist nicht verfügbar, weil seine Netze fehlen. Installiere NeonDojo neu.",
     "ready": "Klicke auf das Würfelpaar, um deinen Zug zu bestätigen.",
