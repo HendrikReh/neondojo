@@ -12,7 +12,7 @@ use super::state::{
     ActionCb, ClickCb, MAX_ANNOTATION_TAGS, MAX_COMMENT_CHARS, NoteDraft, NoteTargetKey,
     NotesDraftCache,
 };
-use crate::app_context::DesktopAppContext;
+use crate::app_context::{DesktopAppContext, themed_board};
 use crate::i18n::{LocaleGlobal, UiText, current_locale, localized_input};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
@@ -535,6 +535,24 @@ struct MoveNotesDialogState {
     tag_styles: Vec<AnnotationTagStyle>,
 }
 
+/// Creates the thumbnail of a suggested position in the applied board artwork.
+pub(super) fn suggestion_board(
+    ix: usize,
+    position: BoardPosition,
+    players: &[SharedString; 2],
+    cx: &mut App,
+) -> Entity<BoardView> {
+    cx.new(|cx| {
+        let id = SharedString::from(format!("suggestion-mini-board-{ix}"));
+        let mut view = themed_board(id, cx);
+        view.set_players(players[0].as_ref(), players[1].as_ref(), cx);
+        view.set_show_player_bars(false, cx);
+        view.set_show_pip_counts(false, cx);
+        view.set_position(position, cx);
+        view
+    })
+}
+
 /// Opens the `MoveNotesDialog` modal browsing all game decisions (checker + cube)
 /// with a mini `BoardView`, imported analysis records, and per-move notes editor.
 pub fn open_move_notes_dialog(
@@ -546,18 +564,12 @@ pub fn open_move_notes_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let atlas = cx
-        .try_global::<DesktopAppContext>()
-        .map(|ctx| ctx.board_atlas.clone())
-        .unwrap_or_default();
-
     let initial_idx = initial_move_id
         .and_then(|mid| moves.iter().position(|m| m.id == mid))
         .unwrap_or(0);
 
     let board_view = cx.new(|cx| {
-        let mut bv = BoardView::new("move-notes-mini-board", atlas);
-        crate::app_context::bind_localized_board_labels(&mut bv, cx);
+        let mut bv = themed_board("move-notes-mini-board", cx);
         bv.set_players(players[0].clone(), players[1].clone(), cx);
         bv.set_show_player_bars(false, cx);
         bv

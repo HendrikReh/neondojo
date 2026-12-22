@@ -45,6 +45,30 @@ use std::collections::HashMap;
 use tempfile::tempdir;
 use uuid::Uuid;
 
+#[gpui_kit::test]
+fn suggestion_thumbnails_use_the_applied_board_artwork(cx: &mut TestAppContext) {
+    let board = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(
+            LocalUiState {
+                board_theme: "pelagic".into(),
+                ..LocalUiState::default()
+            },
+            false,
+            cx,
+        );
+        let position = neondojo_board::BoardPosition {
+            board: initial_board(),
+            player: 0,
+            dice: vec![3, 1],
+            gnubg_match_id: String::new(),
+            notation: String::new(),
+        };
+        super::notes_cards::suggestion_board(0, position, &["Alice".into(), "Bob".into()], cx)
+    });
+    cx.read(|cx| assert_eq!(board.read(cx).theme_config().board_theme, "pelagic"));
+}
+
 #[test]
 fn error_steps_start_at_the_current_move_and_wrap_across_games() {
     let mid = Uuid::new_v4();

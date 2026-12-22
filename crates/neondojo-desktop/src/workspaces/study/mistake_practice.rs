@@ -77,23 +77,34 @@ impl StudyWorkspace {
         });
         self.mistakes_read = Some(cx.spawn(async move |this, cx| {
             let res = format_facade_task_result(locale, read.await);
-            let _ = this.update(cx, |ws, cx| {
-                ws.mistakes.as_mut(cx).loading = false;
-                match res {
-                    Ok(mut data) => {
-                        ws.mistakes_player_picker
-                            .as_mut(cx)
-                            .set_players(std::mem::take(&mut data.players));
-                        ws.mistakes.as_mut(cx).data = Some(data);
-                    }
-                    Err(err) => ws.mistakes.as_mut(cx).error = Some(err),
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |ws, cx| ws.apply_mistakes(res, cx));
         }));
         if self.mistakes.read(cx).unanalyzed_open {
             self.load_unanalyzed_matches(cx);
         }
+    }
+
+    pub(super) fn apply_mistakes(
+        &mut self,
+        result: Result<neondojo::recurring_mistakes::Mistakes, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mistakes.as_mut(cx).loading = false;
+        match result {
+            Ok(mut data) => {
+                let players = std::mem::take(&mut data.players);
+                let adopted = self.adopt_default_player(data.resolved_player.as_deref(), &players);
+                self.mistakes_player_picker.as_mut(cx).set_players(players);
+                if adopted {
+                    self.load_mistakes(cx);
+                    self.reload_mistake_inspector_if_open(cx);
+                } else {
+                    self.mistakes.as_mut(cx).data = Some(data);
+                }
+            }
+            Err(err) => self.mistakes.as_mut(cx).error = Some(err),
+        }
+        cx.notify();
     }
 
     pub(super) fn select_mistake_group(

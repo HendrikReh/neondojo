@@ -43,6 +43,7 @@ use self::move_history::{AnalysisMoveHistoryView, MoveHistoryInputs};
 use self::notes_cards::{
     CardsCallbacks, CardsViewProps, NoteEditorBinding, NotesCallbacks, NotesViewProps,
     note_comment_input, open_move_notes_dialog, render_cards_inspector, render_notes_inspector,
+    suggestion_board,
 };
 use self::state::{
     ActiveBoardTarget, AnalysisDetailTab, BOARD_SPLITTER_WIDTH, BoardWidthController,
@@ -3417,10 +3418,6 @@ impl AnalysisWorkspace {
                         return;
                     }
                 };
-                let atlas = cx
-                    .try_global::<DesktopAppContext>()
-                    .map(|ctx| ctx.board_atlas.clone())
-                    .unwrap_or_default();
                 let players = ws.player_names(cx);
                 ws.suggestion_boards.clear();
                 ws.selected_suggestions.clear();
@@ -3445,18 +3442,7 @@ impl AnalysisWorkspace {
                         gnubg_match_id: pos.gnubg_match_id.clone(),
                         notation: pos.notation.clone(),
                     };
-                    let bv = cx.new(|cx| {
-                        let mut view = BoardView::new(
-                            SharedString::from(format!("suggestion-mini-board-{ix}")),
-                            atlas.clone(),
-                        );
-                        crate::app_context::bind_localized_board_labels(&mut view, cx);
-                        view.set_players(players[0].as_ref(), players[1].as_ref(), cx);
-                        view.set_show_player_bars(false, cx);
-                        view.set_show_pip_counts(false, cx);
-                        view.set_position(bp, cx);
-                        view
-                    });
+                    let bv = suggestion_board(ix, bp, &players, cx);
                     ws.suggestion_boards.insert(item.reference, bv);
                 }
                 ws.card_suggestions = Some(suggestions);

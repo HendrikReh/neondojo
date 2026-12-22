@@ -1688,6 +1688,48 @@ fn independent_only_checkboxes_share_the_saved_study_filter(cx: &mut gpui_kit::T
 }
 
 #[gpui_kit::test]
+fn mistakes_tab_follows_my_player_profile_until_a_player_is_picked(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mistakes = |resolved: Option<&str>| neondojo::recurring_mistakes::Mistakes {
+        players: vec!["Alex".into(), "Alex Rivera".into(), "Sam".into()],
+        groups: Vec::new(),
+        analyzed_decisions: 0,
+        analyzed_matches: 0,
+        resolved_player: resolved.map(str::to_owned),
+        player_matches: 0,
+        unanalyzed_matches: 0,
+    };
+    let (_, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update(|cx| {
+        study.update(cx, |ws, cx| {
+            ws.active_tab = StudyTab::Mistakes;
+            ws.apply_mistakes(Ok(mistakes(None)), cx);
+            assert_eq!(ws.selected_player, "");
+
+            ws.apply_mistakes(Ok(mistakes(Some("Alex Rivera"))), cx);
+            assert_eq!(ws.selected_player, "Alex Rivera");
+            // The database filter can hide the profile. The selection stays.
+            ws.apply_mistakes(Ok(mistakes(None)), cx);
+            assert_eq!(ws.selected_player, "Alex Rivera");
+            ws.apply_mistakes(Ok(mistakes(Some("Sam"))), cx);
+            assert_eq!(ws.selected_player, "Sam");
+
+            ws.set_selected_player("Alex".into(), cx);
+            ws.apply_mistakes(Ok(mistakes(Some("Sam"))), cx);
+            assert_eq!(ws.selected_player, "Alex");
+        });
+    });
+}
+
+#[gpui_kit::test]
 async fn headless_study_searches_all_players_and_databases(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::{Bounds, WindowBounds, point, size};
     let (window, study) = cx.update(|cx| {
