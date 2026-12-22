@@ -4,6 +4,8 @@
 //! Checks LLM outputs directly against [`CanonicalPositionFacts`] before returning
 //! them to the user (or triggers a bounded self-repair turn when violations occur).
 
+mod reply_rolls;
+
 use crate::{
     position_explainer::{ExplainerFraming, PositionExplainRequest, RenderedPositionPrompt},
     position_facts::CanonicalPositionFacts,
@@ -190,6 +192,7 @@ pub fn verify_explanation_facts(
 
     // 7. Illegal or ghost-checker move notation check
     check_move_tokens(facts, req, trimmed, &mut violations);
+    reply_rolls::check(facts, trimmed, &mut violations);
 
     violations
 }
@@ -684,6 +687,54 @@ mod tests {
         let good = "Play 6/3 5/3. Both sides already bore off so gammons are impossible here.";
         let v_ok = verify_explanation_facts(&rendered.facts, &req, good);
         assert!(v_ok.is_empty(), "{v_ok:?}");
+    }
+
+    #[test]
+    fn distinguishes_entry_dance_and_shots_in_repair_feedback() {
+        let mut req = sample_req();
+        req.local_board = [0; 26];
+        req.local_board[1..=6].fill(2);
+        req.local_board[0] = -2;
+        req.local_board[23] = -2;
+        req.dice = [6, 5];
+        req.target_move = Some("6/off 6/1".into());
+        req.contrast_move = None;
+        req.framing = ExplainerFraming::SingleBest;
+        req.candidates.clear();
+        let rendered = render_position_prompt(&req).unwrap();
+        let check = |text: &str| verify_explanation_facts(&rendered.facts, &req, text);
+        let good = "6/off 6/1. The opponent enters on 11 of 36 rolls and dances on 25/36. They enter both on 1/36. The opponent can hit on 0/36.";
+        assert!(check(good).is_empty(), "{:?}", check(good));
+        let bad = "6/off 6/1 gives the opponent 11 hitting rolls out of 36. It leaves the opponent dancing on 11 of 36 rolls. They enter both on 11/36. The opponent enters on 25/36.";
+        for claim in [
+            "The 12-point blocks the opponent's bar entry.",
+            "The prime (10-12) that contains two checkers and blocks bar entry is useful.",
+            "The opponent fails to enter on 11 of 36 rolls.",
+            "The opponent is blocked on the bar on 11/36.",
+            "This leaves us facing 11 hitting rolls out of 36.",
+            "Der Gegner kann bei 25 von 36 Würfen einsetzen.",
+            "Der Gegner tanzt bei 11 von 36 Würfen.",
+            "Der Gegner trifft bei 11 von 36 Würfen.",
+        ] {
+            assert_eq!(check(&format!("6/off 6/1. {claim}")).len(), 1, "{claim}");
+        }
+        assert!(check("6/off 6/1. The 12-point blocks escape after entry.").is_empty());
+        assert!(check("6/off 6/1. The opponent fails to enter on 25 of 36 rolls. They can’t enter on 25/36.").is_empty());
+        let violations = check(bad);
+        let feedback = build_repair_user_prompt(&rendered, bad, &violations);
+        for code in ["HIT_ROLLS_OK", "DANCE_ROLLS_OK", "BAR_ENTRY_OK"] {
+            assert!(feedback.contains(code), "{violations:?}");
+        }
+        assert_eq!(
+            violations
+                .iter()
+                .filter(|v| v.code == "BAR_ENTRY_OK")
+                .count(),
+            2
+        );
+        assert!(
+            check("6/off 6/1. If the opponent could hit on 11/36 it would be risky.").is_empty()
+        );
     }
 
     #[test]

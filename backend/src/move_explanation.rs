@@ -8,105 +8,29 @@ use crate::backgammon::board::{has_contact, local_board, pip_counts, validate};
 use crate::move_assessments::after_checker_play;
 use serde::{Deserialize, Serialize};
 
-/// One side's checkers seen from the player who just moved: that player
-/// moves from point 24 toward point 1, the opponent in the other direction.
-struct View {
-    own: [i32; 25],
-    opponent: [i32; 25],
-    /// Opponent checkers on the bar; they enter on the mover's home board.
-    opponent_bar: i32,
-}
-
-fn view_from_local(local: &[i32; 26]) -> View {
-    let mut own = [0; 25];
-    let mut opponent = [0; 25];
-    for point in 1..=24 {
-        own[point] = local[point].max(0);
-        opponent[point] = (-local[point]).max(0);
-    }
-    View {
-        own,
-        opponent,
-        opponent_bar: (-local[0]).max(0),
-    }
-}
-
-#[cfg(test)]
-fn view(board: &[i32; 26], player: i32) -> View {
-    view_from_local(&local_board(board, player))
-}
-
-/// True if the opponent can hit the blot on `blot` with some order and choice
-/// of checkers. `checkers[0]` is the opponent's bar; index `p` is the mover's
-/// point `p`.
-fn can_hit(own: &[i32; 25], checkers: &mut [i32; 25], dice: &[i32], blot: usize) -> bool {
-    let sources: Vec<usize> = if checkers[0] > 0 {
-        vec![0]
-    } else {
-        (1..=24).filter(|point| checkers[*point] > 0).collect()
-    };
-    for (index, die) in dice.iter().enumerate() {
-        // Equal dice lead to the same positions; try each value once.
-        if dice[..index].contains(die) {
-            continue;
-        }
-        let rest: Vec<i32> = dice
-            .iter()
-            .enumerate()
-            .filter_map(|(other, value)| (other != index).then_some(*value))
-            .collect();
-        for &source in &sources {
-            let Ok(step) = usize::try_from(*die) else {
-                continue;
-            };
-            let target = source + step;
-            // Bearing off cannot hit, and a made point blocks the move.
-            if target > 24 || own[target] >= 2 {
-                continue;
-            }
-            if target == blot {
-                return true;
-            }
-            checkers[source] -= 1;
-            checkers[target] += 1;
-            let hit = !rest.is_empty() && can_hit(own, checkers, &rest, blot);
-            checkers[target] -= 1;
-            checkers[source] += 1;
-            if hit {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Of the 36 equally likely rolls, how many let the opponent hit a blot, and
-/// the pips the mover loses over all 36 rolls if the opponent always hits the
-/// blot that costs most. A checker hit on point `p` restarts from the bar and
-/// loses `25 - p` pips, so a blot deep in the opponent's home board is cheap.
-fn hitting_rolls(view: &View) -> (i32, i32) {
-    // Costliest blots first: the first one a roll can hit is its cost.
-    let blots: Vec<usize> = (1..=24).filter(|point| view.own[*point] == 1).collect();
-    if blots.is_empty() {
+/// The board is already mover-relative. Generate complete legal turns for
+/// the other side, which enters on 1..6. A former blot that disappeared was
+/// hit, even when the hitting checker moved on. Count each roll once, using
+/// the costliest blot hit by any legal path for the pip-loss statistic.
+fn hitting_rolls(local: &[i32; 26]) -> (i32, i32) {
+    if !has_contact(local) || !local[1..=24].contains(&1) {
         return (0, 0);
     }
-    let mut checkers = view.opponent;
-    checkers[0] = view.opponent_bar;
+    let blots: Vec<usize> = (1..=24).filter(|&p| local[p] == 1).collect();
     let (mut rolls, mut pips) = (0, 0);
     for first in 1..=6 {
         for second in first..=6 {
-            let dice: &[i32] = if first == second {
-                &[first; 4]
-            } else {
-                &[first, second]
+            let Ok(paths) = crate::backgammon::checker_paths(local, 1, [first, second]) else {
+                // Inactive or invalid boards have no legal reply.
+                return (0, 0);
             };
-            let weight = if first == second { 1 } else { 2 };
-            if let Some(blot) = blots
+            if let Some(&blot) = blots
                 .iter()
-                .find(|blot| can_hit(&view.own, &mut checkers, dice, **blot))
+                .find(|&&p| paths.iter().any(|path| path.board[p] <= 0))
             {
+                let weight = if first == second { 1 } else { 2 };
                 rolls += weight;
-                pips += weight * (25 - *blot as i32);
+                pips += weight * (25 - blot as i32);
             }
         }
     }
@@ -141,8 +65,7 @@ pub struct PlayFacts {
 
 pub(crate) fn facts(board: &[i32; 26], player: i32) -> PlayFacts {
     let local = local_board(board, player);
-    let view = view_from_local(&local);
-    let held = |point: usize| view.own[point] >= 2;
+    let held = |point: usize| local[point] >= 2;
     let mut longest = 0;
     let mut run = 0;
     for point in 1..=24 {
@@ -155,23 +78,23 @@ pub(crate) fn facts(board: &[i32; 26], player: i32) -> PlayFacts {
             .map(|point| point as i32)
             .collect()
     };
-    let (hitting_rolls, hit_pips) = hitting_rolls(&view);
+    let (hitting_rolls, hit_pips) = hitting_rolls(&local);
     let contact = has_contact(&local);
     let [pips, opponent_pips] = pip_counts(&local);
     PlayFacts {
-        blots: point_numbers(&|point| view.own[point] == 1),
+        blots: point_numbers(&|point| local[point] == 1),
         hitting_rolls,
         hit_pips,
         deep_checkers: if contact {
-            view.own[1..=3].iter().sum()
+            local[1..=3].iter().copied().filter(|n| *n > 0).sum()
         } else {
             0
         },
-        stacked_checkers: view.own[1..].iter().map(|count| (count - 3).max(0)).sum(),
+        stacked_checkers: local[1..=24].iter().map(|count| (count - 3).max(0)).sum(),
         points: point_numbers(&held),
         home_points: (1..=6).filter(|point| held(*point)).count() as i32,
         longest_prime: longest,
-        opponent_on_bar: view.opponent_bar,
+        opponent_on_bar: (-local[0]).max(0),
         pips,
         opponent_pips,
     }
@@ -278,16 +201,45 @@ mod tests {
         board[5] = 1;
         board[6] = 2;
         board[0] = -1;
-        let view = view(&board, 0);
-        assert_eq!(view.opponent_bar, 1);
         // Entering with a 5 hits (11 rolls). 4-1 and 3-2 enter with one die and
         // hit with the other (4 rolls). 1-1 only reaches the 4 point, and no
         // other double lands on the 5 point.
         // Each hit sends the checker from the 5 point to the bar: 20 pips.
-        assert_eq!(hitting_rolls(&view), (15, 15 * 20));
+        assert_eq!(hitting_rolls(&board), (15, 15 * 20));
         let facts = facts(&board, 0);
         assert_eq!(facts.opponent_on_bar, 1);
         assert_eq!(facts.opponent_pips, 25);
+    }
+
+    #[test]
+    fn hitting_requires_a_complete_turn_in_both_orientations() {
+        let mut board = [0; 26];
+        board[0] = -1;
+        board[4] = -1;
+        board[1] = 1;
+        board[6] = 2;
+        board[9] = 2;
+        // On 1-5 entering on 1 would hit, but neither 1/6 nor 4/9 can use
+        // the five. Entering on 5 and moving 4/5 uses both dice and is mandatory.
+        for player in [0, 1] {
+            let f = facts(&local_board(&board, player), player);
+            assert_eq!((f.hitting_rolls, f.hit_pips), (9, 9 * 24));
+        }
+        board[9] = 0;
+        assert_eq!(hitting_rolls(&board), (11, 11 * 24));
+    }
+
+    #[test]
+    fn higher_die_and_forced_pass_constrain_bar_hits() {
+        let mut board = [0; 26];
+        board[0] = -1;
+        board[1] = 1;
+        board[3..=6].fill(2);
+        // 1-2 cannot use both. The higher die enters without hitting.
+        assert_eq!(hitting_rolls(&board), (9, 9 * 24));
+        board[1..=6].fill(2);
+        board[7] = 1;
+        assert_eq!(hitting_rolls(&board), (0, 0));
     }
 
     #[test]

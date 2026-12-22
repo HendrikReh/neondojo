@@ -60,7 +60,7 @@ Because `NeonDojo` never sends raw `absolute_board` arrays or raw `XGID=` string
 | `race_status` | `"ahead by N pips"` (`pip_diff < 0`), `"behind by N pips"` (`pip_diff > 0`), or `"tied"` | `CODE_PIP_DIRECTION_OK` (`PIP_RACE_FLIP`) |
 | `game_plan`, `opponent_plan`, `contact`, `can_bear_off` | Open Sage rules (`game_plan::classify`) + `has_contact` | Race vs. contact confusion |
 | `player_blots`, `opponent_blots`, `player_made_points`, `player_anchors`, `longest_prime` | Point-level structural scan on `local` | Structural hallucinations |
-| `hitting_rolls_faced`, `hit_pips_faced` | Exhaustive 36-roll opponent hit enumeration via `move_explanation::facts` | Shot-count errors |
+| `hitting_rolls_faced`, `hit_pips_faced` | Complete legal opponent turns across 36 weighted outcomes, including the higher-die rule, via `move_explanation::facts` | Shot-count errors |
 | `player_backgame_candidate`, `opponent_backgame_candidate` | `contact && behind_in_pips && anchors >= 2` | False backgame claims |
 
 ### Layer 2: Before → After Move Deltas (`MoveDeltaFacts`)
@@ -122,6 +122,8 @@ The `user` message is assembled in strict order:
 2. **Optional `Output language: <lang>`**.
 3. **`[ENGINE_EVALUATION] ... [/ENGINE_EVALUATION]`** — included **only** when `prompt_mode == engine_grounded`. Lists top candidate moves, equities, diffs, and win/gammon/BG percentages.
 4. **`[TASK]`** — framing-specific instruction (`single_best`, `contrast`, or blind `choose_move`).
+
+The local explanation verifier checks explicit opponent entry, complete failure to enter, and hitting counts out of 36 against the supplied move deltas. Only points 1–6 can block entry. An open die lets at least one checker enter. With two checkers on the bar, entering both needs two open dice. For hits, the rules engine enforces bar priority and the maximum playable dice before counting the roll once. If several plays are plausible, the verifier accepts a count that fits any of them. A contradiction can trigger the existing bounded repair loop. The verifier skips unsupported wording and makes no additional request when repairs are disabled.
 
 ### Isolation Invariants
 
@@ -252,7 +254,7 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 ### 4. QA Verification Checklist for Testers
 
 - [ ] **No raw coordinates leaked:** Inspect `rendered_prompt_text` in NeonJudge (`Inspect LLM Input`) and verify `[NEONDOJO_CANONICAL_GROUNDING v1.0]` starts the system prompt, `[CANONICAL_FACTS v1.1]` starts the user prompt, and neither `XGID=` nor raw `absolute_board` appears.
-- [ ] **All 6 NeonJudge deterministic code checks:** Confirm `CODE_NON_EMPTY`, `CODE_NO_ILLEGAL_MOVE`, `CODE_NO_GHOST_CHECKER`, `CODE_TARGET_MENTIONED`, `CODE_PIP_MATH_OK`, and `CODE_PIP_DIRECTION_OK` run automatically on every imported trace.
+- [ ] **NeonJudge deterministic code checks:** Confirm `CODE_NON_EMPTY`, `CODE_NO_ILLEGAL_MOVE`, `CODE_NO_GHOST_CHECKER`, `CODE_TARGET_MENTIONED`, `CODE_PIP_MATH_OK`, `CODE_PIP_DIRECTION_OK`, and the reply-roll checks in [NeonJudge](https://hendrikreh.github.io/NeonJudge/methodology/) run on imported traces.
 - [ ] **Custom prompt protection in Desktop UI:** Open **Settings → AI provider → Assessment prompt**, expand **Show base prompt** to confirm the read-only grounding layer is visible, create a short custom prompt, and verify the backend still prepends `BASE_SYSTEM_PROMPT`.
 - [ ] **Loopback vs. Remote safety:** Confirm `http://127.0.0.1:8000/v1` saves with or without an API key, while `http://example.org/v1` is rejected with `providerInvalid` (*"Enter an HTTPS URL (or local http://127.0.0.1 / localhost for oMLX), model ID, and API key (optional on loopback)."*).
 - [ ] **Prompt ablation tracking:** Compare `neondojo-checker-explainer-v3+facts-v1.1` against `v1`/`v2` and NeonJudge baseline runs in a **Blinded Open Coding Review** session and verify `prompt_label` stays hidden until finalize and groups cleanly in **Analytics → Prompt Version Ablation**.
