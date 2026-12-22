@@ -256,6 +256,28 @@ impl RankingMode {
             Self::Impact => t(locale, "rankingImpact"),
         }
     }
+
+    /// Sorts error groups by the loss and impact that `figures` returns, largest first.
+    /// `Rate` ranks them by loss, like `Absolute`.
+    pub fn sort_errors<T>(self, rows: &mut [T], figures: impl Fn(&T) -> (f64, Option<f64>)) {
+        let key = |row: &T| match (self, figures(row)) {
+            (Self::Absolute | Self::Rate, (loss, _)) => loss,
+            (Self::Impact, (_, impact)) => impact.unwrap_or(f64::MIN),
+        };
+        rows.sort_by(|a, b| key(b).total_cmp(&key(a)));
+    }
+}
+
+/// Takes over the databases for the filter bar. Returns whether the bar changes.
+pub(super) fn replace_databases(current: &mut Vec<Database>, next: Vec<Database>) -> bool {
+    let changed = current
+        .iter()
+        .map(|d| (d.id, &d.name))
+        .ne(next.iter().map(|d| (d.id, &d.name)));
+    if changed {
+        *current = next;
+    }
+    changed
 }
 
 /// Non-evaluative series color for Checker PR (matches `rating_trend.rs`).
@@ -1066,6 +1088,43 @@ mod tests {
         let mut prefs = PlayersUiPrefs::default();
         filter.write_to_prefs(&mut prefs);
         assert_eq!(StatsFilter::from_prefs(&prefs), filter);
+    }
+
+    #[test]
+    fn error_groups_rank_by_loss_or_by_impact_with_unknown_impact_last() {
+        let ranked = |mode: RankingMode| {
+            let mut rows = [
+                ("a", 1.0, None),
+                ("b", 3.0, Some(-0.5)),
+                ("c", 2.0, Some(0.5)),
+                ("d", 2.0, None),
+            ];
+            mode.sort_errors(&mut rows, |row| (row.1, row.2));
+            rows.map(|row| row.0)
+        };
+        assert_eq!(ranked(RankingMode::Absolute), ["b", "c", "d", "a"]);
+        assert_eq!(ranked(RankingMode::Rate), ["b", "c", "d", "a"]);
+        assert_eq!(ranked(RankingMode::Impact), ["c", "b", "a", "d"]);
+    }
+
+    #[test]
+    fn databases_are_replaced_only_when_the_filter_bar_changes() {
+        use crate::workspaces::scope_picker::test_database;
+        let first = test_database("First");
+        let mut current = vec![first.clone()];
+        let mut counted = first.clone();
+        counted.match_count += 1;
+        assert!(!replace_databases(&mut current, vec![counted.clone()]));
+        assert_eq!(current[0].match_count, first.match_count);
+        counted.name = "Renamed".into();
+        assert!(replace_databases(&mut current, vec![counted]));
+        assert_eq!(current[0].name, "Renamed");
+        assert!(replace_databases(
+            &mut current,
+            vec![first, test_database("Second")]
+        ));
+        assert!(replace_databases(&mut current, Vec::new()));
+        assert!(current.is_empty());
     }
 
     #[test]

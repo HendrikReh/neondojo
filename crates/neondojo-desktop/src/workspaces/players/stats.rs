@@ -7,7 +7,7 @@ use super::insight_charts::{
 use super::insight_common::{
     DicePhaseFilter, FilterBarOptions, LuckChartMode, PlayerDetailEvent, PlayersPrefUpdate,
     StatsFilter, card_with_header, figure, figure_with_subtext, filter_bar, info_icon_tooltip,
-    legend_dot, note, rate_text, t,
+    legend_dot, note, rate_text, replace_databases, t,
 };
 use super::rating_trend::{
     PlayerRatingTrendView, RATING_WINDOW, RatingPointContext, RatingTrendEvent,
@@ -288,14 +288,7 @@ impl PlayerStatsView {
 
     /// Updates available library databases shown in the unified filter bar.
     pub fn set_databases(&mut self, databases: Vec<Database>, cx: &mut Context<Self>) {
-        let changed = self.databases.len() != databases.len()
-            || self
-                .databases
-                .iter()
-                .zip(&databases)
-                .any(|(a, b)| a.id != b.id || a.name != b.name);
-        if changed {
-            self.databases = databases;
+        if replace_databases(&mut self.databases, databases) {
             cx.notify();
         }
     }

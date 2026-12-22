@@ -31,5 +31,5 @@ pub use themes::{
 pub use view::{
     BoardAtlasGeneration, BoardDiceInteraction, BoardEvent, BoardGalleryOverrides,
     BoardGalleryTile, BoardInteractionState, BoardLabels, BoardLayoutChanged, BoardPosition,
-    BoardView,
+    BoardView, paint_circle,
 };

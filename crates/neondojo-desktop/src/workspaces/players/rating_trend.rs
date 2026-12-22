@@ -13,9 +13,7 @@
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, ResolvedMode, RgbHex};
 use crate::ui::action_button::ActionButton;
-use crate::ui::chart::{
-    paint_axis_label, paint_horizontal_grid, paint_line_series, paint_marker_dot,
-};
+use crate::ui::chart::{paint_axis_label, paint_horizontal_grid, paint_line_series};
 use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use gpui_kit::StatefulInteractiveElement;
@@ -27,6 +25,7 @@ use gpui_kit::{
     component::tooltip::Tooltip, div, fill, point, prelude::FluentBuilder, px, size,
 };
 use neondojo::player_directory::PlayerRatingPoint;
+use neondojo_board::paint_circle;
 use neondojo_i18n::{I18n, Locale, Param, format_pr};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -1024,7 +1023,7 @@ fn paint_rating_trend_canvas(
     dot_color.a = 0.45;
     for (idx, pt) in s.points.iter().enumerate() {
         let cx_pt = to_pt(geom.x_at(idx), geom.y_at(pt.value));
-        paint_marker_dot(window, cx_pt, px(2.6), dot_color, None);
+        paint_circle(window, cx_pt, px(2.6), dot_color, None);
     }
 
     // Long-dashed checker PR rolling mean
@@ -1086,13 +1085,13 @@ fn paint_rating_trend_canvas(
 
         // Raw match PR highlight
         let raw_pt = to_pt(lx, geom.y_at(s.points[idx].value));
-        paint_marker_dot(window, raw_pt, px(3.5), p.text, Some((p.surface, px(1.0))));
+        paint_circle(window, raw_pt, px(3.5), p.text, Some((p.surface, px(1.0))));
 
         // Checker rolling highlight
         if s.visible_series[1]
             && let Some(c) = s.checker_averages[idx]
         {
-            paint_marker_dot(
+            paint_circle(
                 window,
                 to_pt(lx, geom.y_at(c)),
                 px(3.5),
@@ -1104,7 +1103,7 @@ fn paint_rating_trend_canvas(
         if s.visible_series[2]
             && let Some(cu) = s.cube_averages[idx]
         {
-            paint_marker_dot(
+            paint_circle(
                 window,
                 to_pt(lx, geom.y_at(cu)),
                 px(3.5),
@@ -1119,8 +1118,8 @@ fn paint_rating_trend_canvas(
         let avg_pt = to_pt(lx, geom.y_at(s.averages[idx]));
         let mut halo = p.accent;
         halo.a = 0.25;
-        paint_marker_dot(window, avg_pt, px(7.5), halo, None);
-        paint_marker_dot(
+        paint_circle(window, avg_pt, px(7.5), halo, None);
+        paint_circle(
             window,
             avg_pt,
             px(4.2),
