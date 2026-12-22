@@ -19,6 +19,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
@@ -28,12 +29,8 @@ use crate::ui::table::{
 use gpui_kit::{
     AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, TestSupportExt, Window,
-    base::StyledExt,
-    component::{radio::RadioGroup, tooltip::Tooltip},
-    div,
-    prelude::FluentBuilder,
-    px,
+    Subscription, Task, TestSupportExt, Window, base::StyledExt, component::tooltip::Tooltip, div,
+    prelude::FluentBuilder, px,
 };
 use neondojo::databases::Database;
 use neondojo::player_directory::PlayerRatingPoint;
@@ -1277,7 +1274,7 @@ impl PlayerStatsView {
         let luck = &stats.luck;
         let entity = cx.entity().downgrade();
         let mode_entity = entity.clone();
-        let mode_radios = RadioGroup::horizontal("player-stats-luck-mode")
+        let mode_radios = ChoiceGroup::new("player-stats-luck-mode")
             .flex_none()
             .selected_index(
                 LuckChartMode::ALL
@@ -1618,7 +1615,7 @@ impl PlayerStatsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity().downgrade();
-        let radios = RadioGroup::horizontal("player-stats-dice-phase")
+        let radios = ChoiceGroup::new("player-stats-dice-phase")
             .flex_none()
             .selected_index(
                 DicePhaseFilter::ALL

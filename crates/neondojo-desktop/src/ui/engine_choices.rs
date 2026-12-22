@@ -1,10 +1,8 @@
 //! Engine capabilities and one-click choices for analysis and playing.
 
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::radio_navigation::navigable_radio;
-use gpui_kit::{
-    App, Styled, Window,
-    component::radio::{Radio, RadioGroup},
-};
+use gpui_kit::{App, Styled, Window};
 use neondojo::{
     api::MatchAnalysisEngine,
     configuration::ConfigurationEngine,
@@ -14,21 +12,19 @@ use neondojo_i18n::{I18n, Locale, format_ply};
 use neondojo_rules::options::engine_depths;
 use std::rc::Rc;
 
-fn engine_choice_group<R: Into<Radio>>(
+fn engine_choice_group<R: Into<Choice>>(
     id: &'static str,
     choices: Vec<(R, bool)>,
     selected: Option<usize>,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     let enabled: Rc<[usize]> = choices
         .iter()
         .enumerate()
         .filter_map(|(index, (_, available))| available.then_some(index))
         .collect();
     let on_change = Rc::new(on_change);
-    let mut group = RadioGroup::horizontal(id)
-        .flex_none()
-        .selected_index(selected);
+    let mut group = ChoiceGroup::new(id).flex_none().selected_index(selected);
     for (index, (label, available)) in choices.into_iter().enumerate() {
         let mut radio = label.into().disabled(!available);
         if let Some(position) = enabled.iter().position(|&i| i == index) {
@@ -138,7 +134,7 @@ pub(crate) fn engine_radios(
     selected: MatchAnalysisEngine,
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     radios_of(
         id,
         purpose.engines(),
@@ -172,7 +168,7 @@ pub(crate) fn rollout_engine_radios(
     selected: Option<MatchAnalysisEngine>,
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     radios_of(
         id,
         ROLLOUT_ENGINES,
@@ -192,7 +188,7 @@ fn radios_of(
     selected: Option<MatchAnalysisEngine>,
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     let choices: Vec<(String, bool)> = options
         .iter()
         .map(|&(engine, default_name)| {
@@ -234,7 +230,7 @@ pub(crate) fn depth_radios(
     depths: Vec<i32>,
     selected: i32,
     on_change: impl Fn(&i32, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     engine_choice_group(
         id,
         depths
@@ -283,13 +279,13 @@ impl PlyStrength {
     }
 }
 
-pub(crate) fn strength_radios<T: Copy + 'static, R: Into<Radio>>(
+pub(crate) fn strength_radios<T: Copy + 'static, R: Into<Choice>>(
     id: &'static str,
     strengths: Vec<T>,
     selected: Option<usize>,
     label: impl Fn(T) -> R,
     on_change: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     engine_choice_group(
         id,
         strengths

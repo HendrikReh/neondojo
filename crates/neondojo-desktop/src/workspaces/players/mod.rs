@@ -2043,26 +2043,34 @@ impl PlayersWorkspace {
                                 && self.detail_tab == DetailTab::Insights
                                 && self.selection.is_some(),
                             |el| {
-                                el.child(
-                                    ActionButton::new(SharedString::from(format!(
-                                        "compare-player-{pid}"
-                                    )))
-                                    .label(I18n::t(locale, "player-insights", "compareShort"))
-                                    .palette(p)
-                                    .ghost()
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            compare_entity.update(cx, |v, cx| {
-                                                v.on_detail_event(
-                                                    &PlayerDetailEvent::CompareWith(
-                                                        PlayerSelection::Real(pid),
-                                                    ),
-                                                    cx,
-                                                )
-                                            });
-                                        },
-                                    ),
+                                let compare = ActionButton::new(SharedString::from(format!(
+                                    "compare-player-{pid}"
+                                )))
+                                .label(I18n::t(locale, "player-insights", "compareShort"))
+                                .palette(p)
+                                .ghost()
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    compare_entity.update(cx, |v, cx| {
+                                        v.on_detail_event(
+                                            &PlayerDetailEvent::CompareWith(PlayerSelection::Real(
+                                                pid,
+                                            )),
+                                            cx,
+                                        )
+                                    });
+                                });
+                                if compact {
+                                    return el.child(compare);
+                                }
+                                // Beside the counts, so opening Insights does not
+                                // stretch every row and move the list.
+                                el.relative().child(
+                                    div()
+                                        .absolute()
+                                        .right(px(4.0))
+                                        .bottom(px(2.0))
+                                        .child(compare),
                                 )
                             },
                         )
@@ -3103,7 +3111,7 @@ impl PlayersWorkspace {
                     (Fixed(96.), I18n::t(locale, "player-directory", "date")),
                     (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
                     (
-                        Fixed(86.),
+                        Fixed(110.),
                         I18n::t(locale, "player-directory", "matchFormat"),
                     ),
                     (Fixed(80.), I18n::t(locale, "library", "result")),

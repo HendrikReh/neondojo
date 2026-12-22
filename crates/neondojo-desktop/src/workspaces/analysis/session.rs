@@ -4,7 +4,7 @@ use crate::{
     i18n::current_locale,
     review::severity::SeverityStyle,
     theme::{NeonPalette, NeonTypographyExt},
-    ui::{action_button::ActionButton, filter_radios, table},
+    ui::{action_button::ActionButton, filter_radios, icons::ActionIconName, table},
 };
 use gpui_kit::component::tooltip::Tooltip;
 use neondojo_i18n::{I18n, Locale, format_decimal, localize_decision};
@@ -243,36 +243,33 @@ impl AnalysisWorkspace {
         }
     }
 
-    pub(super) fn session_bar(
-        &mut self,
-        viewport_height: f32,
+    /// What to show around the board, how to go through the errors, and the
+    /// pinned positions. Sits in the header next to the game selector.
+    pub(super) fn review_tools(
+        &self,
         p: NeonPalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let locale = current_locale(cx);
         let t = |key| label(locale, key);
-        let queue = self.queue();
-        let count = |set: &HashSet<String>| queue.iter().filter(|r| set.contains(&r.id)).count();
-        let reviewed = count(&self.session.reviewed);
-        let skipped = count(&self.session.skipped);
-        let selected = self.current_error();
         let active = self
             .active_cube_decision()
             .is_some_and(|d| d.review_position.is_some())
             || self.selected_checker_decision().is_some();
-        let mut bar = div()
-            .id("analysis-review-bar")
+        let divider = || div().w(px(1.)).h(px(16.)).bg(p.border);
+        div()
+            .id("analysis-review-tools")
             .test_support()
             .h_flex()
             .flex_wrap()
             .items_center()
-            .gap(px(5.))
-            .px(px(6.))
-            .text_meta()
+            .gap(px(4.))
+            .child(divider())
             .child(
                 ActionButton::new("analysis-focus")
                     .label(t("focusMode"))
-                    .active(self.session.focus)
+                    .tooltip(t("focusHint"))
+                    .toggle(self.session.focus)
                     .palette(p)
                     .on_click(cx.listener(|ws, _, _, cx| {
                         ws.session.focus = !ws.session.focus;
@@ -282,7 +279,8 @@ impl AnalysisWorkspace {
             .child(
                 ActionButton::new("analysis-compact")
                     .label(t("compactHistory"))
-                    .active(self.session.compact)
+                    .tooltip(t("compactHint"))
+                    .toggle(self.session.compact)
                     .palette(p)
                     .on_click(cx.listener(|ws, _, _, cx| {
                         ws.session.compact = !ws.session.compact;
@@ -297,7 +295,7 @@ impl AnalysisWorkspace {
                 ActionButton::new("analysis-timeline")
                     .label(t("timeline"))
                     .tooltip(t("timelineHelp"))
-                    .active(self.session.timeline)
+                    .toggle(self.session.timeline)
                     .palette(p)
                     .on_click(cx.listener(|ws, _, _, cx| {
                         ws.session.timeline = !ws.session.timeline;
@@ -305,6 +303,72 @@ impl AnalysisWorkspace {
                         cx.notify();
                     })),
             )
+            .child(divider())
+            .child(
+                ActionButton::new("analysis-mixed")
+                    .label(format!("{} · {}", t("queue"), self.queue().len()))
+                    .tooltip(t("mixedHint"))
+                    .toggle(self.session.mixed)
+                    .palette(p)
+                    .on_click(cx.listener(|ws, _, window, cx| {
+                        ws.session.mixed = !ws.session.mixed;
+                        if ws.session.mixed && ws.current_error().is_none() {
+                            ws.step_mixed(true, window, cx);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(active, |el| {
+                el.child(
+                    ActionButton::new("analysis-test")
+                        .label(t("test"))
+                        .ghost()
+                        .palette(p)
+                        .on_click(cx.listener(|ws, _, _, cx| ws.start_test(cx))),
+                )
+            })
+            .children(self.pin_controls(p, cx).map(|pins| {
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(divider())
+                    .child(pins)
+            }))
+    }
+
+    /// Progress and results of the review modes, while one is on.
+    pub(super) fn review_panel(
+        &mut self,
+        viewport_height: f32,
+        p: NeonPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let locale = current_locale(cx);
+        let t = |key| label(locale, key);
+        let answered = self
+            .session
+            .answer
+            .as_ref()
+            .is_some_and(|(id, _)| self.test_id().as_ref() == Some(id));
+        if !(self.session.timeline || self.session.mixed || self.session.failed || answered) {
+            return None;
+        }
+        let queue = self.queue();
+        let count = |set: &HashSet<String>| queue.iter().filter(|r| set.contains(&r.id)).count();
+        let reviewed = count(&self.session.reviewed);
+        let skipped = count(&self.session.skipped);
+        let selected = self.current_error();
+        let mut bar = div()
+            .id("analysis-review-bar")
+            .test_support()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(4.))
+            .text_meta()
             .when(self.session.timeline, |bar| {
                 bar.child(filter_radios(
                     "timeline-player",
@@ -327,29 +391,6 @@ impl AnalysisWorkspace {
                     }),
                 ))
             })
-            .child(
-                ActionButton::new("analysis-mixed")
-                    .label(format!("{} · {}", t("queue"), queue.len()))
-                    .tooltip(t("mixedHint"))
-                    .active(self.session.mixed)
-                    .palette(p)
-                    .on_click(cx.listener(|ws, _, window, cx| {
-                        ws.session.mixed = !ws.session.mixed;
-                        if ws.session.mixed && ws.current_error().is_none() {
-                            ws.step_mixed(true, window, cx);
-                        }
-                        cx.notify();
-                    })),
-            )
-            .when(active, |el| {
-                el.child(
-                    ActionButton::new("analysis-test")
-                        .label(t("test"))
-                        .palette(p)
-                        .on_click(cx.listener(|ws, _, _, cx| ws.start_test(cx))),
-                )
-            })
-            .child(self.pin_controls(p, cx))
             .when(self.session.failed, |el| {
                 el.child(
                     ActionButton::new("analysis-retry-queue")
@@ -421,6 +462,7 @@ impl AnalysisWorkspace {
                     el.child(
                         ActionButton::new("analysis-checked")
                             .label(t("checked"))
+                            .icon(ActionIconName::Confirm)
                             .palette(p)
                             .on_click(cx.listener(|ws, _, _, cx| {
                                 ws.review_current(false);
@@ -462,15 +504,19 @@ impl AnalysisWorkspace {
                         })),
                 );
         }
-        div()
-            .v_flex()
-            .flex_shrink_0()
-            .min_w_0()
-            .bg(p.surface)
-            .child(bar)
-            .when_some(timeline, |el, points| {
-                el.child(self.loss_timeline(points, viewport_height, p, cx))
-            })
+        Some(
+            div()
+                .v_flex()
+                .flex_shrink_0()
+                .min_w_0()
+                .bg(p.surface)
+                .border_b_1()
+                .border_color(p.border)
+                .child(bar)
+                .when_some(timeline, |el, points| {
+                    el.child(self.loss_timeline(points, viewport_height, p, cx))
+                }),
+        )
     }
 
     fn loss_timeline(

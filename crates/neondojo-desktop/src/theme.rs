@@ -30,8 +30,10 @@ pub const FONT_SIZE_MICRO: f32 = 10.0;
 /// Score numerals on the Play scoreboard's flip tiles.
 pub const FONT_SIZE_SCOREBOARD: f32 = 34.0;
 
-/// Minimum hit target for compact icon buttons (`docs/design/action-icons-proposal.md`).
-pub const COMPACT_ICON_BUTTON_SIZE: f32 = 44.0;
+/// Height of buttons, icon buttons and choice groups that share a row.
+pub const CONTROL_HEIGHT: f32 = 32.0;
+/// Height of controls in dense panes such as the move history.
+pub const CONTROL_HEIGHT_SMALL: f32 = 24.0;
 /// Dense board navigation icon button height in desktop Analysis.
 pub const DENSE_BOARD_NAV_BUTTON_SIZE: f32 = 26.0;
 /// Minimum hit target for dense table selection checkboxes.

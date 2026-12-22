@@ -1,13 +1,14 @@
 use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
-use gpui_kit::{App, InteractiveElement, Window, component::radio::Radio};
+use crate::ui::choice::Choice;
+use gpui_kit::{App, InteractiveElement, Window};
 
 /// `index` and `count` refer to enabled radios in their tab order.
 pub(crate) fn navigable_radio(
-    radio: Radio,
+    radio: Choice,
     index: usize,
     count: usize,
     on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
-) -> Radio {
+) -> Choice {
     let select = move |target: usize, window: &mut Window, cx: &mut App| {
         // A group disabled while focused keeps its focus handle but loses its tab stops.
         if !window.focused(cx).is_some_and(|handle| handle.tab_stop) {

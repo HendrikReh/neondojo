@@ -1,6 +1,7 @@
 //! Localized play mode choices for Settings, New Match, and the live match bar.
 
 use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use gpui_kit::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
     Styled, TestSupportExt, Window,
@@ -43,25 +44,36 @@ pub(crate) fn play_mode_radios(
             .text_color(palette.muted)
             .child(I18n::t(locale, "play-mode", key))
     };
-    let group = match descriptions {
-        ModeDescriptions::LabelsOnly | ModeDescriptions::Selected => RadioGroup::horizontal(id),
-        ModeDescriptions::All => RadioGroup::vertical(id),
+    let on_index = move |&index: &usize, window: &mut Window, cx: &mut App| {
+        on_change(PLAY_MODES[index].0, window, cx)
+    };
+    if matches!(descriptions, ModeDescriptions::All) {
+        return RadioGroup::vertical(id)
+            .flex_none()
+            .selected_index(selected_index)
+            .children(PLAY_MODES.iter().map(|&(_, key, help_key)| {
+                // Kit gives the label column the full row width. Reserve the indicator and gap
+                // so long descriptions wrap inside the clickable row.
+                Radio::new(key)
+                    .label(I18n::t(locale, "play-mode", key))
+                    .aria_description(I18n::t(locale, "play-mode", help_key))
+                    .w_full()
+                    .child(help(help_key).mr_6())
+            }))
+            .disabled(disabled)
+            .on_change(on_index)
+            .into_any_element();
     }
-    .flex_none()
-    .selected_index(selected_index)
-    .children(PLAY_MODES.iter().map(|&(_, key, help_key)| {
-        let radio = Radio::new(key)
-            .label(I18n::t(locale, "play-mode", key))
-            .aria_description(I18n::t(locale, "play-mode", help_key));
-        match descriptions {
-            ModeDescriptions::LabelsOnly | ModeDescriptions::Selected => radio,
-            // Kit gives the label column the full row width. Reserve the indicator and gap
-            // so long descriptions wrap inside the clickable row.
-            ModeDescriptions::All => radio.w_full().child(help(help_key).mr_6()),
-        }
-    }))
-    .disabled(disabled)
-    .on_change(move |&index, window, cx| on_change(PLAY_MODES[index].0, window, cx));
+    let group = ChoiceGroup::new(id)
+        .selected_index(selected_index)
+        .children(PLAY_MODES.iter().map(|&(_, key, help_key)| {
+            let help = I18n::t(locale, "play-mode", help_key);
+            Choice::new(I18n::t(locale, "play-mode", key))
+                .aria_description(help)
+                .tooltip(help)
+        }))
+        .disabled(disabled)
+        .on_change(on_index);
     match descriptions {
         ModeDescriptions::Selected => div()
             .v_flex()
@@ -69,6 +81,6 @@ pub(crate) fn play_mode_radios(
             .child(group)
             .children(selected_index.map(|index| help(PLAY_MODES[index].2)))
             .into_any_element(),
-        ModeDescriptions::LabelsOnly | ModeDescriptions::All => group.into_any_element(),
+        _ => group.into_any_element(),
     }
 }

@@ -17,6 +17,7 @@ use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeE
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
@@ -28,8 +29,6 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
-        Sizable,
-        radio::{Radio, RadioGroup},
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
         switch::Switch,
@@ -133,35 +132,26 @@ impl AnalysisWorkspace {
             Some(MoveSeverity::Blunder),
             Some(MoveSeverity::VeryBad),
         ];
-        let severity = RadioGroup::horizontal("cube-filter-severity")
+        let severity = ChoiceGroup::new("cube-filter-severity")
             .flex_none()
             .selected_index(
                 severity_choices
                     .iter()
                     .position(|&choice| choice == self.cube_filter.severity),
             )
-            .children(
-                severity_choices
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, choice)| match choice {
-                        None => {
-                            let any = I18n::t(locale, "review-statistics", "allSeverities");
-                            Radio::new(("cube-sev", ix))
-                                .xsmall()
-                                .label(any)
-                                .accessibility_label(any)
-                        }
-                        Some(sev) => {
-                            let style = SeverityStyle::resolve(*sev, &p);
-                            let full = format!("{} ({})", style.label(locale), style.symbol);
-                            Radio::new(("cube-sev", ix))
-                                .xsmall()
-                                .label(style.symbol)
-                                .accessibility_label(full)
-                        }
-                    }),
-            )
+            .children(severity_choices.iter().map(|choice| match choice {
+                None => {
+                    let any = I18n::t(locale, "review-statistics", "allSeverities");
+                    Choice::new(any)
+                }
+                Some(sev) => {
+                    let style = SeverityStyle::resolve(*sev, &p);
+                    let full = format!("{} ({})", style.label(locale), style.symbol);
+                    Choice::new(style.symbol)
+                        .accessibility_label(full.clone())
+                        .tooltip(full)
+                }
+            }))
             .on_change(cx.listener(move |ws, &index: &usize, window, cx| {
                 ws.cube_filter.severity = severity_choices[index];
                 ws.refresh_cube_filters(window, cx);

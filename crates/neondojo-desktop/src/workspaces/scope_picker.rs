@@ -2,10 +2,10 @@
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::destination_picker::MAX_ONE_CLICK_DESTINATIONS;
 use crate::workspaces::library::state::database_display_name;
 use gpui_kit::SharedString;
-use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window,
@@ -166,7 +166,7 @@ pub(crate) fn database_scope_choices<V: 'static>(
     let ids: Vec<_> = std::iter::once(None)
         .chain(databases.iter().map(|db| Some(db.id)))
         .collect();
-    RadioGroup::horizontal(id)
+    ChoiceGroup::new(id)
         .flex_none()
         .selected_index(ids.iter().position(|&id| id == selected))
         .child(all)

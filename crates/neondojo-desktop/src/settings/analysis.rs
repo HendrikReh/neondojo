@@ -6,6 +6,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::decimal_input::DecimalInput;
 use crate::ui::engine_choices::{EnginePurpose, analysis_engine, depth_radios, engine_radios};
 use crate::ui::icons::ActionIconName;
@@ -16,7 +17,6 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
-    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -90,7 +90,7 @@ pub fn render_analysis_section(
         (ConfigurationScope::Game, "gameAnalysis.label"),
         (ConfigurationScope::Match, "gameAnalysis.scopeMatch"),
     ];
-    let scope_row = RadioGroup::horizontal("settings-analysis-scope-group")
+    let scope_row = ChoiceGroup::new("settings-analysis-scope-group")
         .flex_none()
         .selected_index(
             scopes
@@ -102,7 +102,7 @@ pub fn render_analysis_section(
         .on_change(move |&index, window, cx| on_scope(scopes[index].0.clone(), window, cx));
 
     let methods = [(PrMethod::Classic, "prClassic"), (PrMethod::Xg, "prXg")];
-    let method_row = RadioGroup::horizontal("settings-analysis-pr-method")
+    let method_row = ChoiceGroup::new("settings-analysis-pr-method")
         .flex_none()
         .selected_index(
             methods
@@ -498,7 +498,7 @@ impl Render for OpeningBookDialogView {
             ("xg", "XG"),
             ("off", I18n::t(locale, "analysis-source", "off")),
         ];
-        let provider_row = RadioGroup::horizontal("book-provider-group")
+        let provider_row = ChoiceGroup::new("book-provider-group")
             .flex_none()
             .selected_index(providers.iter().position(|&(id, _)| id == self.provider))
             .children(providers.map(|(_, label)| label))

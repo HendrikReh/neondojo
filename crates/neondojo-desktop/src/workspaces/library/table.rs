@@ -263,7 +263,7 @@ impl LibraryWorkspace {
                         ActionButton::new("library-manage-tags")
                             .icon(ActionIconName::Tags)
                             .label(I18n::t(locale, "annotation", "manageTags"))
-                            .dense_nav()
+                            .compact()
                             .palette(p)
                             .disabled(self.facade.is_none())
                             .on_click(move |_, window, cx| {
@@ -300,7 +300,7 @@ impl LibraryWorkspace {
                         ActionButton::new("library-refresh-btn")
                             .icon(ActionIconName::Refresh)
                             .tooltip(I18n::t(locale, "library", "refresh"))
-                            .dense_nav()
+                            .compact()
                             .palette(p)
                             .disabled(self.facade.is_none() || self.loading_matches)
                             .on_click(move |_, _, cx| {
@@ -474,7 +474,7 @@ impl LibraryWorkspace {
                                     .icon(ActionIconName::Cancel)
                                     .tooltip(I18n::t(locale, "library", "cancelJob"))
                                     .variant(ActionButtonVariant::Danger)
-                                    .dense_nav()
+                                    .compact()
                                     .palette(p)
                                     .on_click(
                                         move |_, _, cx| {
@@ -572,7 +572,7 @@ impl LibraryWorkspace {
                                     .icon(ActionIconName::Close)
                                     .tooltip(I18n::t(locale, "library", "close"))
                                     .variant(ActionButtonVariant::Ghost)
-                                    .dense_nav()
+                                    .compact()
                                     .palette(p)
                                     .on_click(move |_, _, cx| {
                                         ent.update(cx, |this, cx| {
@@ -1123,7 +1123,7 @@ impl LibraryWorkspace {
                         ActionButton::new("library-batch-clear-btn")
                             .icon(ActionIconName::Clear)
                             .tooltip(I18n::t(locale, "library", "clearSelection"))
-                            .dense_nav()
+                            .compact()
                             .palette(p)
                             .on_click(move |_, _, cx| {
                                 ent.update(cx, |this, cx| {

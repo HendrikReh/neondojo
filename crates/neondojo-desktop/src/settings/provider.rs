@@ -1,5 +1,6 @@
 //! Local credential settings for AI match assessments.
 use super::SettingsDialogView;
+use crate::ui::choice::ChoiceGroup;
 use crate::{
     i18n::current_locale,
     theme::{NeonPalette, NeonTypographyExt},
@@ -8,10 +9,7 @@ use crate::{
 use gpui_kit::{
     AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window,
     base::StyledExt,
-    component::{
-        input::{Input, InputState},
-        radio::RadioGroup,
-    },
+    component::input::{Input, InputState},
     div, px,
 };
 use neondojo::{
@@ -335,7 +333,7 @@ impl SettingsDialogView {
                             .child(t("providerEffort")),
                     )
                     .child(
-                        RadioGroup::horizontal("assessment-provider-effort-group")
+                        ChoiceGroup::new("assessment-provider-effort-group")
                             .flex_none()
                             .selected_index(
                                 ReasoningEffort::ALL

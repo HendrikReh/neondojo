@@ -295,13 +295,13 @@ cube rules. Rollouts stay separate from the match rating and card grades.
 ## Reviewing a match
 
 Look for a decision you could recognize next time. Use **Loss timeline** to
-see the mistakes in order. Select your side beside the timeline. A circle marks a
+see the mistakes in order. Select your side above the list. A circle marks a
 checker play and a diamond marks a cube decision. Click a row to inspect it.
 Bars stop growing at 0.200. Read the number for larger errors.
 
 [![Loss timeline separating White’s checker play, Black’s double and White’s pass in the example game](images/analysis-timeline.webp)](images/analysis-timeline.webp)
 
-Choose **Mixed errors** to step through both kinds of decision with **E**
+Choose **Review errors** to step through both kinds of decision with **E**
 and **Shift+E**. These use the player and severity filters in move history.
 The timeline has its own player selector. If you get no matches, start with
 both players and a wider range of grades.

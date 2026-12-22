@@ -31,6 +31,16 @@ Action buttons, field controls, bookmarks, sortable table headers, selected rows
 error badges, candidate previews and artwork/theme tiles retain their existing
 visual roles. This keeps navigation, actions and content selection recognizable.
 
+Controls in a toolbar share one height and show what they do by how they look:
+
+- **Choice of one:** options sit side by side in a shared track, with the current
+  one framed in the accent color (`ChoiceGroup`). A label in front names the
+  setting where the options alone do not. Arrow keys move between options.
+- **Switch:** plain text while off, highlighted while on (`ActionButton::toggle`).
+  Focus, Loss timeline, Hover preview and Pin A work this way.
+- **Main action:** filled with the accent color. Other actions use the neutral
+  surface, and links to another view stay plain.
+
 ## Search results
 
 Result lists with multiple pages use the same underlined navigation. The
@@ -108,7 +118,7 @@ via double-click, **Enter**, or **View → Reset Pane Widths**).
 In **Saved positions**, the header checkbox selects the current page and the
 selection actions appear in the toolbar above the table, so the rows keep
 their place. The remove icon of a row shows for the hovered, focused or
-previewed row and keeps its 44 px target. Removing positions or deleting a
+previewed row. Removing positions or deleting a
 saved search offers **Undo**. **More filters** groups its fields by match,
 position (with a **Raw score** / **Away score** toggle), analysis, and tags and
 comments. Missing values show as a dash.

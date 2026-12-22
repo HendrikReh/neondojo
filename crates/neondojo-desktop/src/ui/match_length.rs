@@ -1,7 +1,5 @@
-use gpui_kit::{
-    App, FontWeight, Styled, Window,
-    component::radio::{Radio, RadioGroup},
-};
+use crate::ui::choice::{Choice, ChoiceGroup};
+use gpui_kit::{App, Styled, Window};
 use neondojo_i18n::{I18n, Locale};
 
 pub(crate) fn match_length_radios(
@@ -12,7 +10,7 @@ pub(crate) fn match_length_radios(
     selected: Option<i32>,
     locale: Locale,
     on_change: impl Fn(i32, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     let mut lengths = presets.to_vec();
     // Profiles can contain any supported point count, including one outside this preset list.
     if let Some(length) = saved
@@ -20,7 +18,7 @@ pub(crate) fn match_length_radios(
     {
         lengths.insert(index, length);
     }
-    RadioGroup::horizontal(id)
+    ChoiceGroup::new(id)
         .flex_none()
         .selected_index(lengths.iter().position(|&length| Some(length) == selected))
         .children(lengths.iter().map(|&length| {
@@ -29,12 +27,7 @@ pub(crate) fn match_length_radios(
             } else {
                 I18n::format_points(locale, i64::from(length))
             };
-            let radio = Radio::from(label);
-            if emphasized.contains(&length) {
-                radio.font_weight(FontWeight::SEMIBOLD)
-            } else {
-                radio
-            }
+            Choice::from(label).emphasized(emphasized.contains(&length))
         }))
         .on_change(move |&index, window, cx| on_change(lengths[index], window, cx))
 }

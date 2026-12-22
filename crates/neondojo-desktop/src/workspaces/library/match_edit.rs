@@ -1,4 +1,5 @@
 use super::{LibraryWorkspace, state::can_show_match_pr};
+use crate::ui::choice::ChoiceGroup;
 use crate::{
     events::ChangedMatches,
     i18n::{current_locale, format_domain_error},
@@ -24,7 +25,6 @@ use gpui_kit::{
         WindowExt,
         checkbox::Checkbox,
         input::{Input, InputState, Textarea, TextareaState},
-        radio::RadioGroup,
     },
     div,
     prelude::FluentBuilder,
@@ -455,7 +455,7 @@ impl MatchEditorView {
                 .h_flex()
                 .items_center()
                 .child(
-                    RadioGroup::horizontal(key.input_id())
+                    ChoiceGroup::new(key.input_id())
                         .flex_none()
                         .selected_index(
                             METADATA_RESULT_STATES

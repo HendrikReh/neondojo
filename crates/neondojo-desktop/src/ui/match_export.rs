@@ -5,18 +5,15 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, dialog_card, dialog_footer_row, open_modal_dialog,
 };
 use gpui_kit::{
     App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    Styled, TestSupportExt, Window,
-    base::StyledExt,
-    component::{WindowExt, radio::RadioGroup},
-    div,
-    prelude::FluentBuilder,
-    px,
+    Styled, TestSupportExt, Window, base::StyledExt, component::WindowExt, div,
+    prelude::FluentBuilder, px,
 };
 use neondojo::databases::{ExportFormat, export_basename};
 use neondojo::facade::BackendFacade;
@@ -173,7 +170,7 @@ impl Render for MatchExportDialog {
             (ExportFormat::Sgf, "SGF"),
             (ExportFormat::Xg, "XG"),
         ];
-        let format_group = RadioGroup::horizontal("library-export-format-group")
+        let format_group = ChoiceGroup::new("library-export-format-group")
             .flex_none()
             .children(formats.map(|(_, label)| label))
             .selected_index(

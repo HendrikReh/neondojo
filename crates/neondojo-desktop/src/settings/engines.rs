@@ -9,14 +9,12 @@ use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, Window,
     base::StyledExt,
-    component::{
-        input::{Input, InputState},
-        radio::{Radio, RadioGroup},
-    },
+    component::input::{Input, InputState},
     div,
     prelude::FluentBuilder,
     px,
@@ -298,12 +296,12 @@ fn render_thread_selector(
     let choices: Vec<_> = std::iter::once(None)
         .chain(counts.into_iter().map(Some))
         .collect();
-    let row = RadioGroup::horizontal(group_id)
+    let row = ChoiceGroup::new(group_id)
         .flex_none()
         .selected_index(choices.iter().position(|&value| value == current))
         .children(choices.iter().map(|choice| match choice {
-            None => Radio::new("default").label(default_label.clone()),
-            Some(count) => Radio::from(count.to_string()).disabled(!range.contains(count)),
+            None => Choice::new(default_label.clone()),
+            Some(count) => Choice::from(count.to_string()).disabled(!range.contains(count)),
         }))
         .disabled(disabled)
         .on_change(move |&index, window, cx| on_pick(field, choices[index], window, cx));

@@ -7,15 +7,13 @@
 use crate::i18n::current_locale;
 use crate::settings::draft_guard::{SettingsDraft, config_locale_to_locale};
 use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::player_aliases::alias_chips;
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::{
-        input::{Input, InputState},
-        radio::RadioGroup,
-    },
+    component::input::{Input, InputState},
     div, px,
 };
 use neondojo::player_directory::{VirtualPlayerMember, VirtualPlayerProfile};
@@ -44,7 +42,7 @@ pub fn render_general_section(
     let selected_locale = config_locale_to_locale(&draft.draft_config.general.locale);
 
     let languages = Locale::LANGUAGES;
-    let lang_row = RadioGroup::horizontal("settings-locale-group")
+    let lang_row = ChoiceGroup::new("settings-locale-group")
         .flex_none()
         .selected_index(languages.iter().position(|&lang| lang == selected_locale))
         .children(languages.map(Locale::display_name))
@@ -61,7 +59,7 @@ pub fn render_general_section(
         .role(gpui_kit::accesskit::Role::Group)
         .aria_label(profile_label)
         .child(
-            RadioGroup::horizontal("settings-my-profile-group")
+            ChoiceGroup::new("settings-my-profile-group")
                 .flex_none()
                 .selected_index(
                     profile_ids

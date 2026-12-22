@@ -191,14 +191,16 @@ pub(super) fn format_compact_source(hit: &DecisionHitRow) -> (String, String) {
     } else {
         short_engine.to_owned()
     };
-    let full = match &hit.depth {
-        Some(d) if !d.is_empty() => format!("{} · {d}", hit.engine),
-        _ => match hit.plies {
-            Some(p) => format!("{} · {p}-ply", hit.engine),
-            None => hit.engine.clone(),
-        },
-    };
-    (compact, full)
+    (compact, source_with_depth(hit, &hit.engine))
+}
+
+/// The engine under the given name, with the depth it reached.
+pub(super) fn source_with_depth(hit: &DecisionHitRow, engine: &str) -> String {
+    match (hit.depth.as_deref(), hit.plies) {
+        (Some(depth), _) if !depth.is_empty() => format!("{engine} · {depth}"),
+        (_, Some(plies)) => format!("{engine} · {plies}-ply"),
+        _ => engine.to_owned(),
+    }
 }
 
 /// Compact score display (`8a/6a`, `8a/6a C`, or Money).

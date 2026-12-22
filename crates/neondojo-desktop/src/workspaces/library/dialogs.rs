@@ -7,13 +7,14 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::Choice;
 use crate::ui::destination_picker::{
     Destination, MAX_ONE_CLICK_DESTINATIONS, destination_radios, destination_select,
 };
 use crate::ui::engine_choices::{
     EnginePurpose, analysis_engine, depth_radios, engine_radios, supported_depth_or_first,
 };
-use crate::ui::icons::{ActionIconName, action_icon};
+use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_footer_row, dialog_section_card,
     open_modal_dialog,
@@ -32,7 +33,6 @@ use gpui_kit::{
     component::checkbox::Checkbox,
     component::input::{Input, InputState, TextareaState},
     component::progress::Progress,
-    component::radio::Radio,
     div,
     prelude::FluentBuilder,
     px, uniform_list,
@@ -538,17 +538,7 @@ impl Render for BatchActionModalView {
                             } else {
                                 ActionIconName::Database
                             };
-                            let radio = Radio::new(SharedString::from(name.clone()))
-                                .accessibility_label(name.clone())
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .child(action_icon(icon, 14., p.muted))
-                                        .child(name),
-                                );
-                            (db.id, radio)
+                            (db.id, Choice::new(name).icon(icon))
                         }),
                         self.selected_target_db,
                         |view, id, _, _| view.selected_target_db = Some(id),

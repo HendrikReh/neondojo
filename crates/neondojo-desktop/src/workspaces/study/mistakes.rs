@@ -26,6 +26,7 @@ use crate::review::preview_controls::{PreviewBoardControls, move_preview_radios}
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig, decimal_separator_for_locale};
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
@@ -415,73 +416,30 @@ pub fn render_recurring_mistakes(
         I18n::t(locale, "recurring-mistakes", "any"),
         |plan| game_plan_label(locale, plan).into(),
         move |&plan, window, cx| on_plan(plan, window, cx),
-    );
+    )
+    .label(I18n::t(locale, "game-plan", "title"));
 
     let on_theme = cb.on_select_theme.clone();
-    let theme_row = div()
-        .h_flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_micro()
-                .text_color(palette.muted)
-                .child(format!("{}:", I18n::t(locale, "player-insights", "theme"))),
-        )
-        .child(compact_filter_chip(
-            "mistakes-theme-any",
-            I18n::t(locale, "recurring-mistakes", "any"),
-            state.theme.is_none(),
-            palette,
-            {
-                let on_theme = on_theme.clone();
-                move |window, cx| on_theme(None, window, cx)
-            },
-        ))
-        .children(CheckerTheme::ALL.iter().copied().map(|theme| {
-            let active = state.theme == Some(theme);
-            let on_theme = on_theme.clone();
-            compact_filter_chip(
-                SharedString::from(format!("mistakes-theme-{}", theme.label())),
-                checker_theme_label(locale, theme),
-                active,
-                palette,
-                move |window, cx| on_theme(Some(theme), window, cx),
-            )
-        }));
+    let theme_row = filter_radios(
+        "mistakes-theme-group",
+        &CheckerTheme::ALL,
+        state.theme,
+        I18n::t(locale, "recurring-mistakes", "any"),
+        |theme| checker_theme_label(locale, theme).into(),
+        move |&theme, window, cx| on_theme(theme, window, cx),
+    )
+    .label(I18n::t(locale, "player-insights", "theme"));
 
     let on_sit = cb.on_select_score_situation.clone();
-    let score_row = div()
-        .h_flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0))
-        .child(div().text_micro().text_color(palette.muted).child(format!(
-            "{}:",
-            I18n::t(locale, "player-insights", "scoreSituationsTitle")
-        )))
-        .child(compact_filter_chip(
-            "mistakes-score-any",
-            I18n::t(locale, "recurring-mistakes", "any"),
-            state.score_situation.is_none(),
-            palette,
-            {
-                let on_sit = on_sit.clone();
-                move |window, cx| on_sit(None, window, cx)
-            },
-        ))
-        .children(ScoreSituation::ALL.iter().copied().map(|sit| {
-            let active = state.score_situation == Some(sit);
-            let on_sit = on_sit.clone();
-            compact_filter_chip(
-                SharedString::from(format!("mistakes-score-{}", sit.label())),
-                score_situation_label(locale, sit),
-                active,
-                palette,
-                move |window, cx| on_sit(Some(sit), window, cx),
-            )
-        }));
+    let score_row = filter_radios(
+        "mistakes-score-group",
+        &ScoreSituation::ALL,
+        state.score_situation,
+        I18n::t(locale, "recurring-mistakes", "any"),
+        |sit| score_situation_label(locale, sit).into(),
+        move |&sit, window, cx| on_sit(sit, window, cx),
+    )
+    .label(I18n::t(locale, "player-insights", "scoreSituationsTitle"));
 
     let on_ref = cb.on_refresh.clone();
     let on_open_player = cb.on_open_player.clone();
@@ -542,28 +500,19 @@ pub fn render_recurring_mistakes(
     let on_clr_loss = cb.on_reset_min_loss.clone();
     let on_clr_ind = cb.on_set_independent.clone();
 
-    let on_rank_impact = cb.on_set_rank_mode.clone();
-    let on_rank_rate = cb.on_set_rank_mode.clone();
-    let rank_toggle = div()
-        .id("mistakes-rank-mode-toggle")
-        .test_support()
-        .h_flex()
-        .items_center()
-        .gap(px(4.0))
-        .child(compact_filter_chip(
-            "mistakes-rank-impact",
-            I18n::t(locale, "player-insights", "rankingImpact"),
-            state.rank_mode == MistakeRankMode::Impact,
-            palette,
-            move |window, cx| on_rank_impact(MistakeRankMode::Impact, window, cx),
-        ))
-        .child(compact_filter_chip(
-            "mistakes-rank-rate",
-            I18n::t(locale, "player-insights", "rankingAbsolute"),
-            state.rank_mode == MistakeRankMode::Rate,
-            palette,
-            move |window, cx| on_rank_rate(MistakeRankMode::Rate, window, cx),
-        ));
+    let on_rank = cb.on_set_rank_mode.clone();
+    let rank_modes = [
+        (MistakeRankMode::Impact, "rankingImpact"),
+        (MistakeRankMode::Rate, "rankingAbsolute"),
+    ];
+    let rank_toggle = ChoiceGroup::new("mistakes-rank-mode-toggle")
+        .selected_index(
+            rank_modes
+                .iter()
+                .position(|&(mode, _)| mode == state.rank_mode),
+        )
+        .children(rank_modes.map(|(_, key)| I18n::t(locale, "player-insights", key)))
+        .on_change(move |&index, window, cx| on_rank(rank_modes[index].0, window, cx));
 
     let filters_card = div()
         .id("study-mistakes-filters")
@@ -1195,44 +1144,6 @@ pub fn render_recurring_mistakes(
     };
 
     root.child(body_section)
-}
-
-fn compact_filter_chip(
-    id: impl Into<SharedString>,
-    label: &str,
-    active: bool,
-    palette: NeonPalette,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    gpui_kit::base::Button::new(id.into())
-        .px(px(8.0))
-        .py(px(2.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(if active {
-            palette.accent
-        } else {
-            palette.border
-        })
-        .bg(if active {
-            palette.selected
-        } else {
-            palette.surface
-        })
-        .text_micro()
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(if active {
-            palette.accent
-        } else {
-            palette.muted
-        })
-        .cursor_pointer()
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(label.to_string())
 }
 
 fn render_group_inspector(

@@ -23,6 +23,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::spawn_facade_read;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::ModalBusyLock;
 use crate::ui::searchable_select::searchable_select;
@@ -36,7 +37,7 @@ use gpui_kit::{
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
     base::StyledExt,
-    component::{radio::RadioGroup, searchable_list::SearchableListItem, tooltip::Tooltip},
+    component::{searchable_list::SearchableListItem, tooltip::Tooltip},
     div,
     prelude::FluentBuilder,
     px,
@@ -895,8 +896,7 @@ impl PlayerInsightsView {
                 .child(
                     ActionButton::new("toggle-player-radar")
                         .label(t(locale, "radarToggle"))
-                        .active(self.radar_visible)
-                        .ghost()
+                        .toggle(self.radar_visible)
                         .palette(p)
                         .on_click(move |_, _, cx| {
                             let _ = radar_toggle.update(cx, |v, cx| {
@@ -1334,7 +1334,7 @@ impl PlayerInsightsView {
             .items_center()
             .gap(px(6.0))
             .child(
-                RadioGroup::horizontal("player-insights-radar-scale")
+                ChoiceGroup::new("player-insights-radar-scale")
                     .selected_index(Some(if self.radar_capped { 0 } else { 1 }))
                     .children([t(locale, "radarScaleCapped"), t(locale, "radarScaleTrue")])
                     .on_change(move |&idx, _, cx| {
@@ -1535,7 +1535,7 @@ impl PlayerInsightsView {
             .items_center()
             .gap(px(6.0))
             .child(
-                RadioGroup::horizontal("player-insights-ranking-mode")
+                ChoiceGroup::new("player-insights-ranking-mode")
                     .selected_index(
                         RankingMode::ALL
                             .iter()
@@ -3616,7 +3616,10 @@ mod tests {
 
             let scroll_to = |id: &str, dy: f32, window: &mut Window, cx: &mut gpui_kit::App| {
                 for _ in 0..24 {
-                    if window.find(SharedString::from(id.to_string())).visible() {
+                    // A partly visible row is not enough: the click lands on its center.
+                    let view = window.find("player-insights-main-scroll").bounds();
+                    let target = window.find(SharedString::from(id.to_string()));
+                    if target.visible() && view.contains(&target.bounds().center()) {
                         return;
                     }
                     window.scroll(

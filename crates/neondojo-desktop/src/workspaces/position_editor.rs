@@ -1,3 +1,4 @@
+use crate::ui::choice::ChoiceGroup;
 use crate::{
     app_context::{DesktopAppContext, themed_board},
     i18n::{current_locale, format_domain_error, format_task_interruption},
@@ -21,7 +22,6 @@ use gpui_kit::{
         Disableable,
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
-        radio::RadioGroup,
     },
     div,
     prelude::FluentBuilder,
@@ -851,7 +851,7 @@ impl Render for PositionEditor {
             .border_1()
             .border_color(p.border)
             .child(
-                RadioGroup::horizontal("position-editor-tool")
+                ChoiceGroup::new("position-editor-tool")
                     .flex_none()
                     .children([colors[0], colors[1], t("remove")])
                     .selected_index(tool_index)
@@ -1061,7 +1061,7 @@ impl Render for PositionEditor {
             .child(
                 labeled(t("turn"), p).flex_shrink_0().child(
                     div().min_h(px(32.0)).h_flex().items_center().child(
-                        RadioGroup::horizontal("position-editor-turn")
+                        ChoiceGroup::new("position-editor-turn")
                             .flex_none()
                             .children(colors)
                             .selected_index(Some(self.setup.player as usize))
@@ -1186,7 +1186,7 @@ impl Render for PositionEditor {
             .child(
                 labeled(t("cubeOwner"), p).flex_1().min_w_0().child(
                     div().min_h(px(32.0)).h_flex().items_center().child(
-                        RadioGroup::horizontal("position-editor-owner")
+                        ChoiceGroup::new("position-editor-owner")
                             .flex_none()
                             .children([t("center"), colors[0], colors[1]])
                             .selected_index(

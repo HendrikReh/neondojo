@@ -84,6 +84,7 @@ impl PositionsWorkspace {
             let owner = cx.entity();
             ActionButton::new(key)
                 .palette(p)
+                .ghost()
                 .label(I18n::t(locale, "position-browser", key))
                 .on_click(move |_, window, cx| {
                     owner.update(cx, |ws, cx| ws.review_shortcut(action, window, cx))
@@ -95,7 +96,7 @@ impl PositionsWorkspace {
             .flex_wrap()
             .items_center()
             .gap(px(4.))
-            .child(button("hideAnswers", "blind").active(self.blind))
+            .child(button("hideAnswers", "blind").toggle(self.blind))
             .child(
                 button("practiceOne", "p")
                     .shortcut("P")
@@ -104,7 +105,7 @@ impl PositionsWorkspace {
             .child(
                 button(if pinned { "unpin" } else { "pin" }, "c")
                     .shortcut("C")
-                    .active(pinned)
+                    .toggle(pinned)
                     .disabled(!pinned && !self.controls.active),
             )
             .when(pinned, |el| {

@@ -4958,11 +4958,22 @@ impl Render for AnalysisWorkspace {
             },
         };
 
+        let decision_tab = matches!(
+            self.active_tab,
+            AnalysisDetailTab::Overview | AnalysisDetailTab::Cube
+        );
+        let review_tools = decision_tab.then(|| self.review_tools(p, cx).into_any_element());
+        let review_panel = if decision_tab {
+            self.review_panel(f32::from(window.viewport_size().height), p, cx)
+        } else {
+            None
+        };
         let header_el = render_analysis_header(
             HeaderProps {
                 match_summary: self.match_summary.as_ref(),
                 match_meta: self.match_meta.as_ref(),
                 game_selector: self.render_game_selector(window, cx).into_any_element(),
+                review_tools,
                 current_game_no: self.current_game_no,
                 active_tab: self.active_tab,
                 catalog_items: &self.catalog_items,
@@ -6135,13 +6146,7 @@ impl Render for AnalysisWorkspace {
                 cx.listener(|ws, _: &MouseUpEvent, _, cx| ws.finish_splitter_drag(cx)),
             )
             .child(header_el)
-            .when(
-                matches!(
-                    self.active_tab,
-                    AnalysisDetailTab::Overview | AnalysisDetailTab::Cube
-                ),
-                |el| el.child(self.session_bar(f32::from(window.viewport_size().height), p, cx)),
-            )
+            .children(review_panel)
             .when_some(
                 self.game_error.as_ref().or_else(|| {
                     self.active_checker_position_id()
@@ -6193,18 +6198,11 @@ impl Render for AnalysisWorkspace {
                     .min_h(px(0.0))
                     .w_full()
                     .when(
-                        !matches!(
-                            self.active_tab,
-                            AnalysisDetailTab::Overview | AnalysisDetailTab::Cube
-                        ) || (!self.session.focus && !self.session.compact),
+                        !decision_tab || (!self.session.focus && !self.session.compact),
                         |el| el.child(left_pane),
                     )
                     .when(
-                        matches!(
-                            self.active_tab,
-                            AnalysisDetailTab::Overview | AnalysisDetailTab::Cube
-                        ) && !self.session.focus
-                            && self.session.compact,
+                        decision_tab && !self.session.focus && self.session.compact,
                         |el| el.child(self.compact_history(p, cx)),
                     )
                     .child(center_pane)

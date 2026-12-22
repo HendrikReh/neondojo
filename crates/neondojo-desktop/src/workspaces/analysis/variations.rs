@@ -208,11 +208,15 @@ impl AnalysisWorkspace {
         &self,
         p: NeonPalette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Option<impl IntoElement + use<>> {
         let locale = current_locale(cx);
         let enabled =
             self.selected_checker_decision().is_some() && self.preview.hypothetical_dice.is_none();
-        div()
+        let pinned = self.variations.pins.iter().any(Option::is_some);
+        if !enabled && !pinned && self.variations.error.is_none() {
+            return None;
+        }
+        let controls = div()
             .h_flex()
             .gap(px(4.))
             .items_center()
@@ -224,12 +228,12 @@ impl AnalysisWorkspace {
                             "{} {name}",
                             I18n::t(locale, "candidate", "pinPosition")
                         ))
-                        .active(self.variations.pins[index].is_some())
+                        .toggle(self.variations.pins[index].is_some())
                         .tooltip(I18n::t(locale, "candidate", "pinHelp"))
                         .on_click(cx.listener(move |ws, _, _, cx| ws.pin_position(index, cx)))
                 }))
             })
-            .when(self.variations.pins.iter().any(Option::is_some), |el| {
+            .when(pinned, |el| {
                 el.child(
                     ActionButton::new("variations-open")
                         .label(I18n::t(locale, "candidate", "explore"))
@@ -241,8 +245,9 @@ impl AnalysisWorkspace {
                 )
             })
             .when_some(self.variations.error.clone(), |el, err| {
-                el.child(div().text_color(p.danger_text).child(err))
-            })
+                el.child(div().text_meta().text_color(p.danger_text).child(err))
+            });
+        Some(controls)
     }
 
     pub(super) fn variation_view(

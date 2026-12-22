@@ -2612,7 +2612,8 @@ fn wrapped_german_controls_and_a_notice_leave_room_for_the_card_pager(
         let list = window.find("study-card-browser-scroll").bounds();
         assert!(list.size.height >= px(144.));
         assert!(pager.top() >= list.bottom());
-        assert!(pager.bottom() <= window.viewport_size().height - px(19.));
+        // The workspace keeps 14 px of padding below its content.
+        assert!(pager.bottom() <= window.viewport_size().height - px(13.));
     })
     .unwrap();
 }
@@ -3745,8 +3746,8 @@ fn overview_syncs_new_card_limit_and_keeps_forecast_clear_of_summary(
             window.find("study-overview-retention-strip").visible(),
             "FSRS retention & forecast strip must render when summary has retention/upcoming data"
         );
-        for horizon in [7, 14, 30] {
-            window.click(SharedString::from(format!("forecast-{horizon}")), cx);
+        for (index, horizon) in [7, 14, 30].into_iter().enumerate() {
+            window.within("forecast-horizon").click(index, cx);
             window.render_frame(cx);
             assert_eq!(study.read(cx).overview.read(cx).horizon, horizon);
             let count = window.find("study-overview-forecast-count").bounds();

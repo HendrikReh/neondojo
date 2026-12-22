@@ -13,6 +13,7 @@ use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
@@ -383,58 +384,52 @@ pub fn render_practice_history(
             .items_center()
             .gap(px(6.0));
         if unique_players.len() > 1 {
-            let on_all_p = cb.on_set_player_filter.clone();
-            let all_p_active = state.mistake_player_filter.is_none();
-            filter_row = filter_row.child(filter_pill(
-                "history-filter-player-all",
-                I18n::t(locale, "recurring-mistakes", "any"),
-                all_p_active,
-                palette,
-                move |window, cx| on_all_p(None, window, cx),
-            ));
-            for (i, player) in unique_players.iter().enumerate() {
-                let active = state.mistake_player_filter.as_deref() == Some(player.as_str());
-                let p_val = player.clone();
-                let on_p = cb.on_set_player_filter.clone();
-                filter_row = filter_row.child(filter_pill(
-                    SharedString::from(format!("history-filter-player-{i}")),
-                    player,
-                    active,
-                    palette,
-                    move |window, cx| on_p(Some(p_val.clone()), window, cx),
-                ));
-            }
+            let on_player = cb.on_set_player_filter.clone();
+            let players: Vec<String> = unique_players.to_vec();
+            filter_row = filter_row.child(
+                ChoiceGroup::new("history-filter-player")
+                    .label(I18n::t(locale, "profile", "player"))
+                    .selected_index(match state.mistake_player_filter.as_ref() {
+                        None => Some(0),
+                        Some(player) => players.iter().position(|p| p == player).map(|i| i + 1),
+                    })
+                    .child(I18n::t(locale, "recurring-mistakes", "any"))
+                    .children(players.clone())
+                    .on_change(move |&index, window, cx| {
+                        let player = index.checked_sub(1).map(|i| players[i].clone());
+                        on_player(player, window, cx)
+                    }),
+            );
         }
         if unique_groups.len() > 1 {
-            let on_all_g = cb.on_set_group_filter.clone();
-            let all_g_active = state.mistake_group_filter.is_none();
-            filter_row = filter_row.child(filter_pill(
-                "history-filter-group-all",
-                I18n::t(locale, "study", "allGroups"),
-                all_g_active,
-                palette,
-                move |window, cx| on_all_g(None, window, cx),
-            ));
-            for (i, key) in unique_groups.iter().enumerate() {
-                let active = state.mistake_group_filter.as_deref() == Some(key.as_str());
-                let g_val = key.clone();
-                let (plan_s, kind_s) = key.split_once(':').unwrap_or((key.as_str(), ""));
-                let plan_lbl = game_plan_from_str(plan_s)
-                    .map(|p| game_plan_label(locale, p))
-                    .unwrap_or(plan_s);
-                let kind_lbl = mistake_kind_from_str(kind_s)
-                    .map(|k| mistake_kind_label(locale, k))
-                    .unwrap_or(kind_s);
-                let label = format!("{plan_lbl} · {kind_lbl}");
-                let on_g = cb.on_set_group_filter.clone();
-                filter_row = filter_row.child(filter_pill(
-                    SharedString::from(format!("history-filter-group-{i}")),
-                    &label,
-                    active,
-                    palette,
-                    move |window, cx| on_g(Some(g_val.clone()), window, cx),
-                ));
-            }
+            let on_group = cb.on_set_group_filter.clone();
+            let groups: Vec<String> = unique_groups.to_vec();
+            let labels: Vec<String> = groups
+                .iter()
+                .map(|key| {
+                    let (plan, kind) = key.split_once(':').unwrap_or((key.as_str(), ""));
+                    let plan = game_plan_from_str(plan)
+                        .map(|p| game_plan_label(locale, p))
+                        .unwrap_or(plan);
+                    let kind = mistake_kind_from_str(kind)
+                        .map(|k| mistake_kind_label(locale, k))
+                        .unwrap_or(kind);
+                    format!("{plan} · {kind}")
+                })
+                .collect();
+            filter_row = filter_row.child(
+                ChoiceGroup::new("history-filter-group")
+                    .selected_index(match state.mistake_group_filter.as_ref() {
+                        None => Some(0),
+                        Some(group) => groups.iter().position(|g| g == group).map(|i| i + 1),
+                    })
+                    .child(I18n::t(locale, "study", "allGroups"))
+                    .children(labels)
+                    .on_change(move |&index, window, cx| {
+                        let group = index.checked_sub(1).map(|i| groups[i].clone());
+                        on_group(group, window, cx)
+                    }),
+            );
         }
         left_col = left_col.child(filter_row);
     }
@@ -933,44 +928,6 @@ pub fn render_practice_history(
             .child(left_col)
             .when_some(detail_panel, |this, panel| this.child(panel)),
     )
-}
-
-fn filter_pill(
-    id: impl Into<SharedString>,
-    label: &str,
-    active: bool,
-    palette: NeonPalette,
-    on_click: impl Fn(&mut gpui_kit::Window, &mut App) + 'static,
-) -> impl IntoElement {
-    gpui_kit::base::Button::new(id.into())
-        .px(px(8.0))
-        .py(px(2.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(if active {
-            palette.accent
-        } else {
-            palette.border
-        })
-        .bg(if active {
-            palette.selected
-        } else {
-            palette.surface
-        })
-        .text_micro()
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(if active {
-            palette.accent
-        } else {
-            palette.muted
-        })
-        .cursor_pointer()
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(label.to_string())
 }
 
 #[derive(Clone)]

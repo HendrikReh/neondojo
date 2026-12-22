@@ -13,14 +13,14 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::chart::{
     paint_axis_label, paint_horizontal_grid, paint_line_series, paint_marker_dot,
 };
+use crate::ui::choice::ChoiceGroup;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
     App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement, Pixels, Point, Render, Styled, TestSupportExt, TextAlign, Window,
-    base::StyledExt, canvas, component::radio::RadioGroup, div, point, prelude::FluentBuilder, px,
-    quad, size,
+    base::StyledExt, canvas, div, point, prelude::FluentBuilder, px, quad, size,
 };
 use neondojo::similar_positions::SimilarPracticeSummary;
 use neondojo_i18n::{
@@ -452,7 +452,7 @@ impl Render for SimilarPracticeChartView {
         );
 
         let window_controls = layout.show_trend.then(|| {
-            let windows = RadioGroup::horizontal("similar-chart-window")
+            let windows = ChoiceGroup::new("similar-chart-window")
                 .flex_none()
                 .selected_index(
                     ROLLING_WINDOWS

@@ -23,6 +23,7 @@ use crate::review::preview_controls::{ArrowComparisonTarget, move_preview_radios
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
@@ -42,7 +43,6 @@ use gpui_kit::{
         Disableable, WindowExt,
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
-        radio::RadioGroup,
     },
     div,
     prelude::FluentBuilder,
@@ -1878,7 +1878,7 @@ impl Render for SimilarPositionsView {
                             .justify_between()
                             .gap(px(6.0))
                             .child(
-                                RadioGroup::horizontal("similar-preview-target-toggle")
+                                ChoiceGroup::new("similar-preview-target-toggle")
                                     .selected_index(Some(usize::from(self.preview_show_target)))
                                     .child(pb("similarShowHit"))
                                     .child(pb("similarShowTarget"))
@@ -2660,7 +2660,7 @@ impl Render for SimilarPracticeSessionView {
                         "{}: {} ({}{})",
                         rm("best"),
                         localize_decision(locale, &ans.best),
-                        ans.engine,
+                        crate::review::clean_engine_label(&ans.engine),
                         ans.depth
                             .as_deref()
                             .map(|d| format!(" · {d}"))

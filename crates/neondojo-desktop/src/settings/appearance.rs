@@ -6,13 +6,14 @@
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonPaletteId, NeonTypographyExt, ResolvedMode, ThemeMode};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
 };
 use gpui_kit::{
     App, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, TestSupportExt,
-    Window, base::StyledExt, component::radio::RadioGroup, div, px,
+    Window, base::StyledExt, div, px,
 };
 use neondojo_i18n::{I18n, Param, format_equity};
 use std::rc::Rc;
@@ -197,7 +198,7 @@ pub fn render_appearance_section(
     let preview_palette = NeonPalette::resolve(selected_palette, resolved_preview_mode);
 
     let palettes = NeonPaletteId::ALL;
-    let theme_row = RadioGroup::horizontal("settings-palette-group")
+    let theme_row = ChoiceGroup::new("settings-palette-group")
         .flex_none()
         .selected_index(palettes.iter().position(|&id| id == selected_palette))
         .children(
@@ -209,7 +210,7 @@ pub fn render_appearance_section(
         .on_change(move |&index, window, cx| on_palette(palettes[index], window, cx));
 
     let modes = ThemeMode::ALL;
-    let mode_row = RadioGroup::horizontal("settings-display-mode-group")
+    let mode_row = ChoiceGroup::new("settings-display-mode-group")
         .flex_none()
         .selected_index(modes.iter().position(|&mode| mode == selected_mode))
         .children(

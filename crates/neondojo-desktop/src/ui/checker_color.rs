@@ -1,4 +1,5 @@
-use gpui_kit::{App, Styled, Window, component::radio::RadioGroup};
+use crate::ui::choice::ChoiceGroup;
+use gpui_kit::{App, Styled, Window};
 use neondojo_i18n::{I18n, Locale};
 
 pub(crate) fn checker_color_radios(
@@ -6,9 +7,9 @@ pub(crate) fn checker_color_radios(
     selected: Option<i32>,
     locale: Locale,
     on_change: impl Fn(i32, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     let colors = [(0, "white"), (1, "black")];
-    RadioGroup::horizontal(id)
+    ChoiceGroup::new(id)
         .flex_none()
         .selected_index(colors.iter().position(|&(side, _)| Some(side) == selected))
         .children(colors.map(|(_, key)| I18n::t(locale, "play", key)))

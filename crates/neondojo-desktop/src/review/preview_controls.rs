@@ -5,9 +5,9 @@ use crate::i18n::current_locale;
 use crate::keybindings::CTX_BOARD_REVIEW;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::icons::ActionIconName;
 use crate::ui::radio_navigation::navigable_radio;
-use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
@@ -33,8 +33,8 @@ pub(crate) fn move_preview_radios(
     selected: ArrowComparisonTarget,
     choices: [(ArrowComparisonTarget, &'static str); 2],
     on_change: impl Fn(ArrowComparisonTarget, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
-    RadioGroup::horizontal(id)
+) -> ChoiceGroup {
+    ChoiceGroup::new(id)
         .flex_none()
         .selected_index(choices.iter().position(|&(target, _)| target == selected))
         .children(choices.map(|(_, label)| label))
@@ -56,7 +56,7 @@ pub(crate) fn board_view_radios(
     selected: BoardViewMode,
     show_arrows: bool,
     on_mode: Option<ModeSelectHandler>,
-) -> RadioGroup {
+) -> ChoiceGroup {
     board_view_radios_with_shortcuts(id, locale, selected, show_arrows, false, on_mode)
 }
 
@@ -67,19 +67,19 @@ pub(crate) fn board_view_radios_with_shortcuts(
     show_arrows: bool,
     bracket_shortcuts: bool,
     on_mode: Option<ModeSelectHandler>,
-) -> RadioGroup {
+) -> ChoiceGroup {
     use BoardViewMode::{After, Arrows, Before};
     let modes: &'static [BoardViewMode] = if show_arrows {
         &[Before, Arrows, After]
     } else {
         &[Before, After]
     };
-    RadioGroup::horizontal(id)
+    ChoiceGroup::new(id)
         .flex_none()
         .selected_index(modes.iter().position(|&mode| mode == selected))
         .children(modes.iter().enumerate().map(|(index, &mode)| {
             let label = view_mode_label(locale, mode);
-            let radio = Radio::new(label).label(label);
+            let radio = Choice::new(label);
             let radio = radio.when_some(on_mode.clone(), |radio, handler| {
                 navigable_radio(radio, index, modes.len(), move |target, window, cx| {
                     handler(modes[target], window, cx)

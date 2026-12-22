@@ -30,13 +30,13 @@ The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to re
 
 ### Reviewing errors and testing yourself
 
-**Mixed errors** combines checker and cube errors in match order. Set the player
+**Review errors** combines checker and cube errors in match order. Set the player
 and grade in move history. **E** and **Shift+E** cycle through those matching
 decisions across games. A missed double and the subsequent checker play remain
 separate.
 
 **Loss timeline** lists errors in match order. Choose **Both** (the default),
-**White**, or **Black** beside the timeline button. The timeline shares the
+**White**, or **Black** above the list. The timeline shares the
 severity filter with move history and has its own player filter.
 
 Each row identifies the game, decision number and player. **C** marks the
@@ -54,6 +54,10 @@ choice outside the saved list has no saved grade. **Reveal** shows the recording
 without an attempt. **Mark reviewed** and **Skip** update temporary progress.
 The saved count tracks errors added to a deck in this session. Testing a
 decision never submits a study rating.
+
+The review tools sit beside the game selector, after the Analysis tabs. In a narrow
+window both move to a row below the tabs. An open timeline, error queue or test appears in its own row below. Tools that are
+switched on are highlighted; click one again to switch it off.
 
 **Focus** hides history. **Compact history** shows a narrower list with indicators for notes, bookmarks,
 checker cards in a deck and completed rollouts. Switch
@@ -135,7 +139,7 @@ uses the evaluation. The offer is priced against the opponent’s best response.
 The other response has no offer loss. Select the responder's decision to
 inspect their loss.
 
-- **Compact candidate layout:** Local, imported, and opening-book tables place a single-row action bar above the grid (**EMG** / **MWC** unit toggle in match play, **Hover preview**, **Rollout (N)** / **Roll out selected moves**, quick flashcard add, and **Recalculate position**). Rows mark **Best** and **Played** separately from **Preview**, show signed loss with severity pills, render an inline win/loss proportion bar, and display **Wins** and **Losses** (total, gammon, backgammon; total includes gammons/backgammons, gammon excludes backgammons) at one decimal place. Missing or inconsistent values appear as dashes. Equity differences require the same known unit; MWC differences use percentage points, and converted match-play values are labeled **converted**.
+- **Compact candidate layout:** Local, imported, and opening-book tables place a single-row action bar above the grid (**EMG** / **MWC** unit choice in match play, **Rollout (N)** / **Roll out selected moves**, quick flashcard add, and **Recalculate position**). The row below switches between the played and best move and turns **Probabilities** and **Hover preview** on or off. Rows mark **Best** and **Played** separately from **Preview**, show signed loss with severity pills, render an inline win/loss proportion bar, and display **Wins** and **Losses** (total, gammon, backgammon; total includes gammons/backgammons, gammon excludes backgammons) at one decimal place. Missing or inconsistent values appear as dashes. Equity differences require the same known unit; MWC differences use percentage points, and converted match-play values are labeled **converted**.
   - Hover over **EMG** or **MWC** to see how to read the table. **EMG** (Equivalent Money Game) uses +1 for a single win and −1 for a single loss at the current cube value. **MWC** (Match Winning Chance) estimates the chance of winning the whole match after the move. If the best move gives 55% and another gives 54%, **Loss** for the second move is −1 percentage point.
 - **Hover preview & rollout badges:** Enable **Hover preview** to display board arrows while hovering over candidate rows (or step with **Alt+↑** / **Alt+↓**). Whenever saved local or imported rollouts exist for the current position, a clickable **Rollout (N)** badge opens **Saved rollouts** directly.
 - **Compare moves** aligns plays reaching the same end board across saved **eXtreme Gammon**, **GNU Backgammon**, **NeonGammon**, and **PureTD** analyses with dynamic engine columns. Each column starts on its latest, deepest saved analysis (switchable via column header menus, with searchable dropdowns when 5+ analyses exist).

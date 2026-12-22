@@ -5,7 +5,7 @@
 //! - Stacked dialogs (confirmation over parent modal)
 //! - Dynamic `ModalBusyLock`: while busy, Escape, backdrop press, and Close button
 //!   are all blocked until the operation finishes
-//! - Standardized `LibraryDialog` header (20px semibold title + compact 44×44 Close button)
+//! - Standardized `LibraryDialog` header (20px semibold title + compact Close button)
 
 use crate::i18n::{UiText, current_locale};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};

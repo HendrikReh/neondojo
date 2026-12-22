@@ -1,7 +1,8 @@
 //! Profile-only comparison of complete analyses. The match history and CSV
 //! use the same set of IDs, independently of the displayed job of each match.
 use super::*;
-use gpui_kit::component::{checkbox::Checkbox, radio::RadioGroup};
+use crate::ui::choice::ChoiceGroup;
+use gpui_kit::component::checkbox::Checkbox;
 use neondojo::player_directory::{CommonDecisions, compare_ratings};
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -302,7 +303,7 @@ impl PlayersWorkspace {
                             .flex_wrap()
                             .child(div().text_color(p.muted).child(t("comparisonGroup")))
                             .child(
-                                RadioGroup::horizontal("player-pr-group")
+                                ChoiceGroup::new("player-pr-group")
                                     .flex_none()
                                     .selected_index(Some(usize::from(shared)))
                                     .children([t("comparisonAll"), t("comparisonShared")])

@@ -5,15 +5,11 @@ use crate::local_state::LocalUiState;
 use crate::review::checker_turn::{InteractiveCheckerTurn, compute_checker_turns};
 use crate::review::cube_details::{CubeEquityUnit, CubeEvaluationData};
 use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use chrono::{DateTime, Utc};
 use gpui_kit::{
     App, BorrowAppContext, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt, Window,
-    base::StyledExt,
-    component::{
-        checkbox::Checkbox,
-        radio::{Radio, RadioGroup},
-    },
+    SharedString, Styled, TestSupportExt, Window, base::StyledExt, component::checkbox::Checkbox,
     div, px,
 };
 use std::collections::BTreeSet;
@@ -105,14 +101,13 @@ fn cube_answer_radio(
     locale: Locale,
     decision: &'static str,
     shortcut: Option<&'static str>,
-) -> Radio {
+) -> Choice {
     let label = localize_decision(locale, decision);
     let Some(shortcut) = shortcut else {
-        return Radio::new(decision).label(label);
+        return Choice::new(label);
     };
     let hint = format!("{label} ({shortcut})");
-    Radio::new(decision)
-        .label(hint.clone())
+    Choice::new(hint.clone())
         .tooltip(hint)
         .accessibility_label(label)
 }
@@ -122,9 +117,9 @@ pub(super) fn cube_offer_radios(
     selected: Option<CubeOfferAction>,
     show_shortcuts: bool,
     on_select: UiCallback<CubeOfferAction>,
-) -> RadioGroup {
+) -> ChoiceGroup {
     use CubeOfferAction::{Double, NoDouble};
-    RadioGroup::horizontal("study-cube-offer")
+    ChoiceGroup::new("study-cube-offer")
         .flex_none()
         .selected_index(selected.map(|action| match action {
             NoDouble => 0,
@@ -148,9 +143,9 @@ pub(super) fn cube_response_radios(
     selected: Option<CubeResponseAction>,
     show_shortcuts: bool,
     on_select: UiCallback<CubeResponseAction>,
-) -> RadioGroup {
+) -> ChoiceGroup {
     use CubeResponseAction::{Drop, Take};
-    RadioGroup::horizontal("study-cube-response")
+    ChoiceGroup::new("study-cube-response")
         .flex_none()
         .selected_index(selected.map(|action| match action {
             Take => 0,

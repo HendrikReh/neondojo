@@ -29,6 +29,7 @@ use crate::review::preview_controls::{PreviewBoardControls, move_preview_radios}
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use gpui_kit::{
@@ -36,7 +37,6 @@ use gpui_kit::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputState},
-    component::radio::RadioGroup,
     component::{Disableable, WindowExt, checkbox::Checkbox},
     div,
     prelude::FluentBuilder,
@@ -1985,7 +1985,7 @@ pub fn render_practice_round(
             Some(RoundDiagnosis::Calculation),
         ];
         let on_diagnosis = cb.on_set_diagnosis;
-        let diag_row = RadioGroup::horizontal("round-diagnosis")
+        let diag_row = ChoiceGroup::new("round-diagnosis")
             .flex_none()
             .selected_index(
                 diagnoses
@@ -2062,7 +2062,7 @@ pub fn render_practice_round(
                     "confidence",
                 )))
                 .child(
-                    RadioGroup::horizontal("round-confidence")
+                    ChoiceGroup::new("round-confidence")
                         .flex_none()
                         .selected_index(state.confidence.map(|sure| usize::from(!sure)))
                         .child(I18n::t(locale, "card-practice", "sure"))
@@ -2177,13 +2177,13 @@ pub fn render_transfer_practice_section(
         on_start,
     } = cb;
     let locale = current_locale(cx);
-    let stage_row = RadioGroup::horizontal("transfer-stage-group")
+    let stage_row = ChoiceGroup::new("transfer-stage-group")
         .flex_none()
         .selected_index(Some(usize::from(state.transfer_follow_up)))
         .child(I18n::t(locale, "card-practice", "baseline"))
         .child(I18n::t(locale, "card-practice", "followUp"))
         .on_change(move |&index, window, cx| on_set_follow_up(index == 1, window, cx));
-    let plan_row = RadioGroup::horizontal("transfer-plan-group")
+    let plan_row = ChoiceGroup::new("transfer-plan-group")
         .flex_none()
         .selected_index(
             ALL_GAME_PLANS
@@ -2201,7 +2201,7 @@ pub fn render_transfer_practice_section(
         CardKind::CubeOffer,
         CardKind::CubeResponse,
     ];
-    let kind_row = RadioGroup::horizontal("transfer-kind-group")
+    let kind_row = ChoiceGroup::new("transfer-kind-group")
         .flex_none()
         .selected_index(kinds.iter().position(|&kind| kind == state.transfer_kind))
         .children(kinds.iter().map(|&kind| card_kind_label(locale, kind)))

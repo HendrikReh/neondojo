@@ -13,6 +13,7 @@ use crate::review::preview_controls::PreviewBoardControls;
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
@@ -21,7 +22,6 @@ use crate::ui::table::{
 use crate::workspaces::play::interruption::{
     PlayInterruption, board_array, is_money_game_finished, parse_play_severity,
 };
-use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
@@ -1203,7 +1203,7 @@ pub fn render_resign_dialog_body(
     );
 
     let levels = ResignLevel::ALL;
-    let level_row = RadioGroup::horizontal("play-resign-levels")
+    let level_row = ChoiceGroup::new("play-resign-levels")
         .flex_none()
         .disabled(busy)
         .selected_index(levels.iter().position(|&level| level == selected_level))

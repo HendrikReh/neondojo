@@ -36,6 +36,7 @@ use crate::shell::{AppNotice, AppNoticeText};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
@@ -54,7 +55,7 @@ use gpui_kit::{
     TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
-    component::{Disableable, checkbox::Checkbox, radio::RadioGroup},
+    component::{Disableable, checkbox::Checkbox},
     div,
     prelude::FluentBuilder,
     px,
@@ -2134,7 +2135,8 @@ impl DecisionSearchView {
             .flex_wrap()
             .items_end()
             .gap(px(8.0))
-            .child(player_picker)
+            // Leaves room for Clear in the same row at 1240 px in German.
+            .child(div().w(px(180.0)).child(player_picker))
             .child(
                 div()
                     .v_flex()
@@ -2209,70 +2211,44 @@ impl DecisionSearchView {
             (Some(DecisionKind::CubeOffer), rm("cube_offer")),
             (Some(DecisionKind::CubeResponse), rm("cube_response")),
         ];
-        let kind_row = div()
-            .h_flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .flex_none()
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(ds("kind")),
-            )
-            .child(
-                RadioGroup::horizontal("ds-kind-group")
-                    .min_w(px(0.0))
-                    .selected_index(kinds.iter().position(|&(kind, _)| kind == self.draft.kind))
-                    .children(kinds.iter().map(|&(_, label)| label))
-                    .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                        let next_kind = kinds[index].0;
-                        view.draft.kind = next_kind;
-                        if let (Some(k), Some(mk)) = (next_kind, view.draft.mistake_kind)
-                            && !kind_matches_mistake(k, mk)
-                        {
-                            view.draft.mistake_kind = None;
-                        }
-                        cx.notify();
-                    })),
-            );
+        let kind_row = ChoiceGroup::new("ds-kind-group")
+            .label(ds("kind"))
+            .selected_index(kinds.iter().position(|&(kind, _)| kind == self.draft.kind))
+            .children(kinds.iter().map(|&(_, label)| label))
+            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                let next_kind = kinds[index].0;
+                view.draft.kind = next_kind;
+                if let (Some(k), Some(mk)) = (next_kind, view.draft.mistake_kind)
+                    && !kind_matches_mistake(k, mk)
+                {
+                    view.draft.mistake_kind = None;
+                }
+                cx.notify();
+            }));
 
         let mistakes: Vec<_> = std::iter::once(None)
             .chain(ALL_MISTAKE_KINDS.iter().copied().map(Some))
             .collect();
-        let mistake_row = div()
-            .h_flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .flex_none()
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(ds("mistake")),
+        let mistake_row = ChoiceGroup::new("ds-mistake-group")
+            .label(ds("mistake"))
+            .selected_index(
+                mistakes
+                    .iter()
+                    .position(|&kind| kind == self.draft.mistake_kind),
             )
-            .child(
-                RadioGroup::horizontal("ds-mistake-group")
-                    .min_w(px(0.0))
-                    .selected_index(
-                        mistakes
-                            .iter()
-                            .position(|&kind| kind == self.draft.mistake_kind),
-                    )
-                    .children(mistakes.iter().map(|kind| {
-                        kind.map_or_else(|| ds("any"), |kind| mistake_kind_label(locale, kind))
-                    }))
-                    .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                        let next_mk = mistakes[index];
-                        view.draft.mistake_kind = next_mk;
-                        if let (Some(k), Some(mk)) = (view.draft.kind, next_mk)
-                            && !kind_matches_mistake(k, mk)
-                        {
-                            view.draft.kind = None;
-                        }
-                        cx.notify();
-                    })),
-            );
+            .children(mistakes.iter().map(|kind| {
+                kind.map_or_else(|| ds("any"), |kind| mistake_kind_label(locale, kind))
+            }))
+            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                let next_mk = mistakes[index];
+                view.draft.mistake_kind = next_mk;
+                if let (Some(k), Some(mk)) = (view.draft.kind, next_mk)
+                    && !kind_matches_mistake(k, mk)
+                {
+                    view.draft.kind = None;
+                }
+                cx.notify();
+            }));
 
         let row2 = div()
             .h_flex()
@@ -2412,7 +2388,7 @@ impl DecisionSearchView {
                 cx,
             );
 
-            let labeled = |label: &'static str, group: RadioGroup| {
+            let labeled = |label: &'static str, group: ChoiceGroup| {
                 div()
                     .h_flex()
                     .flex_wrap()
@@ -3190,7 +3166,7 @@ impl DecisionSearchView {
                         )
                         .when(show_best_played_toggle, |row| {
                             row.child(
-                                RadioGroup::horizontal("ds-preview-best-played")
+                                ChoiceGroup::new("ds-preview-best-played")
                                     .selected_index(Some(usize::from(self.preview_show_played)))
                                     .child(ds("best"))
                                     .child(ds("played"))
@@ -3334,7 +3310,10 @@ impl DecisionSearchView {
                 } else {
                     pb("sourceLocal")
                 },
-                super::decision_grid::format_compact_source(hit).1
+                super::decision_grid::source_with_depth(
+                    hit,
+                    &crate::review::clean_engine_label(&hit.engine)
+                )
             )))
             .when(!hidden, |el| {
                 el.child(

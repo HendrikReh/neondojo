@@ -5,6 +5,7 @@
 use crate::events::{DecisionSearchPreset, WorkspaceEvent};
 use crate::local_state::PlayersUiPrefs;
 use crate::theme::{NeonPalette, NeonTypographyExt, ResolvedMode, RgbHex};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::filter_radios;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::state::database_display_name;
@@ -15,7 +16,6 @@ use gpui_kit::{
     base::StyledExt,
     component::{
         checkbox::Checkbox,
-        radio::RadioGroup,
         searchable_list::SearchableListItem,
         select::{SearchableVec, Select, SelectEvent, SelectState},
         tooltip::Tooltip,
@@ -401,7 +401,7 @@ pub(super) fn filter_bar(
     let filter = opts.filter;
 
     let on_period = on_change.clone();
-    let periods: RadioGroup = filter_radios(
+    let periods: ChoiceGroup = filter_radios(
         id,
         &StatsPeriod::ALL,
         filter.period,
@@ -420,7 +420,7 @@ pub(super) fn filter_bar(
     );
 
     let on_format = on_change.clone();
-    let format_radios = RadioGroup::horizontal(SharedString::from(format!("{id}-format")))
+    let format_radios = ChoiceGroup::new(SharedString::from(format!("{id}-format")))
         .flex_none()
         .selected_index(FORMAT_CHOICES.iter().position(|&f| f == filter.format))
         .children(FORMAT_CHOICES.iter().map(|fmt| {
@@ -447,8 +447,9 @@ pub(super) fn filter_bar(
         });
 
     let on_last_n = on_change.clone();
-    let last_n_radios = RadioGroup::horizontal(SharedString::from(format!("{id}-last-n")))
+    let last_n_radios = ChoiceGroup::new(SharedString::from(format!("{id}-last-n")))
         .flex_none()
+        .label(I18n::t(locale, "player-directory", "matches"))
         .selected_index(
             LAST_N_CHOICES
                 .iter()
@@ -634,9 +635,9 @@ pub(super) fn filter_bar(
     let toggle =
         crate::ui::action_button::ActionButton::new(SharedString::from(format!("{id}-more")))
             .label(t(locale, "filters"))
-            .active(show_more)
+            .icon(ActionIconName::Filter)
+            .toggle(show_more)
             .palette(p)
-            .ghost()
             .on_click(move |_, window, cx| {
                 expanded.update(cx, |is_open, cx| {
                     *is_open = !*is_open;

@@ -5,6 +5,7 @@ use crate::i18n::current_locale;
 use crate::review::score_situation_label;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
@@ -466,33 +467,18 @@ impl RenderOnce for CubeDecisionDetailsView {
 
             let unit_toggle = conversion.and_then(|_| {
                 let handler = self.on_display_unit.clone()?;
-                let h_emg = handler.clone();
-                let h_mwc = handler;
                 Some(
-                    div()
-                        .id("cube-unit-toggle")
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(2.0))
-                        .child(
-                            ActionButton::new("cube-unit-emg")
-                                .label("EMG")
-                                .active(!mwc)
-                                .palette(p)
-                                .on_click(move |_, w, cx| {
-                                    h_emg(CubeEquityUnit::NormalizedCubeful, w, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("cube-unit-mwc")
-                                .label("MWC")
-                                .active(mwc)
-                                .palette(p)
-                                .on_click(move |_, w, cx| {
-                                    h_mwc(CubeEquityUnit::MatchWinningChance, w, cx)
-                                }),
-                        ),
+                    ChoiceGroup::new("cube-unit-toggle")
+                        .selected_index(Some(usize::from(mwc)))
+                        .children(["EMG", "MWC"])
+                        .on_change(move |&index, w, cx| {
+                            let unit = if index == 1 {
+                                CubeEquityUnit::MatchWinningChance
+                            } else {
+                                CubeEquityUnit::NormalizedCubeful
+                            };
+                            handler(unit, w, cx)
+                        }),
                 )
             });
 

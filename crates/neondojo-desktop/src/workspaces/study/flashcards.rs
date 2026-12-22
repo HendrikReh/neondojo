@@ -22,7 +22,7 @@ use super::common::{
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
 use crate::keybindings::CTX_SPLITTER;
-use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::theme::{CONTROL_HEIGHT, NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::deck_picker::deck_picker;
@@ -42,7 +42,7 @@ use gpui_kit::{
     base::StyledExt,
     component::input::{Input, InputState},
     component::{
-        Disableable, Sizable, WindowExt,
+        Disableable, WindowExt,
         button::Button,
         checkbox::Checkbox,
         menu::{DropdownMenu, PopupMenuItem},
@@ -740,7 +740,8 @@ pub fn render_flashcards_browser(
         )
         .child(
             Button::new("flashcards-round-size")
-                .small()
+                .h(px(CONTROL_HEIGHT))
+                .text_control()
                 .label(I18n::t(locale, "study", "roundSize"))
                 .dropdown_caret(true)
                 .dropdown_menu(move |mut menu, _, _| {
@@ -782,7 +783,8 @@ pub fn render_flashcards_browser(
     let busy = state.transfer_busy;
     let policy = state.reimport_policy;
     let files = Button::new("flashcards-file-actions")
-        .small()
+        .h(px(CONTROL_HEIGHT))
+        .text_control()
         .label(I18n::t(locale, "study", "files"))
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, window, cx| {
@@ -871,7 +873,8 @@ pub fn render_flashcards_browser(
             menu
         });
     let menu = Button::new("flashcards-deck-actions")
-        .small()
+        .h(px(CONTROL_HEIGHT))
+        .text_control()
         .label(I18n::t(locale, "deck-library", "deckActions"))
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
@@ -887,7 +890,8 @@ pub fn render_flashcards_browser(
             menu
         });
     let sync = Button::new("flashcards-sync-actions")
-        .small()
+        .h(px(CONTROL_HEIGHT))
+        .text_control()
         .label(I18n::t(locale, "card-practice", "ankiOverview"))
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
@@ -1259,7 +1263,8 @@ pub fn render_flashcards_browser(
             I18n::t(locale, "recurring-mistakes", "any"),
             |plan| game_plan_label(locale, plan).into(),
             move |&plan, window, cx| (cb.on_set_game_plan)(plan, window, cx),
-        );
+        )
+        .label(I18n::t(locale, "game-plan", "title"));
 
         filter_bar = filter_bar
             .child(kind_row)

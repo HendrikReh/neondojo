@@ -2570,12 +2570,12 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
-            for (button, hint) in [
-                ("candidates-unit-emg", "emgHint"),
-                ("candidates-unit-mwc", "mwcHint"),
-            ] {
+            for (index, hint) in ["emgHint", "mwcHint"].into_iter().enumerate() {
                 assert_eq!(
-                    window.find(button).description(),
+                    window
+                        .within("candidates-unit-toggle")
+                        .find(index)
+                        .description(),
                     Some(neondojo_i18n::I18n::t(locale, "candidate", hint))
                 );
             }
@@ -6035,15 +6035,14 @@ async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestA
             cx.notify();
         });
         window.render_frame(cx);
-        for (button, term, scale) in [
-            ("candidates-unit-emg", "Equivalent Money Game", "cube"),
-            (
-                "candidates-unit-mwc",
-                "Match Winning Chance",
-                "percentage point",
-            ),
-        ] {
-            let control = window.find(button);
+        for (index, (term, scale)) in [
+            ("Equivalent Money Game", "cube"),
+            ("Match Winning Chance", "percentage point"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let control = window.within("candidates-unit-toggle").find(index);
             let help = control
                 .description()
                 .expect("unit toggle explains the scale");

@@ -5,6 +5,7 @@ use crate::events::WorkspaceEvent;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::Choice;
 use crate::ui::destination_picker::{
     Destination, MAX_ONE_CLICK_DESTINATIONS, destination_radios, destination_select,
 };
@@ -17,8 +18,8 @@ use crate::workspaces::library::state::{
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement,
-    SharedString, Styled, TestSupportExt, Window, base::StyledExt, component::radio::Radio, div,
-    list, prelude::FluentBuilder, px,
+    SharedString, Styled, TestSupportExt, Window, base::StyledExt, div, list,
+    prelude::FluentBuilder, px,
 };
 use neondojo::model::ImportWarning;
 use neondojo::play::PAUSED_MATCHES_DATABASE_ID;
@@ -64,7 +65,7 @@ impl LibraryWorkspace {
                         let name = database_display_name(db, locale);
                         (
                             db.id,
-                            Radio::from(name.clone())
+                            Choice::from(name.clone())
                                 .accessibility_label(format!("{label}: {name}")),
                         )
                     }),
@@ -150,7 +151,7 @@ impl LibraryWorkspace {
                                 ActionIconName::Collapse
                             })
                             .tooltip(I18n::t(locale, "library", "toggleSidebar"))
-                            .dense_nav()
+                            .compact()
                             .palette(p)
                             .on_click(cx.listener(|ws, _, _, cx| {
                                 ws.sidebar_collapsed = !ws.sidebar_collapsed;
@@ -209,7 +210,7 @@ impl LibraryWorkspace {
                                     ActionButton::new("library-edit-db-btn")
                                         .icon(ActionIconName::Edit)
                                         .tooltip(I18n::t(locale, "library", "editDatabase"))
-                                        .dense_nav()
+                                        .compact()
                                         .palette(p)
                                         .disabled(self.facade.is_none())
                                         .on_click(move |_, window, cx| {
@@ -229,7 +230,7 @@ impl LibraryWorkspace {
                                             .icon(ActionIconName::Delete)
                                             .tooltip(remove_label)
                                             .variant(ActionButtonVariant::Danger)
-                                            .dense_nav()
+                                            .compact()
                                             .palette(p)
                                             .disabled(remove_disabled)
                                             .on_click(move |_, window, cx| {
@@ -301,7 +302,7 @@ impl LibraryWorkspace {
                                 let ent = entity.clone();
                                 ActionButton::new("library-import-folder-btn")
                                     .icon(ActionIconName::ImportFolder)
-                                    .dense_nav()
+                                    .compact()
                                     .tooltip(I18n::t(locale, "library", "importFolderHelp"))
                                     .palette(p)
                                     .disabled(running || self.facade.is_none())
@@ -735,7 +736,7 @@ impl LibraryWorkspace {
                                         .icon(ActionIconName::Close)
                                         .tooltip(I18n::t(locale, "library", "close"))
                                         .variant(ActionButtonVariant::Ghost)
-                                        .dense_nav()
+                                        .compact()
                                         .palette(p)
                                         .on_click(move |_, _, cx| {
                                             ent.update(cx, |this, cx| {

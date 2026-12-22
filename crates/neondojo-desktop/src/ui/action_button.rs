@@ -1,13 +1,13 @@
 //! Unified NeonDojo action button.
 //!
-//! Preserves exact hit-target sizes (`44×44` compact icon buttons, `26×26` dense
+//! Preserves exact hit-target sizes (`32×32` compact icon buttons, `26×26` dense
 //! Analysis navigation buttons), outlined vs solid danger variants, inline
 //! monospace keycap badges, automatic `(Shortcut)` tooltip suffixes, and
 //! high-legibility disabled compact icon tinting.
 
 use crate::theme::{
-    COMPACT_ICON_BUTTON_SIZE, DENSE_BOARD_NAV_BUTTON_SIZE, FONT_MONO_FAMILY, FONT_SIZE_META,
-    NeonPalette, NeonTheme, NeonTypographyExt, ResolvedMode,
+    CONTROL_HEIGHT, DENSE_BOARD_NAV_BUTTON_SIZE, FONT_MONO_FAMILY, FONT_SIZE_META, NeonPalette,
+    NeonTheme, NeonTypographyExt, ResolvedMode,
 };
 use crate::ui::icons::{ActionIconName, DEFAULT_ACTION_ICON_SIZE, action_icon};
 use gpui_kit::{
@@ -44,7 +44,7 @@ pub enum ActionButtonSize {
     /// Standard button with text label and optional icon / keycap badge.
     #[default]
     Regular,
-    /// Compact `44×44` icon-only action button (`docs/design/action-icons-proposal.md`).
+    /// Icon-only action button, as high as a labelled one (`docs/design/action-icons-proposal.md`).
     Compact,
     /// Dense `26×26` board navigation control in desktop Analysis.
     DenseNav,
@@ -132,13 +132,14 @@ pub fn compose_action_tooltip(
     }
 }
 
-/// Styled NeonDojo action button supporting regular, compact (`44×44`), and
+/// Styled NeonDojo action button supporting regular, compact (`32×32`), and
 /// dense (`26×26`) presentations.
 #[derive(IntoElement)]
 pub struct ActionButton {
     id: ElementId,
     label: Option<SharedString>,
     wrap_label: bool,
+    max_label_width: Option<f32>,
     icon: Option<ActionIconName>,
     tooltip: Option<SharedString>,
     shortcut: Option<SharedString>,
@@ -146,6 +147,7 @@ pub struct ActionButton {
     size: ActionButtonSize,
     tab_stop: bool,
     active: bool,
+    toggle: bool,
     disabled: bool,
     palette: Option<NeonPalette>,
     on_click: Option<ClickHandler>,
@@ -157,6 +159,7 @@ impl ActionButton {
             id: id.into(),
             label: None,
             wrap_label: false,
+            max_label_width: None,
             icon: None,
             tooltip: None,
             shortcut: None,
@@ -164,6 +167,7 @@ impl ActionButton {
             size: ActionButtonSize::Regular,
             tab_stop: true,
             active: false,
+            toggle: false,
             disabled: false,
             palette: None,
             on_click: None,
@@ -192,6 +196,13 @@ impl ActionButton {
 
     pub fn wrap_label(mut self) -> Self {
         self.wrap_label = true;
+        self
+    }
+
+    /// Cuts off labels of unpredictable length, so a loaded name cannot push the
+    /// neighbors onto another row. Give the full text as the tooltip.
+    pub fn max_label_width(mut self, width: f32) -> Self {
+        self.max_label_width = Some(width);
         self
     }
 
@@ -247,6 +258,15 @@ impl ActionButton {
 
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Shows or hides something, or switches a mode, and stays on until clicked
+    /// again. Reads as quiet text while off, so it is not taken for an action.
+    pub fn toggle(mut self, on: bool) -> Self {
+        self.toggle = true;
+        self.active = on;
+        self.variant = ActionButtonVariant::Ghost;
         self
     }
 
@@ -313,9 +333,9 @@ impl RenderOnce for ActionButton {
                     )
                 } else {
                     (
-                        p.surface.into(),
+                        p.surface_alt.into(),
                         p.text,
-                        p.control_border,
+                        p.border_strong,
                         p.selected.into(),
                         p.control_border,
                     )
@@ -347,9 +367,9 @@ impl RenderOnce for ActionButton {
                     (
                         p.selected.into(),
                         p.accent,
-                        p.control_border,
+                        p.accent,
                         p.selected.into(),
-                        p.control_border,
+                        p.accent,
                     )
                 } else {
                     (
@@ -381,7 +401,12 @@ impl RenderOnce for ActionButton {
         };
 
         let effective_border = if self.disabled {
-            p.border
+            // A quiet button must not gain a frame by becoming unavailable.
+            if matches!(self.variant, ActionButtonVariant::Ghost) && !self.active {
+                border_color
+            } else {
+                p.border
+            }
         } else {
             border_color
         };
@@ -433,7 +458,13 @@ impl RenderOnce for ActionButton {
             .when_some(aria_label, |el, label| el.accessibility_label(label))
             .when_some(aria_description, |el, desc| el.aria_description(desc))
             .when_some(aria_shortcuts, |el, keys| el.aria_keyshortcuts(keys))
-            .when(self.active, |el| el.aria_toggled(accesskit::Toggled::True))
+            .when(self.active || self.toggle, |el| {
+                el.aria_toggled(if self.active {
+                    accesskit::Toggled::True
+                } else {
+                    accesskit::Toggled::False
+                })
+            })
             .h_flex()
             .items_center()
             .justify_center()
@@ -449,10 +480,8 @@ impl RenderOnce for ActionButton {
             .when(self.wrap_label, |el| el.flex_1().min_w_0());
 
         el = match self.size {
-            ActionButtonSize::Regular => el.min_h(px(32.0)).px(px(10.0)).py(px(5.0)),
-            ActionButtonSize::Compact => el
-                .w(px(COMPACT_ICON_BUTTON_SIZE))
-                .h(px(COMPACT_ICON_BUTTON_SIZE)),
+            ActionButtonSize::Regular => el.min_h(px(CONTROL_HEIGHT)).px(px(10.0)).py(px(5.0)),
+            ActionButtonSize::Compact => el.w(px(CONTROL_HEIGHT)).h(px(CONTROL_HEIGHT)),
             ActionButtonSize::DenseNav => el
                 .w(px(DENSE_BOARD_NAV_BUTTON_SIZE))
                 .h(px(DENSE_BOARD_NAV_BUTTON_SIZE)),
@@ -525,6 +554,8 @@ impl RenderOnce for ActionButton {
             if let Some(label) = self.label {
                 el = if self.wrap_label {
                     el.child(div().flex_1().min_w_0().whitespace_normal().child(label))
+                } else if let Some(width) = self.max_label_width {
+                    el.child(div().max_w(px(width)).truncate().child(label))
                 } else {
                     el.child(label)
                 };

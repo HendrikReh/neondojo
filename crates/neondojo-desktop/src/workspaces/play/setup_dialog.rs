@@ -15,6 +15,7 @@ use crate::settings::SavedPlayDefaults;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::checker_color::checker_color_radios;
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::engine_choices::{
     EnginePurpose, PlyStrength, analysis_engine, engine_id, engine_info, engine_radios,
     strength_radios,
@@ -31,7 +32,6 @@ use gpui_kit::{
     component::{
         Disableable,
         input::{Input, InputState},
-        radio::{Radio, RadioGroup},
         switch::Switch,
     },
     div,
@@ -338,11 +338,11 @@ pub fn render_play_setup_form(
     let locale = current_locale(cx);
     let p = palette;
     let is_human = choices.opponent == PlayOpponent::Human;
-    let opponent_row = RadioGroup::horizontal("play-setup-opponent-group")
+    let opponent_row = ChoiceGroup::new("play-setup-opponent-group")
         .flex_none()
         .selected_index(Some(usize::from(is_human)))
-        .child(Radio::new("bot").label(I18n::t(locale, "play", "opponentBot")))
-        .child(Radio::new("human").label(I18n::t(locale, "play", "opponentHuman")))
+        .child(I18n::t(locale, "play", "opponentBot"))
+        .child(I18n::t(locale, "play", "opponentHuman"))
         .disabled(busy)
         .on_change(move |&index, window, cx| {
             let opponent = if index == 1 {
@@ -352,11 +352,11 @@ pub fn render_play_setup_form(
             };
             (cb.on_opponent)(opponent, window, cx);
         });
-    let dice_row = RadioGroup::horizontal("play-setup-dice-group")
+    let dice_row = ChoiceGroup::new("play-setup-dice-group")
         .flex_none()
         .selected_index(Some(usize::from(choices.manual_dice)))
-        .child(Radio::new("auto").label(I18n::t(locale, "play", "diceAutomatic")))
-        .child(Radio::new("manual").label(I18n::t(locale, "play", "diceManual")))
+        .child(I18n::t(locale, "play", "diceAutomatic"))
+        .child(I18n::t(locale, "play", "diceManual"))
         .disabled(busy)
         .on_change(move |&index, window, cx| {
             (cb.on_manual_dice)(index == 1, window, cx);
@@ -386,17 +386,10 @@ pub fn render_play_setup_form(
         strengths,
         selected,
         |strength| {
-            let radio = Radio::from(strength.label(locale, choices.match_length()));
+            let radio = Choice::from(strength.label(locale, choices.match_length()));
             match strength {
                 MatchStrength::Depth(_) => radio,
-                MatchStrength::Preset(preset) => {
-                    let radio = radio.text_color(p.accent);
-                    if preset == NeonGammonDifficulty::Beginner {
-                        radio.border_l_1().border_color(p.border_strong).pl(px(10.))
-                    } else {
-                        radio
-                    }
-                }
+                MatchStrength::Preset(_) => radio.emphasized(true),
             }
         },
         move |strength, window, cx| (cb.on_strength)(strength, window, cx),

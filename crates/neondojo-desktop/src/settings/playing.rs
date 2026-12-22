@@ -9,6 +9,7 @@ use crate::i18n::current_locale;
 use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::checker_color::checker_color_radios;
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::decimal_input::DecimalInput;
 use crate::ui::engine_choices::{
     EnginePurpose, PlyStrength, analysis_engine, engine_radios, strength_radios,
@@ -18,7 +19,7 @@ use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use gpui_kit::{
     App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window,
     base::StyledExt,
-    component::{Disableable, radio::RadioGroup, switch::Switch},
+    component::{Disableable, switch::Switch},
     div, px,
 };
 use neondojo::api::MatchAnalysisEngine;
@@ -112,7 +113,7 @@ pub fn render_playing_section(
         (ConfigurationDirection::Left, "left"),
         (ConfigurationDirection::Right, "right"),
     ];
-    let direction_row = RadioGroup::horizontal("settings-bearoff-direction-group")
+    let direction_row = ChoiceGroup::new("settings-bearoff-direction-group")
         .flex_none()
         .selected_index(directions.iter().position(|(direction, _)| {
             *direction == draft.draft_config.appearance.bearoff_direction

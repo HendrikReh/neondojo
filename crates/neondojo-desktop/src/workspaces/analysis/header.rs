@@ -14,6 +14,7 @@ use super::state::{Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, is_cube_only
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_radios};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
@@ -23,11 +24,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::{
-        WindowExt,
-        radio::{Radio, RadioGroup},
-        searchable_list::SearchableListItem,
-    },
+    component::{WindowExt, searchable_list::SearchableListItem},
     div,
     prelude::FluentBuilder,
     px,
@@ -63,6 +60,8 @@ pub struct HeaderProps<'a> {
     pub match_summary: Option<&'a MatchSummary>,
     pub match_meta: Option<&'a DatabaseMatch>,
     pub game_selector: AnyElement,
+    /// Review modes and pins, in the tabs that show decisions on the board.
+    pub review_tools: Option<AnyElement>,
     pub current_game_no: Option<i32>,
     pub active_tab: AnalysisDetailTab,
     pub catalog_items: &'a [AnalysisCatalogEntry],
@@ -208,97 +207,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             .into_any_element(),
     };
 
-    let match_header_row = div()
-        .id("analysis-match-header")
-        .test_support()
-        .h_flex()
-        .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .border_b_1()
-        .border_color(p.border)
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(10.0))
-                .min_w(px(0.0))
-                .child(title_el)
-                .when(
-                    !source_available && !props.match_summary.is_some_and(|m| m.manual_position),
-                    |el| {
-                        el.child(
-                            div()
-                                .id("analysis-retained-badge")
-                                .test_support()
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .bg(p.warning_bg)
-                                .text_micro()
-                                .text_color(p.warning_text)
-                                .child(I18n::t(
-                                    locale,
-                                    "analysis-match-header",
-                                    "retainedPosition",
-                                )),
-                        )
-                    },
-                )
-                .when(import_warnings_count > 0, |el| {
-                    el.child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(p.warning_bg)
-                            .text_micro()
-                            .text_color(p.warning_text)
-                            .child(I18n::format(
-                                locale,
-                                "library",
-                                "importNotesCount",
-                                &[("count", Param::from(import_warnings_count))],
-                            )),
-                    )
-                })
-                .child(
-                    div()
-                        .text_meta()
-                        .tabular_nums()
-                        .text_color(p.muted)
-                        .truncate()
-                        .child(meta_parts.join(" · ")),
-                ),
-        )
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .when_some(match_id.filter(|_| source_available), |el, mid| {
-                    let cb = on_study.clone();
-                    el.child(
-                        ActionButton::new("analysis-open-study-report")
-                            .label(I18n::t(locale, "analysis-catalog", "studyReport"))
-                            .icon(ActionIconName::Cards)
-                            .palette(p)
-                            .on_click(move |_, w, cx| cb(mid, w, cx)),
-                    )
-                })
-                .child(
-                    ActionButton::new("analysis-import-drop-btn")
-                        .icon(ActionIconName::Import)
-                        .dense_nav()
-                        .tooltip(format!("{}…", I18n::t(locale, "app", "app.importPlain")))
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_welcome(ev, w, cx)),
-                ),
-        );
-
-    // 2. Controls row: GameSelector + AnalysisCatalogSelect + Analyze actions + Inspector TextNavBar
+    // The analysis on display and how to make a new one.
     let catalog_selector = render_catalog_selector(
         props.catalog_selected,
         props.catalog_selected_id,
@@ -313,6 +222,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     );
 
     let on_start_match = props.callbacks.on_start_analysis.clone();
+    let options_open = props.options_popover_open;
     let on_toggle_opts = props.callbacks.on_toggle_options_popover.clone();
     let analyze_controls = div().h_flex().items_center().gap(px(4.0)).when(
         source_available && match_id.is_some(),
@@ -358,15 +268,127 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 analyze_btn = analyze_btn.primary();
             }
             el.child(analyze_btn).child(
-                gpui_kit::component::button::Toggle::new("analysis-options-btn")
+                ActionButton::new("analysis-options-btn")
                     .icon(ActionIconName::Settings)
-                    .checked(props.options_popover_open)
+                    .compact()
+                    .toggle(options_open)
                     .tooltip(I18n::t(locale, "app", "analysis.matchOptions"))
-                    .on_click(move |&open, w, cx| opts_cb(open, w, cx)),
+                    .palette(p)
+                    .on_click(move |_, w, cx| opts_cb(!options_open, w, cx)),
             )
         },
     );
 
+    let meta = SharedString::from(meta_parts.join(" · "));
+    let match_header_row = div()
+        .id("analysis-match-header")
+        .test_support()
+        .h_flex()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .border_b_1()
+        .border_color(p.border)
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(10.0))
+                // Shorten the match details before the actions need their own row.
+                .flex_1()
+                .min_w(px(380.0))
+                .child(title_el)
+                .when(
+                    !source_available && !props.match_summary.is_some_and(|m| m.manual_position),
+                    |el| {
+                        el.child(
+                            div()
+                                .id("analysis-retained-badge")
+                                .test_support()
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(p.warning_bg)
+                                .text_micro()
+                                .text_color(p.warning_text)
+                                .child(I18n::t(
+                                    locale,
+                                    "analysis-match-header",
+                                    "retainedPosition",
+                                )),
+                        )
+                    },
+                )
+                .when(import_warnings_count > 0, |el| {
+                    el.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .bg(p.warning_bg)
+                            .text_micro()
+                            .text_color(p.warning_text)
+                            .child(I18n::format(
+                                locale,
+                                "library",
+                                "importNotesCount",
+                                &[("count", Param::from(import_warnings_count))],
+                            )),
+                    )
+                })
+                .child(
+                    div()
+                        .id("analysis-match-meta")
+                        .flex_1()
+                        .min_w_0()
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .truncate()
+                        .tooltip({
+                            let meta = meta.clone();
+                            move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(meta.clone())
+                                    .build(w, cx)
+                            }
+                        })
+                        .child(meta),
+                ),
+        )
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(catalog_selector)
+                .child(analyze_controls)
+                .when_some(match_id.filter(|_| source_available), |el, mid| {
+                    let cb = on_study.clone();
+                    el.child(
+                        ActionButton::new("analysis-open-study-report")
+                            .label(I18n::t(locale, "analysis-catalog", "studyReport"))
+                            .icon(ActionIconName::Cards)
+                            .ghost()
+                            .palette(p)
+                            .on_click(move |_, w, cx| cb(mid, w, cx)),
+                    )
+                })
+                .child(
+                    ActionButton::new("analysis-import-drop-btn")
+                        .icon(ActionIconName::Import)
+                        .compact()
+                        .ghost()
+                        .tooltip(format!("{}…", I18n::t(locale, "app", "app.importPlain")))
+                        .palette(p)
+                        .on_click(move |ev, w, cx| on_welcome(ev, w, cx)),
+                ),
+        );
+
+    // 2. Where in the match, how to review it, and which view
     let tab_items: Vec<TextNavItem> = AnalysisDetailTab::ALL
         .into_iter()
         .filter(|tab| source_available || tab.available_when_retained())
@@ -397,14 +419,16 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     let controls_row = div()
         .h_flex()
         .items_center()
-        .justify_between()
         .flex_wrap()
-        .gap(px(10.0))
+        .gap_x(px(20.0))
+        .gap_y(px(4.0))
         .px(px(12.0))
         .py(px(6.0))
         .bg(p.surface)
         .border_b_1()
         .border_color(p.border)
+        // First, so the tabs keep their place when a view has fewer tools.
+        .child(detail_nav)
         .child(
             div()
                 .h_flex()
@@ -412,10 +436,8 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 .flex_wrap()
                 .gap(px(8.0))
                 .child(props.game_selector)
-                .child(catalog_selector)
-                .child(analyze_controls),
-        )
-        .child(detail_nav);
+                .children(props.review_tools),
+        );
 
     // 3. Optional Analysis Options and job feedback
     let mut root = div()
@@ -635,9 +657,13 @@ fn render_catalog_selector(
         ),
         (Some(id), None) => id.to_string(),
     };
-    let raw_engine_tooltip = selected
-        .map(|eff| eff.engine.clone())
-        .filter(|raw| crate::review::clean_engine_label(raw) != raw.trim());
+    let full_name = selected.map_or_else(
+        || current_label.clone(),
+        |eff| match &eff.depth {
+            Some(depth) => format!("{} · {depth}", eff.engine),
+            None => eff.engine.clone(),
+        },
+    );
 
     let on_toggle = callbacks.on_toggle_catalog_menu.clone();
     let on_select_auto = callbacks.on_select_analysis.clone();
@@ -648,14 +674,12 @@ fn render_catalog_selector(
         .open(menu_open)
         .on_open_change(move |&open, w, cx| on_toggle(open, w, cx))
         .trigger({
-            let mut btn = ActionButton::new("catalog-dropdown-trigger")
+            ActionButton::new("catalog-dropdown-trigger")
                 .label(current_label)
+                .max_label_width(260.0)
                 .icon(ActionIconName::Filter)
-                .palette(p);
-            if let Some(tip) = raw_engine_tooltip {
-                btn = btn.tooltip(tip);
-            }
-            btn
+                .tooltip(full_name)
+                .palette(p)
         })
         .appearance(false)
         .when(menu_open, |el| {
@@ -989,27 +1013,23 @@ fn render_options_popover(
                         .child(I18n::t(locale, "profile", "scope")),
                 )
                 .child(
-                    RadioGroup::horizontal("analysis-match-scope-group")
+                    ChoiceGroup::new("analysis-match-scope-group")
                         .flex_none()
                         .selected_index(Some(usize::from(cur_scope_game)))
                         .child(I18n::t(locale, "analysis-catalog", "match"))
                         .child(
-                            Radio::new("opt-scope-game")
-                                .label(current_game_no.map_or_else(
-                                    || {
-                                        I18n::t(locale, "analysis-catalog", "currentGame")
-                                            .to_string()
-                                    },
-                                    |game| {
-                                        I18n::format(
-                                            locale,
-                                            "analysis-catalog",
-                                            "game",
-                                            &[("number", game.into())],
-                                        )
-                                    },
-                                ))
-                                .disabled(current_game_no.is_none()),
+                            Choice::new(current_game_no.map_or_else(
+                                || I18n::t(locale, "analysis-catalog", "currentGame").to_string(),
+                                |game| {
+                                    I18n::format(
+                                        locale,
+                                        "analysis-catalog",
+                                        "game",
+                                        &[("number", game.into())],
+                                    )
+                                },
+                            ))
+                            .disabled(current_game_no.is_none()),
                         )
                         .on_change(move |&index, _, cx| {
                             jc_scope.update(cx, |jobs, cx| {

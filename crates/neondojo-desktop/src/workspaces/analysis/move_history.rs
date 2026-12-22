@@ -7,17 +7,11 @@ use crate::i18n::current_locale;
 use crate::review::move_history_row::{AssessmentSource, MoveAssessmentBadge, MoveHistoryRow};
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use gpui_kit::{
     App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, UniformListScrollHandle,
-    base::StyledExt,
-    component::{
-        Sizable,
-        radio::{Radio, RadioGroup},
-    },
-    div,
-    prelude::FluentBuilder,
-    px, rgb, uniform_list,
+    StatefulInteractiveElement, Styled, TestSupportExt, UniformListScrollHandle, base::StyledExt,
+    div, prelude::FluentBuilder, px, rgb, uniform_list,
 };
 use neondojo::model::{GameResult, GameResultReason, MatchGame};
 use neondojo_i18n::{I18n, Param, format_decimal, localize_decision};
@@ -143,8 +137,8 @@ pub fn render_move_history_pane(
     let list_players = players.clone();
 
     let on_filter = callbacks.on_select_filter.clone();
-    let filter_bar = RadioGroup::horizontal("analysis-move-filter-bar")
-        .flex_none()
+    let filter_bar = ChoiceGroup::new("analysis-move-filter-bar")
+        .small()
         .px(px(6.0))
         .py(px(3.0))
         .border_b_1()
@@ -156,32 +150,28 @@ pub fn render_move_history_pane(
         )
         .children(MoveHistoryFilter::ALL.map(|value| {
             let label = filter_label(locale, value);
-            let name = match value {
+            let name: SharedString = match value {
                 MoveHistoryFilter::All => I18n::t(locale, "workspace", "all").into(),
                 MoveHistoryFilter::Errors => label.clone(),
                 _ => I18n::t(locale, "app", &format!("severity.{}", value.id())).into(),
             };
-            Radio::new(value.id())
-                .xsmall()
-                .gap_x(px(4.0))
-                .py(px(2.0))
-                .label(label)
-                .accessibility_label(name)
+            Choice::new(label)
+                .accessibility_label(name.clone())
+                .tooltip(name)
         }))
         .on_change(move |&index, window, cx| on_filter(MoveHistoryFilter::ALL[index], window, cx));
 
     let on_player = callbacks.on_select_player_filter.clone();
-    let player_choices: [(Option<i32>, &'static str, SharedString); 3] = [
+    let player_choices: [(Option<i32>, SharedString); 3] = [
         (
             None,
-            "all",
             SharedString::from(I18n::t(locale, "app", "moveHistory.allShort")),
         ),
-        (Some(0), "white", players[0].clone()),
-        (Some(1), "black", players[1].clone()),
+        (Some(0), players[0].clone()),
+        (Some(1), players[1].clone()),
     ];
-    let player_bar = RadioGroup::horizontal("analysis-move-player-filter-bar")
-        .flex_none()
+    let player_bar = ChoiceGroup::new("analysis-move-player-filter-bar")
+        .small()
         .px(px(6.0))
         .py(px(2.0))
         .border_b_1()
@@ -189,15 +179,9 @@ pub fn render_move_history_pane(
         .selected_index(
             player_choices
                 .iter()
-                .position(|(val, _, _)| *val == player_filter),
+                .position(|(val, _)| *val == player_filter),
         )
-        .children(player_choices.iter().map(|(_, id, label)| {
-            Radio::new(*id)
-                .xsmall()
-                .gap_x(px(4.0))
-                .py(px(1.0))
-                .label(label.clone())
-        }))
+        .children(player_choices.iter().map(|(_, label)| label.clone()))
         .on_change(move |&index, window, cx| {
             let value = match index {
                 1 => Some(0),

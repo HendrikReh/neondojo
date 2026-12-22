@@ -12,6 +12,7 @@ use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
     App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -1203,27 +1204,21 @@ fn render_fsrs_retention_strip(
     }
 
     let count = upcoming.iter().sum::<u64>();
-    let mut horizons = div().h_flex().flex_wrap().gap(px(4.0));
-    for n in [7, 14, 30] {
-        let set = callbacks.on_horizon.clone();
-        horizons = horizons.child(
-            ActionButton::new(SharedString::from(format!("forecast-{n}")))
-                .tab_stop()
-                .palette(palette)
-                .variant(if n == horizon {
-                    ActionButtonVariant::Primary
-                } else {
-                    ActionButtonVariant::Ghost
-                })
-                .label(I18n::format(
-                    locale,
-                    "study",
-                    "forecastDays",
-                    &[("count", Param::from(n as i64))],
-                ))
-                .on_click(move |_, window, cx| set(n, window, cx)),
-        );
-    }
+    const HORIZONS: [usize; 3] = [7, 14, 30];
+    let on_horizon = callbacks.on_horizon.clone();
+    let horizons = ChoiceGroup::new("forecast-horizon")
+        .small()
+        .label(I18n::t(locale, "study", "forecast"))
+        .selected_index(HORIZONS.iter().position(|&n| n == horizon))
+        .children(HORIZONS.map(|n| {
+            I18n::format(
+                locale,
+                "study",
+                "forecastDays",
+                &[("count", Param::from(n as i64))],
+            )
+        }))
+        .on_change(move |&index, window, cx| on_horizon(HORIZONS[index], window, cx));
     let calendar = activity_calendar(activity, palette, locale);
     let (score_text, loss_text, goals) = decision_goals(activity, callbacks, palette, locale, cx);
 

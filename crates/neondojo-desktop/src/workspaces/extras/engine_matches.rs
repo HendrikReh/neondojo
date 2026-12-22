@@ -17,6 +17,7 @@ use crate::i18n::{
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::engine_choices::strength_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
@@ -34,7 +35,6 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputEvent, InputState},
-    component::radio::{Radio, RadioGroup},
     component::tooltip::Tooltip,
     div,
     prelude::FluentBuilder,
@@ -537,13 +537,13 @@ impl EngineSeriesSetupDialog {
         } else {
             ("engineB", "duel-b-engine-group", "duel-b-strength-group")
         };
-        let eng_bar = RadioGroup::horizontal(engine_group)
+        let eng_bar = ChoiceGroup::new(engine_group)
             .flex_none()
             .selected_index(self.engines.iter().position(|eng| eng.id == side.engine_id))
             .children(
                 self.engines
                     .iter()
-                    .map(|eng| Radio::from(eng.name.clone()).disabled(!eng.available)),
+                    .map(|eng| Choice::from(eng.name.clone()).disabled(!eng.available)),
             )
             .disabled(self.busy.is_busy_cx(cx))
             .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
@@ -625,7 +625,7 @@ impl Render for EngineSeriesSetupDialog {
             (DuelFormat::Match, "formatMatch"),
             (DuelFormat::MoneyCubeless, "formatMoney"),
         ];
-        let format_bar = RadioGroup::horizontal("duel-format-group")
+        let format_bar = ChoiceGroup::new("duel-format-group")
             .flex_none()
             .selected_index(
                 formats
@@ -640,7 +640,7 @@ impl Render for EngineSeriesSetupDialog {
             }));
 
         let dice_modes = [(DiceMode::Paired, "paired"), (DiceMode::Random, "random")];
-        let dice_bar = RadioGroup::horizontal("duel-dice-group")
+        let dice_bar = ChoiceGroup::new("duel-dice-group")
             .flex_none()
             .selected_index(
                 dice_modes

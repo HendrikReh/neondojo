@@ -9,6 +9,7 @@ use crate::i18n::{current_locale, format_domain_error, format_facade_task_result
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::deck_picker::deck_picker;
 use crate::ui::engine_choices::{
     EnginePurpose, analysis_engine, depth_radios, engine_radios, supported_depth_or_first,
@@ -31,7 +32,6 @@ use gpui_kit::{
     component::{
         WindowExt,
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
-        radio::RadioGroup,
         searchable_list::SearchableListItem,
     },
     div,
@@ -491,7 +491,7 @@ impl Render for PlayerEditDialogView {
         let is_busy = self.busy.is_busy_cx(cx);
         let alias_can_add = !is_busy && !self.alias_name_input.read(cx).value().trim().is_empty();
 
-        let platform_bar = RadioGroup::horizontal("player-alias-platform")
+        let platform_bar = ChoiceGroup::new("player-alias-platform")
             .flex_none()
             .selected_index(
                 PLAYER_ALIAS_PLATFORMS

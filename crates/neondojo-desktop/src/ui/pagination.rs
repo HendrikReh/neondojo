@@ -4,12 +4,12 @@
 //! numerals, Next (`›`), and Last controls.
 
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::ui::choice::ChoiceGroup;
 use crate::{i18n::current_locale, local_state::LocalUiState};
 use gpui_kit::{
     App, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     base::{Pagination, PaginationState, StyledExt},
-    component::radio::RadioGroup,
     div, hsla, px,
 };
 use neondojo_i18n::I18n;
@@ -57,7 +57,8 @@ pub fn rows_per_page(
         .gap(px(8.0))
         .child(div().text_meta().text_color(p.muted).child(label))
         .child(
-            RadioGroup::horizontal(id)
+            ChoiceGroup::new(id)
+                .small()
                 .flex_none()
                 .selected_index(PAGE_SIZE_OPTIONS.iter().position(|&size| size == current))
                 .children(PAGE_SIZE_OPTIONS.map(|size| size.to_string()))

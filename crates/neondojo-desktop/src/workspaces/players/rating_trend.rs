@@ -16,19 +16,15 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::chart::{
     paint_axis_label, paint_horizontal_grid, paint_line_series, paint_marker_dot,
 };
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::icons::ActionIconName;
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
     App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
     MouseMoveEvent, ParentElement, PathBuilder, PathStyle, Pixels, Point, Render, SharedString,
-    StrokeOptions, Styled, TestSupportExt, TextAlign, Window,
-    base::StyledExt,
-    canvas,
-    component::{radio::RadioGroup, tooltip::Tooltip},
-    div, fill, point,
-    prelude::FluentBuilder,
-    px, size,
+    StrokeOptions, Styled, TestSupportExt, TextAlign, Window, base::StyledExt, canvas,
+    component::tooltip::Tooltip, div, fill, point, prelude::FluentBuilder, px, size,
 };
 use neondojo::player_directory::PlayerRatingPoint;
 use neondojo_i18n::{I18n, Locale, Param, format_pr};
@@ -756,7 +752,7 @@ impl Render for PlayerRatingTrendView {
         .into();
 
         let owner = entity.downgrade();
-        let smoothing = RadioGroup::horizontal(SharedString::from(format!("{}-window", self.id)))
+        let smoothing = ChoiceGroup::new(SharedString::from(format!("{}-window", self.id)))
             .flex_none()
             .selected_index(WINDOWS.iter().position(|&n| n == self.rolling_window))
             .children(WINDOWS.map(|n| n.to_string()))
@@ -771,7 +767,7 @@ impl Render for PlayerRatingTrendView {
             });
         let profile_selector = (self.profiles.len() > 1).then(|| {
             let sel_ent = entity.downgrade();
-            RadioGroup::horizontal(SharedString::from(format!("{}-profile-selector", self.id)))
+            ChoiceGroup::new(SharedString::from(format!("{}-profile-selector", self.id)))
                 .flex_none()
                 .selected_index(Some(self.active_profile_idx))
                 .children(

@@ -964,8 +964,6 @@ impl Render for StudyWorkspace {
             .on_action(cx.listener(|this, _: &NavLast, window, cx| {
                 this.step_tab(RovingStep::Last, window, cx);
             }))
-            .border_b_1()
-            .border_color(palette.border)
             .child(
                 TextNavBar::new("study-sub-tabs", nav_items)
                     .active(Some(self.active_tab.id()))
@@ -1225,22 +1223,30 @@ impl Render for StudyWorkspace {
             .v_flex()
             .flex_1()
             .size_full()
-            .p(px(20.0))
-            .gap(px(14.0))
+            .p(px(14.0))
+            .gap(px(10.0))
             .bg(palette.bg)
             .when(
                 !(self.active_tab == StudyTab::Flashcards
                     && self.fsrs.read(cx).active
                     && self.fsrs.read(cx).session.focus),
                 |root| {
-                    root.child(div().h_flex().items_center().justify_between().child(
-                        div().text_page().text_color(palette.text).child(I18n::t(
-                            locale,
-                            "workspace",
-                            "learning",
-                        )),
-                    ))
-                    .child(tab_bar)
+                    root.child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(20.0))
+                            .pb(px(6.0))
+                            .border_b_1()
+                            .border_color(palette.border)
+                            .child(div().text_page().text_color(palette.text).child(I18n::t(
+                                locale,
+                                "workspace",
+                                "learning",
+                            )))
+                            .child(tab_bar),
+                    )
                 },
             )
             .when(

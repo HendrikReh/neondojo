@@ -4,6 +4,7 @@ pub mod action_button;
 pub mod banners;
 pub mod chart;
 pub(crate) mod checker_color;
+pub(crate) mod choice;
 pub mod decimal_input;
 pub(crate) mod deck_picker;
 pub(crate) mod destination_picker;
@@ -24,14 +25,14 @@ pub mod table;
 pub(crate) mod tags;
 pub mod text_nav;
 
-use crate::theme::TABLE_CHECKBOX_TARGET_SIZE;
+use crate::theme::{CONTROL_HEIGHT, NeonTypographyExt, TABLE_CHECKBOX_TARGET_SIZE};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use gpui_kit::{
     App, Context, ElementId, SharedString, Styled, Window,
     component::{
         Sizable,
         button::{Toggle, ToggleVariants},
         checkbox::Checkbox,
-        radio::{Radio, RadioGroup},
     },
     px,
 };
@@ -53,11 +54,11 @@ pub(crate) fn filter_radios<T: Copy + PartialEq + 'static>(
     any_label: &'static str,
     label: impl Fn(T) -> SharedString,
     on_change: impl Fn(&Option<T>, &mut Window, &mut App) + 'static,
-) -> RadioGroup {
+) -> ChoiceGroup {
     let choices: Vec<_> = std::iter::once(None)
         .chain(values.iter().copied().map(Some))
         .collect();
-    RadioGroup::horizontal(id)
+    ChoiceGroup::new(id)
         .flex_none()
         .selected_index(choices.iter().position(|&choice| choice == selected))
         .children(
@@ -68,15 +69,15 @@ pub(crate) fn filter_radios<T: Copy + PartialEq + 'static>(
         .on_change(move |&index, window, cx| on_change(&choices[index], window, cx))
 }
 
-pub(crate) fn radios_by_id<V: 'static, R: Into<Radio>>(
+pub(crate) fn radios_by_id<V: 'static, R: Into<Choice>>(
     id: &'static str,
     choices: impl IntoIterator<Item = (Uuid, R)>,
     selected: Option<Uuid>,
     on_select: fn(&mut V, Uuid, &mut Window, &mut Context<V>),
     cx: &Context<V>,
-) -> RadioGroup {
+) -> ChoiceGroup {
     let (ids, radios): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
-    RadioGroup::horizontal(id)
+    ChoiceGroup::new(id)
         .flex_none()
         .max_w_full()
         .selected_index(ids.iter().position(|&id| Some(id) == selected))
@@ -106,6 +107,9 @@ pub(crate) fn panel_toggle(
     let mut toggle = Toggle::new(id)
         .outline()
         .checked(open)
+        .h(px(CONTROL_HEIGHT))
+        .text_control()
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
         .tooltip(label.clone());
     if let Some(icon) = icon {
         toggle = toggle.icon(icon).gap_1();

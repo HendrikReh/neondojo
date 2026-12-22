@@ -7,6 +7,7 @@
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::filter_chips::AppliedFilterChips;
 use crate::ui::icons::ActionIconName;
 use crate::ui::pagination::NumberedSearchPagination;
@@ -24,7 +25,6 @@ use gpui_kit::{
     component::{
         IndexPath, Size,
         input::{Input, InputState},
-        radio::RadioGroup,
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
     },
@@ -777,7 +777,7 @@ impl LibraryWorkspace {
             (Some(AnnotationKind::Match), "matches"),
             (Some(AnnotationKind::Position), "positions"),
         ];
-        let kind_row = RadioGroup::horizontal("library-notes-kind-group")
+        let kind_row = ChoiceGroup::new("library-notes-kind-group")
             .flex_none()
             .selected_index(kinds.iter().position(|(kind, _)| *kind == notes.kind))
             .children(

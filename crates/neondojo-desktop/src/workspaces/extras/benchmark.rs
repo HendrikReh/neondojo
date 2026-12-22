@@ -15,6 +15,7 @@ use crate::i18n::{
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
@@ -27,11 +28,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt,
     Window,
     base::StyledExt,
-    component::{
-        Disableable,
-        checkbox::Checkbox,
-        radio::{Radio, RadioGroup},
-    },
+    component::{Disableable, checkbox::Checkbox},
     div, list,
     prelude::FluentBuilder,
     px,
@@ -916,7 +913,7 @@ impl BenchmarkWorkspace {
                 .map(|eng| (eng.id.clone(), eng.name.clone(), eng.available))
                 .collect()
         };
-        let engine_row = RadioGroup::horizontal("benchmark-engine-group")
+        let engine_row = ChoiceGroup::new("benchmark-engine-group")
             .flex_none()
             .selected_index(engines.iter().position(|(id, _, _)| id == &self.engine_id))
             .children(engines.iter().map(|(_, name, available)| {
@@ -928,7 +925,7 @@ impl BenchmarkWorkspace {
                         I18n::t(locale, "engine-match", "unavailable")
                     )
                 };
-                Radio::from(label).disabled(!available)
+                Choice::from(label).disabled(!available)
             }))
             .disabled(self.starting.is_some())
             .on_change(cx.listener(move |ws, &index: &usize, _, cx| {
@@ -965,11 +962,11 @@ impl BenchmarkWorkspace {
         let controls =
             if play {
                 let all_play = benchmark_depths("play");
-                let ply_bar = RadioGroup::horizontal("benchmark-play-depth-group")
+                let ply_bar = ChoiceGroup::new("benchmark-play-depth-group")
                     .flex_none()
                     .selected_index(all_play.iter().position(|&ply| selected_play == Some(ply)))
                     .children(all_play.iter().map(|&ply| {
-                        Radio::from(format_ply(locale, ply as u32))
+                        Choice::from(format_ply(locale, ply as u32))
                             .disabled(!supported_play.contains(&ply))
                     }))
                     .disabled(self.starting.is_some())

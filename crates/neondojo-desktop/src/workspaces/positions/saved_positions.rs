@@ -32,6 +32,7 @@ use crate::shell::{AppNotice, AppNoticeText};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::choice::ChoiceGroup;
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
@@ -47,7 +48,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
-    component::{Disableable, checkbox::Checkbox, radio::RadioGroup, switch::Switch},
+    component::{Disableable, checkbox::Checkbox, switch::Switch},
     div,
     prelude::FluentBuilder,
     px,
@@ -1888,7 +1889,7 @@ impl SavedPositionsView {
         let search_row = div()
             .h_flex()
             .flex_wrap()
-            .items_center()
+            .items_end()
             .gap(px(8.0))
             .child(
                 div()
@@ -2060,7 +2061,7 @@ impl SavedPositionsView {
             );
 
             let crawford_choices = [(None, "any"), (Some(true), "yes"), (Some(false), "no")];
-            let crawford_row = RadioGroup::horizontal("sf-crawford-group")
+            let crawford_row = ChoiceGroup::new("sf-crawford-group")
                 .flex_none()
                 .selected_index(
                     crawford_choices
@@ -2099,7 +2100,7 @@ impl SavedPositionsView {
                         ))
                         .child(field_box(
                             pb("score"),
-                            RadioGroup::horizontal("sf-score-mode-group")
+                            ChoiceGroup::new("sf-score-mode-group")
                                 .flex_none()
                                 .selected_index(Some(usize::from(self.score_mode_away)))
                                 .child(pb("scoreModeRaw"))
@@ -2165,7 +2166,7 @@ impl SavedPositionsView {
                 (Some(PositionAnalysisState::Ready), "ready"),
                 (Some(PositionAnalysisState::Missing), "missing"),
             ];
-            let analysis_row = RadioGroup::horizontal("sf-analysis-group")
+            let analysis_row = ChoiceGroup::new("sf-analysis-group")
                 .flex_none()
                 .selected_index(
                     analysis_choices
@@ -3054,10 +3055,10 @@ impl SavedPositionsView {
         }
         if let Some(ne) = &hit.native_error {
             let sev = SeverityStyle::resolve(ne.severity, &p);
+            let engine = crate::review::clean_engine_label(&ne.engine);
             let prov = match ne.plies {
                 Some(pl) => format!(
-                    "{} · {}",
-                    ne.engine,
+                    "{engine} · {}",
                     I18n::format(
                         locale,
                         "position-browser",
@@ -3065,10 +3066,10 @@ impl SavedPositionsView {
                         &[("plies", Param::from(i64::from(pl)))],
                     )
                 ),
-                None => ne.depth.as_ref().map_or_else(
-                    || ne.engine.clone(),
-                    |depth| format!("{} · {depth}", ne.engine),
-                ),
+                None => ne
+                    .depth
+                    .as_ref()
+                    .map_or_else(|| engine.clone(), |depth| format!("{engine} · {depth}")),
             };
             stats = stats.child(
                 div()

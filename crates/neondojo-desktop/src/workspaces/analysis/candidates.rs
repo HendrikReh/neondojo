@@ -27,6 +27,7 @@ use crate::theme::{
 };
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::table::{
@@ -38,11 +39,7 @@ use gpui_kit::{
     App, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::{
-        WindowExt,
-        radio::{Radio, RadioGroup},
-        tooltip::Tooltip,
-    },
+    component::{WindowExt, tooltip::Tooltip},
     div,
     prelude::FluentBuilder,
     px, relative,
@@ -476,48 +473,24 @@ fn render_candidates_subtab(
                 .items_center()
                 .gap(px(4.0))
                 .when(can_toggle_unit, |el| {
-                    let on_emg = on_unit.clone();
-                    let on_mwc = on_unit.clone();
+                    let on_unit = on_unit.clone();
+                    let units = [
+                        (EquityDisplayMode::Emg, "EMG", "emgHint"),
+                        (EquityDisplayMode::Mwc, "MWC", "mwcHint"),
+                    ];
                     el.child(
-                        div()
-                            .id("candidates-unit-toggle")
-                            .test_support()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(2.0))
-                            .child(
-                                ActionButton::new("candidates-unit-emg")
-                                    .label("EMG")
-                                    .tooltip(I18n::t(locale, "candidate", "emgHint"))
-                                    .active(display_mode == EquityDisplayMode::Emg)
-                                    .palette(p)
-                                    .on_click(move |_, w, cx| {
-                                        on_emg(EquityDisplayMode::Emg, w, cx)
-                                    }),
+                        ChoiceGroup::new("candidates-unit-toggle")
+                            .selected_index(
+                                units.iter().position(|&(mode, ..)| mode == display_mode),
                             )
-                            .child(
-                                ActionButton::new("candidates-unit-mwc")
-                                    .label("MWC")
-                                    .tooltip(I18n::t(locale, "candidate", "mwcHint"))
-                                    .active(display_mode == EquityDisplayMode::Mwc)
-                                    .palette(p)
-                                    .on_click(move |_, w, cx| {
-                                        on_mwc(EquityDisplayMode::Mwc, w, cx)
-                                    }),
-                            ),
+                            .children(units.map(|(_, label, hint)| {
+                                Choice::new(label).tooltip(I18n::t(locale, "candidate", hint))
+                            }))
+                            .on_change(move |&index, w, cx| on_unit(units[index].0, w, cx)),
                     )
                 })
                 .when(!candidates.is_empty(), |el| {
-                    let hover_cb = on_hover_toggle.clone();
-                    el.child(
-                        ActionButton::new("candidates-hover-preview-btn")
-                            .label(I18n::t(locale, "candidate", "hoverPreview"))
-                            .tooltip(I18n::t(locale, "candidate", "hoverPreviewHint"))
-                            .active(hover_enabled)
-                            .palette(p)
-                            .on_click(move |_, w, cx| hover_cb(!hover_enabled, w, cx)),
-                    )
-                    .child(checker_rollout_button(props, pos, candidates, locale))
+                    el.child(checker_rollout_button(props, pos, candidates, locale))
                 })
                 .when_some(
                     card_action.filter(|_| !candidates.is_empty()),
@@ -623,17 +596,26 @@ fn render_candidates_subtab(
                     .child(
                         ActionButton::new("candidate-probabilities")
                             .palette(p)
-                            .active(props.panel.detailed)
+                            .toggle(props.panel.detailed)
                             .label(I18n::t(locale, "candidate", "probabilities"))
                             .on_click(cx.listener(|ws, _, _, cx| {
                                 ws.candidate_panel.detailed = !ws.candidate_panel.detailed;
                                 cx.notify();
                             })),
                     )
+                    .child(
+                        ActionButton::new("candidates-hover-preview-btn")
+                            .label(I18n::t(locale, "candidate", "hoverPreview"))
+                            .tooltip(I18n::t(locale, "candidate", "hoverPreviewHint"))
+                            .toggle(hover_enabled)
+                            .palette(p)
+                            .on_click(move |_, w, cx| on_hover_toggle(!hover_enabled, w, cx)),
+                    )
                     .when(candidates.len() > 5, |el| {
                         el.child(
                             ActionButton::new("candidate-more")
                                 .palette(p)
+                                .ghost()
                                 .label(format!(
                                     "{} · {}",
                                     I18n::t(
@@ -2515,26 +2497,23 @@ fn render_dice_matrix(
     } else {
         DiceMetric::Equity
     };
-    let selectors = div().h_flex().flex_wrap().gap(px(4.)).children(
-        metrics
-            .into_iter()
-            .filter(|(mode, _)| available(*mode))
-            .map(|(mode, label)| {
-                ActionButton::new(SharedString::from(format!("dice-metric-{}", mode as u8)))
-                    .label(label)
-                    .tooltip(if mode == DiceMetric::Percentile {
-                        I18n::t(locale, "candidate", "rollPercentile")
-                    } else {
-                        label
-                    })
-                    .active(metric == mode)
-                    .palette(p)
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.candidate_panel.dice_metric = mode;
-                        cx.notify();
-                    }))
-            }),
-    );
+    let shown: Vec<_> = metrics
+        .into_iter()
+        .filter(|(mode, _)| available(*mode))
+        .collect();
+    let selectors = ChoiceGroup::new("dice-metric")
+        .selected_index(shown.iter().position(|&(mode, _)| mode == metric))
+        .children(shown.iter().map(|&(mode, label)| {
+            if mode == DiceMetric::Percentile {
+                Choice::new(label).tooltip(I18n::t(locale, "candidate", "rollPercentile"))
+            } else {
+                Choice::new(label)
+            }
+        }))
+        .on_change(cx.listener(move |ws, &index: &usize, _, cx| {
+            ws.candidate_panel.dice_metric = shown[index].0;
+            cx.notify();
+        }));
     let half_span = dice_heatmap_half_span(dist);
     let volatility = dice_equity_std_dev(dist);
     let extremes = dice_equity_extremes(dist);
@@ -2942,12 +2921,11 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
         .justify_between()
         .gap(px(8.0))
         .child(
-            RadioGroup::horizontal("observed-roll-scope")
+            ChoiceGroup::new("observed-roll-scope")
                 .flex_none()
                 .selected_index(Some(usize::from(!props.observed_rolls_game_only)))
                 .child(
-                    Radio::new("observed-scope-game")
-                        .label(I18n::t(locale, "app", "analysis.observedGame"))
+                    Choice::new(I18n::t(locale, "app", "analysis.observedGame"))
                         .disabled(!props.has_current_game),
                 )
                 .child(I18n::t(locale, "app", "analysis.observed"))
