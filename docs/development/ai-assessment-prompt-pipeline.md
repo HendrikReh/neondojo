@@ -229,6 +229,8 @@ cargo run --locked -p neondojo --bin neonjudge_eval -- \
   --out /tmp/neondojo_bm5_traces.json
 ```
 
+With `--max-repairs`, the local verifier sends a draft that contradicts the facts back to the model, up to twice. The draft with the fewest violations is exported; a repair that is no better is discarded, but its time and tokens still count. If a repair request fails, the best draft so far is kept and the failure is listed in `metadata.verifier_repair_errors`.
+
 #### `POST /api/experiments/import-traces` Payload Contract
 
 Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import Traces (.json)** button) uses the following top-level envelope:
@@ -244,7 +246,7 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 | `prompt_mode` | `"engine_grounded"` or `"position_only"` |
 | `board_rep` | `"neondojo_facts_v1_1"` |
 | `framing_mode` | `"item_default"` (default), `"contrast"`, `"single_best"`, or `"choose_move"` |
-| `metadata` | `{"neondojo_version": "3.0.0", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}` |
+| `metadata` | `{"neondojo_version": "3.0.0", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
 | `traces[]` | Per-item entries (`benchmark_item_id`, `xgid`, `sample_index`, `rendered_prompt_text`, `response_text`, `thinking_trace`, `latency_ms`, `tokens_per_sec`, `input_tokens`, `output_tokens`, `thinking_tokens`, `cost_usd`, `error_message`) |
 
 ### 4. QA Verification Checklist for Testers

@@ -7,7 +7,7 @@ pub use openai::{
     ANTHROPIC_BASE_URL, AssessmentProvider, DEFAULT_ANTHROPIC_MODEL,
     DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
     DEFAULT_REASONING_EFFORT, GenerationTelemetry, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
-    is_anthropic_url, is_loopback_url,
+    TextCompletion, is_anthropic_url, is_loopback_url,
 };
 pub use prompts::{
     AssessmentPrompt, AssessmentPrompts, BASE_SYSTEM_PROMPT, BASE_SYSTEM_PROMPT_VERSION,

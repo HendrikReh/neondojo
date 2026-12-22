@@ -8,7 +8,8 @@
 use crate::{
     explainer_verify::{FactViolation, build_repair_user_prompt, verify_explanation_facts},
     match_assessment::{
-        AssessmentProvider, BASE_SYSTEM_PROMPT_VERSION, GenerationTelemetry, compose_system_prompt,
+        AssessmentProvider, BASE_SYSTEM_PROMPT_VERSION, GenerationTelemetry, TextCompletion,
+        compose_system_prompt,
     },
     position_facts::{
         self, CanonicalPositionFacts, FACTS_SCHEMA_VERSION, GameContextFacts, MatchContextInput,
@@ -138,8 +139,11 @@ pub struct PositionExplainOutput {
     pub telemetry: GenerationTelemetry,
     pub error_message: Option<String>,
     pub initial_violations: Vec<FactViolation>,
+    /// Violations of `response_text`, the best draft.
     pub final_violations: Vec<FactViolation>,
     pub repair_attempts: usize,
+    /// Why the last repair request failed. `response_text` is still a usable draft.
+    pub repair_error: Option<String>,
 }
 
 /// Pure, deterministic prompt builder (Phases 2–4 of the NeonDojo prompt pipeline).
@@ -301,6 +305,7 @@ pub async fn explain_position(
 
 /// Render and execute a single-position checkerplay explanation with an optional
 /// deterministic local verify -> self-repair loop (`max_repairs` bounded to 0..=2).
+/// Returns the draft with the fewest violations.
 pub async fn explain_position_with_repair(
     provider: &AssessmentProvider,
     req: &PositionExplainRequest,
@@ -309,7 +314,7 @@ pub async fn explain_position_with_repair(
 ) -> Result<PositionExplainOutput> {
     let rendered = render_position_prompt(req)?;
     let max_repairs = max_repairs.min(2);
-    let mut done = match provider
+    let first = match provider
         .generate_text(&rendered.system_prompt, &rendered.user_prompt, max_tokens)
         .await
     {
@@ -323,51 +328,81 @@ pub async fn explain_position_with_repair(
                 initial_violations: Vec::new(),
                 final_violations: Vec::new(),
                 repair_attempts: 0,
+                repair_error: None,
             });
         }
     };
 
-    let initial_violations = verify_explanation_facts(&rendered.facts, req, &done.text);
-    let mut current_violations = initial_violations.clone();
-    let mut repair_attempts = 0usize;
+    let system_prompt = rendered.system_prompt.clone();
+    Ok(
+        repair_draft(rendered, req, first, max_repairs, async |user_prompt| {
+            provider
+                .generate_text(&system_prompt, &user_prompt, max_tokens)
+                .await
+        })
+        .await,
+    )
+}
 
-    while !current_violations.is_empty() && repair_attempts < max_repairs {
+/// Asks `generate` to repair the best draft so far until it has no violations or
+/// `max_repairs` is reached. A repair replaces the draft only when it has fewer
+/// violations. The telemetry totals cover every reply, including rejected ones.
+async fn repair_draft(
+    rendered: RenderedPositionPrompt,
+    req: &PositionExplainRequest,
+    first: TextCompletion,
+    max_repairs: usize,
+    mut generate: impl AsyncFnMut(String) -> Result<TextCompletion, String>,
+) -> PositionExplainOutput {
+    let TextCompletion {
+        mut text,
+        mut telemetry,
+    } = first;
+    let initial_violations = verify_explanation_facts(&rendered.facts, req, &text);
+    let mut violations = initial_violations.clone();
+    let mut repair_attempts = 0usize;
+    let mut repair_error = None;
+
+    while !violations.is_empty() && repair_attempts < max_repairs {
         repair_attempts += 1;
-        let repair_user = build_repair_user_prompt(&rendered, &done.text, &current_violations);
-        match provider
-            .generate_text(&rendered.system_prompt, &repair_user, max_tokens)
-            .await
+        let repaired = match generate(build_repair_user_prompt(&rendered, &text, &violations)).await
         {
-            Ok(repaired) => {
-                done.telemetry.latency_ms += repaired.telemetry.latency_ms;
-                done.telemetry.input_tokens += repaired.telemetry.input_tokens;
-                done.telemetry.output_tokens += repaired.telemetry.output_tokens;
-                done.telemetry.thinking_tokens += repaired.telemetry.thinking_tokens;
-                if repaired.telemetry.tokens_per_sec > 0.0 {
-                    done.telemetry.tokens_per_sec = repaired.telemetry.tokens_per_sec;
-                }
-                if repaired.telemetry.thinking_trace.is_some() {
-                    done.telemetry.thinking_trace = repaired.telemetry.thinking_trace;
-                }
-                done.text = repaired.text;
-                current_violations = verify_explanation_facts(&rendered.facts, req, &done.text);
-            }
-            Err(_) => {
-                // Keep best draft on repair transport error.
+            Ok(repaired) => repaired,
+            Err(err) => {
+                repair_error = Some(err);
                 break;
             }
+        };
+        telemetry.latency_ms += repaired.telemetry.latency_ms;
+        telemetry.input_tokens += repaired.telemetry.input_tokens;
+        telemetry.output_tokens += repaired.telemetry.output_tokens;
+        telemetry.thinking_tokens += repaired.telemetry.thinking_tokens;
+
+        let repaired_violations = verify_explanation_facts(&rendered.facts, req, &repaired.text);
+        // An empty reply counts as a single violation but is worse than any text.
+        if repaired.text.trim().is_empty() || repaired_violations.len() >= violations.len() {
+            continue;
         }
+        if repaired.telemetry.tokens_per_sec > 0.0 {
+            telemetry.tokens_per_sec = repaired.telemetry.tokens_per_sec;
+        }
+        if repaired.telemetry.thinking_trace.is_some() {
+            telemetry.thinking_trace = repaired.telemetry.thinking_trace;
+        }
+        text = repaired.text;
+        violations = repaired_violations;
     }
 
-    Ok(PositionExplainOutput {
+    PositionExplainOutput {
         rendered,
-        response_text: done.text,
-        telemetry: done.telemetry,
+        response_text: text,
+        telemetry,
         error_message: None,
         initial_violations,
-        final_violations: current_violations,
+        final_violations: violations,
         repair_attempts,
-    })
+        repair_error,
+    }
 }
 
 #[cfg(test)]
@@ -478,5 +513,97 @@ mod tests {
             "neondojo-checker-explainer-v4+facts-v1.2"
         );
         assert!(DEFAULT_EXPLAINER_PROMPT.contains("Reserve `X/Y` slash notation strictly"));
+    }
+    const CLEAN: &str = "Play 8/5 6/5 to make your five point.";
+    const ONE_VIOLATION: &str = "Make your five point.";
+    const TWO_VIOLATIONS: &str = "Make your five point. Wait, actually that is it.";
+
+    /// Runs the repair loop on scripted replies and returns the output and the repair prompts.
+    async fn run_repairs(
+        first: &str,
+        replies: &[Result<&str, &str>],
+    ) -> (PositionExplainOutput, Vec<String>) {
+        let reply = |text: &str| TextCompletion {
+            text: text.into(),
+            telemetry: GenerationTelemetry {
+                thinking_trace: Some(format!("thinking: {text}")),
+                latency_ms: 10,
+                output_tokens: 5,
+                ..Default::default()
+            },
+        };
+        let req = sample_request(
+            ExplainerPromptMode::EngineGrounded,
+            ExplainerFraming::SingleBest,
+        );
+        let rendered = render_position_prompt(&req).unwrap();
+        let mut prompts = Vec::new();
+        let mut replies = replies.iter();
+        let out = repair_draft(rendered, &req, reply(first), 2, async |prompt| {
+            prompts.push(prompt);
+            match replies.next().expect("no further repair expected") {
+                Ok(text) => Ok(reply(text)),
+                Err(err) => Err((*err).to_owned()),
+            }
+        })
+        .await;
+        (out, prompts)
+    }
+
+    #[tokio::test]
+    async fn a_worse_equal_or_empty_repair_does_not_replace_the_draft() {
+        for replies in [
+            [Ok(TWO_VIOLATIONS), Ok(TWO_VIOLATIONS)],
+            [Ok("Take the five point."), Ok("")],
+        ] {
+            let (out, prompts) = run_repairs(ONE_VIOLATION, &replies).await;
+            assert_eq!(out.response_text, ONE_VIOLATION);
+            assert_eq!(out.final_violations, out.initial_violations);
+            assert_eq!(out.final_violations.len(), 1);
+            assert_eq!((out.repair_attempts, out.repair_error), (2, None));
+            // The second request repairs the kept draft, not the rejected one.
+            assert_eq!(prompts[0], prompts[1]);
+            // Rejected replies still cost time and tokens.
+            assert_eq!(
+                (out.telemetry.latency_ms, out.telemetry.output_tokens),
+                (30, 15)
+            );
+            assert_eq!(
+                out.telemetry.thinking_trace,
+                Some(format!("thinking: {ONE_VIOLATION}"))
+            );
+        }
+
+        // One violation for an empty reply must not beat a draft with two.
+        let (out, _) = run_repairs(TWO_VIOLATIONS, &[Ok(""), Ok("")]).await;
+        assert_eq!(out.response_text, TWO_VIOLATIONS);
+        assert_eq!(out.final_violations.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn better_repairs_replace_the_draft_until_it_is_clean() {
+        let (out, prompts) = run_repairs(TWO_VIOLATIONS, &[Ok(ONE_VIOLATION), Ok(CLEAN)]).await;
+        assert_eq!(out.response_text, CLEAN);
+        assert_eq!(out.initial_violations.len(), 2);
+        assert!(out.final_violations.is_empty());
+        assert!(prompts[1].contains(ONE_VIOLATION));
+        assert_eq!(
+            out.telemetry.thinking_trace,
+            Some(format!("thinking: {CLEAN}"))
+        );
+
+        let (out, prompts) = run_repairs(CLEAN, &[]).await;
+        assert_eq!((out.repair_attempts, prompts.len()), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_failed_repair_keeps_the_draft_and_is_recorded() {
+        let (out, prompts) =
+            run_repairs(TWO_VIOLATIONS, &[Ok(ONE_VIOLATION), Err("timed out")]).await;
+        assert_eq!(out.response_text, ONE_VIOLATION);
+        assert_eq!(out.final_violations.len(), 1);
+        assert_eq!((out.repair_attempts, prompts.len()), (2, 2));
+        assert_eq!(out.repair_error.as_deref(), Some("timed out"));
+        assert_eq!(out.error_message, None, "the draft itself is usable");
     }
 }

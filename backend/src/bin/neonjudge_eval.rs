@@ -242,6 +242,7 @@ async fn main() -> Result<()> {
     let mut total_initial_flagged = 0usize;
     let mut total_repaired_clean = 0usize;
     let mut total_repair_calls = 0usize;
+    let mut repair_errors = Vec::new();
     let mut traces = Vec::with_capacity(total_items * cli.samples);
     for (idx, item) in manifest.items.iter().take(total_items).enumerate() {
         let req = item.to_explain_request(
@@ -261,7 +262,14 @@ async fn main() -> Result<()> {
                 }
             }
             total_repair_calls += out.repair_attempts;
-            let repair_note = if out.repair_attempts > 0 {
+            if let Some(err) = &out.repair_error {
+                repair_errors.push(serde_json::json!({
+                    "benchmark_item_id": item.benchmark_item_id,
+                    "sample_index": sample_index,
+                    "error": err,
+                }));
+            }
+            let mut repair_note = if out.repair_attempts > 0 {
                 format!(
                     " · repaired({}x: {}->{} viol)",
                     out.repair_attempts,
@@ -273,6 +281,9 @@ async fn main() -> Result<()> {
             } else {
                 String::new()
             };
+            if let Some(err) = &out.repair_error {
+                repair_note.push_str(&format!(" · repair failed: {err}"));
+            }
             let status = if let Some(err) = &out.error_message {
                 format!("ERR: {err}")
             } else {
@@ -303,8 +314,9 @@ async fn main() -> Result<()> {
 
     if cli.max_repairs > 0 {
         eprintln!(
-            "Local verifier summary: {total_initial_flagged}/{} initially flagged, {total_repaired_clean} repaired clean ({total_repair_calls} repair call(s)).",
-            traces.len()
+            "Local verifier summary: {total_initial_flagged}/{} initially flagged, {total_repaired_clean} repaired clean ({total_repair_calls} repair call(s), {} failed).",
+            traces.len(),
+            repair_errors.len()
         );
     }
 
@@ -335,6 +347,7 @@ async fn main() -> Result<()> {
             "verifier_repair_calls".into(),
             serde_json::json!(total_repair_calls),
         );
+        meta.insert("verifier_repair_errors".into(), repair_errors.into());
         if let Some(budget) = provider.thinking_budget() {
             meta.insert("thinking_budget".into(), serde_json::json!(budget));
         }
