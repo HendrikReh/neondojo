@@ -6,6 +6,43 @@
 
 use super::*;
 
+/// A button in a play dialog, wired to the workspace.
+fn action(
+    cx: &mut Context<PlayWorkspace>,
+    run: impl Fn(&mut PlayWorkspace, &mut Window, &mut Context<PlayWorkspace>) + 'static,
+) -> PlayVoidCallback {
+    let workspace = cx.weak_entity();
+    Rc::new(move |window, cx| {
+        let _ = workspace.update(cx, |ws, cx| run(ws, window, cx));
+    })
+}
+
+/// A choice in a play dialog, wired to the workspace.
+fn choice<T: 'static>(
+    cx: &mut Context<PlayWorkspace>,
+    run: impl Fn(&mut PlayWorkspace, T, &mut Context<PlayWorkspace>) + 'static,
+) -> PlayArgCallback<T> {
+    let workspace = cx.weak_entity();
+    Rc::new(move |value, _, cx| {
+        let _ = workspace.update(cx, |ws, cx| run(ws, value, cx));
+    })
+}
+
+/// Closes a dialog and its error, unless an action is still running.
+fn close_unless_locked(
+    cx: &mut Context<PlayWorkspace>,
+    close: impl Fn(&mut PlayWorkspace) + 'static,
+) -> PlayVoidCallback {
+    action(cx, move |ws, _, cx| {
+        if !ws.session_entity.read(cx).is_locked() {
+            close(ws);
+            ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
+            ws.push_stage_snapshot(cx);
+            cx.notify();
+        }
+    })
+}
+
 impl PlayWorkspace {
     pub(super) fn render_active_dialog(
         &mut self,
@@ -13,34 +50,53 @@ impl PlayWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let locale = current_locale(cx);
-        let session = self.session_entity.read(cx).snapshot();
-        let ui_busy = self.is_ui_busy(cx);
+        let props = self.active_dialog(p, window, cx)?;
+        let drag = Self::dialog_drag(cx);
+        Some(render_play_board_dialog(
+            props,
+            &self.dialog_state,
+            drag,
+            window,
+            cx,
+        ))
+    }
+
+    fn dialog_drag(cx: &mut Context<Self>) -> PlayBoardDialogDrag {
         let weak_drag_start = cx.weak_entity();
         let weak_drag_move = cx.weak_entity();
-        let weak_drag_end = cx.weak_entity();
-        let on_drag_start = Rc::new(move |pos, _win: &mut Window, cx: &mut App| {
-            let _ = weak_drag_start.update(cx, |ws, cx| {
-                ws.dialog_state.start_drag(pos);
-                cx.notify();
-            });
-        });
-        let on_drag_move = Rc::new(move |pos, dlg_size, win: &mut Window, cx: &mut App| {
-            let vp = win.viewport_size();
-            let vp_size = (vp.width.into(), vp.height.into());
-            let _ = weak_drag_move.update(cx, |ws, cx| {
-                if ws.dialog_state.update_drag(pos, dlg_size, vp_size) {
+        PlayBoardDialogDrag {
+            on_start: Rc::new(move |pos, _win: &mut Window, cx: &mut App| {
+                let _ = weak_drag_start.update(cx, |ws, cx| {
+                    ws.dialog_state.start_drag(pos);
                     cx.notify();
-                }
-            });
-        });
-        let on_drag_end = Rc::new(move |_win: &mut Window, cx: &mut App| {
-            let _ = weak_drag_end.update(cx, |ws, cx| {
+                });
+            }),
+            on_move: Rc::new(move |pos, dlg_size, win: &mut Window, cx: &mut App| {
+                let vp = win.viewport_size();
+                let vp_size = (vp.width.into(), vp.height.into());
+                let _ = weak_drag_move.update(cx, |ws, cx| {
+                    if ws.dialog_state.update_drag(pos, dlg_size, vp_size) {
+                        cx.notify();
+                    }
+                });
+            }),
+            on_end: action(cx, |ws, _, cx| {
                 if ws.dialog_state.end_drag() {
                     cx.notify();
                 }
-            });
-        });
+            }),
+        }
+    }
+
+    /// The dialog with the highest priority, if one is open.
+    fn active_dialog(
+        &mut self,
+        p: NeonPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PlayBoardDialogProps> {
+        let session = self.session_entity.read(cx).snapshot();
+        let ui_busy = self.is_ui_busy(cx);
 
         // 1. Setup dialog (non-modal; preserves empty-state focus exception!)
         if self.visible && self.setup_open {
@@ -56,285 +112,35 @@ impl PlayWorkspace {
                 window,
                 cx,
             );
-            let error_banner = self.render_error_banner(p, cx);
-            let weak = cx.weak_entity();
-            let cb = PlaySetupCallbacks {
-                on_opponent: {
-                    let w = weak.clone();
-                    Rc::new(move |opponent, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.opponent = opponent;
-                            ws.push_stage_snapshot(cx);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_manual_dice: {
-                    let w = weak.clone();
-                    Rc::new(move |manual, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.manual_dice = manual;
-                            cx.notify();
-                        });
-                    })
-                },
-                on_engine: {
-                    let w = weak.clone();
-                    Rc::new(move |eng, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_engine(eng, &ws.engines);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_strength: {
-                    let w = weak.clone();
-                    Rc::new(move |strength, _, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_strength(strength, &ws.engines);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_human_player: {
-                    let w = weak.clone();
-                    Rc::new(move |human, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.human_player_override = Some(human);
-                            ws.push_stage_snapshot(cx);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_match_length: {
-                    let w = weak.clone();
-                    Rc::new(move |len, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.match_length_override = Some(len);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_mode: {
-                    let w = weak.clone();
-                    Rc::new(move |mode, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.mode_override = Some(mode);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_auto_analysis: {
-                    let w = weak.clone();
-                    Rc::new(move |auto, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.training_auto_analysis_override = Some(auto);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_open_settings: {
-                    let w = weak.clone();
-                    Rc::new(move |_win, cx| {
-                        let _ = w.update(cx, |_ws, cx| {
-                            cx.emit(WorkspaceEvent::OpenSettings {
-                                category: SettingsCategory::Play,
-                            });
-                        });
-                    })
-                },
-                on_submit: {
-                    let w = weak.clone();
-                    Rc::new(move |win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.start_setup_match(win, cx);
-                        });
-                    })
-                },
-                on_resume: {
-                    let w = weak.clone();
-                    Rc::new(move |win, cx| {
-                        let _ = w.update(cx, |ws, cx| ws.resume_match(win, cx));
-                    })
-                },
-                on_open_paused_matches: {
-                    let w = weak.clone();
-                    Rc::new(move |_win, cx| {
-                        let _ = w.update(cx, |_, cx| {
-                            cx.emit(WorkspaceEvent::OpenLibraryDatabase {
-                                database_id: PAUSED_MATCHES_DATABASE_ID,
-                            });
-                        });
-                    })
-                },
-            };
-
-            let (body, footer) = render_play_setup_form(
-                &self.setup_choices,
-                &self.setup_name_input,
-                &self.setup_opponent_name_input,
-                &self.engines,
-                session.as_deref(),
-                error_banner,
-                ui_busy,
-                p,
-                cb,
-                window.viewport_size().width >= px(880.0),
-                cx,
-            );
-            let footer = if session.is_some() {
-                div()
-                    .v_flex()
-                    .gap(px(6.))
-                    .child(self.rematch_buttons(ui_busy, p, cx))
-                    .child(footer)
-                    .into_any_element()
-            } else {
-                footer
-            };
-            let on_close = {
-                let w = weak;
-                Rc::new(move |_win: &mut Window, cx: &mut App| {
-                    let _ = w.update(cx, |ws, cx| {
-                        if !ws.session_entity.read(cx).is_locked() {
-                            ws.setup_open = false;
-                            ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
-                            ws.push_stage_snapshot(cx);
-                            cx.notify();
-                        }
-                    });
-                })
-            };
-            return Some(render_play_board_dialog(
-                PlayBoardDialogProps {
-                    id: "play-setup-dialog".into(),
-                    heading: SharedString::from(I18n::t(locale, "play", "newMatch")),
-                    width_px: 960.0,
-                    max_height_px: 760.0,
-                    footer: Some(footer),
-                    modal_backdrop: None,
-                    dismissible: true,
-                    busy: ui_busy,
-                    palette: p,
-                },
-                &self.dialog_state,
-                body,
-                Some(on_close),
-                on_drag_start,
-                on_drag_move,
-                on_drag_end,
-                window,
-                cx,
-            ));
+            return Some(self.setup_dialog(session.as_deref(), ui_busy, p, window, cx));
         }
 
         let session = session?;
         let white_name = self.player_name(Some(&session), 0, cx);
         let black_name = self.player_name(Some(&session), 1, cx);
-        let can_forfeit = session.match_length > 0
-            && !session.paused
-            && !matches!(session.phase, PlayPhase::MatchOver);
+        let shown = PlayDialogMatch {
+            session: &session,
+            white_name: &white_name,
+            black_name: &black_name,
+            busy: ui_busy,
+            can_forfeit: session.match_length > 0
+                && !session.paused
+                && !matches!(session.phase, PlayPhase::MatchOver),
+            palette: p,
+        };
 
         // 2. Forfeit confirmation (stacks above other dialogs when opened)
-        if self.forfeit_open && can_forfeit {
+        if self.forfeit_open && shown.can_forfeit {
             self.dialog_state
                 .sync_dialog_key(Some("forfeit"), true, true, window, cx);
-            let err = self.render_error_banner(p, cx);
-            let w1 = cx.weak_entity();
-            let w2 = cx.weak_entity();
-            let close_cb = Rc::new(move |_win: &mut Window, cx: &mut App| {
-                let _ = w1.update(cx, |ws, cx| {
-                    if !ws.session_entity.read(cx).is_locked() {
-                        ws.forfeit_open = false;
-                        ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
-                        ws.push_stage_snapshot(cx);
-                        cx.notify();
-                    }
-                });
-            });
-            let body = render_forfeit_dialog_body(
-                ui_busy,
-                err,
-                p,
-                close_cb.clone(),
-                Rc::new(move |win, cx| {
-                    let _ = w2.update(cx, |ws, cx| {
-                        ws.dispatch_action(PlayActionKind::ForfeitMatch, None, None, None, win, cx);
-                    });
-                }),
-                cx,
-            );
-            return Some(render_play_board_dialog(
-                PlayBoardDialogProps {
-                    id: "play-forfeit-dialog".into(),
-                    heading: SharedString::from(I18n::t(locale, "play-resign", "forfeitMatch")),
-                    width_px: 440.0,
-                    max_height_px: 420.0,
-                    footer: None,
-                    modal_backdrop: Some(p.overlay),
-                    dismissible: true,
-                    busy: ui_busy,
-                    palette: p,
-                },
-                &self.dialog_state,
-                body,
-                Some(close_cb),
-                on_drag_start,
-                on_drag_move,
-                on_drag_end,
-                window,
-                cx,
-            ));
+            return Some(self.forfeit_dialog(shown, cx));
         }
 
         // 3. Pause unsaved-draft warning dialog
         if self.pause_warning_open {
             self.dialog_state
                 .sync_dialog_key(Some("pause-warning"), true, true, window, cx);
-            let err = self.render_error_banner(p, cx);
-            let w1 = cx.weak_entity();
-            let w2 = cx.weak_entity();
-            let close_cb = Rc::new(move |_win: &mut Window, cx: &mut App| {
-                let _ = w1.update(cx, |ws, cx| {
-                    if !ws.session_entity.read(cx).is_locked() {
-                        ws.pause_warning_open = false;
-                        ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
-                        ws.push_stage_snapshot(cx);
-                        cx.notify();
-                    }
-                });
-            });
-            let body = render_pause_warning_body(
-                ui_busy,
-                err,
-                p,
-                close_cb.clone(),
-                Rc::new(move |win, cx| {
-                    let _ = w2.update(cx, |ws, cx| ws.pause_match(win, cx));
-                }),
-                cx,
-            );
-            return Some(render_play_board_dialog(
-                PlayBoardDialogProps {
-                    id: "play-pause-dialog".into(),
-                    heading: SharedString::from(I18n::t(locale, "play", "pauseMatch")),
-                    width_px: 430.0,
-                    max_height_px: 360.0,
-                    footer: None,
-                    modal_backdrop: Some(p.overlay),
-                    dismissible: true,
-                    busy: ui_busy,
-                    palette: p,
-                },
-                &self.dialog_state,
-                body,
-                Some(close_cb),
-                on_drag_start,
-                on_drag_move,
-                on_drag_end,
-                window,
-                cx,
-            ));
+            return Some(self.pause_warning_dialog(shown, cx));
         }
 
         // 4. Learning review modal
@@ -343,104 +149,14 @@ impl PlayWorkspace {
         {
             self.dialog_state
                 .sync_dialog_key(Some("learning-review"), true, true, window, cx);
-            let w1 = cx.weak_entity();
-            let w2 = cx.weak_entity();
-            let close_cb = Rc::new(move |_win: &mut Window, cx: &mut App| {
-                let _ = w1.update(cx, |ws, cx| {
-                    ws.learning_review_open = false;
-                    cx.notify();
-                });
-            });
-            let body = render_learning_review_body(
-                &session,
-                review,
-                self.debrief(&session, p, cx),
-                p,
-                Rc::new(move |mid, _win, cx| {
-                    let _ = w2.update(cx, |_ws, cx| {
-                        cx.emit(WorkspaceEvent::OpenStudyReport { match_id: mid });
-                    });
-                }),
-                cx,
-            );
-            return Some(render_play_board_dialog(
-                PlayBoardDialogProps {
-                    id: "play-learning-review-dialog".into(),
-                    heading: SharedString::from(I18n::t(locale, "play-mode", "review")),
-                    width_px: 620.0,
-                    max_height_px: 640.0,
-                    footer: None,
-                    modal_backdrop: Some(p.overlay),
-                    dismissible: true,
-                    busy: ui_busy,
-                    palette: p,
-                },
-                &self.dialog_state,
-                body,
-                Some(close_cb),
-                on_drag_start,
-                on_drag_move,
-                on_drag_end,
-                window,
-                cx,
-            ));
+            return Some(self.learning_review_dialog(shown, review, cx));
         }
 
         // 5. Coach Details modal (opened from inline PlayCoachToolbar)
         if self.coach_details_open && self.coach_decision(Some(&session), cx).is_some() {
             self.dialog_state
                 .sync_dialog_key(Some("coach-details"), true, true, window, cx);
-            let err = self.render_error_banner(p, cx);
-            let fb_cb = self.build_feedback_callbacks(cx);
-            let w1 = cx.weak_entity();
-            let close_cb = Rc::new(move |_win: &mut Window, cx: &mut App| {
-                let _ = w1.update(cx, |ws, cx| {
-                    ws.coach_details_open = false;
-                    cx.notify();
-                });
-            });
-            let preview_opt = has_play_move_preview(&session).then_some(&self.preview_board);
-            let body = div()
-                .v_flex()
-                .gap(px(10.0))
-                .when_some(err, |this, e| this.child(e))
-                .when_some(
-                    render_feedback_body(
-                        &session,
-                        &white_name,
-                        &black_name,
-                        ui_busy,
-                        self.selected_candidate,
-                        self.preview_mode,
-                        preview_opt,
-                        p,
-                        fb_cb,
-                        cx,
-                    ),
-                    |this, panel| this.child(panel),
-                )
-                .into_any_element();
-            return Some(render_play_board_dialog(
-                PlayBoardDialogProps {
-                    id: "play-coach-details-dialog".into(),
-                    heading: SharedString::from(I18n::t(locale, "play-mode", "details")),
-                    width_px: if preview_opt.is_some() { 700.0 } else { 540.0 },
-                    max_height_px: 720.0,
-                    footer: None,
-                    modal_backdrop: Some(p.overlay),
-                    dismissible: true,
-                    busy: ui_busy,
-                    palette: p,
-                },
-                &self.dialog_state,
-                body,
-                Some(close_cb),
-                on_drag_start,
-                on_drag_move,
-                on_drag_end,
-                window,
-                cx,
-            ));
+            return Some(self.coach_details_dialog(shown, cx));
         }
 
         // 6. Authoritative `playInterruption` stack
@@ -461,486 +177,550 @@ impl PlayWorkspace {
         self.dialog_state
             .sync_dialog_key(Some(key), true, true, window, cx);
 
+        Some(match interruption {
+            PlayInterruption::Resign => self.resign_dialog(shown, cx),
+            PlayInterruption::Hint => self.hint_dialog(shown, cx),
+            PlayInterruption::Cube => self.cube_dialog(shown, cx),
+            PlayInterruption::Feedback => self.feedback_dialog(shown, cx),
+            PlayInterruption::GameOver | PlayInterruption::MatchOver => {
+                self.result_dialog(shown, interruption, cx)
+            }
+        })
+    }
+
+    fn setup_dialog(
+        &self,
+        session: Option<&PlaySession>,
+        ui_busy: bool,
+        p: NeonPalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let error_banner = self.render_error_banner(p, cx);
+        let callbacks = Self::setup_callbacks(cx);
+        let (body, footer) = render_play_setup_form(
+            PlaySetupForm {
+                choices: &self.setup_choices,
+                name_input: &self.setup_name_input,
+                opponent_name_input: &self.setup_opponent_name_input,
+                engines: &self.engines,
+                session,
+                busy: ui_busy,
+                palette: p,
+                wide: window.viewport_size().width >= px(880.0),
+            },
+            error_banner,
+            callbacks,
+            cx,
+        );
+        let footer = if session.is_some() {
+            div()
+                .v_flex()
+                .gap(px(6.))
+                .child(self.rematch_buttons(ui_busy, p, cx))
+                .child(footer)
+                .into_any_element()
+        } else {
+            footer
+        };
+        PlayBoardDialogProps {
+            id: "play-setup-dialog".into(),
+            heading: SharedString::from(I18n::t(current_locale(cx), "play", "newMatch")),
+            width_px: 960.0,
+            max_height_px: 760.0,
+            body,
+            footer: Some(footer),
+            modal_backdrop: None,
+            on_close: Some(close_unless_locked(cx, |ws| ws.setup_open = false)),
+            busy: ui_busy,
+            palette: p,
+        }
+    }
+
+    fn setup_callbacks(cx: &mut Context<Self>) -> PlaySetupCallbacks {
+        PlaySetupCallbacks {
+            on_opponent: choice(cx, |ws, opponent, cx| {
+                ws.setup_choices.opponent = opponent;
+                ws.push_stage_snapshot(cx);
+                cx.notify();
+            }),
+            on_manual_dice: choice(cx, |ws, manual, cx| {
+                ws.setup_choices.manual_dice = manual;
+                cx.notify();
+            }),
+            on_engine: choice(cx, |ws, eng, cx| {
+                ws.setup_choices.select_engine(eng, &ws.engines);
+                cx.notify();
+            }),
+            on_strength: choice(cx, |ws, strength, cx| {
+                ws.setup_choices.select_strength(strength, &ws.engines);
+                cx.notify();
+            }),
+            on_human_player: choice(cx, |ws, human, cx| {
+                ws.setup_choices.human_player_override = Some(human);
+                ws.push_stage_snapshot(cx);
+                cx.notify();
+            }),
+            on_match_length: choice(cx, |ws, len, cx| {
+                ws.setup_choices.match_length_override = Some(len);
+                cx.notify();
+            }),
+            on_mode: choice(cx, |ws, mode, cx| {
+                ws.setup_choices.mode_override = Some(mode);
+                cx.notify();
+            }),
+            on_auto_analysis: choice(cx, |ws, auto, cx| {
+                ws.setup_choices.training_auto_analysis_override = Some(auto);
+                cx.notify();
+            }),
+            on_open_settings: action(cx, |_, _, cx| {
+                cx.emit(WorkspaceEvent::OpenSettings {
+                    category: SettingsCategory::Play,
+                });
+            }),
+            on_submit: action(cx, Self::start_setup_match),
+            on_resume: action(cx, Self::resume_match),
+            on_open_paused_matches: action(cx, |_, _, cx| {
+                cx.emit(WorkspaceEvent::OpenLibraryDatabase {
+                    database_id: PAUSED_MATCHES_DATABASE_ID,
+                });
+            }),
+        }
+    }
+
+    fn forfeit_dialog(
+        &self,
+        shown: PlayDialogMatch,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let p = shown.palette;
+        let err = self.render_error_banner(p, cx);
+        let on_close = close_unless_locked(cx, |ws| ws.forfeit_open = false);
+        let on_forfeit = action(cx, |ws, win, cx| {
+            ws.dispatch_action(PlayActionKind::ForfeitMatch, None, None, None, win, cx);
+        });
+        let body = render_forfeit_dialog_body(shown.busy, err, p, on_close.clone(), on_forfeit, cx);
+        PlayBoardDialogProps {
+            id: "play-forfeit-dialog".into(),
+            heading: SharedString::from(I18n::t(current_locale(cx), "play-resign", "forfeitMatch")),
+            width_px: 440.0,
+            max_height_px: 420.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: Some(on_close),
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    fn pause_warning_dialog(
+        &self,
+        shown: PlayDialogMatch,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let p = shown.palette;
+        let err = self.render_error_banner(p, cx);
+        let on_close = close_unless_locked(cx, |ws| ws.pause_warning_open = false);
+        let on_pause = action(cx, Self::pause_match);
+        let body = render_pause_warning_body(shown.busy, err, p, on_close.clone(), on_pause, cx);
+        PlayBoardDialogProps {
+            id: "play-pause-dialog".into(),
+            heading: SharedString::from(I18n::t(current_locale(cx), "play", "pauseMatch")),
+            width_px: 430.0,
+            max_height_px: 360.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: Some(on_close),
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    fn learning_review_dialog(
+        &self,
+        shown: PlayDialogMatch,
+        review: &PlayReview,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let p = shown.palette;
+        let debrief = self.debrief(shown.session, p, cx);
+        let on_open_study_report = choice(cx, |_, match_id, cx| {
+            cx.emit(WorkspaceEvent::OpenStudyReport { match_id });
+        });
+        let body = render_learning_review_body(
+            shown.session,
+            review,
+            debrief,
+            p,
+            on_open_study_report,
+            cx,
+        );
+        PlayBoardDialogProps {
+            id: "play-learning-review-dialog".into(),
+            heading: SharedString::from(I18n::t(current_locale(cx), "play-mode", "review")),
+            width_px: 620.0,
+            max_height_px: 640.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: Some(action(cx, |ws, _, cx| {
+                ws.learning_review_open = false;
+                cx.notify();
+            })),
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    /// The chosen candidate play, shown on `board` where the dialog has one.
+    fn candidate_preview<'a>(&self, board: Option<&'a Entity<BoardView>>) -> CandidatePreview<'a> {
+        CandidatePreview {
+            selected: self.selected_candidate,
+            mode: self.preview_mode,
+            board,
+        }
+    }
+
+    fn feedback_panel(
+        &self,
+        shown: PlayDialogMatch,
+        board: Option<&Entity<BoardView>>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let callbacks = self.build_feedback_callbacks(cx);
+        render_feedback_body(shown, self.candidate_preview(board), callbacks, cx)
+    }
+
+    fn coach_details_dialog(
+        &self,
+        shown: PlayDialogMatch,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let p = shown.palette;
+        let err = self.render_error_banner(p, cx);
+        let preview_opt = has_play_move_preview(shown.session).then_some(&self.preview_board);
+        let body = div()
+            .v_flex()
+            .gap(px(10.0))
+            .when_some(err, |this, e| this.child(e))
+            .when_some(
+                self.feedback_panel(shown, preview_opt, cx),
+                |this, panel| this.child(panel),
+            )
+            .into_any_element();
+        PlayBoardDialogProps {
+            id: "play-coach-details-dialog".into(),
+            heading: SharedString::from(I18n::t(current_locale(cx), "play-mode", "details")),
+            width_px: if preview_opt.is_some() { 700.0 } else { 540.0 },
+            max_height_px: 720.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: Some(action(cx, |ws, _, cx| {
+                ws.coach_details_open = false;
+                cx.notify();
+            })),
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    fn resign_dialog(
+        &self,
+        shown: PlayDialogMatch,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let p = shown.palette;
         let err_banner = self.render_error_banner(p, cx);
         let resignation_declined = self
             .session_entity
             .read(cx)
             .error()
             .is_some_and(|e| e.resignation_declined);
-        let fb = play_feedback_state(Some(&session));
-
-        match interruption {
-            PlayInterruption::Resign => {
-                let w_lvl = cx.weak_entity();
-                let w_ok = cx.weak_entity();
-                let w_forfeit = cx.weak_entity();
-                let w_close = cx.weak_entity();
-                let close_cb = Rc::new(move |_win: &mut Window, cx: &mut App| {
-                    let _ = w_close.update(cx, |ws, cx| {
-                        if !ws.session_entity.read(cx).is_locked() {
-                            ws.resign_open = false;
-                            ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
-                            ws.push_stage_snapshot(cx);
-                            cx.notify();
-                        }
-                    });
+        let on_close = close_unless_locked(cx, |ws| ws.resign_open = false);
+        let confirm = cx.weak_entity();
+        let callbacks = PlayResignCallbacks {
+            on_select_level: choice(cx, |ws, level, cx| {
+                ws.resign_level = level;
+                cx.notify();
+            }),
+            on_confirm: Rc::new(move |level, win, cx| {
+                let _ = confirm.update(cx, |ws, cx| {
+                    ws.dispatch_action(
+                        PlayActionKind::Resign,
+                        None,
+                        None,
+                        Some(level.as_i32()),
+                        win,
+                        cx,
+                    );
                 });
-                let body = render_resign_dialog_body(
-                    &session,
-                    &white_name,
-                    &black_name,
-                    self.resign_level,
-                    ui_busy,
-                    can_forfeit,
-                    resignation_declined,
-                    err_banner,
-                    p,
-                    Rc::new(move |lvl, _win, cx| {
-                        let _ = w_lvl.update(cx, |ws, cx| {
-                            ws.resign_level = lvl;
-                            cx.notify();
-                        });
-                    }),
-                    Rc::new(move |lvl, win, cx| {
-                        let _ = w_ok.update(cx, |ws, cx| {
-                            ws.dispatch_action(
-                                PlayActionKind::Resign,
-                                None,
-                                None,
-                                Some(lvl.as_i32()),
-                                win,
-                                cx,
-                            );
-                        });
-                    }),
-                    Rc::new(move |_win, cx| {
-                        let _ = w_forfeit.update(cx, |ws, cx| {
-                            ws.resign_open = false;
-                            ws.forfeit_open = true;
-                            ws.push_stage_snapshot(cx);
-                            cx.notify();
-                        });
-                    }),
-                    close_cb.clone(),
-                    cx,
-                );
-                let resign_heading = if session.is_human_vs_human() {
-                    let resigner = if session.position.player == 0 {
-                        &white_name
-                    } else {
-                        &black_name
-                    };
-                    format!("{resigner} · {}", I18n::t(locale, "play-resign", "heading"))
-                } else {
-                    I18n::t(locale, "play-resign", "heading").to_string()
-                };
-                Some(render_play_board_dialog(
-                    PlayBoardDialogProps {
-                        id: "play-resign-dialog".into(),
-                        heading: SharedString::from(resign_heading),
-                        width_px: 520.0,
-                        max_height_px: 580.0,
-                        footer: None,
-                        modal_backdrop: Some(p.overlay),
-                        dismissible: true,
-                        busy: ui_busy,
-                        palette: p,
-                    },
-                    &self.dialog_state,
-                    body,
-                    Some(close_cb),
-                    on_drag_start,
-                    on_drag_move,
-                    on_drag_end,
-                    window,
-                    cx,
-                ))
-            }
-            PlayInterruption::Hint => {
-                let w_close = cx.weak_entity();
-                let close_cb = Rc::new(move |_win: &mut Window, cx: &mut App| {
-                    let _ = w_close.update(cx, |ws, cx| {
-                        if !ws.session_entity.read(cx).is_locked() {
-                            ws.hint_open = false;
-                            ws.hint_ready = false;
-                            ws.session_entity.update(cx, |s, cx| s.clear_error(cx));
-                            ws.push_stage_snapshot(cx);
-                            cx.notify();
-                        }
-                    });
-                });
-                let loading = self.session_entity.read(cx).is_busy();
-                let preview_opt = (self.hint_ready && has_play_move_preview(&session))
-                    .then_some(&self.preview_board);
-                let fb_cb = self.build_feedback_callbacks(cx);
-                let body = div()
-                    .id("play-hint-dialog-body")
-                    .test_support()
-                    .v_flex()
-                    .gap(px(10.0))
-                    .when_some(err_banner, |this, e| this.child(e))
-                    .when(loading, |this| {
-                        this.child(div().text_body().text_color(p.muted).child(I18n::t(
-                            locale,
-                            "play",
-                            "hintLoading",
-                        )))
-                    })
-                    .when(!loading && self.hint_ready, |this| {
-                        this.when_some(session.pending_decision.as_ref(), |inner, dec| {
-                            inner.child(dialogs::render_decision_details(
-                                &session,
-                                dec,
-                                &white_name,
-                                &black_name,
-                                self.selected_candidate,
-                                self.preview_mode,
-                                preview_opt,
-                                p,
-                                &fb_cb,
-                                cx,
-                            ))
-                        })
-                    })
-                    .into_any_element();
-                Some(render_play_board_dialog(
-                    PlayBoardDialogProps {
-                        id: "play-hint-dialog".into(),
-                        heading: SharedString::from(I18n::t(locale, "play-mode", "hint")),
-                        width_px: if preview_opt.is_some() { 700.0 } else { 540.0 },
-                        max_height_px: 720.0,
-                        footer: None,
-                        modal_backdrop: Some(p.overlay),
-                        dismissible: true,
-                        busy: ui_busy,
-                        palette: p,
-                    },
-                    &self.dialog_state,
-                    body,
-                    Some(close_cb),
-                    on_drag_start,
-                    on_drag_move,
-                    on_drag_end,
-                    window,
-                    cx,
-                ))
-            }
-            PlayInterruption::Cube => {
-                let fb_cb = self.build_feedback_callbacks(cx);
-                let fb_panel = render_feedback_body(
-                    &session,
-                    &white_name,
-                    &black_name,
-                    ui_busy,
-                    self.selected_candidate,
-                    self.preview_mode,
-                    None,
-                    p,
-                    fb_cb,
-                    cx,
-                );
-                let w = cx.weak_entity();
-                let body = render_cube_dialog_body(
-                    &session,
-                    ui_busy,
-                    fb.awaiting,
-                    fb.competition,
-                    can_forfeit,
-                    err_banner,
-                    fb_panel,
-                    p,
-                    {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.dispatch_action(PlayActionKind::Take, None, None, None, win, cx);
-                            });
-                        })
-                    },
-                    {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.dispatch_action(PlayActionKind::Drop, None, None, None, win, cx);
-                            });
-                        })
-                    },
-                    {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.request_feedback(FeedbackOperation::Hint, win, cx);
-                            });
-                        })
-                    },
-                    {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.take_back_turn(win, cx));
-                        })
-                    },
-                    {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.request_pause(win, cx));
-                        })
-                    },
-                    {
-                        let w = w;
-                        Rc::new(move |_win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.forfeit_open = true;
-                                ws.push_stage_snapshot(cx);
-                                cx.notify();
-                            });
-                        })
-                    },
-                    cx,
-                );
-                let cube_heading = if session.is_human_vs_human() {
-                    let responder = if session.position.player == 0 {
-                        &white_name
-                    } else {
-                        &black_name
-                    };
-                    format!("{responder} · {}", I18n::t(locale, "play", "cubeDecision"))
-                } else {
-                    I18n::t(locale, "play", "cubeDecision").to_string()
-                };
-                Some(render_play_board_dialog(
-                    PlayBoardDialogProps {
-                        id: "play-cube-dialog".into(),
-                        heading: SharedString::from(cube_heading),
-                        width_px: 520.0,
-                        max_height_px: 660.0,
-                        footer: None,
-                        // The player needs to inspect the position before taking or passing.
-                        modal_backdrop: Some(p.overlay.opacity(0.25)),
-                        dismissible: false,
-                        busy: ui_busy,
-                        palette: p,
-                    },
-                    &self.dialog_state,
-                    body,
-                    None,
-                    on_drag_start,
-                    on_drag_move,
-                    on_drag_end,
-                    window,
-                    cx,
-                ))
-            }
-            PlayInterruption::Feedback => {
-                let fb_cb = self.build_feedback_callbacks(cx);
-                let preview_opt = has_play_move_preview(&session).then_some(&self.preview_board);
-                let fb_panel = render_feedback_body(
-                    &session,
-                    &white_name,
-                    &black_name,
-                    ui_busy,
-                    self.selected_candidate,
-                    self.preview_mode,
-                    preview_opt,
-                    p,
-                    fb_cb,
-                    cx,
-                );
-                let mode_key = match session.play_mode {
-                    PlayMode::Competition => "competition",
-                    PlayMode::Training => "training",
-                    PlayMode::Coach => "coach",
-                    PlayMode::Tutor => "tutor",
-                };
-                let body = div()
-                    .v_flex()
-                    .gap(px(10.0))
-                    .when_some(err_banner, |this, e| this.child(e))
-                    .when_some(fb_panel, |this, panel| this.child(panel))
-                    .into_any_element();
-                Some(render_play_board_dialog(
-                    PlayBoardDialogProps {
-                        id: "play-feedback-dialog".into(),
-                        heading: SharedString::from(I18n::t(locale, "play-mode", mode_key)),
-                        width_px: if preview_opt.is_some() { 700.0 } else { 540.0 },
-                        max_height_px: 740.0,
-                        footer: None,
-                        modal_backdrop: Some(p.overlay),
-                        dismissible: false,
-                        busy: ui_busy,
-                        palette: p,
-                    },
-                    &self.dialog_state,
-                    body,
-                    None,
-                    on_drag_start,
-                    on_drag_move,
-                    on_drag_end,
-                    window,
-                    cx,
-                ))
-            }
-            PlayInterruption::GameOver | PlayInterruption::MatchOver => {
-                let fb_cb = self.build_feedback_callbacks(cx);
-                let fb_panel = render_feedback_body(
-                    &session,
-                    &white_name,
-                    &black_name,
-                    ui_busy,
-                    self.selected_candidate,
-                    self.preview_mode,
-                    None,
-                    p,
-                    fb_cb,
-                    cx,
-                );
-                let failed = self.session_entity.read(cx).error().is_some();
-                let match_key = format!("{}:{}", session.id, session.game_no);
-                let w = cx.weak_entity();
-                let res_cb = PlayResultCallbacks {
-                    on_next_game: {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.dispatch_action(
-                                    PlayActionKind::NextGame,
-                                    None,
-                                    None,
-                                    None,
-                                    win,
-                                    cx,
-                                );
-                            });
-                        })
-                    },
-                    on_end_session: {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.dispatch_action(
-                                    PlayActionKind::EndSession,
-                                    None,
-                                    None,
-                                    None,
-                                    win,
-                                    cx,
-                                );
-                            });
-                        })
-                    },
-                    on_take_back: {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.take_back_turn(win, cx));
-                        })
-                    },
-                    on_pause: {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.request_pause(win, cx));
-                        })
-                    },
-                    on_forfeit: {
-                        let w = w.clone();
-                        Rc::new(move |_win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.forfeit_open = true;
-                                ws.push_stage_snapshot(cx);
-                                cx.notify();
-                            });
-                        })
-                    },
-                    on_new_match: {
-                        let w = w.clone();
-                        let mk = match_key.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.acknowledged_match_key = Some(mk.clone());
-                                ws.open_new_match_setup(win, cx);
-                            });
-                        })
-                    },
-                    on_back_to_board: {
-                        let w = w.clone();
-                        let mk = match_key;
-                        Rc::new(move |_win, cx| {
-                            let _ = w.update(cx, |ws, cx| {
-                                ws.acknowledged_match_key = Some(mk.clone());
-                                ws.push_stage_snapshot(cx);
-                                cx.notify();
-                            });
-                        })
-                    },
-                    on_learning_review: {
-                        let w = w.clone();
-                        Rc::new(move |win, cx| {
-                            let _ = w.update(cx, |ws, cx| ws.open_learning_review(win, cx));
-                        })
-                    },
-                    on_open_study_report: {
-                        let w = w;
-                        Rc::new(move |mid, _win, cx| {
-                            let _ = w.update(cx, |_ws, cx| {
-                                cx.emit(WorkspaceEvent::OpenStudyReport { match_id: mid });
-                            });
-                        })
-                    },
-                };
-
-                let heading =
-                    if interruption == PlayInterruption::MatchOver && session.money_session_ended {
-                        I18n::t(locale, "play", "sessionEnded")
-                    } else if interruption == PlayInterruption::MatchOver {
-                        I18n::t(locale, "play", "match_over")
-                    } else {
-                        I18n::t(locale, "play", "game_over")
-                    };
-
-                let body = render_result_dialog_body(
-                    interruption,
-                    &session,
-                    &white_name,
-                    &black_name,
-                    ui_busy,
-                    failed,
-                    can_forfeit,
-                    err_banner,
-                    fb_panel,
-                    p,
-                    res_cb,
-                    cx,
-                );
-                let body = if interruption == PlayInterruption::MatchOver {
-                    div()
-                        .v_flex()
-                        .gap(px(8.))
-                        .child(body)
-                        .child(self.rematch_buttons(ui_busy, p, cx))
-                        .into_any_element()
-                } else {
-                    body
-                };
-                Some(render_play_board_dialog(
-                    PlayBoardDialogProps {
-                        id: "play-result-dialog".into(),
-                        heading: SharedString::from(heading),
-                        width_px: 520.0,
-                        max_height_px: 640.0,
-                        footer: None,
-                        modal_backdrop: Some(p.overlay),
-                        dismissible: false,
-                        busy: ui_busy,
-                        palette: p,
-                    },
-                    &self.dialog_state,
-                    body,
-                    None,
-                    on_drag_start,
-                    on_drag_move,
-                    on_drag_end,
-                    window,
-                    cx,
-                ))
-            }
+            }),
+            on_forfeit: action(cx, |ws, _, cx| {
+                ws.resign_open = false;
+                ws.forfeit_open = true;
+                ws.push_stage_snapshot(cx);
+                cx.notify();
+            }),
+            on_cancel: on_close.clone(),
+        };
+        let body = render_resign_dialog_body(
+            shown,
+            self.resign_level,
+            resignation_declined,
+            err_banner,
+            callbacks,
+            cx,
+        );
+        PlayBoardDialogProps {
+            id: "play-resign-dialog".into(),
+            heading: heading_for_player_on_roll(
+                shown,
+                I18n::t(current_locale(cx), "play-resign", "heading"),
+            ),
+            width_px: 520.0,
+            max_height_px: 580.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: Some(on_close),
+            busy: shown.busy,
+            palette: p,
         }
     }
+
+    fn hint_dialog(&self, shown: PlayDialogMatch, cx: &mut Context<Self>) -> PlayBoardDialogProps {
+        let locale = current_locale(cx);
+        let p = shown.palette;
+        let session = shown.session;
+        let err_banner = self.render_error_banner(p, cx);
+        let loading = self.session_entity.read(cx).is_busy();
+        let preview_opt =
+            (self.hint_ready && has_play_move_preview(session)).then_some(&self.preview_board);
+        let fb_cb = self.build_feedback_callbacks(cx);
+        let body = div()
+            .id("play-hint-dialog-body")
+            .test_support()
+            .v_flex()
+            .gap(px(10.0))
+            .when_some(err_banner, |this, e| this.child(e))
+            .when(loading, |this| {
+                this.child(div().text_body().text_color(p.muted).child(I18n::t(
+                    locale,
+                    "play",
+                    "hintLoading",
+                )))
+            })
+            .when(!loading && self.hint_ready, |this| {
+                this.when_some(session.pending_decision.as_ref(), |inner, dec| {
+                    inner.child(dialogs::render_decision_details(
+                        shown,
+                        dec,
+                        self.candidate_preview(preview_opt),
+                        &fb_cb,
+                        cx,
+                    ))
+                })
+            })
+            .into_any_element();
+        PlayBoardDialogProps {
+            id: "play-hint-dialog".into(),
+            heading: SharedString::from(I18n::t(locale, "play-mode", "hint")),
+            width_px: if preview_opt.is_some() { 700.0 } else { 540.0 },
+            max_height_px: 720.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: Some(close_unless_locked(cx, |ws| {
+                ws.hint_open = false;
+                ws.hint_ready = false;
+            })),
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    fn cube_dialog(&self, shown: PlayDialogMatch, cx: &mut Context<Self>) -> PlayBoardDialogProps {
+        let p = shown.palette;
+        let err_banner = self.render_error_banner(p, cx);
+        let fb = play_feedback_state(Some(shown.session));
+        let fb_panel = self.feedback_panel(shown, None, cx);
+        let callbacks = PlayCubeCallbacks {
+            on_take: action(cx, |ws, win, cx| {
+                ws.dispatch_action(PlayActionKind::Take, None, None, None, win, cx);
+            }),
+            on_drop: action(cx, |ws, win, cx| {
+                ws.dispatch_action(PlayActionKind::Drop, None, None, None, win, cx);
+            }),
+            on_hint: action(cx, |ws, win, cx| {
+                ws.request_feedback(FeedbackOperation::Hint, win, cx);
+            }),
+            on_take_back: action(cx, Self::take_back_turn),
+            on_pause: action(cx, Self::request_pause),
+            on_forfeit: action(cx, Self::open_forfeit),
+        };
+        let body = render_cube_dialog_body(
+            shown,
+            fb.awaiting,
+            fb.competition,
+            err_banner,
+            fb_panel,
+            callbacks,
+            cx,
+        );
+        PlayBoardDialogProps {
+            id: "play-cube-dialog".into(),
+            heading: heading_for_player_on_roll(
+                shown,
+                I18n::t(current_locale(cx), "play", "cubeDecision"),
+            ),
+            width_px: 520.0,
+            max_height_px: 660.0,
+            body,
+            footer: None,
+            // The player needs to inspect the position before taking or passing.
+            modal_backdrop: Some(p.overlay.opacity(0.25)),
+            on_close: None,
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    fn open_forfeit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.forfeit_open = true;
+        self.push_stage_snapshot(cx);
+        cx.notify();
+    }
+
+    fn feedback_dialog(
+        &self,
+        shown: PlayDialogMatch,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let p = shown.palette;
+        let err_banner = self.render_error_banner(p, cx);
+        let preview_opt = has_play_move_preview(shown.session).then_some(&self.preview_board);
+        let fb_panel = self.feedback_panel(shown, preview_opt, cx);
+        let mode_key = match shown.session.play_mode {
+            PlayMode::Competition => "competition",
+            PlayMode::Training => "training",
+            PlayMode::Coach => "coach",
+            PlayMode::Tutor => "tutor",
+        };
+        let body = div()
+            .v_flex()
+            .gap(px(10.0))
+            .when_some(err_banner, |this, e| this.child(e))
+            .when_some(fb_panel, |this, panel| this.child(panel))
+            .into_any_element();
+        PlayBoardDialogProps {
+            id: "play-feedback-dialog".into(),
+            heading: SharedString::from(I18n::t(current_locale(cx), "play-mode", mode_key)),
+            width_px: if preview_opt.is_some() { 700.0 } else { 540.0 },
+            max_height_px: 740.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: None,
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    fn result_dialog(
+        &self,
+        shown: PlayDialogMatch,
+        interruption: PlayInterruption,
+        cx: &mut Context<Self>,
+    ) -> PlayBoardDialogProps {
+        let p = shown.palette;
+        let session = shown.session;
+        let err_banner = self.render_error_banner(p, cx);
+        let fb_panel = self.feedback_panel(shown, None, cx);
+        let failed = self.session_entity.read(cx).error().is_some();
+        let callbacks = Self::result_callbacks(session, cx);
+        let body = render_result_dialog_body(
+            shown,
+            interruption,
+            failed,
+            err_banner,
+            fb_panel,
+            callbacks,
+            cx,
+        );
+        let body = if interruption == PlayInterruption::MatchOver {
+            div()
+                .v_flex()
+                .gap(px(8.))
+                .child(body)
+                .child(self.rematch_buttons(shown.busy, p, cx))
+                .into_any_element()
+        } else {
+            body
+        };
+        let heading = if interruption == PlayInterruption::MatchOver && session.money_session_ended
+        {
+            "sessionEnded"
+        } else if interruption == PlayInterruption::MatchOver {
+            "match_over"
+        } else {
+            "game_over"
+        };
+        PlayBoardDialogProps {
+            id: "play-result-dialog".into(),
+            heading: SharedString::from(I18n::t(current_locale(cx), "play", heading)),
+            width_px: 520.0,
+            max_height_px: 640.0,
+            body,
+            footer: None,
+            modal_backdrop: Some(p.overlay),
+            on_close: None,
+            busy: shown.busy,
+            palette: p,
+        }
+    }
+
+    fn result_callbacks(session: &PlaySession, cx: &mut Context<Self>) -> PlayResultCallbacks {
+        let match_key = format!("{}:{}", session.id, session.game_no);
+        let back_key = match_key.clone();
+        PlayResultCallbacks {
+            on_next_game: action(cx, |ws, win, cx| {
+                ws.dispatch_action(PlayActionKind::NextGame, None, None, None, win, cx);
+            }),
+            on_end_session: action(cx, |ws, win, cx| {
+                ws.dispatch_action(PlayActionKind::EndSession, None, None, None, win, cx);
+            }),
+            on_take_back: action(cx, Self::take_back_turn),
+            on_pause: action(cx, Self::request_pause),
+            on_forfeit: action(cx, Self::open_forfeit),
+            on_new_match: action(cx, move |ws, win, cx| {
+                ws.acknowledged_match_key = Some(match_key.clone());
+                ws.open_new_match_setup(win, cx);
+            }),
+            on_back_to_board: action(cx, move |ws, _, cx| {
+                ws.acknowledged_match_key = Some(back_key.clone());
+                ws.push_stage_snapshot(cx);
+                cx.notify();
+            }),
+            on_learning_review: action(cx, Self::open_learning_review),
+            on_open_study_report: choice(cx, |_, match_id, cx| {
+                cx.emit(WorkspaceEvent::OpenStudyReport { match_id });
+            }),
+        }
+    }
+}
+
+/// Two people share the board, so their dialogs also name who has to decide.
+fn heading_for_player_on_roll(shown: PlayDialogMatch, heading: &str) -> SharedString {
+    if !shown.session.is_human_vs_human() {
+        return heading.to_string().into();
+    }
+    let player = if shown.session.position.player == 0 {
+        shown.white_name
+    } else {
+        shown.black_name
+    };
+    format!("{player} · {heading}").into()
 }

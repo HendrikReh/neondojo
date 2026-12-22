@@ -64,11 +64,12 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::animation::{PlayAnimationEntity, PlayAnimationEvent};
 use crate::workspaces::play::board_dialog::{
-    PlayBoardDialogProps, PlayBoardDialogState, render_play_board_dialog,
+    PlayBoardDialogDrag, PlayBoardDialogProps, PlayBoardDialogState, render_play_board_dialog,
 };
 use crate::workspaces::play::board_stage::{PlayBoardStage, PlayStageEvent, PlayStageSnapshot};
 use crate::workspaces::play::dialogs::{
-    PlayFeedbackCallbacks, PlayResultCallbacks, ResignLevel, has_play_move_preview,
+    CandidatePreview, PlayArgCallback, PlayCubeCallbacks, PlayDialogMatch, PlayFeedbackCallbacks,
+    PlayResignCallbacks, PlayResultCallbacks, PlayVoidCallback, ResignLevel, has_play_move_preview,
     render_cube_dialog_body, render_feedback_body, render_forfeit_dialog_body,
     render_learning_review_body, render_pause_warning_body, render_resign_dialog_body,
     render_result_dialog_body,
@@ -84,7 +85,7 @@ use crate::workspaces::play::interruption::{
 };
 use crate::workspaces::play::session::{AcceptedSession, PlaySessionEntity, PlaySessionEvent};
 use crate::workspaces::play::setup_dialog::{
-    PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
+    PlaySetupCallbacks, PlaySetupChoices, PlaySetupForm, render_play_setup_form,
 };
 use crate::workspaces::play::turn::PlayTurnEntity;
 use crate::workspaces::study::common::update_local_ui_state;
@@ -103,7 +104,7 @@ use gpui_kit::{
     px,
 };
 use neondojo::play::{
-    FeedbackOperation, PAUSED_MATCHES_DATABASE_ID, PlayMode, PlayPhase, PlaySession,
+    FeedbackOperation, PAUSED_MATCHES_DATABASE_ID, PlayMode, PlayPhase, PlayReview, PlaySession,
 };
 use neondojo::settings::EngineInfo;
 use neondojo_board::{

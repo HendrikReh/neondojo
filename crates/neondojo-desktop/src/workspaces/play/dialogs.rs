@@ -336,6 +336,25 @@ fn extract_cube_evaluation(
 pub type PlayVoidCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 pub type PlayArgCallback<T> = Rc<dyn Fn(T, &mut Window, &mut App) + 'static>;
 
+/// The match behind a play dialog, as the dialog bodies need it.
+#[derive(Clone, Copy)]
+pub struct PlayDialogMatch<'a> {
+    pub session: &'a PlaySession,
+    pub white_name: &'a str,
+    pub black_name: &'a str,
+    pub busy: bool,
+    pub can_forfeit: bool,
+    pub palette: NeonPalette,
+}
+
+/// The candidate play chosen in a decision's details and the board showing it.
+#[derive(Clone, Copy)]
+pub struct CandidatePreview<'a> {
+    pub selected: Option<usize>,
+    pub mode: BoardViewMode,
+    pub board: Option<&'a Entity<BoardView>>,
+}
+
 /// Callbacks for [`render_feedback_body`].
 #[derive(Clone)]
 pub struct PlayFeedbackCallbacks {
@@ -349,21 +368,26 @@ pub struct PlayFeedbackCallbacks {
 
 /// Renders the shared decision details (evaluation line, cube details, alternatives table,
 /// move explanation, and optional secondary preview `BoardView` + `PreviewBoardControls`).
-#[allow(clippy::too_many_arguments)]
 pub fn render_decision_details(
-    session: &PlaySession,
+    shown: PlayDialogMatch,
     decision: &PlayDecision,
-    white_name: &str,
-    black_name: &str,
-    selected_candidate: Option<usize>,
-    preview_mode: BoardViewMode,
-    preview_board: Option<&Entity<BoardView>>,
-    palette: NeonPalette,
+    preview: CandidatePreview,
     cb: &PlayFeedbackCallbacks,
     cx: &App,
 ) -> AnyElement {
     let locale = current_locale(cx);
-    let p = palette;
+    let PlayDialogMatch {
+        session,
+        white_name,
+        black_name,
+        palette: p,
+        ..
+    } = shown;
+    let CandidatePreview {
+        selected: selected_candidate,
+        mode: preview_mode,
+        board: preview_board,
+    } = preview;
     let full = session.play_mode != PlayMode::Coach;
     let has_checker_alts = decision.alternatives.iter().any(|a| a.action == "move");
     let is_cube_decision = !decision.alternatives.is_empty() && !has_checker_alts;
@@ -684,26 +708,24 @@ pub fn render_decision_details(
 }
 
 /// Renders the Training / Tutor / Competition feedback body.
-#[allow(clippy::too_many_arguments)]
 pub fn render_feedback_body(
-    session: &PlaySession,
-    white_name: &str,
-    black_name: &str,
-    busy: bool,
-    selected_candidate: Option<usize>,
-    preview_mode: BoardViewMode,
-    preview_board: Option<&Entity<BoardView>>,
-    palette: NeonPalette,
+    shown: PlayDialogMatch,
+    preview: CandidatePreview,
     cb: PlayFeedbackCallbacks,
     cx: &App,
 ) -> Option<AnyElement> {
+    let PlayDialogMatch {
+        session,
+        busy,
+        palette: p,
+        ..
+    } = shown;
     let decision = session.pending_decision.as_ref()?;
     let quiet = session.play_mode == PlayMode::Competition;
     if quiet && decision.action.is_none() {
         return None;
     }
     let locale = current_locale(cx);
-    let p = palette;
     let choice = format_decision_choice(locale, session);
     let heading = if quiet {
         I18n::t(locale, "play-mode", "unconfirmed").to_string()
@@ -794,18 +816,7 @@ pub fn render_feedback_body(
     }
 
     if !quiet && decision.revealed {
-        panel = panel.child(render_decision_details(
-            session,
-            decision,
-            white_name,
-            black_name,
-            selected_candidate,
-            preview_mode,
-            preview_board,
-            p,
-            &cb,
-            cx,
-        ));
+        panel = panel.child(render_decision_details(shown, decision, preview, &cb, cx));
     }
 
     if !quiet && decision.original_action.is_some() {
@@ -959,27 +970,42 @@ pub fn render_coach_panel(
         .into_any_element()
 }
 
+/// Callbacks for [`render_cube_dialog_body`].
+pub struct PlayCubeCallbacks {
+    pub on_take: PlayVoidCallback,
+    pub on_drop: PlayVoidCallback,
+    pub on_hint: PlayVoidCallback,
+    pub on_take_back: PlayVoidCallback,
+    pub on_pause: PlayVoidCallback,
+    pub on_forfeit: PlayVoidCallback,
+}
+
 /// Renders the bot-offered double decision dialog.
-#[allow(clippy::too_many_arguments)]
 pub fn render_cube_dialog_body(
-    session: &PlaySession,
-    busy: bool,
+    shown: PlayDialogMatch,
     awaiting_feedback: bool,
     competition: bool,
-    can_forfeit: bool,
     error_banner: Option<AnyElement>,
     feedback_panel: Option<AnyElement>,
-    palette: NeonPalette,
-    on_take: PlayVoidCallback,
-    on_drop: PlayVoidCallback,
-    on_hint: PlayVoidCallback,
-    on_take_back: PlayVoidCallback,
-    on_pause: PlayVoidCallback,
-    on_forfeit: PlayVoidCallback,
+    cb: PlayCubeCallbacks,
     cx: &App,
 ) -> AnyElement {
     let locale = current_locale(cx);
-    let p = palette;
+    let PlayDialogMatch {
+        session,
+        busy,
+        can_forfeit,
+        palette: p,
+        ..
+    } = shown;
+    let PlayCubeCallbacks {
+        on_take,
+        on_drop,
+        on_hint,
+        on_take_back,
+        on_pause,
+        on_forfeit,
+    } = cb;
     let can_take_back = session.supports_take_back()
         && session.can_take_back
         && !session.paused
@@ -1128,26 +1154,38 @@ pub fn render_cube_dialog_body(
         .into_any_element()
 }
 
+/// Callbacks for [`render_resign_dialog_body`].
+pub struct PlayResignCallbacks {
+    pub on_select_level: PlayArgCallback<ResignLevel>,
+    pub on_confirm: PlayArgCallback<ResignLevel>,
+    pub on_forfeit: PlayVoidCallback,
+    pub on_cancel: PlayVoidCallback,
+}
+
 /// Renders the game resignation dialog.
-#[allow(clippy::too_many_arguments)]
 pub fn render_resign_dialog_body(
-    session: &PlaySession,
-    white_name: &str,
-    black_name: &str,
+    shown: PlayDialogMatch,
     selected_level: ResignLevel,
-    busy: bool,
-    can_forfeit: bool,
     resignation_declined: bool,
     error_banner: Option<AnyElement>,
-    palette: NeonPalette,
-    on_select_level: PlayArgCallback<ResignLevel>,
-    on_confirm: PlayArgCallback<ResignLevel>,
-    on_forfeit: PlayVoidCallback,
-    on_cancel: PlayVoidCallback,
+    cb: PlayResignCallbacks,
     cx: &App,
 ) -> AnyElement {
     let locale = current_locale(cx);
-    let p = palette;
+    let PlayDialogMatch {
+        session,
+        white_name,
+        black_name,
+        busy,
+        can_forfeit,
+        palette: p,
+    } = shown;
+    let PlayResignCallbacks {
+        on_select_level,
+        on_confirm,
+        on_forfeit,
+        on_cancel,
+    } = cb;
     let cube = decode_match_context(&session.position.gnubg_match_id)
         .cube
         .max(1);
@@ -1504,23 +1542,24 @@ pub struct PlayResultCallbacks {
 }
 
 /// Renders `GameOver` or `MatchOver` result dialog (`PlayResultDialog`).
-#[allow(clippy::too_many_arguments)]
 pub fn render_result_dialog_body(
+    shown: PlayDialogMatch,
     kind: PlayInterruption,
-    session: &PlaySession,
-    white_name: &str,
-    black_name: &str,
-    busy: bool,
     failed: bool,
-    can_forfeit: bool,
     error_banner: Option<AnyElement>,
     feedback_panel: Option<AnyElement>,
-    palette: NeonPalette,
     cb: PlayResultCallbacks,
     cx: &App,
 ) -> AnyElement {
     let locale = current_locale(cx);
-    let p = palette;
+    let PlayDialogMatch {
+        session,
+        white_name,
+        black_name,
+        busy,
+        can_forfeit,
+        palette: p,
+    } = shown;
     let money_finished = is_money_game_finished(Some(session));
     let current_result = session
         .game_results
