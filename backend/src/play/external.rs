@@ -4,7 +4,7 @@ use super::{
     neongammon::{self, ChosenAction},
     table::Table,
 };
-use crate::engines::{NeonGammonEngine, PureTdEngine, TachiEngine};
+use crate::engines::{Backend, InProcessEngine, NeonGammonEngine, PureTdEngine, TachiEngine};
 use anyhow::{Context, Result, bail, ensure};
 use std::time::Duration;
 
@@ -49,14 +49,15 @@ impl ExternalBot<'_> {
     }
 }
 
-/// TachiAI's action at `snapshot`: BGBlitz's checker play, matched to one
-/// of the legal moves, or its cube action. TachiAI reports no engine
+/// The action of TachiAI or PureTD at `snapshot`: its checker play, matched to
+/// one of the legal moves, or its cube action. These engines report no engine
 /// cost and no retained candidates.
-pub(super) async fn choose_tachiai(
-    bot: &TachiEngine,
+pub(super) async fn choose<B: Backend>(
+    bot: &InProcessEngine<B>,
     plies: i32,
     snapshot: &NativeSnapshot,
 ) -> Result<ChosenAction> {
+    let name = B::ENGINE.display_name();
     let (position, context) = snapshot
         .native_id
         .split_once(':')
@@ -66,7 +67,7 @@ pub(super) async fn choose_tachiai(
             None => {
                 ensure!(
                     snapshot.legal_moves.is_empty(),
-                    "TachiAI found no checker play where the position has legal moves"
+                    "{name} found no checker play where the position has legal moves"
                 );
                 ("pass", None)
             }
@@ -85,7 +86,7 @@ pub(super) async fn choose_tachiai(
                     })
                     .with_context(|| {
                         format!(
-                            "TachiAI's checker play is absent from the legal moves for {} \
+                            "{name}'s checker play is absent from the legal moves for {} \
                              (player {}, dice {:?})",
                             snapshot.native_id, snapshot.player, snapshot.dice
                         )
@@ -102,70 +103,7 @@ pub(super) async fn choose_tachiai(
             let cube = bot.choose_cube(position, context, plies).await?;
             (if cube.take { "take" } else { "drop" }, None)
         }
-        _ => bail!("Unexpected TachiAI turn phase"),
-    };
-    Ok(ChosenAction {
-        action,
-        notation,
-        checker: None,
-        cost: None,
-    })
-}
-
-/// PureTD's action at `snapshot`: PureTD's checker play, matched to one of
-/// the legal moves, or its cube action. PureTD reports no engine cost and
-/// no retained candidates.
-pub(super) async fn choose_puretd(
-    bot: &PureTdEngine,
-    plies: i32,
-    snapshot: &NativeSnapshot,
-) -> Result<ChosenAction> {
-    let (position, context) = snapshot
-        .native_id
-        .split_once(':')
-        .context("Invalid native ID")?;
-    let (action, notation) = match snapshot.phase {
-        PlayPhase::Move => match bot.choose_checker(position, context, plies).await? {
-            None => {
-                ensure!(
-                    snapshot.legal_moves.is_empty(),
-                    "PureTD found no checker play where the position has legal moves"
-                );
-                ("pass", None)
-            }
-            Some(after) => {
-                let index = snapshot
-                    .legal_moves
-                    .iter()
-                    .position(|choice| {
-                        super::native_move_board(
-                            &snapshot.board,
-                            snapshot.player,
-                            &snapshot.dice,
-                            choice,
-                        )
-                        .is_ok_and(|board| board == after)
-                    })
-                    .with_context(|| {
-                        format!(
-                            "PureTD's checker play is absent from the legal moves for {} \
-                             (player {}, dice {:?})",
-                            snapshot.native_id, snapshot.player, snapshot.dice
-                        )
-                    })?;
-                ("move", Some(snapshot.legal_moves[index].notation.clone()))
-            }
-        },
-        PlayPhase::Roll if !snapshot.can_double => ("roll", None),
-        PlayPhase::Roll => {
-            let cube = bot.choose_cube(position, context, plies).await?;
-            (if cube.double { "double" } else { "roll" }, None)
-        }
-        PlayPhase::DoubleResponse => {
-            let cube = bot.choose_cube(position, context, plies).await?;
-            (if cube.take { "take" } else { "drop" }, None)
-        }
-        _ => bail!("Unexpected PureTD turn phase"),
+        _ => bail!("Unexpected {name} turn phase"),
     };
     Ok(ChosenAction {
         action,
@@ -249,11 +187,11 @@ pub(super) async fn advance(
                     (choice.action, choice.notation)
                 }
                 (ExternalBot::TachiAi(tachiai, plies), _) => {
-                    let choice = choose_tachiai(tachiai, *plies, &snapshot).await?;
+                    let choice = choose(tachiai, *plies, &snapshot).await?;
                     (choice.action, choice.notation)
                 }
                 (ExternalBot::PureTd(puretd, plies), _) => {
-                    let choice = choose_puretd(puretd, *plies, &snapshot).await?;
+                    let choice = choose(puretd, *plies, &snapshot).await?;
                     (choice.action, choice.notation)
                 }
             };
@@ -330,11 +268,9 @@ pub(super) async fn benchmark_checker_turn(
                     .0
             }
             ExternalBot::TachiAi(tachiai, plies) => {
-                choose_tachiai(tachiai, *plies, &before).await?.notation
+                choose(tachiai, *plies, &before).await?.notation
             }
-            ExternalBot::PureTd(puretd, plies) => {
-                choose_puretd(puretd, *plies, &before).await?.notation
-            }
+            ExternalBot::PureTd(puretd, plies) => choose(puretd, *plies, &before).await?.notation,
         };
         request.action = if notation.is_some() { "move" } else { "pass" };
         request.notation = notation.as_deref();

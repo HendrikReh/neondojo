@@ -16,6 +16,7 @@ pub(crate) use context::{ensure_supported_away, validate_match_id_away};
 pub use dispatch::{AnalysisEngine, EngineCost};
 pub(crate) use dispatch::{forced_pass, validate_evaluation};
 pub(crate) use game::GAME_TIMEOUT;
+pub(crate) use in_process::{Backend, InProcessEngine};
 pub(crate) use native::{
     assets as neongammon_assets, pinned_fingerprint as neongammon_fingerprint,
 };

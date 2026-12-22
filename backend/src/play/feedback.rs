@@ -408,15 +408,16 @@ pub(super) fn cube_alternatives(
         .collect()
 }
 
-/// TachiAI feedback: every legal move, or the cube decision, at the
-/// session's analysis depth. Moves the search drops at that depth are
-/// valued at 2-ply at most (`TachiEngine::legal_plays`), so the best move
-/// is always one the search kept.
-async fn tachiai_alternatives(
+/// TachiAI or PureTD feedback: every legal move, or the cube decision, at the
+/// session's analysis depth. TachiAI values the moves its search drops at that
+/// depth at 2-ply at most (`legal_plays` in its adapter), so the best move is
+/// always one the search kept.
+async fn in_process_alternatives<B: crate::engines::Backend>(
     session: &PlaySession,
-    engine: &crate::engines::TachiEngine,
+    engine: &crate::engines::InProcessEngine<B>,
 ) -> anyhow::Result<Vec<PlayAlternative>> {
     use anyhow::Context as _;
+    let name = B::ENGINE.display_name();
     let position = &session.position;
     if !matches!(session.phase, PlayPhase::Move) {
         let (_, _, cube) = engine
@@ -432,7 +433,7 @@ async fn tachiai_alternatives(
             cube.take,
             cube.pass,
             cube.probabilities
-                .context("TachiAI omitted cube probabilities")?,
+                .with_context(|| format!("{name} omitted cube probabilities"))?,
             None,
         ));
     }
@@ -457,70 +458,7 @@ async fn tachiai_alternatives(
         let play = plays
             .iter()
             .find(|play| play.after == after)
-            .context("TachiAI omitted a legal checker result")?;
-        alternatives.push(PlayAlternative {
-            jacoby_cash: None,
-            rating_decisions: i32::from(session.legal_moves.len() > 1),
-            action: "move".into(),
-            move_index: Some(index),
-            notation: choice.notation.clone(),
-            loss: crate::match_analysis::normalized_loss(play.equity, best),
-            equity: Some(play.equity),
-            probabilities: Some(play.probabilities.clone()),
-        });
-    }
-    alternatives.sort_by(|a, b| a.loss.total_cmp(&b.loss));
-    Ok(alternatives)
-}
-
-/// PureTD feedback: every legal move, or the cube decision, at the
-/// session's analysis depth.
-async fn puretd_alternatives(
-    session: &PlaySession,
-    engine: &crate::engines::PureTdEngine,
-) -> anyhow::Result<Vec<PlayAlternative>> {
-    use anyhow::Context as _;
-    let position = &session.position;
-    if !matches!(session.phase, PlayPhase::Move) {
-        let (_, _, cube) = engine
-            .cube_equities(
-                &position.position_id,
-                &position.gnubg_match_id,
-                session.analysis_plies,
-            )
-            .await?;
-        return Ok(cube_alternatives(
-            &session.phase,
-            cube.no_double,
-            cube.take,
-            cube.pass,
-            cube.probabilities
-                .context("PureTD omitted cube probabilities")?,
-            None,
-        ));
-    }
-    if session.legal_moves.is_empty() {
-        return Ok(vec![forced_pass_alternative()]);
-    }
-    let plays = engine
-        .legal_plays(
-            &position.position_id,
-            &position.gnubg_match_id,
-            session.analysis_plies,
-        )
-        .await?;
-    let best = plays
-        .iter()
-        .map(|play| play.equity)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let mut alternatives = Vec::with_capacity(session.legal_moves.len());
-    for (index, choice) in session.legal_moves.iter().enumerate() {
-        let after =
-            super::native_move_board(&position.board, position.player, &position.dice, choice)?;
-        let play = plays
-            .iter()
-            .find(|play| play.after == after)
-            .context("PureTD omitted a legal checker result")?;
+            .with_context(|| format!("{name} omitted a legal checker result"))?;
         alternatives.push(PlayAlternative {
             jacoby_cash: None,
             rating_decisions: i32::from(session.legal_moves.len() > 1),
@@ -545,10 +483,10 @@ pub(super) async fn analyze_decision(
             return super::neongammon::alternatives(session, &engine).await;
         }
         crate::engines::AnalysisEngine::TachiAi(engine) => {
-            return tachiai_alternatives(session, &engine).await;
+            return in_process_alternatives(session, &engine).await;
         }
         crate::engines::AnalysisEngine::PureTd(engine) => {
-            return puretd_alternatives(session, &engine).await;
+            return in_process_alternatives(session, &engine).await;
         }
         crate::engines::AnalysisEngine::Gnubg(engine) => engine,
     };
