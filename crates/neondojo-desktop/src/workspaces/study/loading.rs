@@ -133,15 +133,10 @@ impl StudyWorkspace {
                 match mistakes {
                     Ok(mut m) => {
                         let players = std::mem::take(&mut m.players);
-                        let default_player = m.resolved_player.clone().unwrap_or_else(|| {
-                            default_study_player(&ws.configured_player, &players)
-                        });
+                        let adopted =
+                            ws.adopt_default_player(m.resolved_player.as_deref(), &players);
                         ws.overview_player_picker.as_mut(cx).set_players(players);
-                        if !ws.player_chosen_manually
-                            && ws.selected_player.is_empty()
-                            && !default_player.is_empty()
-                        {
-                            ws.selected_player = default_player;
+                        if adopted {
                             ws.load_overview(cx);
                             if ws.active_tab == StudyTab::Mistakes {
                                 ws.load_mistakes(cx);
@@ -240,6 +235,31 @@ impl StudyWorkspace {
             });
         })
         .detach();
+    }
+
+    /// Follows My player profile until the user picks a player. Without one, an
+    /// empty selection falls back to the player name from Settings.
+    /// Returns whether the selection changed and its data must be reloaded.
+    pub(super) fn adopt_default_player(
+        &mut self,
+        resolved: Option<&str>,
+        players: &[String],
+    ) -> bool {
+        if self.player_chosen_manually {
+            return false;
+        }
+        let player = match resolved {
+            Some(player) => player.to_string(),
+            None if self.selected_player.is_empty() => {
+                default_study_player(&self.configured_player, players)
+            }
+            None => return false,
+        };
+        if player.is_empty() || player == self.selected_player {
+            return false;
+        }
+        self.selected_player = player;
+        true
     }
 
     pub(super) fn set_selected_player(&mut self, player: String, cx: &mut Context<Self>) {

@@ -935,7 +935,10 @@ pub(crate) fn bind_localized_board_labels(board: &mut BoardView, cx: &mut Contex
 
 /// Creates a board that follows the applied desktop artwork and active language,
 /// including in dialogs.
-pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> BoardView {
+pub(crate) fn themed_board(
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut Context<BoardView>,
+) -> BoardView {
     let desktop = cx.try_global::<DesktopAppContext>();
     let atlas = desktop
         .map(|ctx| Arc::clone(&ctx.board_atlas))

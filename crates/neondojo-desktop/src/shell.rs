@@ -2244,6 +2244,8 @@ impl AppShell {
                     if let Some(study) = shell.workspaces.study.clone() {
                         study.update(cx, |ws, cx| {
                             ws.set_theme_config(applied.board_config.clone(), cx);
+                            // My player profile decides whose mistakes are shown.
+                            ws.mark_dirty_or_refresh(cx);
                         });
                     }
                     shell.sync_window_title(window, cx);

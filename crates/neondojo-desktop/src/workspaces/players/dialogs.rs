@@ -26,8 +26,8 @@ use crate::workspaces::players::{PlayersWorkspace, spawn_facade_read, spawn_faca
 use crate::workspaces::positions::decision_dialogs::format_decision_deck_outcome;
 use gpui_kit::{
     App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
-    Window,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt, Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -2036,6 +2036,23 @@ impl Render for VirtualProfileMemberDialogView {
                                         .text_color(p.text)
                                         .child(hit.profile.display_name.clone()),
                                 )
+                                .when_some(
+                                    super::directory::hit_context(hit, locale),
+                                    |row, context| {
+                                        row.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "vp-cand-context-{pid}"
+                                                )))
+                                                .test_support()
+                                                .role(Role::Label)
+                                                .aria_label(context.clone())
+                                                .text_meta()
+                                                .text_color(p.muted)
+                                                .child(context),
+                                        )
+                                    },
+                                )
                                 .child(div().text_meta().tabular_nums().text_color(p.muted).child(
                                     format!(
                                         "{} {}",
@@ -3235,6 +3252,73 @@ mod tests {
         assert!(is_revision_conflict(&DomainError::conflict("stale")));
         assert!(is_revision_conflict(&DomainError::missing()));
         assert!(!is_revision_conflict(&DomainError::invalid("bad input")));
+    }
+
+    #[gpui_kit::test]
+    fn add_member_tells_players_with_the_same_name_apart(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        use neondojo::player_directory::PlayerProfile;
+
+        let hit = |platform: &str| PlayerSearchHit {
+            profile: PlayerProfile {
+                id: Uuid::new_v4(),
+                display_name: "Alex".into(),
+                first_name: "Alex".into(),
+                last_name: String::new(),
+                match_count: 1,
+                game_count: 1,
+                version: 1,
+                country_code: None,
+                virtual_profile: None,
+            },
+            matching_alias: None,
+            name_platforms: vec![platform.into()],
+        };
+        let hits = vec![hit(""), hit("neondojo")];
+        let ids: Vec<_> = hits.iter().map(|hit| hit.profile.id).collect();
+        let group = VirtualPlayerDetails {
+            profile: VirtualPlayerProfile {
+                id: Uuid::new_v4(),
+                name: "Alex Rivera".into(),
+                is_me: false,
+                version: 1,
+                member_count: 0,
+                match_count: 0,
+                rateable_match_count: 0,
+                game_count: 0,
+            },
+            members: Vec::new(),
+            ratings: Vec::new(),
+            rating_history: Vec::new(),
+        };
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                let parent = cx.new(|cx| PlayersWorkspace::new(window, cx));
+                let busy = ModalBusyLock::new_entity(false, cx);
+                cx.new(|cx| {
+                    let mut dialog =
+                        VirtualProfileMemberDialogView::new(group, busy, parent, window, cx);
+                    dialog.candidates = hits;
+                    dialog
+                })
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let context = |id: Uuid| {
+                window
+                    .find(SharedString::from(format!("vp-cand-context-{id}")))
+                    .label()
+                    .map(str::to_owned)
+            };
+            let local = I18n::t(Locale::En, "player-directory", "local");
+            assert_eq!(context(ids[0]).as_deref(), Some(local));
+            assert_eq!(context(ids[1]).as_deref(), Some("NeonDojo"));
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
