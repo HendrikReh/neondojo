@@ -1,7 +1,7 @@
 //! Notes and Cards Inspector sub-views + `MoveNotesDialog`:
 //! - **Notes tab**: `NotesPanel` (`Match` / `Game` / `Position` scopes),
 //!   read-only `ImportNotes` warnings, persistent drafts surviving game &
-//!   position navigation (`NotesDraftCache`), HTTP 409 `expected_version`
+//!   position navigation (`NotesDraftCache`), `expected_version`
 //!   conflict banner preserving user drafts, ≤30 tags / ≤64 chars, and
 //!   `MoveNotesDialog` browsing all game decisions (incl. cube-only actions)
 //!   with mini `BoardView` + imported analysis + per-move notes.

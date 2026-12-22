@@ -1,6 +1,9 @@
 use super::*;
 
-pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid) -> ApiResult<()> {
+pub(crate) async fn require_review_available_in(
+    state: &AppState,
+    match_id: Uuid,
+) -> DomainResult<()> {
     state
         .library()
         .read(move |db| require_review_available_sqlite(db, match_id))
@@ -11,9 +14,9 @@ pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid
 pub(crate) fn require_review_available_sqlite(
     db: &rusqlite::Connection,
     match_id: Uuid,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     if review_blocked(db, match_id)? {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Complete the competition match before requesting analysis",
         ));
     }
@@ -73,7 +76,7 @@ pub(super) fn finished(session: &PlaySession) -> bool {
 pub(crate) async fn require_position_review_available_in(
     state: &AppState,
     position_id: Uuid,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     let match_id: Option<Uuid> = state
         .library()
         .read(move |db| -> anyhow::Result<_> {
@@ -97,7 +100,7 @@ pub(crate) async fn require_position_review_available_in(
 pub(crate) async fn require_job_review_available_in(
     state: &AppState,
     job: &crate::model::Job,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     if let Some(match_id) = job.match_uuid {
         require_review_available_in(state, match_id).await?;
     }

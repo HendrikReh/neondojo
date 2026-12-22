@@ -2,8 +2,8 @@
 //! profile keeps the card's version and the engine snapshot its answers are
 //! evaluated with, for a day.
 
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult},
     learning::reviews::sqlite::attempt_card,
     settings::EngineSnapshot,
     sqlite_store::{
@@ -23,7 +23,7 @@ pub(super) async fn save_profile(
     version: i64,
     plies: i32,
     engine: EngineSnapshot,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     library
         .write(move |tx| {
             let now = tx.now();
@@ -55,7 +55,7 @@ pub(super) async fn profile(
     library: &Store,
     id: Uuid,
     card: Uuid,
-) -> ApiResult<(i64, i32, EngineSnapshot)> {
+) -> DomainResult<(i64, i32, EngineSnapshot)> {
     library
         .read(move |db| {
             db.query_row(
@@ -71,7 +71,7 @@ pub(super) async fn profile(
                 },
             )
             .optional()?
-            .ok_or_else(ApiError::missing)
+            .ok_or_else(DomainError::missing)
         })
         .await
 }

@@ -58,7 +58,7 @@ impl BackendFacade {
     pub fn search_matches(&self, query: LibraryQuery) -> FacadeFuture<'_, LibraryPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(databases::browse_in(&self.state, query).await?)
+            databases::browse_in(&self.state, query).await
         })
     }
 
@@ -73,7 +73,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, Vec<Uuid>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(databases::unrated_match_ids_in(&self.state, player_id, virtual_profile).await?)
+            databases::unrated_match_ids_in(&self.state, player_id, virtual_profile).await
         })
     }
 
@@ -83,7 +83,7 @@ impl BackendFacade {
     pub fn unanalyzed_match_ids(&self, database_id: Option<Uuid>) -> FacadeFuture<'_, Vec<Uuid>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(databases::unanalyzed_match_ids_in(&self.state, database_id).await?)
+            databases::unanalyzed_match_ids_in(&self.state, database_id).await
         })
     }
 
@@ -94,14 +94,14 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, databases::LibraryInsights> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(databases::library_insights(self.state.library(), query).await?)
+            databases::library_insights(self.state.library(), query).await
         })
     }
 
     pub fn filtered_analysis_ids(&self, query: LibraryQuery) -> FacadeFuture<'_, Vec<Uuid>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(databases::filtered_analysis_ids(self.state.library(), query).await?)
+            databases::filtered_analysis_ids(self.state.library(), query).await
         })
     }
 
@@ -267,12 +267,11 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, DuplicateMatchPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(duplicate_matches::find_in(&self.state, query).await?)
+            duplicate_matches::find_in(&self.state, query).await
         })
     }
 
-    /// Imports a local match file directly from disk, bypassing HTTP multipart
-    /// framing and the 16 MiB Axum body limit.
+    /// Imports a local match file directly from disk.
     pub fn import_match_path<'a>(
         &'a self,
         path: &'a Path,

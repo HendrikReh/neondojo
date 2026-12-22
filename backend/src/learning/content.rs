@@ -16,7 +16,7 @@ use crate::{
 use anyhow::{Context, ensure};
 use std::collections::BTreeSet;
 
-async fn get_job(state: &AppState, id: Uuid) -> ApiResult<Option<crate::model::Job>> {
+async fn get_job(state: &AppState, id: Uuid) -> DomainResult<Option<crate::model::Job>> {
     sqlite::job(state.library(), id).await
 }
 
@@ -24,24 +24,24 @@ async fn resolve_selection(
     state: &AppState,
     match_id: Uuid,
     requested: Option<&str>,
-) -> ApiResult<Option<SelectedAnalysis>> {
+) -> DomainResult<Option<SelectedAnalysis>> {
     sqlite::selection(state.library(), match_id, requested.map(str::to_owned)).await
 }
 
 pub(super) async fn from_source(
     state: &AppState,
     request: &AddCards,
-) -> ApiResult<Vec<CardContent>> {
+) -> DomainResult<Vec<CardContent>> {
     if let Some(id) = request.position_id {
         return from_position(state, id, request).await;
     }
     let Some(match_id) = request.match_id else {
-        return Err(ApiError::invalid("Supply a position_id or match_id"));
+        return Err(DomainError::invalid("Supply a position_id or match_id"));
     };
     match resolve_selection(state, match_id, request.analysis_id.as_deref()).await? {
         Some(SelectedAnalysis::Job(job)) => from_match(state, job.id, request).await,
         Some(SelectedAnalysis::Imported { .. }) => imported_match(state, match_id, request).await,
-        None => Err(ApiError::invalid(
+        None => Err(DomainError::invalid(
             "The selected analysis has no saved solution",
         )),
     }
@@ -54,7 +54,7 @@ pub(crate) async fn saved_checker_move(
 ) -> anyhow::Result<Option<(String, String, Option<String>)>> {
     let mut cards = position_cards(state, &[position.id], None, false)
         .await
-        .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+        .map_err(|error| anyhow::anyhow!("{}", error.body.error))?;
     let Some(card) = cards.remove(&position.id).flatten() else {
         return Ok(None);
     };
@@ -85,25 +85,27 @@ async fn from_position(
     state: &AppState,
     id: Uuid,
     request: &AddCards,
-) -> ApiResult<Vec<CardContent>> {
+) -> DomainResult<Vec<CardContent>> {
     let position = sqlite::position(state.library(), id)
         .await?
-        .ok_or_else(ApiError::missing)?;
+        .ok_or_else(DomainError::missing)?;
     if request.match_id.is_some_and(|m| m != position.match_uuid) {
-        return Err(ApiError::invalid("match_id does not match this position"));
+        return Err(DomainError::invalid(
+            "match_id does not match this position",
+        ));
     }
     if request.game_no.is_some_and(|n| n != position.game_no) {
-        return Err(ApiError::invalid("game_no does not match this position"));
+        return Err(DomainError::invalid("game_no does not match this position"));
     }
     if request.player.is_some_and(|p| p != position.player) {
         return Ok(vec![]);
     }
     let selection = resolve_selection(state, position.match_uuid, request.analysis_id.as_deref())
         .await?
-        .ok_or_else(|| ApiError::invalid("The selected analysis has no saved solution"))?;
+        .ok_or_else(|| DomainError::invalid("The selected analysis has no saved solution"))?;
     let mut cards = position_cards(state, &[id], Some(&selection.id()), false).await?;
     let card = cards.remove(&id).flatten().ok_or_else(|| {
-        ApiError::invalid("The selected analysis has no supported solution for this position")
+        DomainError::invalid("The selected analysis has no supported solution for this position")
     })?;
     if request.min_loss.is_some_and(|loss| {
         card.solution
@@ -121,14 +123,14 @@ async fn position_cards(
     ids: &[Uuid],
     requested: Option<&str>,
     saved_only: bool,
-) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    Ok(sqlite::position_cards(
+) -> DomainResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
+    sqlite::position_cards(
         state.library(),
         ids,
         requested.map(str::to_owned),
         saved_only,
     )
-    .await?)
+    .await
 }
 
 /// One occurrence with its chosen analysis, as either store reads it.
@@ -283,12 +285,12 @@ async fn imported_match(
     state: &AppState,
     match_id: Uuid,
     request: &AddCards,
-) -> ApiResult<Vec<CardContent>> {
+) -> DomainResult<Vec<CardContent>> {
     let cards =
         imported_decision_cards(state, match_id, request.game_no, request.player, None).await?;
     let mut output = Vec::new();
     for (_, card) in cards {
-        let card = card.map_err(ApiError::invalid)?;
+        let card = card.map_err(DomainError::invalid)?;
         if request.min_loss.is_some_and(|loss| {
             card.solution
                 .decision
@@ -299,13 +301,13 @@ async fn imported_match(
         }
         output.push(card);
         if output.len() > MAX_CARDS as usize {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Batch exceeds 1000 cards; narrow the player or minimum-loss filter",
             ));
         }
     }
     if output.is_empty() && request.min_loss.is_none() {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "The selected imported analysis has no supported solutions in this scope",
         ));
     }
@@ -321,7 +323,7 @@ async fn imported_decision_cards(
     game_no: Option<i32>,
     player: Option<i32>,
     ids: Option<&[Uuid]>,
-) -> ApiResult<Vec<(Uuid, Result<CardContent, String>)>> {
+) -> DomainResult<Vec<(Uuid, Result<CardContent, String>)>> {
     let rows = {
         sqlite::imported_decision_rows(
             state.library(),
@@ -333,7 +335,7 @@ async fn imported_decision_cards(
         .await?
     };
     if rows.len() > 200000 {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Analysis exceeds supported decision count",
         ));
     }
@@ -362,7 +364,11 @@ pub(super) struct ImportedDecisionRow {
     pub(super) format: MatchFormat,
 }
 
-async fn from_match(state: &AppState, id: Uuid, request: &AddCards) -> ApiResult<Vec<CardContent>> {
+async fn from_match(
+    state: &AppState,
+    id: Uuid,
+    request: &AddCards,
+) -> DomainResult<Vec<CardContent>> {
     let player = request.player;
     let min_loss = request.min_loss.unwrap_or(0.0);
     let source = MatchCardSource::load(state, id).await?;
@@ -374,11 +380,11 @@ async fn from_match(state: &AppState, id: Uuid, request: &AddCards) -> ApiResult
     let mut output = Vec::new();
     for (_, card) in cards {
         if output.len() >= MAX_CARDS as usize {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Batch exceeds 1000 cards; narrow the player or minimum-loss filter",
             ));
         }
-        output.push(card.map_err(ApiError::invalid)?);
+        output.push(card.map_err(DomainError::invalid)?);
     }
     Ok(output)
 }

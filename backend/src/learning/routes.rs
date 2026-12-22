@@ -3,7 +3,7 @@ use super::{anki, *};
 pub(crate) async fn list_decks_service(
     state: &AppState,
 ) -> Result<Vec<Deck>, crate::domain_error::DomainError> {
-    Ok(super::sqlite::list_decks(state.library()).await?)
+    super::sqlite::list_decks(state.library()).await
 }
 
 pub(crate) async fn create_deck_service(
@@ -11,7 +11,7 @@ pub(crate) async fn create_deck_service(
     body: CreateDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
-    Ok(super::sqlite::insert_deck(state.library(), name.to_owned()).await?)
+    super::sqlite::insert_deck(state.library(), name.to_owned()).await
 }
 
 pub(crate) async fn rename_deck_service(
@@ -21,10 +21,8 @@ pub(crate) async fn rename_deck_service(
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
     {
-        Ok(
-            super::sqlite::update_deck(state.library(), id, body.expected_version, name.to_owned())
-                .await?,
-        )
+        super::sqlite::update_deck(state.library(), id, body.expected_version, name.to_owned())
+            .await
     }
 }
 
@@ -72,7 +70,7 @@ pub(crate) async fn add_cards_to_deck_service(
         unique.insert(card_signature(&c), c);
     }
     let tags = topics::tags(body.tags)?;
-    Ok(write_match_cards(state, id, unique, &tags).await?)
+    write_match_cards(state, id, unique, &tags).await
 }
 
 enum BatchAddSource<'a> {
@@ -94,7 +92,7 @@ async fn batch_add_cards<'a, K, S, I>(
     mut resolve: impl FnMut(&K) -> BatchAddSource<'a>,
     statuses: (S, S, S, S, S),
     mut build_item: impl FnMut(K, S, Option<Uuid>, Option<String>) -> I,
-) -> ApiResult<BatchAddOutcome<I>>
+) -> DomainResult<BatchAddOutcome<I>>
 where
     S: Copy,
 {
@@ -156,7 +154,7 @@ pub(crate) async fn add_positions_to_deck_service(
 ) -> Result<AddPositionsResult, crate::domain_error::DomainError> {
     require_deck_in(state, id).await?;
     let ids = body.validated_ids()?;
-    let sources = { content::sqlite::saved_position_cards(state.library(), &ids).await? };
+    let sources = content::sqlite::saved_position_cards(state.library(), &ids).await?;
     let outcome = batch_add_cards(
         state,
         id,
@@ -246,14 +244,14 @@ pub(crate) async fn add_decisions_to_deck_service(
 pub(crate) async fn learning_summary_service(
     state: &AppState,
 ) -> Result<LearningSummary, crate::domain_error::DomainError> {
-    Ok(reviews::sqlite::summary(state.library()).await?)
+    reviews::sqlite::summary(state.library()).await
 }
 
 pub(crate) async fn next_card_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<NextCard, crate::domain_error::DomainError> {
-    Ok(reviews::sqlite::next(state.library(), id).await?)
+    reviews::sqlite::next(state.library(), id).await
 }
 
 pub(crate) async fn reveal_card_service(
@@ -261,7 +259,7 @@ pub(crate) async fn reveal_card_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<RevealedCard, crate::domain_error::DomainError> {
-    Ok(reviews::sqlite::reveal(state.library(), id, expected_version).await?)
+    reviews::sqlite::reveal(state.library(), id, expected_version).await
 }
 
 pub(crate) async fn submit_card_attempt_service(
@@ -269,7 +267,7 @@ pub(crate) async fn submit_card_attempt_service(
     id: Uuid,
     body: CardAttemptRequest,
 ) -> Result<AttemptedCard, crate::domain_error::DomainError> {
-    Ok(submit_card_attempt(state, id, body).await?)
+    submit_card_attempt(state, id, body).await
 }
 
 pub(crate) async fn review_card_service(
@@ -277,7 +275,7 @@ pub(crate) async fn review_card_service(
     id: Uuid,
     body: ReviewCard,
 ) -> Result<ReviewResult, crate::domain_error::DomainError> {
-    Ok(reviews::sqlite::rate(state.library(), id, body).await?)
+    reviews::sqlite::rate(state.library(), id, body).await
 }
 
 pub(crate) async fn export_deck_apkg_to_path_service(

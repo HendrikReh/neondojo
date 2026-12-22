@@ -33,7 +33,11 @@ pub(crate) fn any_active(db: &Connection, ids: &[Uuid]) -> rusqlite::Result<bool
     )
 }
 
-pub(crate) fn action_one(tx: &WriteTx<'_>, a: &LibraryAction, id: Uuid) -> ApiResult<ActionItem> {
+pub(crate) fn action_one(
+    tx: &WriteTx<'_>,
+    a: &LibraryAction,
+    id: Uuid,
+) -> DomainResult<ActionItem> {
     let source: Option<(Uuid, String)> = tx
         .query_row(
             "SELECT database_id, sha256 FROM matches WHERE id = ?1 AND NOT collection_only",
@@ -125,7 +129,7 @@ pub(crate) fn action_one(tx: &WriteTx<'_>, a: &LibraryAction, id: Uuid) -> ApiRe
 
 /// A copy of match `source` in collection `target`, with everything that
 /// belongs to it.
-fn copy_match(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> ApiResult<Uuid> {
+fn copy_match(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> DomainResult<Uuid> {
     let copy = Uuid::new_v4();
     let match_no: i64 = tx.query_row(
         "UPDATE counters SET value = value + 1 WHERE name = 'matches.match_no' RETURNING value",
@@ -176,7 +180,7 @@ fn new_ids(db: &Connection, query: &str, source: Uuid) -> rusqlite::Result<HashM
         .collect()
 }
 
-fn copy_children(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> ApiResult<()> {
+fn copy_children(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> DomainResult<()> {
     let positions = new_ids(tx, "SELECT id FROM positions WHERE match_uuid = ?1", source)?;
     tx.execute(
         &format!(
@@ -432,7 +436,7 @@ fn update_match_tags(
     match_id: Uuid,
     add_tags: &[String],
     remove_tags: &[String],
-) -> ApiResult<Result<(), &'static str>> {
+) -> DomainResult<Result<(), &'static str>> {
     let old: Option<(Uuid, Vec<String>)> = tx
         .query_row(
             "SELECT id, tags FROM annotations WHERE match_uuid = ?1",

@@ -1,9 +1,9 @@
 use super::*;
 
-pub(super) fn validate_name(name: String) -> ApiResult<String> {
+pub(super) fn validate_name(name: String) -> DomainResult<String> {
     let name = name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Filter name must be 1–120 characters without control characters",
         ));
     }

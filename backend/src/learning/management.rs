@@ -106,25 +106,25 @@ pub struct ResolveDuplicate {
 }
 
 /// The identity two cards share when one may replace the other.
-pub(super) fn duplicate_identity(keep: &CardPayload, delete: &CardPayload) -> ApiResult<String> {
+pub(super) fn duplicate_identity(keep: &CardPayload, delete: &CardPayload) -> DomainResult<String> {
     let identity = |payload: &CardPayload| payload.decision().map(card_signature);
     let (identity, removed_identity) = identity(keep)
         .zip(identity(delete))
-        .ok_or_else(|| ApiError::invalid("Anki cards are not compared for duplicates"))?;
+        .ok_or_else(|| DomainError::invalid("Anki cards are not compared for duplicates"))?;
     if identity != removed_identity {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "These cards have different match contexts or question types",
         ));
     }
     Ok(identity)
 }
 
-fn validate_selection(ids: &[Uuid]) -> ApiResult<()> {
+fn validate_selection(ids: &[Uuid]) -> DomainResult<()> {
     if ids.is_empty()
         || ids.len() > MAX_SELECTION
         || ids.iter().collect::<BTreeSet<_>>().len() != ids.len()
     {
-        return Err(ApiError::invalid("Select one to 200 distinct cards"));
+        return Err(DomainError::invalid("Select one to 200 distinct cards"));
     }
     Ok(())
 }
@@ -133,98 +133,38 @@ pub(crate) async fn add_deck_cards_service(
     state: &AppState,
     id: Uuid,
     body: AddDeckCards,
-) -> Result<AddDeckCardsResult, crate::domain_error::DomainError> {
-    let Json(result) = add_deck_cards(State(state.clone()), Path(id), Json(body)).await?;
-    Ok(result)
+) -> DomainResult<AddDeckCardsResult> {
+    validate_selection(&body.card_ids)?;
+    super::sqlite::add_deck_cards(state.library(), id, body).await
 }
 
 pub(crate) async fn move_cards_service(
     state: &AppState,
     source_id: Uuid,
     body: MoveCards,
-) -> Result<MoveCardsResult, crate::domain_error::DomainError> {
-    let Json(result) = move_cards(State(state.clone()), Path(source_id), Json(body)).await?;
-    Ok(result)
+) -> DomainResult<MoveCardsResult> {
+    validate_selection(&body.card_ids)?;
+    if source_id == body.target_id {
+        return Err(DomainError::invalid("Choose a different target deck"));
+    }
+    super::sqlite::move_cards(state.library(), source_id, body).await
 }
 
 pub(crate) async fn remove_cards_service(
     state: &AppState,
     id: Uuid,
     body: RemoveCards,
-) -> Result<(), crate::domain_error::DomainError> {
-    remove_cards(State(state.clone()), Path(id), Json(body)).await?;
+) -> DomainResult<()> {
+    validate_selection(&body.card_ids)?;
+    super::sqlite::remove_cards(state.library(), id, body).await?;
     Ok(())
 }
 
-pub(crate) async fn delete_cards_service(
-    state: &AppState,
-    body: DeleteCards,
-) -> Result<(), crate::domain_error::DomainError> {
-    delete_cards(State(state.clone()), Json(body)).await?;
-    Ok(())
-}
-
-pub(crate) async fn list_duplicates_service(
-    state: &AppState,
-    query: DuplicateQuery,
-) -> Result<DuplicatePage, crate::domain_error::DomainError> {
-    let Json(page) = duplicates(State(state.clone()), Query(query)).await?;
-    Ok(page)
-}
-
-pub(crate) async fn resolve_duplicate_service(
-    state: &AppState,
-    body: ResolveDuplicate,
-) -> Result<(), crate::domain_error::DomainError> {
-    resolve_duplicate(State(state.clone()), Json(body)).await?;
-    Ok(())
-}
-
-pub(super) async fn add_deck_cards(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<AddDeckCards>,
-) -> ApiResult<Json<AddDeckCardsResult>> {
-    validate_selection(&body.card_ids)?;
-    Ok(Json(
-        super::sqlite::add_deck_cards(state.library(), id, body).await?,
-    ))
-}
-
-pub(super) async fn move_cards(
-    State(state): State<AppState>,
-    Path(source_id): Path<Uuid>,
-    Json(body): Json<MoveCards>,
-) -> ApiResult<Json<MoveCardsResult>> {
-    validate_selection(&body.card_ids)?;
-    if source_id == body.target_id {
-        return Err(ApiError::invalid("Choose a different target deck"));
-    }
-    Ok(Json(
-        super::sqlite::move_cards(state.library(), source_id, body).await?,
-    ))
-}
-
-pub(super) async fn remove_cards(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<RemoveCards>,
-) -> ApiResult<StatusCode> {
-    validate_selection(&body.card_ids)?;
-    {
-        super::sqlite::remove_cards(state.library(), id, body).await?;
-        Ok(StatusCode::NO_CONTENT)
-    }
-}
-
-pub(super) async fn delete_cards(
-    State(state): State<AppState>,
-    Json(body): Json<DeleteCards>,
-) -> ApiResult<StatusCode> {
+pub(crate) async fn delete_cards_service(state: &AppState, body: DeleteCards) -> DomainResult<()> {
     let ids: Vec<_> = body.cards.iter().map(|card| card.id).collect();
     validate_selection(&ids)?;
     if body.cards.iter().any(|card| card.version < 0) {
-        return Err(ApiError::invalid("Expected nonnegative card versions"));
+        return Err(DomainError::invalid("Expected nonnegative card versions"));
     }
     let expected_memberships: BTreeSet<_> = body
         .cards
@@ -237,34 +177,28 @@ pub(super) async fn delete_cards(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    {
-        super::sqlite::delete_cards(state.library(), body, expected_memberships, decks).await?;
-        Ok(StatusCode::NO_CONTENT)
-    }
+    super::sqlite::delete_cards(state.library(), body, expected_memberships, decks).await?;
+    Ok(())
 }
 
-pub(super) async fn duplicates(
-    State(state): State<AppState>,
-    Query(query): Query<DuplicateQuery>,
-) -> ApiResult<Json<DuplicatePage>> {
+pub(crate) async fn list_duplicates_service(
+    state: &AppState,
+    query: DuplicateQuery,
+) -> DomainResult<DuplicatePage> {
     const LIMIT: usize = DUPLICATES;
     let offset = crate::search::page_offset(query.page, query.after.is_some(), LIMIT as i64)?;
-    Ok(Json(
-        super::sqlite::duplicates(state.library(), query.after, offset).await?,
-    ))
+    super::sqlite::duplicates(state.library(), query.after, offset).await
 }
 
-pub(super) async fn resolve_duplicate(
-    State(state): State<AppState>,
-    Json(body): Json<ResolveDuplicate>,
-) -> ApiResult<StatusCode> {
+pub(crate) async fn resolve_duplicate_service(
+    state: &AppState,
+    body: ResolveDuplicate,
+) -> DomainResult<()> {
     if body.keep_id == body.delete_id || body.keep_version < 0 || body.delete_version < 0 {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Select two different cards with current versions",
         ));
     }
-    {
-        super::sqlite::resolve_duplicate(state.library(), body).await?;
-        Ok(StatusCode::NO_CONTENT)
-    }
+    super::sqlite::resolve_duplicate(state.library(), body).await?;
+    Ok(())
 }

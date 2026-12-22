@@ -99,13 +99,13 @@ pub fn compute_backup_diff(
     ]
 }
 
-/// Semantic category for restore errors so 409 busy and 503 drain surface clear guidance.
+/// Semantic category for restore errors so busy and drain errors surface clear guidance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreFailureKind {
-    /// HTTP 409: another backup/restore or long-running background task (benchmark,
+    /// Another backup/restore or long-running background task (benchmark,
     /// engine duel, AI assessment, Anki sync) is active.
     BusyConflict(String),
-    /// HTTP 503: restore drain timed out or another restore holds exclusive database lock.
+    /// The restore drain timed out or another restore holds exclusive database lock.
     DrainUnavailable(String),
     /// Any other validation/schema/IO error.
     Other(String),
@@ -1285,7 +1285,7 @@ mod tests {
     fn restore_with_no_disk_space_shows_localized_storage_guidance() {
         let error = DomainError::new(
             ErrorKind::Internal,
-            neondojo::api::ErrorBody {
+            neondojo::domain_error::ErrorBody {
                 error: "database or disk is full".into(),
                 code: Some("restore_storage_full".into()),
                 issues: None,

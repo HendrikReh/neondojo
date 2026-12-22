@@ -13,7 +13,6 @@ use super::{
     alias_taken, stale,
 };
 use crate::{
-    api::ApiError,
     domain_error::DomainError,
     sqlite_store::{
         Store,
@@ -246,7 +245,7 @@ fn identity(db: &Connection, id: Uuid) -> Result<super::MergeProfile, DomainErro
             },
         )
         .optional()?
-        .ok_or_else(ApiError::missing)?;
+        .ok_or_else(DomainError::missing)?;
     let aliases = db
         .prepare(
             "SELECT platform, name FROM player_aliases WHERE profile_id = ?1
@@ -376,7 +375,7 @@ pub(super) async fn update(
             )?;
             if changed == 0 {
                 return Err(if exists(tx, id)? {
-                    stale().into()
+                    stale()
                 } else {
                     DomainError::missing()
                 });
@@ -426,14 +425,14 @@ pub(crate) async fn merge(
             if !found.contains(&(id, body.version))
                 || !found.contains(&(body.source_id, body.source_version))
             {
-                return Err(stale().into());
+                return Err(stale());
             }
             // Imports and virtual membership changes need not change profile
             // versions. Validate what the dialog showed inside the same write.
             if let Some(expected) = preview
                 && merge_preview(tx, id, body.source_id)? != expected
             {
-                return Err(stale().into());
+                return Err(stale());
             }
             let (target, source) = (Id(id), Id(body.source_id));
             tx.execute(
@@ -492,7 +491,7 @@ pub(super) async fn add_alias(
                 params![Id(id), version],
             )?;
             if changed == 0 {
-                return Err(stale().into());
+                return Err(stale());
             }
             let added = tx.execute(
                 "INSERT INTO player_aliases (id, platform, name, profile_id)
@@ -500,7 +499,7 @@ pub(super) async fn add_alias(
                 params![Id(Uuid::new_v4()), platform, name, Id(id)],
             )?;
             if added == 0 {
-                return Err(alias_taken().into());
+                return Err(alias_taken());
             }
             details(tx, id)
         })

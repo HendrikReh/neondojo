@@ -1,6 +1,7 @@
 //! Rank library checker positions by the number of checker-pips separating their boards.
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     model::Position,
     play::PlayStep,
     practice::evaluation::{PracticeAnswer, evaluate_now},
@@ -119,10 +120,10 @@ pub(crate) async fn reveal_practice_answer(
     Ok(answer)
 }
 
-async fn practice_position(state: &AppState, id: Uuid) -> ApiResult<Position> {
+async fn practice_position(state: &AppState, id: Uuid) -> DomainResult<Position> {
     let position = crate::api::get_position_by_id(state, id).await?;
     if !matches!(position.dice.as_slice(), [1..=6, 1..=6]) {
-        return Err(ApiError::invalid("Practice requires a checker roll"));
+        return Err(DomainError::invalid("Practice requires a checker roll"));
     }
     Ok(position)
 }
@@ -154,10 +155,13 @@ pub(crate) async fn score_practice_move(
     })
 }
 
-async fn checker_answer(state: &AppState, position: &Position) -> ApiResult<CheckerPracticeAnswer> {
+async fn checker_answer(
+    state: &AppState,
+    position: &Position,
+) -> DomainResult<CheckerPracticeAnswer> {
     let Some((best, engine, depth)) = crate::learning::saved_checker_move(state, position).await?
     else {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "The selected analysis has no supported checker answer for this position",
         ));
     };

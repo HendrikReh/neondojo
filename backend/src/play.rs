@@ -18,6 +18,7 @@ mod table;
 pub(crate) const RULES_VERSION: &str = "NeonDojo rules v1";
 #[cfg(test)]
 pub(crate) mod testing;
+use crate::domain_error::{DomainError, DomainResult};
 pub use feedback::{
     FeedbackOperation, PlayAlternative, PlayAttempt, PlayDecision, PlayFeedbackRequest, PlayMode,
     PlayReview, PlayReviewRequest,
@@ -43,7 +44,7 @@ pub(crate) use service::{
 pub use service::{compute_checker_turns, live_checker_turns};
 
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     engine::{Engine, resolve_binary_async},
     engines::EngineId,
     model::Position,
@@ -491,10 +492,10 @@ pub struct CreatePlaySession {
 impl CreatePlaySession {
     /// Applies this match's own player name, bot engine and strength over the
     /// saved settings without changing them.
-    fn apply_match_choices(&self, settings: &mut crate::settings::AppSettings) -> ApiResult<()> {
+    fn apply_match_choices(&self, settings: &mut crate::settings::AppSettings) -> DomainResult<()> {
         if let Some(name) = self.human_name.as_deref().map(str::trim) {
             if !crate::settings::valid_player_name(name) {
-                return Err(ApiError::invalid(crate::settings::PLAYER_NAME_RULE));
+                return Err(DomainError::invalid(crate::settings::PLAYER_NAME_RULE));
             }
             if !name.is_empty() {
                 name.clone_into(&mut settings.player_name);
@@ -504,21 +505,21 @@ impl CreatePlaySession {
             if let Some(name) = self.opponent_name.as_deref().map(str::trim)
                 && !crate::settings::valid_player_name(name)
             {
-                return Err(ApiError::invalid(crate::settings::PLAYER_NAME_RULE));
+                return Err(DomainError::invalid(crate::settings::PLAYER_NAME_RULE));
             }
             if self.play_engine.is_some()
                 || self.play_plies.is_some()
                 || self.play_top_two.is_some()
                 || self.play_difficulty.is_some()
             {
-                return Err(ApiError::invalid(
+                return Err(DomainError::invalid(
                     "Bot engine options are not valid for a Human vs Human match",
                 ));
             }
             return Ok(());
         }
         if self.opponent_name.is_some() {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "opponent_name is only valid for a Human vs Human match",
             ));
         }
@@ -542,7 +543,7 @@ impl CreatePlaySession {
                     .play_plies
                     .is_some_and(|plies| !difficulty.accepts_checker_plies(plies)))
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "A NeonGammon difficulty preset requires NeonGammon and its own playing depth",
             ));
         }
@@ -561,13 +562,13 @@ impl CreatePlaySession {
         };
         // A named preset pins its own depth independently of the manual picker.
         if self.play_difficulty.is_none() && !depths.contains(&plies) {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Engine or depth is not verified for this purpose",
             ));
         }
         let top_two = self.play_top_two.unwrap_or(false);
         if top_two && !crate::settings::supports_top_two(&engine, plies) {
-            return Err(ApiError::invalid(crate::settings::TOP_TWO_PROFILE_ERROR));
+            return Err(DomainError::invalid(crate::settings::TOP_TWO_PROFILE_ERROR));
         }
         settings.play_engine = engine;
         settings.play_plies = plies;

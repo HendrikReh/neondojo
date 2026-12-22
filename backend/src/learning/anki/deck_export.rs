@@ -5,7 +5,7 @@ pub(in crate::learning) async fn build_deck_package(
     id: Uuid,
     query: ExportQuery,
     compatible_copy: bool,
-) -> ApiResult<Vec<u8>> {
+) -> DomainResult<Vec<u8>> {
     let locale = query.locale.unwrap_or(ConfigurationLocale::De);
     let permit = state
         .anki_limits
@@ -13,9 +13,9 @@ pub(in crate::learning) async fn build_deck_package(
         .clone()
         .try_acquire_owned()
         .map_err(|_| {
-            ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Two exports are already in progress".into(),
+            DomainError::new(
+                ErrorKind::TooManyRequests,
+                "Two exports are already in progress",
             )
         })?;
     {
@@ -43,9 +43,9 @@ async fn package(
     name: String,
     prepared: Vec<apkg::ExportCard>,
     permit: tokio::sync::OwnedSemaphorePermit,
-) -> ApiResult<Vec<u8>> {
+) -> DomainResult<Vec<u8>> {
     Ok(tokio::task::spawn_blocking(move || {
-        // Cancellation of the HTTP request must not release the CPU slot before ZIP work ends.
+        // Cancellation of the request must not release the CPU slot before ZIP work ends.
         let _permit = permit;
         apkg::build(id, &name, &prepared)
     })

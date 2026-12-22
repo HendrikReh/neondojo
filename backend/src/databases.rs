@@ -1,10 +1,10 @@
 //! Independent match databases, indexed library browsing and bounded bulk management.
 use crate::annotations::normalize_tag;
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::AppState;
+use crate::domain_error::{DomainError, DomainResult, ErrorKind};
 use crate::engine_matches::ENGINE_DUELS_DATABASE_ID;
 use crate::play::PAUSED_MATCHES_DATABASE_ID;
 use crate::search::literal_pattern;
-use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -43,7 +43,7 @@ pub use source_metadata::{SourceMetadata, source_metadata};
 pub(crate) use sqlite::library_database_exists as library_database_exists_on_library;
 
 /// Browse the library with the supplied filters and page cursor.
-pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<LibraryPage> {
+pub async fn browse_in(state: &AppState, query: LibraryQuery) -> DomainResult<LibraryPage> {
     browse_library(state.library(), query).await
 }
 
@@ -55,14 +55,14 @@ pub(crate) async fn unrated_match_ids_in(
     state: &AppState,
     player_id: Uuid,
     virtual_profile: bool,
-) -> ApiResult<Vec<Uuid>> {
+) -> DomainResult<Vec<Uuid>> {
     unrated_match_ids_on_library(state.library(), player_id, virtual_profile).await
 }
 
 pub(crate) async fn unanalyzed_match_ids_in(
     state: &AppState,
     database_id: Option<Uuid>,
-) -> ApiResult<Vec<Uuid>> {
+) -> DomainResult<Vec<Uuid>> {
     unanalyzed_match_ids_on_library(state.library(), database_id).await
 }
 
@@ -103,7 +103,7 @@ pub(crate) async fn library_job_statuses_in(
 }
 
 /// The library row of one match on the store `state` runs on.
-async fn match_row(state: &AppState, id: Uuid) -> ApiResult<DatabaseMatch> {
+async fn match_row(state: &AppState, id: Uuid) -> DomainResult<DatabaseMatch> {
     library_match(state.library(), id).await
 }
 
@@ -115,7 +115,7 @@ pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid>
         .await
 }
 
-pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult<()> {
+pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> DomainResult<()> {
     match state
         .library()
         .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))
@@ -129,8 +129,8 @@ pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult
 const MAX_ACTIONS: usize = 100;
 const MAX_EXPORTS: usize = 50;
 const MAX_EXPORT_BYTES: i64 = 64 * 1024 * 1024;
-pub(crate) fn conflict(message: &str) -> ApiError {
-    ApiError(StatusCode::CONFLICT, message.into())
+pub(crate) fn conflict(message: &str) -> DomainError {
+    DomainError::new(ErrorKind::Conflict, message)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -329,7 +329,7 @@ impl LibraryRefinements {
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
-    pub(crate) fn validate(&self) -> ApiResult<()> {
+    pub(crate) fn validate(&self) -> DomainResult<()> {
         if self.recent_days == Some(0)
             || self.min_plies.is_some_and(|n| !(1..=5).contains(&n))
             || self.loss_milli == Some(0)
@@ -340,7 +340,7 @@ impl LibraryRefinements {
                 )
             })
         {
-            return Err(ApiError::invalid("Invalid library filter"));
+            return Err(DomainError::invalid("Invalid library filter"));
         }
         Ok(())
     }
@@ -454,9 +454,9 @@ pub struct LibraryAction {
     pub remove_tags: Vec<String>,
 }
 impl LibraryAction {
-    fn required_destination(&self) -> ApiResult<Uuid> {
+    fn required_destination(&self) -> DomainResult<Uuid> {
         self.target_database_id
-            .ok_or_else(|| ApiError::invalid("target_database_id is required"))
+            .ok_or_else(|| DomainError::invalid("target_database_id is required"))
     }
 }
 
@@ -533,12 +533,12 @@ pub struct ExportRequest {
     pub format: ExportFormat,
 }
 
-fn validate_database(w: &DatabaseWrite) -> ApiResult<()> {
+fn validate_database(w: &DatabaseWrite) -> DomainResult<()> {
     if w.name.trim().is_empty()
         || w.name.chars().count() > 120
         || w.description.chars().count() > 2000
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "name must be 1–120 characters; description at most 2000",
         ));
     }
@@ -547,17 +547,19 @@ fn validate_database(w: &DatabaseWrite) -> ApiResult<()> {
 
 impl LibraryQuery {
     /// The player whose sides the rows report: `(id, virtual profile)`.
-    pub(crate) fn validate_refinements(&self) -> ApiResult<()> {
+    pub(crate) fn validate_refinements(&self) -> DomainResult<()> {
         self.refinements.validate()?;
         if self.player_id.is_some() && self.virtual_player_id.is_some() {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Choose either player_id or virtual_player_id",
             ));
         }
         if matches!(self.result.as_deref(), Some("player_won" | "player_lost"))
             && self.player_scope().is_none()
         {
-            return Err(ApiError::invalid("Choose a player for a relative result"));
+            return Err(DomainError::invalid(
+                "Choose a player for a relative result",
+            ));
         }
         Ok(())
     }

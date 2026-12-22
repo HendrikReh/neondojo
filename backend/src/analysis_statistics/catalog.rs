@@ -1,9 +1,9 @@
 //! Statistics of the chosen catalog result. Imported summaries use the same
 //! validated decisions as review; unknown depth and missing coverage stay absent.
 use super::{GameAnalysisStatistics, PlayerErrorBreakdown};
-use crate::domain_error::DomainError;
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     model::{
         MatchAnalysisSummary, MatchGame, PerformanceRatingSummary, PlayerAnalysisSummary, Position,
     },
@@ -88,7 +88,7 @@ async fn summarize_native_entry(
     job_id: Uuid,
     analysis_id: Option<String>,
     game_no: Option<i32>,
-) -> ApiResult<MatchAnalysisStatistics> {
+) -> DomainResult<MatchAnalysisStatistics> {
     let result = super::load_statistics(state, job_id).await?;
     let mut games: Vec<CatalogGameStatistics> = result.games.into_iter().map(Into::into).collect();
     let (summary, error_breakdown) = if let Some(game) = game_no {
@@ -128,9 +128,9 @@ struct ImportedStatsInputs {
 /// more to tell.
 const POSITION_LIMIT: usize = 100_000;
 
-fn supported_positions(count: usize) -> ApiResult<()> {
+fn supported_positions(count: usize) -> DomainResult<()> {
     if count > POSITION_LIMIT {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Analysis exceeds supported position count",
         ));
     }

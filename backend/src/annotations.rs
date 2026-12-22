@@ -1,6 +1,6 @@
 //! Personal plaintext Markdown notes and tags, addressed by imported target UUIDs.
-use crate::api::{ApiError, ApiResult, AppState};
-use crate::domain_error::DomainError;
+use crate::api::AppState;
+use crate::domain_error::{DomainError, DomainResult};
 use crate::search::literal_pattern;
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
@@ -221,13 +221,15 @@ pub(crate) async fn load_game_move_annotations(
     sqlite::game_moves(state.library(), match_id, game_no).await
 }
 
-pub(crate) fn normalize_tag(tag: &str) -> ApiResult<String> {
+pub(crate) fn normalize_tag(tag: &str) -> DomainResult<String> {
     if tag.chars().any(char::is_control) {
-        return Err(ApiError::invalid("Tags cannot contain control characters"));
+        return Err(DomainError::invalid(
+            "Tags cannot contain control characters",
+        ));
     }
     let tag = tag_spelling(tag);
     if tag.chars().count() > 64 {
-        return Err(ApiError::invalid("Tags must be at most 64 characters"));
+        return Err(DomainError::invalid("Tags must be at most 64 characters"));
     }
     Ok(tag)
 }
@@ -240,29 +242,29 @@ pub(crate) fn tag_spelling(tag: &str) -> String {
         .to_lowercase()
 }
 
-pub(crate) fn validate_update(mut update: AnnotationUpdate) -> ApiResult<AnnotationUpdate> {
+pub(crate) fn validate_update(mut update: AnnotationUpdate) -> DomainResult<AnnotationUpdate> {
     if update.expected_version < 0 {
-        return Err(ApiError::invalid("expected_version must be nonnegative"));
+        return Err(DomainError::invalid("expected_version must be nonnegative"));
     }
     validate_comment(&update.comment)?;
     update.tags = normalize_tag_list(update.tags)?;
     Ok(update)
 }
 
-pub(crate) fn validate_comment(comment: &str) -> ApiResult<()> {
+pub(crate) fn validate_comment(comment: &str) -> DomainResult<()> {
     if comment.chars().count() > 20_000
         || comment
             .chars()
             .any(|c| c.is_control() && !['\n', '\r', '\t'].contains(&c))
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Comments must be at most 20000 characters and cannot contain control characters other than line breaks and tabs",
         ));
     }
     Ok(())
 }
 
-pub(crate) fn normalize_tag_list(input: Vec<String>) -> ApiResult<Vec<String>> {
+pub(crate) fn normalize_tag_list(input: Vec<String>) -> DomainResult<Vec<String>> {
     let mut tags = BTreeSet::new();
     for tag in input {
         let normalized = normalize_tag(&tag)?;
@@ -271,7 +273,7 @@ pub(crate) fn normalize_tag_list(input: Vec<String>) -> ApiResult<Vec<String>> {
         }
     }
     if tags.len() > MAX_TAGS {
-        return Err(ApiError::invalid("At most 30 tags are allowed"));
+        return Err(DomainError::invalid("At most 30 tags are allowed"));
     }
     Ok(tags.into_iter().collect())
 }
@@ -285,10 +287,10 @@ pub(crate) async fn save_target_annotation(
     sqlite::save(state.library(), kind, id, validate_update(update)?).await
 }
 
-fn limit(value: Option<i64>) -> ApiResult<i64> {
+fn limit(value: Option<i64>) -> DomainResult<i64> {
     let limit = value.unwrap_or(50);
     if !(1..=100).contains(&limit) {
-        return Err(ApiError::invalid("limit must be between 1 and 100"));
+        return Err(DomainError::invalid("limit must be between 1 and 100"));
     }
     Ok(limit)
 }

@@ -5792,7 +5792,7 @@ mod tests {
         // Record a DomainError whose raw message contains sensitive player/match text.
         let sensitive_err = DomainError::new(
             neondojo::domain_error::ErrorKind::Conflict,
-            neondojo::api::ErrorBody {
+            neondojo::domain_error::ErrorBody {
                 error: "Match PrivateMatchTitle between AliceSensitive and BobSensitive".into(),
                 code: Some("restore_in_progress".into()),
                 issues: None,

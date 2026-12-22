@@ -4,11 +4,8 @@
 mod sqlite;
 
 use super::{PlayerAlias, PlayerRating, PlayerRatingPoint, clean_name};
-use crate::domain_error::DomainError;
-use crate::{
-    api::{ApiError, ApiResult, AppState},
-    databases::conflict,
-};
+use crate::domain_error::{DomainError, DomainResult};
+use crate::{api::AppState, databases::conflict};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -188,24 +185,24 @@ pub(crate) async fn set_my_profile_service(
     sqlite::set_me(state.library(), id).await
 }
 
-fn virtual_name(value: &str) -> ApiResult<&str> {
+fn virtual_name(value: &str) -> DomainResult<&str> {
     let name = clean_name(value, 120)?;
     if name.is_empty() {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Enter a name for the virtual player profile",
         ));
     }
     Ok(name)
 }
 
-fn taken() -> ApiError {
+fn taken() -> DomainError {
     conflict("A virtual player profile with this name already exists")
 }
 
-fn changed() -> ApiError {
+fn changed() -> DomainError {
     conflict("Virtual player profile changed; reload before saving")
 }
 
-fn already_member() -> ApiError {
+fn already_member() -> DomainError {
     conflict("Player profile already belongs to another virtual profile; remove it there first")
 }

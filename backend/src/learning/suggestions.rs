@@ -62,20 +62,173 @@ pub struct SaveSuggestions {
 
 pub(crate) async fn preview_suggestions_service(
     state: &AppState,
-    deck_id: Uuid,
+    id: Uuid,
     query: SuggestionQuery,
-) -> Result<CardSuggestions, crate::domain_error::DomainError> {
-    let Json(result) = preview(State(state.clone()), Path(deck_id), Query(query)).await?;
-    Ok(result)
+) -> DomainResult<CardSuggestions> {
+    if !query.min_loss.is_finite()
+        || query.min_loss < 0.0
+        || query.player.is_some_and(|p| !(0..=1).contains(&p))
+    {
+        return Err(DomainError::invalid(
+            "min_loss must be finite and nonnegative; player must be 0 or 1",
+        ));
+    }
+
+    require_deck_in(state, id).await?;
+    let scope = match_scope(state, query.match_id).await?;
+    let (has_analysis, rows) = native_match(state, query.match_id).await?;
+    let mut candidates: Vec<_> = rows
+        .into_iter()
+        .filter(|row| {
+            query
+                .player
+                .is_none_or(|player| player == row.decision.player)
+                && row.meets_loss_threshold(query.min_loss)
+        })
+        .filter_map(Eligible::from_decision)
+        .collect();
+    candidates.sort_by(|a, b| {
+        b.equity_loss
+            .total_cmp(&a.equity_loss)
+            .then_with(|| a.reference.game_no.cmp(&b.reference.game_no))
+            .then_with(|| a.reference.decision_no.cmp(&b.reference.decision_no))
+    });
+    let mut seen = HashSet::new();
+    candidates.retain(|item| seen.insert(card_signature(&item.content)));
+
+    let mut historical = BTreeMap::new();
+    let mut history_available = true;
+    for (side, name) in [scope.white, scope.black].iter().enumerate() {
+        let name = name.trim().to_lowercase();
+        if name.is_empty()
+            || !candidates
+                .iter()
+                .any(|candidate| candidate.preview.player as usize == side)
+        {
+            continue;
+        }
+        let rows = match player_history(state, scope.database_id, name.clone()).await {
+            Ok(rows) => rows,
+            Err(error)
+                if error.kind == ErrorKind::UnprocessableEntity
+                    && error.body.error == source::TOO_BROAD =>
+            {
+                history_available = false;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let mut by_group: BTreeMap<Group, HashSet<Uuid>> = BTreeMap::new();
+        for row in rows {
+            if row.question.position.match_uuid != query.match_id
+                && row.in_scope(std::slice::from_ref(&name), None)
+                && row.meets_loss_threshold(query.min_loss)
+            {
+                by_group
+                    .entry(group(row.plan, &row.decision))
+                    .or_default()
+                    .insert(row.question.position.match_uuid);
+            }
+        }
+        historical.extend(
+            by_group
+                .into_iter()
+                .map(|(group, matches)| ((side, group), matches.len() + 1)),
+        );
+    }
+
+    // Reserve space for distinct recurring groups, then fill by largest loss.
+    let mut groups = std::collections::BTreeSet::new();
+    let mut recurring: Vec<_> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| {
+            let key = candidate.group();
+            let count = *historical.get(&key)?;
+            if !groups.insert(key) {
+                return None;
+            }
+            Some((index, count))
+        })
+        .collect();
+    recurring.sort_by_key(|&(index, count)| (std::cmp::Reverse(count), index));
+    let mut chosen: Vec<_> = recurring
+        .into_iter()
+        .take(MAX_RECURRING_PICKS)
+        .map(|(index, _)| index)
+        .collect();
+    for index in 0..candidates.len() {
+        if chosen.len() == MAX_SUGGESTIONS {
+            break;
+        }
+        if !chosen.contains(&index) {
+            chosen.push(index);
+        }
+    }
+    let signatures: Vec<_> = chosen
+        .iter()
+        .map(|&index| card_signature(&candidates[index].content))
+        .collect();
+    let existing = existing(state, id, signatures.clone()).await?;
+    let items = chosen
+        .into_iter()
+        .zip(signatures)
+        .map(|(index, signature)| {
+            let item = &candidates[index];
+            let existing = existing.get(&signature);
+            CardSuggestion {
+                reference: item.reference,
+                position: item.preview.clone(),
+                player_name: item.content.players[item.preview.player as usize].clone(),
+                mistake_kind: item.mistake_kind,
+                game_plan: item.plan,
+                equity_loss: item.equity_loss,
+                recurring_matches: historical.get(&item.group()).copied().unwrap_or(0),
+                card_id: existing.map(|&(id, _)| id),
+                in_deck: existing.is_some_and(|&(_, in_deck)| in_deck),
+            }
+        })
+        .collect();
+    Ok(CardSuggestions {
+        items,
+        has_analysis,
+        history_available,
+    })
 }
 
 pub(crate) async fn save_suggestions_service(
     state: &AppState,
-    deck_id: Uuid,
+    id: Uuid,
     body: SaveSuggestions,
-) -> Result<AddCardsResult, crate::domain_error::DomainError> {
-    let Json(result) = save(State(state.clone()), Path(deck_id), Json(body)).await?;
-    Ok(result)
+) -> DomainResult<AddCardsResult> {
+    let mut requested: HashSet<_> = body.decisions.iter().copied().collect();
+    if requested.is_empty()
+        || requested.len() > MAX_SUGGESTIONS
+        || requested.len() != body.decisions.len()
+    {
+        return Err(DomainError::invalid("Select one to ten distinct decisions"));
+    }
+
+    require_deck_in(state, id).await?;
+    match_scope(state, body.match_id).await?;
+    let (_, rows) = native_match(state, body.match_id).await?;
+    let mut unique = BTreeMap::new();
+    for row in rows
+        .into_iter()
+        .filter(|row| row.meets_loss_threshold(0.0))
+        .filter_map(Eligible::from_decision)
+    {
+        if requested.remove(&row.reference) {
+            unique.insert(card_signature(&row.content), row.content);
+        }
+    }
+    if !requested.is_empty() {
+        return Err(DomainError::new(
+            ErrorKind::Conflict,
+            "Match analysis has changed. Reload suggestions.",
+        ));
+    }
+    write_match_cards(state, id, unique, &BTreeSet::new()).await
 }
 
 pub(super) struct MatchScope {
@@ -84,13 +237,13 @@ pub(super) struct MatchScope {
     black: String,
 }
 
-async fn match_scope(state: &AppState, id: Uuid) -> ApiResult<MatchScope> {
+async fn match_scope(state: &AppState, id: Uuid) -> DomainResult<MatchScope> {
     sqlite::match_scope(state.library(), id).await
 }
 
 /// The completed native analysis of the match `id`: whether it has one,
 /// and its decisions.
-async fn native_match(state: &AppState, id: Uuid) -> ApiResult<(bool, Vec<SourceDecision>)> {
+async fn native_match(state: &AppState, id: Uuid) -> DomainResult<(bool, Vec<SourceDecision>)> {
     recurring_mistakes::sqlite::load_native_match(state.library(), id).await
 }
 
@@ -99,7 +252,7 @@ async fn player_history(
     state: &AppState,
     database: Uuid,
     name: String,
-) -> ApiResult<Vec<SourceDecision>> {
+) -> DomainResult<Vec<SourceDecision>> {
     let library = state.library();
     recurring_mistakes::sqlite::load(library, Some(database), None, Some(vec![name])).await
 }
@@ -110,7 +263,7 @@ async fn existing(
     state: &AppState,
     deck_id: Uuid,
     signatures: Vec<String>,
-) -> ApiResult<HashMap<String, (Uuid, bool)>> {
+) -> DomainResult<HashMap<String, (Uuid, bool)>> {
     sqlite::existing(state.library(), deck_id, signatures).await
 }
 
@@ -171,176 +324,4 @@ fn group(plan: GamePlan, decision: &Decision) -> Group {
         crate::position_game_plans::label(plan),
         recurring_mistakes::kind(decision),
     )
-}
-
-pub(super) async fn preview(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<SuggestionQuery>,
-) -> ApiResult<Json<CardSuggestions>> {
-    if !query.min_loss.is_finite()
-        || query.min_loss < 0.0
-        || query.player.is_some_and(|p| !(0..=1).contains(&p))
-    {
-        return Err(ApiError::invalid(
-            "min_loss must be finite and nonnegative; player must be 0 or 1",
-        ));
-    }
-
-    require_deck_in(&state, id).await?;
-    let scope = match_scope(&state, query.match_id).await?;
-    let (has_analysis, rows) = native_match(&state, query.match_id).await?;
-    let mut candidates: Vec<_> = rows
-        .into_iter()
-        .filter(|row| {
-            query
-                .player
-                .is_none_or(|player| player == row.decision.player)
-                && row.meets_loss_threshold(query.min_loss)
-        })
-        .filter_map(Eligible::from_decision)
-        .collect();
-    candidates.sort_by(|a, b| {
-        b.equity_loss
-            .total_cmp(&a.equity_loss)
-            .then_with(|| a.reference.game_no.cmp(&b.reference.game_no))
-            .then_with(|| a.reference.decision_no.cmp(&b.reference.decision_no))
-    });
-    let mut seen = HashSet::new();
-    candidates.retain(|item| seen.insert(card_signature(&item.content)));
-
-    let mut historical = BTreeMap::new();
-    let mut history_available = true;
-    for (side, name) in [scope.white, scope.black].iter().enumerate() {
-        let name = name.trim().to_lowercase();
-        if name.is_empty()
-            || !candidates
-                .iter()
-                .any(|candidate| candidate.preview.player as usize == side)
-        {
-            continue;
-        }
-        let rows = match player_history(&state, scope.database_id, name.clone()).await {
-            Ok(rows) => rows,
-            Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, body))
-                if body.error == source::TOO_BROAD =>
-            {
-                history_available = false;
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        let mut by_group: BTreeMap<Group, HashSet<Uuid>> = BTreeMap::new();
-        for row in rows {
-            if row.question.position.match_uuid != query.match_id
-                && row.in_scope(std::slice::from_ref(&name), None)
-                && row.meets_loss_threshold(query.min_loss)
-            {
-                by_group
-                    .entry(group(row.plan, &row.decision))
-                    .or_default()
-                    .insert(row.question.position.match_uuid);
-            }
-        }
-        historical.extend(
-            by_group
-                .into_iter()
-                .map(|(group, matches)| ((side, group), matches.len() + 1)),
-        );
-    }
-
-    // Reserve space for distinct recurring groups, then fill by largest loss.
-    let mut groups = std::collections::BTreeSet::new();
-    let mut recurring: Vec<_> = candidates
-        .iter()
-        .enumerate()
-        .filter_map(|(index, candidate)| {
-            let key = candidate.group();
-            let count = *historical.get(&key)?;
-            if !groups.insert(key) {
-                return None;
-            }
-            Some((index, count))
-        })
-        .collect();
-    recurring.sort_by_key(|&(index, count)| (std::cmp::Reverse(count), index));
-    let mut chosen: Vec<_> = recurring
-        .into_iter()
-        .take(MAX_RECURRING_PICKS)
-        .map(|(index, _)| index)
-        .collect();
-    for index in 0..candidates.len() {
-        if chosen.len() == MAX_SUGGESTIONS {
-            break;
-        }
-        if !chosen.contains(&index) {
-            chosen.push(index);
-        }
-    }
-    let signatures: Vec<_> = chosen
-        .iter()
-        .map(|&index| card_signature(&candidates[index].content))
-        .collect();
-    let existing = existing(&state, id, signatures.clone()).await?;
-    let items = chosen
-        .into_iter()
-        .zip(signatures)
-        .map(|(index, signature)| {
-            let item = &candidates[index];
-            let existing = existing.get(&signature);
-            CardSuggestion {
-                reference: item.reference,
-                position: item.preview.clone(),
-                player_name: item.content.players[item.preview.player as usize].clone(),
-                mistake_kind: item.mistake_kind,
-                game_plan: item.plan,
-                equity_loss: item.equity_loss,
-                recurring_matches: historical.get(&item.group()).copied().unwrap_or(0),
-                card_id: existing.map(|&(id, _)| id),
-                in_deck: existing.is_some_and(|&(_, in_deck)| in_deck),
-            }
-        })
-        .collect();
-    Ok(Json(CardSuggestions {
-        items,
-        has_analysis,
-        history_available,
-    }))
-}
-
-pub(super) async fn save(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<SaveSuggestions>,
-) -> ApiResult<Json<AddCardsResult>> {
-    let mut requested: HashSet<_> = body.decisions.iter().copied().collect();
-    if requested.is_empty()
-        || requested.len() > MAX_SUGGESTIONS
-        || requested.len() != body.decisions.len()
-    {
-        return Err(ApiError::invalid("Select one to ten distinct decisions"));
-    }
-
-    require_deck_in(&state, id).await?;
-    match_scope(&state, body.match_id).await?;
-    let (_, rows) = native_match(&state, body.match_id).await?;
-    let mut unique = BTreeMap::new();
-    for row in rows
-        .into_iter()
-        .filter(|row| row.meets_loss_threshold(0.0))
-        .filter_map(Eligible::from_decision)
-    {
-        if requested.remove(&row.reference) {
-            unique.insert(card_signature(&row.content), row.content);
-        }
-    }
-    if !requested.is_empty() {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "Match analysis has changed. Reload suggestions.".into(),
-        ));
-    }
-    Ok(Json(
-        write_match_cards(&state, id, unique, &BTreeSet::new()).await?,
-    ))
 }

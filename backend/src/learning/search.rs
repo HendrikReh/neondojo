@@ -117,9 +117,9 @@ pub struct CardBrowseItem {
     pub browse: CardBrowseContext,
 }
 impl CardQuery {
-    pub(super) fn validate(mut self) -> ApiResult<Self> {
+    pub(super) fn validate(mut self) -> DomainResult<Self> {
         if !(1..=100).contains(&self.limit.unwrap_or(50)) {
-            return Err(ApiError::invalid("limit must be 1..100"));
+            return Err(DomainError::invalid("limit must be 1..100"));
         }
         for (value, max) in [
             (&mut self.q, 200),
@@ -131,7 +131,7 @@ impl CardQuery {
             if let Some(text) = value {
                 *text = text.trim().to_owned();
                 if text.chars().count() > max || text.chars().any(char::is_control) {
-                    return Err(ApiError::invalid(
+                    return Err(DomainError::invalid(
                         "Card filter text is too long or contains control characters",
                     ));
                 }
@@ -149,7 +149,7 @@ impl CardQuery {
         if let Some(topics) = &mut self.topics {
             let tags = super::topics::tags(topics.split(',').map(str::to_owned).collect())?;
             if tags.len() > 10 {
-                return Err(ApiError::invalid("Choose at most 10 topic tags"));
+                return Err(DomainError::invalid("Choose at most 10 topic tags"));
             }
             *topics = tags.into_iter().collect::<Vec<_>>().join(",");
         }
@@ -158,7 +158,7 @@ impl CardQuery {
             .as_deref()
             .is_some_and(|id| !crate::engine::valid_id(id, 14))
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "position_id must be a 14-character GNUbg checker ID",
             ));
         }
@@ -176,9 +176,8 @@ pub(crate) async fn search_cards_service(
     deck_id: Option<Uuid>,
     query: CardQuery,
     sort: Option<(CardTableSort, bool)>,
-) -> Result<CardPage, crate::domain_error::DomainError> {
-    let Json(page) = load_sorted(state, deck_id, query, sort, true).await?;
-    Ok(page)
+) -> DomainResult<CardPage> {
+    load_sorted(state, deck_id, query, sort, true).await
 }
 
 /// Numbered browser page. The total is a lower bound until the last page.
@@ -186,14 +185,14 @@ pub(crate) async fn search_window(
     state: &AppState,
     query: CardQuery,
     sort: Option<(CardTableSort, bool)>,
-) -> ApiResult<CardPage> {
+) -> DomainResult<CardPage> {
     if query.after.is_some() {
-        return Err(ApiError::invalid("Use a numbered page for card windows"));
+        return Err(DomainError::invalid("Use a numbered page for card windows"));
     }
-    Ok(load_sorted(state, None, query, sort, false).await?.0)
+    load_sorted(state, None, query, sort, false).await
 }
 
-pub(crate) async fn search_count(state: &AppState, query: CardQuery) -> ApiResult<i64> {
+pub(crate) async fn search_count(state: &AppState, query: CardQuery) -> DomainResult<i64> {
     sqlite::count(state.library(), query.validate()?).await
 }
 
@@ -256,26 +255,25 @@ async fn load_sorted(
     query: CardQuery,
     sort: Option<(CardTableSort, bool)>,
     exact: bool,
-) -> ApiResult<Json<CardPage>> {
+) -> DomainResult<CardPage> {
     let q = query.validate()?;
     if sort.is_some() && q.after.is_some() {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Card sorting requires page-based pagination",
         ));
     }
     if path.zip(q.deck_id).is_some_and(|(a, b)| a != b) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "deck_id does not match the requested deck",
         ));
     }
     let deck = path.or(q.deck_id);
     let limit = q.limit.unwrap_or(50);
     let offset = crate::search::page_offset(q.page, q.after.is_some(), limit)?;
-    let page = {
-        sqlite::prepare_game_plans(state.library(), &q).await?;
-        sqlite::page(state.library(), q, deck, limit, offset, sort, exact).await?
-    };
-    Ok(Json(page.assemble(sort)?))
+    sqlite::prepare_game_plans(state.library(), &q).await?;
+    sqlite::page(state.library(), q, deck, limit, offset, sort, exact)
+        .await?
+        .assemble(sort)
 }
 
 /// A page of cards, at most one more than its limit, with the decks and
@@ -299,7 +297,7 @@ impl PageRows {
         more
     }
 
-    fn assemble(self, sort: Option<(CardTableSort, bool)>) -> ApiResult<CardPage> {
+    fn assemble(self, sort: Option<(CardTableSort, bool)>) -> DomainResult<CardPage> {
         let next_cursor = (self.more && sort.is_none())
             .then(|| self.rows.last().map(|row| row.id))
             .flatten();

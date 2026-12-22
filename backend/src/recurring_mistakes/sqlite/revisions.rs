@@ -40,7 +40,7 @@ async fn decision_search_rebuilds_after_revisions_and_rejects_a_stale_candidate(
     let original = current().await;
     assert!(original.is_current());
 
-    db.write(move |tx| -> ApiResult<()> {
+    db.write(move |tx| -> DomainResult<()> {
         // Simulate an existing index missing a decision. A source revision
         // change must rebuild it before a search reads the stale count.
         assert_eq!(
@@ -72,7 +72,7 @@ async fn decision_search_rebuilds_after_revisions_and_rejects_a_stale_candidate(
         .await
         .unwrap();
     let (candidate, saved) = db
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             Ok((
                 candidate_on(db, id)?.unwrap(),
                 read_saved_decisions(db, None, Some(id), None)?,
@@ -83,7 +83,7 @@ async fn decision_search_rebuilds_after_revisions_and_rejects_a_stale_candidate(
     assert!(!candidate.is_current());
     let rows = index::index_rows(saved.project().await.unwrap()).unwrap();
     assert!(!rows.is_empty());
-    db.write(move |tx| -> ApiResult<()> {
+    db.write(move |tx| -> DomainResult<()> {
         assert!(
             tx.execute(
                 "DELETE FROM imported_analyses

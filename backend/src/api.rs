@@ -19,15 +19,9 @@ pub(crate) use matches::{
     get_match_source_sgf, get_position_by_id, import_match_from_path, list_positions,
 };
 
-use crate::json_errors::Json;
 use crate::{
-    configuration::ConfigurationIssue,
     engine::Engine,
     match_assessment::{AssessmentPrompts, AssessmentProvider, AssessmentUpdate},
-};
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
 };
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
@@ -270,57 +264,6 @@ impl AppState {
         self
     }
 }
-
-/// The body of every API error.
-#[derive(Debug, Serialize)]
-pub struct ErrorBody {
-    pub error: String,
-    /// A stable identifier of the problem, where the endpoint defines one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code: Option<String>,
-    /// The configuration values that caused the error.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub issues: Option<Vec<ConfigurationIssue>>,
-}
-impl<T: Into<String>> From<T> for ErrorBody {
-    fn from(error: T) -> Self {
-        Self {
-            error: error.into(),
-            code: None,
-            issues: None,
-        }
-    }
-}
-#[derive(Debug)]
-pub struct ApiError(pub(crate) StatusCode, pub(crate) ErrorBody);
-impl ApiError {
-    pub(crate) fn invalid(message: impl Into<String>) -> Self {
-        Self(StatusCode::UNPROCESSABLE_ENTITY, message.into().into())
-    }
-    pub(crate) fn missing() -> Self {
-        Self(StatusCode::NOT_FOUND, "Not found".into())
-    }
-}
-impl From<anyhow::Error> for ApiError {
-    fn from(error: anyhow::Error) -> Self {
-        tracing::error!(error=?error, "Request failed");
-        Self(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal server error; see backend log".into(),
-        )
-    }
-}
-impl From<rusqlite::Error> for ApiError {
-    fn from(error: rusqlite::Error) -> Self {
-        anyhow::Error::from(error).into()
-    }
-}
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(self.1)).into_response()
-    }
-}
-pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VersionInfo {

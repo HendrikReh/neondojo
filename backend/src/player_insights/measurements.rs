@@ -336,7 +336,7 @@ async fn scoped_library(n: i32) -> (OnLibrary, Uuid) {
     let app = OnLibrary::open(MISSING_GNUBG, |s| s).await;
     let profile = Uuid::new_v4();
     app.store()
-        .write(move |tx| -> ApiResult<()> {
+        .write(move |tx| -> DomainResult<()> {
             crate::library::query_tests::matches(tx, n)?;
             tx.execute(
                 "INSERT INTO player_profiles(id,source_name) VALUES (?1,'Alice')",
@@ -419,7 +419,7 @@ async fn selected_rating_profile_precedes_recent_limit() -> Result<()> {
 
 async fn indexed_matches(app: &OnLibrary) -> Vec<i32> {
     app.store()
-        .read(|db| -> ApiResult<_> {
+        .read(|db| -> DomainResult<_> {
             Ok(db
                 .prepare(
                     "SELECT m.match_no FROM decision_index_matches d
@@ -445,7 +445,7 @@ async fn phase3_stats_refresh_only_the_last_n_matches() {
     let mut warm = Vec::new();
     for _ in 0..if bench { 8 } else { 1 } {
         app.store()
-            .write(|tx| -> ApiResult<()> {
+            .write(|tx| -> DomainResult<()> {
                 tx.execute("DELETE FROM decision_index_matches", [])?;
                 Ok(())
             })
@@ -491,7 +491,7 @@ async fn phase3_virtual_insights_apply_filters_before_the_limit() {
     let group = Uuid::new_v4();
     let database = app
         .store()
-        .write(move |tx| -> ApiResult<Uuid> {
+        .write(move |tx| -> DomainResult<Uuid> {
             tx.execute(
                 "INSERT INTO virtual_player_profiles(id,name) VALUES (?1,'Group')",
                 [Id(group)],

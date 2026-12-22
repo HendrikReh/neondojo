@@ -840,10 +840,9 @@ pub(crate) async fn decisions_service(
     limit: usize,
 ) -> Result<Vec<serde_json::Value>, DomainError> {
     if !(1..=MAX_INSIGHT_DECISIONS).contains(&limit) {
-        return Err(crate::api::ApiError::invalid(format!(
+        return Err(crate::domain_error::DomainError::invalid(format!(
             "limit must be between 1 and {MAX_INSIGHT_DECISIONS}"
-        ))
-        .into());
+        )));
     }
     sqlite::refresh(state.library(), query).await?;
     state

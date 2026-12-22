@@ -4,8 +4,9 @@ use super::{
     DecisionTotals, GameRow, JobAnalysisStatistics, NOT_MATCH_JOB, SOURCE_ADVANCED, SOURCE_REMOVED,
     assemble, source_game_rows,
 };
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     configuration::ErrorThresholds,
     jobs::sqlite::get_job,
     match_analysis::xg::sqlite::Selection,
@@ -38,14 +39,14 @@ pub(super) async fn statistics(
     state: &AppState,
     library: &Store,
     id: Uuid,
-) -> ApiResult<JobAnalysisStatistics> {
+) -> DomainResult<JobAnalysisStatistics> {
     let visibility_job = library
         .read(move |db| get_job(db, id))
         .await?
-        .ok_or_else(ApiError::missing)?;
+        .ok_or_else(DomainError::missing)?;
     crate::play::require_job_review_available_in(state, &visibility_job).await?;
     let (job, rows, source, totals, selection) = library
-        .read(move |db| -> ApiResult<Read> {
+        .read(move |db| -> DomainResult<Read> {
             let job = verified_match_job(db, id)?;
             let rows = game_rows(db, id, &job)?;
             let source = if rows.is_empty() {
@@ -87,10 +88,10 @@ pub(super) async fn statistics(
 }
 
 /// `load_verified_match_job` on a library.
-fn verified_match_job(db: &Connection, id: Uuid) -> ApiResult<Job> {
-    let job = get_job(db, id)?.ok_or_else(ApiError::missing)?;
+fn verified_match_job(db: &Connection, id: Uuid) -> DomainResult<Job> {
+    let job = get_job(db, id)?.ok_or_else(DomainError::missing)?;
     if job.kind != "match" {
-        return Err(ApiError::invalid(NOT_MATCH_JOB));
+        return Err(DomainError::invalid(NOT_MATCH_JOB));
     }
     let (current_source, source_available): (bool, bool) = db.query_row(
         "SELECT j.source_revision = m.source_revision, NOT m.collection_only
@@ -99,16 +100,16 @@ fn verified_match_job(db: &Connection, id: Uuid) -> ApiResult<Job> {
         |row| Ok((row.get::<_, Flag>(0)?.0, row.get::<_, Flag>(1)?.0)),
     )?;
     if !current_source {
-        return Err(ApiError::invalid(SOURCE_ADVANCED));
+        return Err(DomainError::invalid(SOURCE_ADVANCED));
     }
     if !source_available {
-        return Err(ApiError::invalid(SOURCE_REMOVED));
+        return Err(DomainError::invalid(SOURCE_REMOVED));
     }
     Ok(job)
 }
 
 /// `load_game_rows` on a library, for a match with a game catalog.
-fn game_rows(db: &Connection, id: Uuid, job: &Job) -> ApiResult<Vec<GameRow>> {
+fn game_rows(db: &Connection, id: Uuid, job: &Job) -> DomainResult<Vec<GameRow>> {
     Ok(db
         .prepare(
             "SELECT g.game_no, g.white_score, g.black_score, g.crawford, g.cube_enabled,
@@ -136,7 +137,7 @@ fn game_rows(db: &Connection, id: Uuid, job: &Job) -> ApiResult<Vec<GameRow>> {
 }
 
 /// The source of the job's match and the job's checkpoints.
-fn source_and_checkpoints(db: &Connection, id: Uuid, job: &Job) -> ApiResult<Source> {
+fn source_and_checkpoints(db: &Connection, id: Uuid, job: &Job) -> DomainResult<Source> {
     let sgf: String = db.query_row(
         "SELECT sgf FROM matches WHERE id = ?1",
         [job.match_uuid.map(Id)],
@@ -159,7 +160,7 @@ fn decision_totals(
     id: Uuid,
     game_no: Option<i32>,
     thresholds: ErrorThresholds,
-) -> ApiResult<Vec<DecisionTotals>> {
+) -> DomainResult<Vec<DecisionTotals>> {
     let [very_bad, blunder, bad, doubtful] = thresholds.bands();
     let counts = |column: &str| {
         [very_bad, blunder, bad, doubtful]

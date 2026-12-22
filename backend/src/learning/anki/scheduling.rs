@@ -428,7 +428,7 @@ mod tests {
         let id = Uuid::nil();
         let card = reviews::reveal(&store, id, 1)
             .await
-            .map_err(|e| anyhow::anyhow!("{}", e.1.error))?;
+            .map_err(|e| anyhow::anyhow!("{}", e.body.error))?;
         let grade = reviews::rate(
             &store,
             id,
@@ -439,7 +439,7 @@ mod tests {
             },
         )
         .await
-        .map_err(|e| anyhow::anyhow!("{}", e.1.error))?;
+        .map_err(|e| anyhow::anyhow!("{}", e.body.error))?;
         assert_eq!(grade.review_count, 8);
         store.write(move |tx| -> Result<()> {
             snapshot(tx,"updated",2,9)?;

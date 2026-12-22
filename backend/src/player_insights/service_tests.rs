@@ -1,6 +1,6 @@
 use super::*;
+use crate::domain_error::DomainResult;
 use crate::{
-    api::ApiResult,
     library::test_support::{MISSING_GNUBG, OnLibrary},
     sqlite_store::codec::Id,
 };
@@ -18,7 +18,7 @@ async fn imported_match() -> (OnLibrary, Uuid, [Uuid; 2]) {
         .id;
     let profiles = library
         .store()
-        .read(move |db| -> ApiResult<Vec<Uuid>> {
+        .read(move |db| -> DomainResult<Vec<Uuid>> {
             Ok(db
                 .prepare(
                     "SELECT a.profile_id FROM match_players mp
@@ -70,7 +70,7 @@ async fn stats_count_the_match_its_rolls_and_the_rival() {
     // opening roll.
     let (positions, games): (i64, i64) = library
         .store()
-        .read(move |db| -> ApiResult<(i64, i64)> {
+        .read(move |db| -> DomainResult<(i64, i64)> {
             Ok(db.query_row(
                 "SELECT (SELECT count(*) FROM positions WHERE match_uuid = ?1),
                         (SELECT count(*) FROM match_games WHERE match_uuid = ?1)",
@@ -332,7 +332,7 @@ async fn luck_is_calculated_once_per_match_record() {
     // A changed record is calculated again.
     library
         .store()
-        .write(move |tx| -> ApiResult<()> {
+        .write(move |tx| -> DomainResult<()> {
             tx.execute(
                 "UPDATE matches SET source_revision = source_revision + 1 WHERE id = ?1",
                 [Id(match_id)],
@@ -461,7 +461,7 @@ async fn insights_compute_trend_deltas_score_situations_cube_stages_and_sources(
 
     library
         .store()
-        .write(move |tx| -> ApiResult<()> {
+        .write(move |tx| -> DomainResult<()> {
             tx.execute(
                 "INSERT INTO player_profiles (id, source_name) VALUES (?1, 'Alice'), (?2, 'Bob')",
                 rusqlite::params![Id(alice_profile), Id(bob_profile)],

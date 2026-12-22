@@ -14,12 +14,8 @@ pub use prompts::{
     compose_system_prompt,
 };
 
-use crate::domain_error::DomainError;
-use crate::{
-    api::{ApiResult, AppState},
-    configuration::ConfigurationLocale,
-    play::PlaySession,
-};
+use crate::domain_error::{DomainError, DomainResult};
+use crate::{api::AppState, configuration::ConfigurationLocale, play::PlaySession};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -228,7 +224,7 @@ pub(crate) async fn get_assessment_service(
 ) -> Result<AssessmentState, DomainError> {
     let (session, _) = crate::study::report_checkpoint(state, id).await?;
     let language = crate::configuration::validation::enum_string(&language);
-    Ok(load(state, id, &session, &language).await?)
+    load(state, id, &session, &language).await
 }
 
 pub(crate) async fn start_assessment_service(
@@ -292,7 +288,7 @@ pub(crate) async fn start_assessment_service(
         .await?;
         state.assessment_wake.notify_one();
         state.notify_assessment_update(AssessmentUpdate::JobChanged(id));
-        Ok(load(state, id, &session, &language).await?)
+        load(state, id, &session, &language).await
     }
 }
 
@@ -301,7 +297,7 @@ async fn load(
     id: Uuid,
     session: &PlaySession,
     language: &str,
-) -> ApiResult<AssessmentState> {
+) -> DomainResult<AssessmentState> {
     let jobs = sqlite::jobs(state.library(), id, session.version, language).await?;
     let mut prompts = Vec::new();
     if let Some(library) = state.assessment_prompts() {

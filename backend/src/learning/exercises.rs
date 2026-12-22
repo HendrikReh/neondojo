@@ -40,87 +40,120 @@ pub struct ScoreAnswer {
 pub(crate) async fn check_pips_service(
     state: &AppState,
     body: PipAnswer,
-) -> Result<PipResult, crate::domain_error::DomainError> {
-    let Json(result) = pips(State(state.clone()), Json(body)).await?;
-    Ok(result)
-}
-
-pub(crate) async fn score_questions_service(
-    state: &AppState,
-    card_id: Uuid,
-) -> Result<ScorePractice, crate::domain_error::DomainError> {
-    let Json(result) = score_questions(State(state.clone()), Path(card_id)).await?;
-    Ok(result)
-}
-
-pub(crate) async fn score_answer_service(
-    state: &AppState,
-    card_id: Uuid,
-    body: ScoreAnswer,
-) -> Result<PracticeEvaluation, crate::domain_error::DomainError> {
-    let Json(result) = score_answer(State(state.clone()), Path(card_id), Json(body)).await?;
-    Ok(result)
-}
-
-pub(crate) async fn preview_card_service(
-    state: &AppState,
-    card_id: Uuid,
-) -> Result<CardAnswer, crate::domain_error::DomainError> {
-    let Json(result) = preview(State(state.clone()), Path(card_id)).await?;
-    Ok(result)
-}
-
-async fn card(state: &AppState, id: Uuid) -> ApiResult<CardRow> {
-    state
-        .library()
-        .read(move |db| search::sqlite::read_card(db, id))
-        .await?
-        .ok_or_else(ApiError::missing)
-}
-
-pub(super) async fn pips(
-    State(state): State<AppState>,
-    Json(body): Json<PipAnswer>,
-) -> ApiResult<Json<PipResult>> {
+) -> DomainResult<PipResult> {
     if body.counts.iter().any(|count| !(0..=375).contains(count)) {
-        return Err(ApiError::invalid("Pip counts must be between 0 and 375"));
+        return Err(DomainError::invalid("Pip counts must be between 0 and 375"));
     }
-    let row = card(&state, body.card_id).await?;
+    let row = card(state, body.card_id).await?;
     let Some(content) = row.decision() else {
-        return Err(ApiError::invalid("This Anki card has no practice board"));
+        return Err(DomainError::invalid("This Anki card has no practice board"));
     };
-    require_review_available_in(&state, content.source.match_id).await?;
+    require_review_available_in(state, content.source.match_id).await?;
     let board: [i32; 26] = content
         .position
         .board
         .as_slice()
         .try_into()
-        .map_err(|_| ApiError::invalid("Invalid board"))?;
+        .map_err(|_| DomainError::invalid("Invalid board"))?;
     let (counts, bar_pips) = crate::game_plan::absolute_pip_counts(&board);
-    Ok(Json(PipResult {
+    Ok(PipResult {
         counts,
         bar_pips,
         correct: std::array::from_fn(|i| counts[i] == body.counts[i]),
-    }))
+    })
 }
 
-fn cube_content(row: &CardRow) -> ApiResult<&CardContent> {
+pub(crate) async fn score_questions_service(
+    state: &AppState,
+    id: Uuid,
+) -> DomainResult<ScorePractice> {
+    let row = card(state, id).await?;
+    let content = cube_content(&row)?;
+    evaluation::require_cube_game(state, &content.position).await?;
+    require_review_available_in(state, content.source.match_id).await?;
+    let question = row.question();
+    let questions = score_positions(content)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut position)| {
+            position.id = row.id;
+            ScoreQuestion {
+                index,
+                card: CardQuestion {
+                    position: Some(position),
+                    ..question.clone()
+                },
+            }
+        })
+        .collect();
+    let (plies, engine) = crate::settings::snapshot_for_practice(state).await?;
+    let practice_id = Uuid::new_v4();
+    let library = state.library();
+    sqlite::save_profile(library, practice_id, id, row.version, plies, engine).await?;
+    Ok(ScorePractice {
+        id: practice_id,
+        questions,
+    })
+}
+
+pub(crate) async fn score_answer_service(
+    state: &AppState,
+    id: Uuid,
+    body: ScoreAnswer,
+) -> DomainResult<PracticeEvaluation> {
+    let row = card(state, id).await?;
+    let (version, plies, engine) = sqlite::profile(state.library(), body.practice_id, id).await?;
+    if row.version != version {
+        return Err(conflict("Card changed; reload its score variants"));
+    }
+    let content = cube_content(&row)?;
+    evaluation::require_cube_game(state, &content.position).await?;
+    require_review_available_in(state, content.source.match_id).await?;
+    let position = score_positions(content)?
+        .into_iter()
+        .nth(body.index)
+        .ok_or_else(|| DomainError::invalid("Invalid score variant"))?;
+    let result = evaluation::evaluate_with_snapshot(
+        state,
+        &content.kind,
+        &position,
+        &body.answer,
+        (plies, engine),
+    )
+    .await?;
+    require_review_available_in(state, content.source.match_id).await?;
+    Ok(result)
+}
+
+pub(crate) async fn preview_card_service(state: &AppState, id: Uuid) -> DomainResult<CardAnswer> {
+    super::reviews::sqlite::preview(state.library(), id).await
+}
+
+async fn card(state: &AppState, id: Uuid) -> DomainResult<CardRow> {
+    state
+        .library()
+        .read(move |db| search::sqlite::read_card(db, id))
+        .await?
+        .ok_or_else(DomainError::missing)
+}
+
+fn cube_content(row: &CardRow) -> DomainResult<&CardContent> {
     row.decision()
-        .ok_or_else(|| ApiError::invalid("This Anki card has no cube practice board"))
+        .ok_or_else(|| DomainError::invalid("This Anki card has no cube practice board"))
 }
 
-fn score_positions(content: &CardContent) -> ApiResult<Vec<Position>> {
+fn score_positions(content: &CardContent) -> DomainResult<Vec<Position>> {
     let response = content.kind == "cube_response";
     if !response && content.kind != "cube_offer" {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Select a cube card to practice score variants",
         ));
     }
     let base = &content.position;
     let context = practice::cube_context(base, response)
-        .map_err(|_| ApiError::invalid("This card has no valid cube context"))?;
+        .map_err(|_| DomainError::invalid("This card has no valid cube context"))?;
     let match_id = ids::MatchId::decode(&context.match_id)
-        .ok_or_else(|| ApiError::invalid("Invalid cube context"))?;
+        .ok_or_else(|| DomainError::invalid("Invalid cube context"))?;
     let cube = 1 << match_id.get(ids::Field::CUBE_LOG2);
     let owner = match_id.get(ids::Field::CUBE_OWNER);
     let away = (cube + 1).max(3);
@@ -147,81 +180,9 @@ fn score_positions(content: &CardContent) -> ApiResult<Vec<Position>> {
         }
     }
     if positions.is_empty() {
-        return Err(ApiError::invalid("No legal score variants are available"));
+        return Err(DomainError::invalid(
+            "No legal score variants are available",
+        ));
     }
     Ok(positions)
-}
-
-pub(super) async fn score_questions(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<ScorePractice>> {
-    let row = card(&state, id).await?;
-    let content = cube_content(&row)?;
-    evaluation::require_cube_game(&state, &content.position).await?;
-    require_review_available_in(&state, content.source.match_id).await?;
-    let question = row.question();
-    let questions = score_positions(content)?
-        .into_iter()
-        .enumerate()
-        .map(|(index, mut position)| {
-            position.id = row.id;
-            ScoreQuestion {
-                index,
-                card: CardQuestion {
-                    position: Some(position),
-                    ..question.clone()
-                },
-            }
-        })
-        .collect();
-    let (plies, engine) = crate::settings::snapshot_for_practice(&state).await?;
-    let practice_id = Uuid::new_v4();
-    {
-        let library = state.library();
-        sqlite::save_profile(library, practice_id, id, row.version, plies, engine).await?;
-        Ok(Json(ScorePractice {
-            id: practice_id,
-            questions,
-        }))
-    }
-}
-
-pub(super) async fn score_answer(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<ScoreAnswer>,
-) -> ApiResult<Json<PracticeEvaluation>> {
-    let row = card(&state, id).await?;
-    let (version, plies, engine) =
-        { sqlite::profile(state.library(), body.practice_id, id).await? };
-    if row.version != version {
-        return Err(conflict("Card changed; reload its score variants"));
-    }
-    let content = cube_content(&row)?;
-    evaluation::require_cube_game(&state, &content.position).await?;
-    require_review_available_in(&state, content.source.match_id).await?;
-    let position = score_positions(content)?
-        .into_iter()
-        .nth(body.index)
-        .ok_or_else(|| ApiError::invalid("Invalid score variant"))?;
-    let result = evaluation::evaluate_with_snapshot(
-        &state,
-        &content.kind,
-        &position,
-        &body.answer,
-        (plies, engine),
-    )
-    .await?;
-    require_review_available_in(&state, content.source.match_id).await?;
-    Ok(Json(result))
-}
-
-pub(super) async fn preview(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<CardAnswer>> {
-    Ok(Json(
-        super::reviews::sqlite::preview(state.library(), id).await?,
-    ))
 }

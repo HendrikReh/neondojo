@@ -38,7 +38,7 @@ async fn same_number_cube_precedes_checker_on_cold_and_warm_numbered_pages() {
     let analysis = format!("imported:{match_id}");
     let pair = app
         .store()
-        .read(move |db| -> ApiResult<Vec<(String, String)>> {
+        .read(move |db| -> DomainResult<Vec<(String, String)>> {
             Ok(db
                 .prepare(
                     "SELECT 'imported:' || nd_uuid(id), kind FROM primary_imported_analyses
@@ -60,7 +60,7 @@ async fn same_number_cube_precedes_checker_on_cold_and_warm_numbered_pages() {
     for (offset, (expected_id, expected_kind)) in pair.iter().enumerate() {
         let key = analysis.clone();
         app.store()
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 tx.execute(
                     "DELETE FROM review_hit_sets WHERE match_id = ?1 AND analysis_id = ?2",
                     params![Id(match_id), key],
@@ -125,7 +125,7 @@ async fn same_number_cube_precedes_checker_on_cold_and_warm_numbered_pages() {
 
 async fn opening_positions(app: &OnLibrary, match_id: Uuid) -> Vec<Position> {
     app.store()
-        .read(move |db| -> ApiResult<Vec<Position>> {
+        .read(move |db| -> DomainResult<Vec<Position>> {
             Ok(db
                 .prepare(&format!(
                     "SELECT {POSITION} FROM positions p
@@ -159,7 +159,7 @@ async fn save_game_review(
     let job = Uuid::new_v4();
     let ids = app
         .store()
-        .write(move |tx| -> ApiResult<Vec<String>> {
+        .write(move |tx| -> DomainResult<Vec<String>> {
             tx.execute(
                 "INSERT INTO jobs (id, match_uuid, kind, plies, status, created_at, updated_at,
                     engine_config, engine_snapshot, source_revision, completed_games,
@@ -317,7 +317,7 @@ async fn numbered_review_rebuilds_hits_after_source_and_analysis_revisions_chang
     let original_fingerprint = saved_hit_set(&app, match_id, &analysis).await.unwrap();
     let original_hit = first.id.clone();
     app.store()
-        .write(move |tx| -> ApiResult<()> {
+        .write(move |tx| -> DomainResult<()> {
             // A stale set may have the wrong membership even if every remaining hit still loads.
             assert_eq!(
                 tx.execute("DELETE FROM review_hits WHERE id = ?1", [original_hit])?,
@@ -338,7 +338,7 @@ async fn numbered_review_rebuilds_hits_after_source_and_analysis_revisions_chang
     assert_ne!(source_fingerprint, original_fingerprint);
 
     app.store()
-        .write(move |tx| -> ApiResult<()> {
+        .write(move |tx| -> DomainResult<()> {
             assert!(
                 tx.execute(
                     "DELETE FROM imported_analyses WHERE match_uuid = ?1 AND game_no = 1
@@ -433,7 +433,7 @@ async fn an_unavailable_dead_cube_is_visible_but_never_graded_or_indexed() {
     // never count their placeholders as evaluated decisions.
     let hit_flags = app
         .store()
-        .read(move |db| -> ApiResult<Vec<(i32, bool)>> {
+        .read(move |db| -> DomainResult<Vec<(i32, bool)>> {
             Ok(db
                 .prepare(
                     "SELECT decision_no, evaluated FROM review_hits
@@ -463,7 +463,7 @@ async fn an_unavailable_dead_cube_is_visible_but_never_graded_or_indexed() {
     }
     let indexed = app
         .store()
-        .read(move |db| -> ApiResult<Vec<i32>> {
+        .read(move |db| -> DomainResult<Vec<i32>> {
             Ok(db
                 .prepare(
                     "SELECT decision_no FROM decision_index WHERE match_id = ?1

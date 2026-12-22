@@ -54,7 +54,7 @@ pub(super) fn hit_page_ids(
     thresholds: ErrorThresholds,
     offset: i64,
     limit: i64,
-) -> ApiResult<(Vec<String>, i64)> {
+) -> DomainResult<(Vec<String>, i64)> {
     let selected: Vec<String> = rows
         .into_iter()
         .filter(|(_, evaluated, equity_loss)| {

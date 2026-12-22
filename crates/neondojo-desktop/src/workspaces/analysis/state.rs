@@ -1123,7 +1123,7 @@ impl NotesDraftCache {
         draft.has_conflict = false;
     }
 
-    /// Records an HTTP 409 `ErrorKind::Conflict` while preserving the user's unsaved draft.
+    /// Records an `ErrorKind::Conflict` while preserving the user's unsaved draft.
     pub fn mark_conflict(&mut self, key: NoteTargetKey, error: &DomainError) -> bool {
         if error.kind != ErrorKind::Conflict {
             return false;

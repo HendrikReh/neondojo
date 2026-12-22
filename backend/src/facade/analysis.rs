@@ -288,7 +288,7 @@ impl BackendFacade {
     pub fn get_job_statistics(&self, job_id: Uuid) -> FacadeFuture<'_, JobAnalysisStatistics> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(analysis_statistics::load_statistics(&self.state, job_id).await?)
+            analysis_statistics::load_statistics(&self.state, job_id).await
         })
     }
 
@@ -355,7 +355,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, ReviewDecisionPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(review_decisions::load_review(&self.state, match_id, query).await?)
+            review_decisions::load_review(&self.state, match_id, query).await
         })
     }
 
@@ -425,7 +425,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'a, CubeChances> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(practice::evaluation::cube_chances(&self.state, position, response).await?)
+            practice::evaluation::cube_chances(&self.state, position, response).await
         })
     }
 

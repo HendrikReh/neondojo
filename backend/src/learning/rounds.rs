@@ -40,12 +40,6 @@ pub struct RoundSummary {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RoundVersion {
-    pub version: i64,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoundAnswer {
     pub version: i64,
     pub card_version: i64,
@@ -66,58 +60,57 @@ pub struct RoundAdvance {
 pub(crate) async fn start_round_service(
     state: &AppState,
     query: CardQuery,
-) -> Result<PracticeRound, crate::domain_error::DomainError> {
-    let (_, Json(round)) = start(State(state.clone()), Query(query)).await?;
-    Ok(round)
+) -> DomainResult<PracticeRound> {
+    let filters = query.validate()?;
+    let limit = filters.limit.unwrap_or(10);
+    if filters.after.is_some() || !matches!(limit, 10 | 20) {
+        return Err(DomainError::invalid(
+            "Practice rounds use a limit of 10 or 20 and no cursor",
+        ));
+    }
+    sqlite::start(state.library(), filters, limit).await
 }
 
-pub(crate) async fn read_round_service(
-    state: &AppState,
-    id: Uuid,
-) -> Result<PracticeRound, crate::domain_error::DomainError> {
-    let Json(round) = read(State(state.clone()), Path(id)).await?;
-    Ok(round)
+pub(crate) async fn read_round_service(state: &AppState, id: Uuid) -> DomainResult<PracticeRound> {
+    sqlite::read(state.library(), id).await
 }
 
 pub(crate) async fn answer_round_service(
     state: &AppState,
     id: Uuid,
     body: RoundAnswer,
-) -> Result<PracticeRound, crate::domain_error::DomainError> {
-    let Json(round) = answer(State(state.clone()), Path(id), Json(body)).await?;
-    Ok(round)
+) -> DomainResult<PracticeRound> {
+    let submitted = body
+        .answer
+        .as_ref()
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(anyhow::Error::from)?;
+    sqlite::answer(state, state.library(), id, body, submitted).await
 }
 
 pub(crate) async fn advance_round_service(
     state: &AppState,
     id: Uuid,
     body: RoundAdvance,
-) -> Result<PracticeRound, crate::domain_error::DomainError> {
-    let Json(round) = advance(State(state.clone()), Path(id), Json(body)).await?;
-    Ok(round)
+) -> DomainResult<PracticeRound> {
+    sqlite::advance(state.library(), id, body).await
 }
 
 pub(crate) async fn mark_round_service(
     state: &AppState,
     id: Uuid,
     body: RoundAdvance,
-) -> Result<PracticeRound, crate::domain_error::DomainError> {
-    let Json(round) = mark(State(state.clone()), Path(id), Json(body)).await?;
-    Ok(round)
+) -> DomainResult<PracticeRound> {
+    sqlite::mark(state.library(), id, body).await
 }
 
 pub(crate) async fn retry_round_service(
     state: &AppState,
     id: Uuid,
     version: i64,
-) -> Result<PracticeRound, crate::domain_error::DomainError> {
-    let Json(round) = retry(
-        State(state.clone()),
-        Path(id),
-        Json(RoundVersion { version }),
-    )
-    .await?;
-    Ok(round)
+) -> DomainResult<PracticeRound> {
+    sqlite::retry(state.library(), id, version).await
 }
 
 struct Round {
@@ -136,23 +129,6 @@ struct Item {
     result: Option<RoundResult>,
     question: Option<CardContent>,
     marked: bool,
-}
-
-pub(super) async fn start(
-    State(state): State<AppState>,
-    Query(query): Query<CardQuery>,
-) -> ApiResult<(StatusCode, Json<PracticeRound>)> {
-    let filters = query.validate()?;
-    let limit = filters.limit.unwrap_or(10);
-    if filters.after.is_some() || !matches!(limit, 10 | 20) {
-        return Err(ApiError::invalid(
-            "Practice rounds use a limit of 10 or 20 and no cursor",
-        ));
-    }
-    {
-        let round = sqlite::start(state.library(), filters, limit).await?;
-        Ok((StatusCode::CREATED, Json(round)))
-    }
 }
 
 /// The card of a transfer item, which keeps its question instead of a card.
@@ -210,7 +186,7 @@ fn question_answer(content: CardContent) -> CardAnswer {
 fn advance_notes(
     diagnosis: Option<String>,
     lesson: Option<String>,
-) -> ApiResult<(Option<String>, Option<String>)> {
+) -> DomainResult<(Option<String>, Option<String>)> {
     let diagnosis = diagnosis.filter(|value| !value.is_empty());
     if diagnosis
         .as_deref()
@@ -219,63 +195,14 @@ fn advance_notes(
             .as_ref()
             .is_some_and(|value| value.chars().count() > 500)
     {
-        return Err(ApiError::invalid("Invalid practice diagnosis or lesson"));
+        return Err(DomainError::invalid("Invalid practice diagnosis or lesson"));
     }
     Ok((diagnosis, lesson.filter(|value| !value.trim().is_empty())))
 }
 
-fn check_version(round: &Round, version: i64) -> ApiResult<()> {
+fn check_version(round: &Round, version: i64) -> DomainResult<()> {
     if round.version != version {
         return Err(conflict("Practice round changed; reload it"));
     }
     Ok(())
-}
-
-pub(super) async fn read(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<PracticeRound>> {
-    Ok(Json(sqlite::read(state.library(), id).await?))
-}
-
-pub(super) async fn answer(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<RoundAnswer>,
-) -> ApiResult<Json<PracticeRound>> {
-    let submitted = body
-        .answer
-        .as_ref()
-        .map(serde_json::to_value)
-        .transpose()
-        .map_err(anyhow::Error::from)?;
-    Ok(Json(
-        sqlite::answer(&state, state.library(), id, body, submitted).await?,
-    ))
-}
-
-pub(super) async fn advance(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<RoundAdvance>,
-) -> ApiResult<Json<PracticeRound>> {
-    Ok(Json(sqlite::advance(state.library(), id, body).await?))
-}
-
-pub(super) async fn mark(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<RoundAdvance>,
-) -> ApiResult<Json<PracticeRound>> {
-    Ok(Json(sqlite::mark(state.library(), id, body).await?))
-}
-
-pub(super) async fn retry(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<RoundVersion>,
-) -> ApiResult<Json<PracticeRound>> {
-    Ok(Json(
-        sqlite::retry(state.library(), id, body.version).await?,
-    ))
 }

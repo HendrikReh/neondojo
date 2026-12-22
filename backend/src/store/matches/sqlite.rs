@@ -614,7 +614,7 @@ mod import_tests {
     #[tokio::test]
     async fn phase4_import_transfers_source_buffers_to_writer() -> Result<()> {
         let sgf = include_str!("../../../tests/fixtures/analysis-game1.sgf").to_owned();
-        let original = axum::body::Bytes::copy_from_slice(sgf.as_bytes());
+        let original = bytes::Bytes::copy_from_slice(sgf.as_bytes());
         let buffers = (original.as_ptr(), sgf.as_ptr());
         let owned = PreparedImport::prepare(
             "game.sgf".into(),

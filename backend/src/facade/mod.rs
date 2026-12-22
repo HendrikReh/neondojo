@@ -52,7 +52,7 @@ impl BackendFacade {
     }
 
     /// Acquires a non-blocking shared read guard against active database
-    /// restores. Mirrors Axum's `database_access` middleware.
+    /// restores.
     pub fn db_access_guard(&self) -> Result<OwnedRwLockReadGuard<()>, DomainError> {
         Arc::clone(&self.state.backup.requests)
             .try_read_owned()

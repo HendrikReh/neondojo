@@ -1,6 +1,7 @@
 //! Read-only questions and aggregates from native and immutable imported analyses.
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     game_plan::GamePlan,
     match_analysis::Decision,
     model::Position,
@@ -213,19 +214,19 @@ pub struct MistakeAttempt {
     pub original: MistakeAnswer,
 }
 
-fn validate_player(player: &str) -> ApiResult<String> {
+fn validate_player(player: &str) -> DomainResult<String> {
     let player = player.trim();
     if player.is_empty() || player.chars().count() > 240 || player.chars().any(char::is_control) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Choose a nonempty exact player name of at most 240 characters",
         ));
     }
     Ok(player.to_owned())
 }
-fn validate_loss(loss: Option<f64>) -> ApiResult<f64> {
+fn validate_loss(loss: Option<f64>) -> DomainResult<f64> {
     let loss = loss.unwrap_or(0.08);
     if !loss.is_finite() || !(0.0..=1000.0).contains(&loss) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "min_loss must be finite and between 0 and 1000",
         ));
     }
@@ -258,12 +259,12 @@ fn correct_cube_opportunity(d: &Decision) -> Option<MistakeKind> {
     }
 }
 
-fn evaluation_position(question: &MistakePracticeQuestion) -> ApiResult<Cow<'_, Position>> {
+fn evaluation_position(question: &MistakePracticeQuestion) -> DomainResult<Cow<'_, Position>> {
     if matches!(question.source, Some(MistakeSource::Native)) && question.kind == "cube_response" {
         let mut position = question.position.clone();
         position.gnubg_match_id =
             crate::backgammon::ids::without_offer_marker(&position.gnubg_match_id)
-                .ok_or_else(|| ApiError::invalid("This question has no valid cube context"))?;
+                .ok_or_else(|| DomainError::invalid("This question has no valid cube context"))?;
         Ok(Cow::Owned(position))
     } else {
         Ok(Cow::Borrowed(&question.position))
@@ -304,12 +305,7 @@ pub(crate) async fn list_unanalyzed_matches_service(
             "limit must be between 1 and 500",
         ));
     }
-    {
-        Ok(
-            sqlite::unanalyzed_matches(s.library(), player, database_id, independent_only, limit)
-                .await?,
-        )
-    }
+    sqlite::unanalyzed_matches(s.library(), player, database_id, independent_only, limit).await
 }
 
 pub(crate) async fn practice_mistakes_service(
@@ -474,21 +470,21 @@ pub(crate) async fn attempt_mistake_service(
     })
 }
 
-async fn load_question(s: &AppState, reference: &MistakeReference) -> ApiResult<SourceDecision> {
+async fn load_question(s: &AppState, reference: &MistakeReference) -> DomainResult<SourceDecision> {
     if reference.job_id.is_some() == reference.imported_analysis_id.is_some() {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Supply exactly one of job_id or imported_analysis_id",
         ));
     }
     if reference.game_no < 1 || reference.decision_no < 1 {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "game_no and decision_no must be positive",
         ));
     }
     {
         let match_id = sqlite::reference_match(s.library(), reference)
             .await?
-            .ok_or_else(ApiError::missing)?;
+            .ok_or_else(DomainError::missing)?;
         sqlite::load(s.library(), None, Some(match_id), None)
             .await?
             .into_iter()
@@ -496,7 +492,7 @@ async fn load_question(s: &AppState, reference: &MistakeReference) -> ApiResult<
                 &r.question.reference == reference
                     && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
             })
-            .ok_or_else(ApiError::missing)
+            .ok_or_else(DomainError::missing)
     }
 }
 

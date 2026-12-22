@@ -15,6 +15,7 @@ pub(super) mod merged_media;
 mod model_merge;
 mod preparation;
 
+use crate::domain_error::{DomainError, DomainResult};
 use preparation::PreparedSource;
 
 use super::audio::{CardAudio, FaceAudio};
@@ -23,7 +24,6 @@ use super::flashcards::{
     PreparedCard, RenderedPackage, Side,
 };
 use crate::{
-    api::{ApiError, ApiResult},
     learning::{
         CardAnswer, CardContent, MAX_CARDS,
         search::sqlite::answer,
@@ -39,8 +39,8 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-fn anki_cards() -> ApiError {
-    ApiError::invalid("Use a .ndeck package to export the original imported cards and media")
+fn anki_cards() -> DomainError {
+    DomainError::invalid("Use a .ndeck package to export the original imported cards and media")
 }
 
 pub(super) struct ExportSnapshot {
@@ -56,7 +56,7 @@ pub(super) async fn export_cards(
     library: &Store,
     id: Uuid,
     compatible_copy: bool,
-) -> ApiResult<ExportSnapshot> {
+) -> DomainResult<ExportSnapshot> {
     // All decks share the same notes. Serialize only snapshot preparation and
     // stamping, leaving the writer free during rendering and ZIP builds parallel.
     let order = library.anki_export_order.clone().lock_owned().await;
@@ -67,7 +67,7 @@ pub(super) async fn export_cards(
                     row.get(0)
                 })
                 .optional()?
-                .ok_or_else(ApiError::missing)?;
+                .ok_or_else(DomainError::missing)?;
             let anki: bool = db.query_row(
                 "SELECT EXISTS (SELECT 1 FROM learning_cards c
                      JOIN deck_cards dc ON dc.card_id = c.id
@@ -86,7 +86,7 @@ pub(super) async fn export_cards(
                 .query_map(params![Id(id), MAX_CARDS + 1], card_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if rows.len() > MAX_CARDS as usize {
-                return Err(ApiError::invalid("Export exceeds 1000 cards"));
+                return Err(DomainError::invalid("Export exceeds 1000 cards"));
             }
             let mut cards = Vec::with_capacity(rows.len());
             for row in rows {
@@ -107,7 +107,7 @@ pub(super) async fn record_exports(
     library: &Store,
     _order: tokio::sync::OwnedMutexGuard<()>,
     exports: Vec<(Uuid, String, i64)>,
-) -> ApiResult<Vec<i64>> {
+) -> DomainResult<Vec<i64>> {
     library
         .write(move |tx| {
             let mut modified = Vec::with_capacity(exports.len());
@@ -662,9 +662,9 @@ pub(super) async fn save_rendered_package_with_policy(
                     "Incomplete deck {name}: {seen}/{expected}"
                 );
                 check_deck_capacity(tx, id)
-                    .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+                    .map_err(|error| anyhow::anyhow!("{}", error.body.error))?;
                 if added {
-                    bump_decks(tx, &[id]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+                    bump_decks(tx, &[id]).map_err(|error| anyhow::anyhow!("{}", error.body.error))?;
                 }
                 imported.push(ImportedAnkiDeck {name, cards:seen});
             }
@@ -718,7 +718,7 @@ mod export_tests {
             .unwrap();
         let snapshot = export_cards(&store, deck, false)
             .await
-            .map_err(|e| (e.0, e.1))
+            .map_err(|e| (e.kind, e.body))
             .unwrap();
         assert_eq!(snapshot.name, "before");
         let later = export_cards(&store, deck, false);
@@ -739,13 +739,13 @@ mod export_tests {
         assert!(store.anki_export_order.try_lock().is_err());
         let before = record_exports(&store, snapshot.order, vec![(card, "a".repeat(64), 100)])
             .await
-            .map_err(|e| (e.0, e.1))
+            .map_err(|e| (e.kind, e.body))
             .unwrap();
-        let snapshot = later.await.map_err(|e| (e.0, e.1)).unwrap();
+        let snapshot = later.await.map_err(|e| (e.kind, e.body)).unwrap();
         assert_eq!(snapshot.name, "after");
         let after = record_exports(&store, snapshot.order, vec![(card, "b".repeat(64), 100)])
             .await
-            .map_err(|e| (e.0, e.1))
+            .map_err(|e| (e.kind, e.body))
             .unwrap();
         assert!(after[0] > before[0]);
         store.close().await.unwrap();

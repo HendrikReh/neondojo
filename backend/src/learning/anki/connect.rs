@@ -21,19 +21,52 @@ mod review_sync_tests;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-pub(super) fn reserve(state: &AppState) -> ApiResult<tokio::sync::OwnedSemaphorePermit> {
+pub(super) fn reserve(state: &AppState) -> DomainResult<tokio::sync::OwnedSemaphorePermit> {
     state
         .anki_limits
         .connect
         .clone()
         .try_acquire_owned()
         .map_err(|_| {
-            ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "An Anki operation is already in progress".into(),
+            DomainError::new(
+                ErrorKind::TooManyRequests,
+                "An Anki operation is already in progress",
             )
         })
 }
+
+/// Why an exchange with Anki failed.
+#[derive(Debug)]
+pub(super) enum AnkiError {
+    /// Anki refused the request or answered with something unexpected.
+    Rejected(String),
+    /// Anything else, such as Anki being closed or a failing library.
+    Other(DomainError),
+}
+
+/// Outside the sync, a rejection is an internal error with Anki's message.
+impl From<AnkiError> for DomainError {
+    fn from(error: AnkiError) -> Self {
+        match error {
+            AnkiError::Rejected(message) => Self::new(ErrorKind::Internal, message),
+            AnkiError::Other(error) => error,
+        }
+    }
+}
+
+impl From<DomainError> for AnkiError {
+    fn from(error: DomainError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<anyhow::Error> for AnkiError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Other(error.into())
+    }
+}
+
+pub(super) type AnkiResult<T> = Result<T, AnkiError>;
 
 pub(super) struct Client {
     key: Option<String>,
@@ -54,7 +87,7 @@ impl Client {
         &self,
         method: &str,
         params: Value,
-    ) -> ApiResult<T> {
+    ) -> AnkiResult<T> {
         let body = json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params});
         let reply = self.request("/api/v1", &body, self.key.as_deref()).await?;
         if reply["id"] != 1 {
@@ -65,16 +98,18 @@ impl Client {
         if let Some(error) = reply["error"]["message"].as_str() {
             match reply["error"]["data"]["type"].as_str() {
                 Some("collectionUnavailable") => {
-                    return Err(ApiError(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "Open an Anki profile".into(),
-                    ));
+                    return Err(DomainError::new(
+                        ErrorKind::ServiceUnavailable,
+                        "Open an Anki profile",
+                    )
+                    .into());
                 }
                 Some("staleSession" | "editorConflict" | "conflict" | "busy") => {
-                    return Err(ApiError(
-                        StatusCode::CONFLICT,
-                        sanitize(error, self.key.as_deref()).into(),
-                    ));
+                    return Err(DomainError::new(
+                        ErrorKind::Conflict,
+                        sanitize(error, self.key.as_deref()),
+                    )
+                    .into());
                 }
                 _ => {}
             }
@@ -84,11 +119,11 @@ impl Client {
             .map_err(|_| upstream_error("AnkiConnect returned unexpected data"))
     }
 
-    pub(super) fn error(&self, error: &str) -> ApiError {
+    pub(super) fn error(&self, error: &str) -> AnkiError {
         upstream_error(sanitize(error, self.key.as_deref()))
     }
 
-    async fn request(&self, path: &str, body: &Value, bearer: Option<&str>) -> ApiResult<Value> {
+    async fn request(&self, path: &str, body: &Value, bearer: Option<&str>) -> AnkiResult<Value> {
         let address = ADDRESS;
         #[cfg(test)]
         let address = TEST_ADDRESS.try_with(|address| *address).unwrap_or(address);
@@ -97,23 +132,24 @@ impl Client {
             .ok()
             .and_then(Result::ok)
             .ok_or_else(|| {
-                ApiError(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Open Anki Desktop with AnkiConnect listening on port 8765".into(),
+                DomainError::new(
+                    ErrorKind::ServiceUnavailable,
+                    "Open Anki Desktop with AnkiConnect listening on port 8765",
                 )
             })?;
         match tokio::time::timeout(TIMEOUT, exchange(stream, path, body, bearer)).await {
             Ok(result) => result.map_err(|error| self.error(&error.to_string())),
-            Err(_) => Err(ApiError(
-                StatusCode::GATEWAY_TIMEOUT,
-                "AnkiConnect did not confirm the operation in time".into(),
-            )),
+            Err(_) => Err(DomainError::new(
+                ErrorKind::GatewayTimeout,
+                "AnkiConnect did not confirm the operation in time",
+            )
+            .into()),
         }
     }
 }
 
-pub(super) fn upstream_error(message: impl Into<ErrorBody>) -> ApiError {
-    ApiError(StatusCode::BAD_GATEWAY, message.into())
+pub(super) fn upstream_error(message: impl Into<String>) -> AnkiError {
+    AnkiError::Rejected(message.into())
 }
 
 fn sanitize(error: &str, key: Option<&str>) -> String {
@@ -132,7 +168,7 @@ pub(crate) async fn send_deck_service(
     state: &AppState,
     id: Uuid,
     query: ExportQuery,
-) -> Result<(), crate::domain_error::DomainError> {
+) -> DomainResult<()> {
     let _transfer = reserve(state)?;
     let bytes = build_deck_package(state, id, query, false).await?;
     let directory = crate::async_temp_dir::AsyncTempDir::new().await?;

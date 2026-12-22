@@ -1,7 +1,7 @@
 //! Bounded source selection and exact SGF decision reconstruction.
 use super::{MistakePracticeQuestion, MistakeReference, MistakeSource};
+use crate::domain_error::DomainResult;
 use crate::{
-    api::ApiResult,
     backgammon::ids,
     game_plan::{self, GamePlan},
     match_analysis::Decision,
@@ -68,7 +68,7 @@ pub(super) struct SavedDecisions {
 }
 
 impl SavedDecisions {
-    pub(super) async fn project(self) -> ApiResult<Vec<SourceDecision>> {
+    pub(super) async fn project(self) -> DomainResult<Vec<SourceDecision>> {
         tokio::task::spawn_blocking(move || {
             let mut output = reconstruct(self.games, self.rows)?;
             output.extend(super::imported::reconstruct(self.imported));
@@ -79,7 +79,7 @@ impl SavedDecisions {
     }
 }
 
-pub(super) fn reconstruct(games: Vec<Game>, rows: Vec<Row>) -> ApiResult<Vec<SourceDecision>> {
+pub(super) fn reconstruct(games: Vec<Game>, rows: Vec<Row>) -> DomainResult<Vec<SourceDecision>> {
     let mut by_game = HashMap::<(Uuid, i32), Vec<Row>>::new();
     for row in rows {
         by_game

@@ -9,16 +9,16 @@ type ImportedRefs<'a> = HashMap<Uuid, Vec<&'a MistakeReference>>;
 fn record_error<'a>(
     output: &mut DecisionCards,
     references: impl IntoIterator<Item = &'a MistakeReference>,
-    error: ApiError,
-) -> ApiResult<()> {
-    match error.0 {
-        StatusCode::UNPROCESSABLE_ENTITY => {
+    error: DomainError,
+) -> DomainResult<()> {
+    match error.kind {
+        ErrorKind::UnprocessableEntity => {
             for reference in references {
-                output.insert(reference.clone(), Err(error.1.error.clone()));
+                output.insert(reference.clone(), Err(error.body.error.clone()));
             }
             Ok(())
         }
-        StatusCode::NOT_FOUND => Ok(()),
+        ErrorKind::NotFound => Ok(()),
         _ => Err(error),
     }
 }
@@ -28,7 +28,7 @@ fn record_error<'a>(
 pub(in crate::learning) async fn decision_cards(
     state: &AppState,
     references: &[MistakeReference],
-) -> ApiResult<DecisionCards> {
+) -> DomainResult<DecisionCards> {
     let mut native: BTreeMap<Uuid, BTreeMap<i32, Vec<&MistakeReference>>> = BTreeMap::new();
     let mut imported = ImportedRefs::new();
     for reference in references {
@@ -83,7 +83,7 @@ pub(in crate::learning) async fn decision_cards(
 
     let ids: Vec<_> = imported.keys().copied().collect();
     let owners: Vec<(Uuid, Uuid, i32)> =
-        { super::sqlite::imported_owners(state.library(), ids).await? };
+        super::sqlite::imported_owners(state.library(), ids).await?;
     for ((match_id, game_no), ids) in imported_groups(owners) {
         let result =
             imported_decision_cards(state, match_id, Some(game_no), None, Some(&ids)).await;
@@ -105,8 +105,8 @@ fn collect_imported_group(
     wanted: &ImportedRefs<'_>,
     ids: &[Uuid],
     game_no: i32,
-    result: ApiResult<Vec<(Uuid, Result<CardContent, String>)>>,
-) -> ApiResult<()> {
+    result: DomainResult<Vec<(Uuid, Result<CardContent, String>)>>,
+) -> DomainResult<()> {
     let cards = match result {
         Ok(cards) => cards,
         Err(error) => {
@@ -173,7 +173,7 @@ mod tests {
             let result = if match_id == good_match {
                 Ok(vec![(good_id, Ok(card.clone()))])
             } else {
-                Err(ApiError::invalid("failed imported game"))
+                Err(DomainError::invalid("failed imported game"))
             };
             assert!(collect_imported_group(&mut output, &wanted, &ids, game, result).is_ok());
         }

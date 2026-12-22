@@ -1,9 +1,8 @@
 //! Backup, inspection, and restore of the main SQLite library.
 
-use crate::api::{ApiError, AppState};
-use crate::domain_error::DomainError;
+use crate::api::AppState;
+use crate::domain_error::{DomainError, ErrorKind};
 use anyhow::Result;
-use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde::Serialize;
 use std::{
@@ -73,7 +72,7 @@ pub(crate) struct Access {
     transfer: Arc<Semaphore>,
     background: Arc<Background>,
     /// Monotonic counter incremented when a restore starts draining/replacing
-    /// so long-lived streams (such as job-event SSE/facade streams) exit promptly.
+    /// so long-lived streams (such as job-event streams) exit promptly.
     restore_started: watch::Sender<u64>,
     preflight: Duration,
     drain: Duration,
@@ -215,10 +214,10 @@ impl Access {
     }
 }
 
-fn busy() -> ApiError {
-    ApiError(
-        StatusCode::CONFLICT,
-        "Database backup or restore is already in progress".into(),
+fn busy() -> DomainError {
+    DomainError::new(
+        ErrorKind::Conflict,
+        "Database backup or restore is already in progress",
     )
 }
 
@@ -314,7 +313,7 @@ pub(crate) async fn export_to_path(
         .transfer
         .clone()
         .try_acquire_owned()
-        .map_err(|_| DomainError::from(busy()))?;
+        .map_err(|_| busy())?;
     let created_at = Utc::now();
     {
         let library = state.library_handle();
@@ -350,7 +349,7 @@ pub(crate) async fn check_path(
         .transfer
         .clone()
         .try_acquire_owned()
-        .map_err(|_| DomainError::from(busy()))?;
+        .map_err(|_| busy())?;
     {
         let path = path.to_path_buf();
         let _permit = permit;
@@ -376,7 +375,7 @@ pub(crate) async fn switch_previous_generation(
         .transfer
         .clone()
         .try_acquire_owned()
-        .map_err(|_| DomainError::from(busy()))?;
+        .map_err(|_| busy())?;
     if previous_generation(state).await?.as_deref() != Some(expected) {
         return Err(DomainError::conflict(
             "The previous library changed or is no longer available",
@@ -414,7 +413,7 @@ pub(crate) async fn restore_path(
         .transfer
         .clone()
         .try_acquire_owned()
-        .map_err(|_| DomainError::from(busy()))?;
+        .map_err(|_| busy())?;
     {
         let library = state.library_handle();
         let mut staged = library

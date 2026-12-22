@@ -5,11 +5,8 @@ mod sqlite_tests;
 pub(crate) mod store;
 pub(crate) mod validation;
 
-use crate::api::{ApiError, AppState, ErrorBody};
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
+use crate::api::AppState;
+use crate::domain_error::{ErrorBody, ErrorKind};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -367,12 +364,12 @@ pub struct ConfigurationIssue {
 }
 /// A configuration error always has a `code` and `issues`.
 #[derive(Debug)]
-pub(crate) struct ConfigurationError(pub StatusCode, pub ErrorBody);
+pub(crate) struct ConfigurationError(pub ErrorKind, pub ErrorBody);
 pub(crate) type Result<T> = std::result::Result<T, ConfigurationError>;
 impl ConfigurationError {
-    pub(crate) fn new(status: StatusCode, code: &str, error: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: ErrorKind, code: &str, error: impl Into<String>) -> Self {
         Self(
-            status,
+            kind,
             ErrorBody {
                 error: error.into(),
                 code: Some(code.into()),
@@ -382,7 +379,7 @@ impl ConfigurationError {
     }
     pub(crate) fn conflict() -> Self {
         Self::new(
-            StatusCode::CONFLICT,
+            ErrorKind::Conflict,
             "revision_conflict",
             "Configuration changed; reload before saving",
         )
@@ -390,7 +387,7 @@ impl ConfigurationError {
     pub(crate) fn invalid(path: &str, message: impl Into<String>) -> Self {
         let message = message.into();
         Self(
-            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorKind::UnprocessableEntity,
             ErrorBody {
                 error: message.clone(),
                 code: Some("invalid_configuration".into()),
@@ -405,7 +402,7 @@ impl ConfigurationError {
     }
     pub(crate) fn resources(issues: Vec<ConfigurationIssue>) -> Self {
         Self(
-            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorKind::UnprocessableEntity,
             ErrorBody {
                 error: "Configuration resources are unavailable".into(),
                 code: Some("unavailable_resources".into()),
@@ -423,14 +420,14 @@ impl From<rusqlite::Error> for ConfigurationError {
         );
         if duplicate {
             Self::new(
-                StatusCode::CONFLICT,
+                ErrorKind::Conflict,
                 "duplicate_name",
                 "A profile with this name already exists",
             )
         } else {
             tracing::error!(?error, "Configuration database operation failed");
             Self::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorKind::Internal,
                 "internal_error",
                 "Configuration could not be saved",
             )
@@ -441,23 +438,12 @@ impl From<anyhow::Error> for ConfigurationError {
     fn from(error: anyhow::Error) -> Self {
         tracing::error!(?error, "Configuration operation failed");
         Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorKind::Internal,
             "internal_error",
             "Configuration operation failed",
         )
     }
 }
-impl From<ConfigurationError> for ApiError {
-    fn from(error: ConfigurationError) -> Self {
-        Self(error.0, error.1)
-    }
-}
-impl IntoResponse for ConfigurationError {
-    fn into_response(self) -> Response {
-        ApiError::from(self).into_response()
-    }
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateConfiguration {
@@ -529,6 +515,7 @@ pub fn differences(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain_error::DomainError;
     #[test]
     fn severity_uses_inclusive_thresholds_for_finite_equity_loss() {
         use crate::model::MoveSeverity::*;
@@ -547,10 +534,10 @@ mod tests {
     }
 
     #[test]
-    fn configuration_errors_keep_their_code_and_issues_as_api_errors() {
+    fn configuration_errors_keep_their_code_and_issues_as_domain_errors() {
         let body = |error: ConfigurationError| {
-            let ApiError(status, body) = error.into();
-            (status.as_u16(), serde_json::to_value(body).unwrap())
+            let error = DomainError::from(error);
+            (error.kind, serde_json::to_value(error.body).unwrap())
         };
         assert_eq!(
             body(ConfigurationError::invalid(
@@ -558,7 +545,7 @@ mod tests {
                 "Unsupported value"
             )),
             (
-                422,
+                ErrorKind::UnprocessableEntity,
                 serde_json::json!({
                     "error": "Unsupported value",
                     "code": "invalid_configuration",
@@ -570,13 +557,13 @@ mod tests {
                 })
             )
         );
-        let (status, conflict) = body(ConfigurationError::conflict());
-        assert_eq!(status, 409);
+        let (kind, conflict) = body(ConfigurationError::conflict());
+        assert_eq!(kind, ErrorKind::Conflict);
         assert_eq!(conflict["code"], "revision_conflict");
         assert_eq!(conflict["issues"], serde_json::json!([]));
         // Other errors have neither.
         assert_eq!(
-            serde_json::to_value(ApiError::missing().1).unwrap(),
+            serde_json::to_value(DomainError::missing().body).unwrap(),
             serde_json::json!({"error": "Not found"})
         );
     }

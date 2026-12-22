@@ -20,12 +20,10 @@ use super::{
     search::CardQuery,
     topics::{CardTags, CardTopic, next_tags},
 };
-use crate::{
-    api::{ApiError, ApiResult},
-    sqlite_store::{
-        Store, WriteTx,
-        codec::{Id, Ids, Json, Micros},
-    },
+use crate::domain_error::{DomainError, DomainResult};
+use crate::sqlite_store::{
+    Store, WriteTx,
+    codec::{Id, Ids, Json, Micros},
 };
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -41,7 +39,7 @@ pub(in crate::learning) const DECK: &str = "SELECT d.id,d.name,d.version,d.creat
                 WHERE dc.deck_id=d.id)
     FROM decks d";
 
-fn read_decks(db: &Connection, only: Option<Uuid>, now: DateTime<Utc>) -> ApiResult<Vec<Deck>> {
+fn read_decks(db: &Connection, only: Option<Uuid>, now: DateTime<Utc>) -> DomainResult<Vec<Deck>> {
     let tail = if only.is_some() {
         "WHERE d.id=?1"
     } else {
@@ -116,13 +114,13 @@ fn card_tags(row: &Row<'_>) -> rusqlite::Result<CardTags> {
     })
 }
 
-fn read_deck(db: &Connection, id: Uuid, now: DateTime<Utc>) -> ApiResult<Deck> {
+fn read_deck(db: &Connection, id: Uuid, now: DateTime<Utc>) -> DomainResult<Deck> {
     read_decks(db, Some(id), now)?
         .pop()
-        .ok_or_else(ApiError::missing)
+        .ok_or_else(DomainError::missing)
 }
 
-pub(super) async fn require_deck(library: &Store, id: Uuid) -> ApiResult<()> {
+pub(super) async fn require_deck(library: &Store, id: Uuid) -> DomainResult<()> {
     library
         .read(move |db| {
             let exists: bool = db.query_row(
@@ -133,43 +131,46 @@ pub(super) async fn require_deck(library: &Store, id: Uuid) -> ApiResult<()> {
             if exists {
                 Ok(())
             } else {
-                Err(ApiError::missing())
+                Err(DomainError::missing())
             }
         })
         .await
 }
 
-fn check_deck_version(tx: &WriteTx<'_>, id: Uuid, expected_version: i64) -> ApiResult<()> {
+fn check_deck_version(tx: &WriteTx<'_>, id: Uuid, expected_version: i64) -> DomainResult<()> {
     if expected_version < 0 {
-        return Err(ApiError::invalid("expected_version must be nonnegative"));
+        return Err(DomainError::invalid("expected_version must be nonnegative"));
     }
     let version: i64 = tx
         .query_row("SELECT version FROM decks WHERE id = ?1", [Id(id)], |row| {
             row.get(0)
         })
         .optional()?
-        .ok_or_else(ApiError::missing)?;
+        .ok_or_else(DomainError::missing)?;
     if version != expected_version {
         return Err(conflict("Deck changed; reload it before trying again"));
     }
     Ok(())
 }
 
-pub(in crate::learning) fn check_deck_capacity(tx: &WriteTx<'_>, deck_id: Uuid) -> ApiResult<i64> {
+pub(in crate::learning) fn check_deck_capacity(
+    tx: &WriteTx<'_>,
+    deck_id: Uuid,
+) -> DomainResult<i64> {
     let total: i64 = tx.query_row(
         "SELECT count(*) FROM deck_cards WHERE deck_id = ?1",
         [Id(deck_id)],
         |row| row.get(0),
     )?;
     if total > MAX_CARDS {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Deck exceeds 1000 cards; use another deck or narrow the filter",
         ));
     }
     Ok(total)
 }
 
-pub(in crate::learning) fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> ApiResult<()> {
+pub(in crate::learning) fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> DomainResult<()> {
     tx.execute(
         "UPDATE decks SET version = version + 1
          WHERE id IN (SELECT unhex(value) FROM json_each(?1))",
@@ -178,11 +179,11 @@ pub(in crate::learning) fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> ApiResu
     Ok(())
 }
 
-pub(super) async fn list_decks(library: &Store) -> ApiResult<Vec<Deck>> {
+pub(super) async fn list_decks(library: &Store) -> DomainResult<Vec<Deck>> {
     library.read(|db| read_decks(db, None, Utc::now())).await
 }
 
-pub(super) async fn insert_deck(library: &Store, name: String) -> ApiResult<Deck> {
+pub(super) async fn insert_deck(library: &Store, name: String) -> DomainResult<Deck> {
     library
         .write(move |tx| {
             let id = Uuid::new_v4();
@@ -201,7 +202,7 @@ pub(super) async fn update_deck(
     id: Uuid,
     expected_version: i64,
     name: String,
-) -> ApiResult<Deck> {
+) -> DomainResult<Deck> {
     library
         .write(move |tx| {
             check_deck_version(tx, id, expected_version)?;
@@ -216,7 +217,11 @@ pub(super) async fn update_deck(
 
 /// Deleting a deck removes its memberships. Cards, reviews and saved positions stay in the
 /// library.
-pub(super) async fn remove_deck(library: &Store, id: Uuid, expected_version: i64) -> ApiResult<()> {
+pub(super) async fn remove_deck(
+    library: &Store,
+    id: Uuid,
+    expected_version: i64,
+) -> DomainResult<()> {
     library
         .write(move |tx| {
             check_deck_version(tx, id, expected_version)?;
@@ -231,7 +236,7 @@ fn update_card_tags(
     card: &mut CardTags,
     add: &BTreeSet<String>,
     remove: &BTreeSet<String>,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     if let Some(next) = next_tags(card, add, remove)? {
         *card = tx.query_row(
             "UPDATE learning_cards SET tags = ?2, tags_version = tags_version + 1 WHERE id = ?1
@@ -249,7 +254,7 @@ pub(super) async fn write_cards(
     deck_id: Uuid,
     unique: BTreeMap<String, (CardContent, BTreeSet<String>)>,
     policy: CardConflictPolicy,
-) -> ApiResult<WrittenCards> {
+) -> DomainResult<WrittenCards> {
     library
         .write(move |tx| {
             let exists: bool = tx.query_row(
@@ -258,7 +263,7 @@ pub(super) async fn write_cards(
                 |row| row.get(0),
             )?;
             if !exists {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             let now = Micros(tx.now());
             let mut cards = BTreeMap::new();
@@ -330,7 +335,7 @@ pub(super) async fn write_cards(
 }
 
 /// Remove `cards` from `deck_id`; every one must be a member.
-fn remove_memberships(tx: &WriteTx<'_>, deck_id: Uuid, cards: &[Uuid]) -> ApiResult<()> {
+fn remove_memberships(tx: &WriteTx<'_>, deck_id: Uuid, cards: &[Uuid]) -> DomainResult<()> {
     tx.execute(
         "INSERT INTO removed_deck_memberships(deck_id,card_id)
          SELECT deck_id,card_id FROM deck_cards
@@ -351,7 +356,7 @@ fn remove_memberships(tx: &WriteTx<'_>, deck_id: Uuid, cards: &[Uuid]) -> ApiRes
 
 /// Add the existing cards among `ids` to `deck_id`; how many were not
 /// members yet.
-fn insert_memberships(tx: &WriteTx<'_>, deck_id: Uuid, ids: &[Uuid]) -> ApiResult<usize> {
+fn insert_memberships(tx: &WriteTx<'_>, deck_id: Uuid, ids: &[Uuid]) -> DomainResult<usize> {
     let added = tx.execute(
         "INSERT INTO deck_cards (deck_id, card_id)
          SELECT ?1, id FROM learning_cards WHERE id IN (SELECT unhex(value) FROM json_each(?2))
@@ -367,7 +372,7 @@ pub(super) async fn add_deck_cards(
     library: &Store,
     id: Uuid,
     body: AddDeckCards,
-) -> ApiResult<AddDeckCardsResult> {
+) -> DomainResult<AddDeckCardsResult> {
     library
         .write(move |tx| {
             check_deck_version(tx, id, body.expected_version)?;
@@ -397,7 +402,7 @@ pub(super) async fn move_cards(
     library: &Store,
     source_id: Uuid,
     body: MoveCards,
-) -> ApiResult<MoveCardsResult> {
+) -> DomainResult<MoveCardsResult> {
     library
         .write(move |tx| {
             // PostgreSQL locks the decks in id order, so the first one in
@@ -426,7 +431,7 @@ pub(super) async fn move_cards(
 }
 
 /// [`remove_cards`](super::management::remove_cards) on the library.
-pub(super) async fn remove_cards(library: &Store, id: Uuid, body: RemoveCards) -> ApiResult<()> {
+pub(super) async fn remove_cards(library: &Store, id: Uuid, body: RemoveCards) -> DomainResult<()> {
     library
         .write(move |tx| {
             check_deck_version(tx, id, body.expected_version)?;
@@ -436,7 +441,7 @@ pub(super) async fn remove_cards(library: &Store, id: Uuid, body: RemoveCards) -
         .await
 }
 
-fn memberships(db: &Connection, cards: &[Uuid]) -> ApiResult<BTreeSet<(Uuid, Uuid)>> {
+fn memberships(db: &Connection, cards: &[Uuid]) -> DomainResult<BTreeSet<(Uuid, Uuid)>> {
     Ok(db
         .prepare(
             "SELECT card_id, deck_id FROM deck_cards
@@ -455,7 +460,7 @@ pub(super) async fn delete_cards(
     body: DeleteCards,
     expected_memberships: BTreeSet<(Uuid, Uuid)>,
     decks: Vec<Uuid>,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     library
         .write(move |tx| {
             let ids: Vec<_> = body.cards.iter().map(|card| card.id).collect();
@@ -520,7 +525,7 @@ pub(super) async fn duplicates(
     library: &Store,
     after: Option<Uuid>,
     offset: Option<i64>,
-) -> ApiResult<DuplicatePage> {
+) -> DomainResult<DuplicatePage> {
     library
         .read(move |db| {
             let total = match offset {
@@ -607,7 +612,7 @@ pub(super) async fn duplicates(
         .await
 }
 
-fn deck_memberships(db: &Connection, card_id: Uuid) -> ApiResult<Vec<Uuid>> {
+fn deck_memberships(db: &Connection, card_id: Uuid) -> DomainResult<Vec<Uuid>> {
     Ok(db
         .prepare("SELECT deck_id FROM deck_cards WHERE card_id = ?1 ORDER BY deck_id")?
         .query_map([Id(card_id)], |row| row.get::<_, Id>(0).map(Uuid::from))?
@@ -616,7 +621,7 @@ fn deck_memberships(db: &Connection, card_id: Uuid) -> ApiResult<Vec<Uuid>> {
 
 /// [`resolve_duplicate`](super::management::resolve_duplicate) on the
 /// library.
-pub(super) async fn resolve_duplicate(library: &Store, body: ResolveDuplicate) -> ApiResult<()> {
+pub(super) async fn resolve_duplicate(library: &Store, body: ResolveDuplicate) -> DomainResult<()> {
     library
         .write(move |tx| {
             let affected = deck_memberships(tx, body.delete_id)?;
@@ -664,7 +669,7 @@ pub(super) async fn resolve_duplicate(library: &Store, body: ResolveDuplicate) -
 }
 
 /// [`suggest_tags`](super::topics::suggest_tags) on the library.
-pub(super) async fn suggest_tags(library: &Store) -> ApiResult<Vec<String>> {
+pub(super) async fn suggest_tags(library: &Store) -> DomainResult<Vec<String>> {
     library
         .read(|db| {
             Ok(db
@@ -685,7 +690,7 @@ pub(super) async fn edit_tags(
     expected: BTreeMap<Uuid, i64>,
     add: BTreeSet<String>,
     remove: BTreeSet<String>,
-) -> ApiResult<Vec<CardTags>> {
+) -> DomainResult<Vec<CardTags>> {
     library
         .write(move |tx| {
             let ids: Vec<_> = expected.keys().copied().collect();
@@ -697,7 +702,7 @@ pub(super) async fn edit_tags(
                 .query_map([Ids(&ids)], card_tags)?
                 .collect::<rusqlite::Result<_>>()?;
             if cards.len() != expected.len() {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             for card in &mut cards {
                 if expected[&card.id] != card.tags_version {
@@ -719,7 +724,7 @@ fn topic(row: &Row<'_>) -> rusqlite::Result<CardTopic> {
 }
 
 /// [`list_topics`](super::topics::list_topics) on the library.
-pub(super) async fn list_topics(library: &Store) -> ApiResult<Vec<CardTopic>> {
+pub(super) async fn list_topics(library: &Store) -> DomainResult<Vec<CardTopic>> {
     library
         .read(|db| {
             Ok(db
@@ -739,13 +744,13 @@ pub(super) async fn save_topic(
     library: &Store,
     name: String,
     filter: CardQuery,
-) -> ApiResult<CardTopic> {
+) -> DomainResult<CardTopic> {
     library
         .write(move |tx| {
             let count: i64 =
                 tx.query_row("SELECT count(*) FROM card_topics", [], |row| row.get(0))?;
             if count >= 200 {
-                return Err(ApiError::invalid("At most 200 topics are allowed"));
+                return Err(DomainError::invalid("At most 200 topics are allowed"));
             }
             tx.query_row(
                 "INSERT INTO card_topics (id, name, filter) VALUES (?1, ?2, ?3)
@@ -760,11 +765,11 @@ pub(super) async fn save_topic(
 }
 
 /// [`delete_topic`](super::topics::delete_topic) on the library.
-pub(super) async fn delete_topic(library: &Store, id: Uuid) -> ApiResult<()> {
+pub(super) async fn delete_topic(library: &Store, id: Uuid) -> DomainResult<()> {
     library
         .write(move |tx| {
             if tx.execute("DELETE FROM card_topics WHERE id = ?1", [Id(id)])? == 0 {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             Ok(())
         })
@@ -835,7 +840,7 @@ mod tests {
         let now = Utc::now();
 
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 let insert = |sig: &str,
                               review_count: i64,
                               due_at: DateTime<Utc>,
@@ -934,7 +939,7 @@ mod tests {
             .unwrap()
             .id;
         let id = Uuid::new_v4();
-        store.write(move |tx|->ApiResult<()>{
+        store.write(move |tx|->DomainResult<()>{
             tx.execute("INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at) VALUES(?1,'checked',?2,?3,?3,?3)",
                 params![Id(id),sample_checker_payload("checked"),Micros(tx.now())])?;
             tx.execute("INSERT INTO deck_cards(deck_id,card_id) VALUES(?1,?2)",params![Id(deck),Id(id)])?;
@@ -1019,7 +1024,7 @@ mod tests {
         let now = crate::learning::daily::local_day_start() + Duration::hours(12);
 
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 let make_card = |sig: &str, due_at: DateTime<Utc>, reviews: i64| -> Uuid {
                     let id = Uuid::new_v4();
                     tx.execute(
@@ -1116,7 +1121,7 @@ mod tests {
 
         let (id_a, id_b, id_c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         store
-            .write(move |tx| -> ApiResult<()> {
+            .write(move |tx| -> DomainResult<()> {
                 let rows = [
                     (
                         id_a,

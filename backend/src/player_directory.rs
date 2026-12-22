@@ -1,6 +1,6 @@
-use crate::domain_error::DomainError;
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     databases::conflict,
     match_analysis::{match_performance_rating, performance_rating_value},
     search::literal_pattern,
@@ -495,24 +495,24 @@ pub(crate) async fn update_player_profile_service(
     sqlite::update(state.library(), id, name, Some(body)).await
 }
 
-fn clean_profile_name(mut name: PlayerNameWrite) -> ApiResult<PlayerNameWrite> {
+fn clean_profile_name(mut name: PlayerNameWrite) -> DomainResult<PlayerNameWrite> {
     name.first_name = clean_name(&name.first_name, 120)?.to_owned();
     name.last_name = clean_name(&name.last_name, 120)?.to_owned();
     Ok(name)
 }
 
-fn stale() -> ApiError {
+fn stale() -> DomainError {
     conflict("Player profile changed; reload before saving")
 }
 
-fn alias_taken() -> ApiError {
+fn alias_taken() -> DomainError {
     conflict("Alias already belongs to a profile")
 }
 
-fn clean_name(value: &str, max: usize) -> ApiResult<&str> {
+fn clean_name(value: &str, max: usize) -> DomainResult<&str> {
     let value = value.trim();
     if value.chars().count() > max || value.chars().any(char::is_control) {
-        return Err(ApiError::invalid("Invalid player name"));
+        return Err(DomainError::invalid("Invalid player name"));
     }
     Ok(value)
 }

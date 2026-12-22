@@ -1,7 +1,7 @@
 //! Opt-in background synchronization for a specific local Anki collection.
 use super::{
     super::*,
-    connect::{self, Client},
+    connect::{self, AnkiError, AnkiResult, Client},
     review_sync::{self, Collection},
 };
 use std::time::Duration;
@@ -42,10 +42,10 @@ pub(crate) async fn probe_connect_status(state: &AppState) -> AnkiConnectStatus 
             profile: Some(collection.profile),
             error: None,
         },
-        Err(ApiError(_, body)) => AnkiConnectStatus {
+        Err(error) => AnkiConnectStatus {
             reachable: false,
             profile: None,
-            error: Some(body.error),
+            error: Some(DomainError::from(error).body.error),
         },
     }
 }
@@ -61,14 +61,17 @@ pub enum SyncProblem {
     InternalError,
 }
 
-impl From<StatusCode> for SyncProblem {
-    fn from(status: StatusCode) -> Self {
-        match status {
-            StatusCode::SERVICE_UNAVAILABLE => Self::Unreachable,
-            StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => Self::InvalidDeck,
-            StatusCode::CONFLICT => Self::Conflict,
-            StatusCode::GATEWAY_TIMEOUT => Self::Timeout,
-            StatusCode::BAD_GATEWAY => Self::AnkiError,
+impl From<&AnkiError> for SyncProblem {
+    fn from(error: &AnkiError) -> Self {
+        let error = match error {
+            AnkiError::Rejected(_) => return Self::AnkiError,
+            AnkiError::Other(error) => error,
+        };
+        match error.kind {
+            ErrorKind::ServiceUnavailable => Self::Unreachable,
+            ErrorKind::NotFound | ErrorKind::UnprocessableEntity => Self::InvalidDeck,
+            ErrorKind::Conflict => Self::Conflict,
+            ErrorKind::GatewayTimeout => Self::Timeout,
             _ => Self::InternalError,
         }
     }
@@ -143,61 +146,65 @@ impl LinkedAnkiDeck {
     }
 }
 
-pub(in crate::learning) async fn overview(
-    State(state): State<AppState>,
-) -> ApiResult<Json<Vec<LinkedAnkiDeck>>> {
-    let mut decks: Vec<LinkedAnkiDeck> = { sqlite::linked_decks(state.library()).await? };
+pub(crate) async fn overview_service(state: &AppState) -> DomainResult<Vec<LinkedAnkiDeck>> {
+    let mut decks: Vec<LinkedAnkiDeck> = sqlite::linked_decks(state.library()).await?;
     let connection = state.anki_connection.0.read().await;
     for deck in &mut decks {
         deck.status = deck.status(&connection);
     }
-    Ok(Json(decks))
-}
-
-pub(crate) async fn overview_service(
-    state: &AppState,
-) -> Result<Vec<LinkedAnkiDeck>, crate::domain_error::DomainError> {
-    let Json(decks) = overview(State(state.clone())).await?;
     Ok(decks)
 }
 
 pub(crate) async fn history_service(
     state: &AppState,
     id: Uuid,
-) -> Result<Vec<AnkiSyncHistoryEntry>, crate::domain_error::DomainError> {
-    let Json(rows) = history(State(state.clone()), Path(id)).await?;
-    Ok(rows)
+) -> DomainResult<Vec<AnkiSyncHistoryEntry>> {
+    sqlite::history(state.library(), id, HISTORY_LIMIT).await
 }
 
-pub(crate) async fn settings_service(
-    state: &AppState,
-    id: Uuid,
-) -> Result<AutoSyncSettings, crate::domain_error::DomainError> {
-    let Json(s) = settings(State(state.clone()), Path(id)).await?;
-    Ok(s)
+pub(crate) async fn settings_service(state: &AppState, id: Uuid) -> DomainResult<AutoSyncSettings> {
+    sqlite::settings(state.library(), id)
+        .await?
+        .ok_or_else(DomainError::missing)
 }
 
 pub(crate) async fn set_settings_service(
     state: &AppState,
     id: Uuid,
     enabled: bool,
-) -> Result<AutoSyncSettings, crate::domain_error::DomainError> {
-    let Json(s) = set_settings(
-        State(state.clone()),
-        Path(id),
-        Json(SetAutoSync { enabled }),
-    )
-    .await?;
-    Ok(s)
+) -> DomainResult<AutoSyncSettings> {
+    if !enabled {
+        require_deck_in(state, id).await?;
+        sqlite::unlink(state.library(), id).await?;
+        state.notify_anki_sync_update(Some(id));
+        return Ok(AutoSyncSettings::default());
+    }
+
+    let _permit = connect::reserve(state)?;
+    let cards = review_sync::deck_cards(state, id).await?;
+    let client = Client::from_state(state);
+    let collection = Collection::open(&client).await?;
+    let key = collection.collection_key(&client).await?;
+    if collection.matches(&client, &cards).await?.is_empty() {
+        return Err(conflict(
+            "Send the deck to the open Anki profile before enabling automatic sync",
+        ));
+    }
+    let updated = link(state, id, collection.profile, key).await?;
+    state.notify_anki_sync_update(Some(id));
+    match updated {
+        Some(updated) => Ok(updated),
+        None => settings_service(state, id).await,
+    }
 }
 
 pub(crate) async fn act_service(
     state: &AppState,
     id: Uuid,
     input: SyncActionRequest,
-) -> Result<Option<SyncAttemptResult>, crate::domain_error::DomainError> {
+) -> DomainResult<Option<SyncAttemptResult>> {
     if input.include_result && !matches!(input.action, SyncAction::RetryOpenErrors) {
-        return Err(crate::domain_error::DomainError::invalid(
+        return Err(DomainError::invalid(
             "A result can be requested when retrying open errors",
         ));
     }
@@ -208,9 +215,7 @@ pub(crate) async fn act_service(
                 .into_status()?;
         }
         _ if input.retry_of.is_some() => {
-            return Err(crate::domain_error::DomainError::invalid(
-                "Retry requires a review sync",
-            ));
+            return Err(DomainError::invalid("Retry requires a review sync"));
         }
         SyncAction::RetryOpenErrors => {
             let finished = sync_now(state, id, Retry::OpenErrors).await?;
@@ -244,15 +249,6 @@ pub struct AnkiSyncHistoryEntry {
     pub resolved_at: Option<DateTime<Utc>>,
 }
 
-pub(in crate::learning) async fn history(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Vec<AnkiSyncHistoryEntry>>> {
-    Ok(Json(
-        sqlite::history(state.library(), id, HISTORY_LIMIT).await?,
-    ))
-}
-
 #[derive(Debug, Serialize, Default)]
 pub struct AutoSyncSettings {
     pub profile: Option<String>,
@@ -267,12 +263,6 @@ pub enum SyncOutcome {
     Synced,
     NoMatches,
     Failed,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SetAutoSync {
-    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -311,11 +301,11 @@ pub struct SyncAttemptResult {
 
 struct FinishedSync {
     result: SyncAttemptResult,
-    error: Option<ApiError>,
+    error: Option<DomainError>,
 }
 
 impl FinishedSync {
-    fn into_status(self) -> ApiResult<()> {
+    fn into_status(self) -> DomainResult<()> {
         match self.error {
             Some(error) => Err(error),
             None => Ok(()),
@@ -323,15 +313,15 @@ impl FinishedSync {
     }
 }
 
-async fn pause(state: &AppState, id: Uuid, paused: bool) -> ApiResult<()> {
+async fn pause(state: &AppState, id: Uuid, paused: bool) -> DomainResult<()> {
     sqlite::set_paused(state.library(), id, paused).await
 }
 
-async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<FinishedSync> {
+async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> DomainResult<FinishedSync> {
     let _permit = connect::reserve(state)?;
     let key: String = sqlite::collection_key(state.library(), id)
         .await?
-        .ok_or_else(ApiError::missing)?;
+        .ok_or_else(DomainError::missing)?;
     let Some(claimed) = claim_in(state, &key, Some(id), retry).await? else {
         if !matches!(retry, Retry::None) {
             return Err(conflict(
@@ -349,53 +339,12 @@ async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<Finishe
             if open_key == key {
                 Ok(collection)
             } else {
-                Err(conflict("Open the linked Anki profile"))
+                Err(conflict("Open the linked Anki profile").into())
             }
         });
     let finished = run_claimed(state, claimed, &client, collection).await;
     state.notify_anki_sync_update(Some(id));
     finished
-}
-
-pub(in crate::learning) async fn settings(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<AutoSyncSettings>> {
-    Ok(Json(
-        sqlite::settings(state.library(), id)
-            .await?
-            .ok_or_else(ApiError::missing)?,
-    ))
-}
-
-pub(in crate::learning) async fn set_settings(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(input): Json<SetAutoSync>,
-) -> ApiResult<Json<AutoSyncSettings>> {
-    if !input.enabled {
-        require_deck_in(&state, id).await?;
-        sqlite::unlink(state.library(), id).await?;
-        state.notify_anki_sync_update(Some(id));
-        return Ok(Json(AutoSyncSettings::default()));
-    }
-
-    let _permit = connect::reserve(&state)?;
-    let cards = review_sync::deck_cards(&state, id).await?;
-    let client = Client::from_state(&state);
-    let collection = Collection::open(&client).await?;
-    let key = collection.collection_key(&client).await?;
-    if collection.matches(&client, &cards).await?.is_empty() {
-        return Err(conflict(
-            "Send the deck to the open Anki profile before enabling automatic sync",
-        ));
-    }
-    let updated = link(&state, id, collection.profile, key).await?;
-    state.notify_anki_sync_update(Some(id));
-    match updated {
-        Some(updated) => Ok(Json(updated)),
-        None => settings(State(state), Path(id)).await,
-    }
 }
 
 /// Link the deck `id` to the Anki collection `key` open in `profile`. A
@@ -406,7 +355,7 @@ async fn link(
     id: Uuid,
     profile: String,
     key: String,
-) -> ApiResult<Option<AutoSyncSettings>> {
+) -> DomainResult<Option<AutoSyncSettings>> {
     sqlite::link(state.library(), id, profile, key).await
 }
 
@@ -425,14 +374,14 @@ pub async fn worker(state: AppState) {
             _ = state.shutdown.cancelled() => return,
             result = run_once(&state) => {
                 if let Err(error) = result {
-                    tracing::debug!(status=%error.0, "Automatic Anki sync check failed");
+                    tracing::debug!(kind=?error.kind, "Automatic Anki sync check failed");
                 }
             }
         }
     }
 }
 
-async fn run_once(state: &AppState) -> ApiResult<()> {
+async fn run_once(state: &AppState) -> DomainResult<()> {
     let Some(_access) = state
         .backup
         .try_background(crate::database_backup::BackgroundWork::AnkiSync)
@@ -460,25 +409,28 @@ async fn run_once(state: &AppState) -> ApiResult<()> {
     outcome?.into_status()
 }
 
-async fn probe_collection(state: &AppState, client: &Client) -> ApiResult<(Collection, String)> {
+async fn probe_collection(state: &AppState, client: &Client) -> AnkiResult<(Collection, String)> {
     let probe = async {
         let collection = Collection::open(client).await?;
         let key = collection.collection_key(client).await?;
-        Ok::<_, ApiError>((collection, key))
+        Ok::<_, AnkiError>((collection, key))
     };
     let result = tokio::time::timeout(CHECK_INTERVAL, probe)
         .await
         .unwrap_or_else(|_| {
-            Err(ApiError(
-                StatusCode::GATEWAY_TIMEOUT,
-                "AnkiConnect did not respond in time".into(),
-            ))
+            Err(DomainError::new(
+                ErrorKind::GatewayTimeout,
+                "AnkiConnect did not respond in time",
+            )
+            .into())
         });
     let status = match &result {
         Ok((_, key)) => ConnectionState::Open(key.clone()),
-        Err(error) if error.0 == StatusCode::SERVICE_UNAVAILABLE => ConnectionState::Unreachable,
-        Err(error) if error.0 == StatusCode::GATEWAY_TIMEOUT => ConnectionState::Timeout,
-        Err(_) => ConnectionState::AnkiError,
+        Err(error) => match SyncProblem::from(error) {
+            SyncProblem::Unreachable => ConnectionState::Unreachable,
+            SyncProblem::Timeout => ConnectionState::Timeout,
+            _ => ConnectionState::AnkiError,
+        },
     };
     *state.anki_connection.0.write().await = status;
     state.notify_anki_sync_update(None);
@@ -489,8 +441,8 @@ async fn run_claimed(
     state: &AppState,
     claimed: ClaimedSync,
     client: &Client,
-    collection: ApiResult<Collection>,
-) -> ApiResult<FinishedSync> {
+    collection: AnkiResult<Collection>,
+) -> DomainResult<FinishedSync> {
     let result = tokio::time::timeout(SYNC_TIMEOUT, async {
         let collection = collection?;
         let cards = review_sync::deck_cards(state, claimed.deck_id).await?;
@@ -506,16 +458,18 @@ async fn run_claimed(
     })
     .await
     .unwrap_or_else(|_| {
-        Err(ApiError(
-            StatusCode::GATEWAY_TIMEOUT,
-            "AnkiConnect did not confirm the sync in time".into(),
-        ))
+        Err(DomainError::new(
+            ErrorKind::GatewayTimeout,
+            "AnkiConnect did not confirm the sync in time",
+        )
+        .into())
     });
     let (outcome, problem) = match &result {
         Ok(result) if result.matched_cards == 0 => (SyncOutcome::NoMatches, None),
         Ok(_) => (SyncOutcome::Synced, None),
-        Err(error) => (SyncOutcome::Failed, Some(SyncProblem::from(error.0))),
+        Err(error) => (SyncOutcome::Failed, Some(SyncProblem::from(error))),
     };
+    let result = result.map_err(DomainError::from);
     let summary = finish_in(state, claimed, outcome, problem, result.as_ref().err()).await?;
     let error = if matches!(outcome, SyncOutcome::NoMatches) {
         Some(conflict("Send the deck to the linked Anki profile"))
@@ -540,10 +494,10 @@ struct ClaimedSync {
 }
 
 /// The detail a failed attempt records of `error`.
-fn detail(error: Option<&ApiError>) -> Option<String> {
+fn detail(error: Option<&DomainError>) -> Option<String> {
     error.map(|error| {
         error
-            .1
+            .body
             .error
             .chars()
             .filter(|c| !c.is_control())
@@ -557,8 +511,8 @@ async fn finish_in(
     claimed: ClaimedSync,
     outcome: SyncOutcome,
     problem: Option<SyncProblem>,
-    error: Option<&ApiError>,
-) -> ApiResult<SyncAttemptResult> {
+    error: Option<&DomainError>,
+) -> DomainResult<SyncAttemptResult> {
     sqlite::finish(
         state.library(),
         claimed,
@@ -575,9 +529,36 @@ async fn claim_in(
     key: &str,
     requested: Option<Uuid>,
     retry: Retry,
-) -> ApiResult<Option<ClaimedSync>> {
+) -> DomainResult<Option<ClaimedSync>> {
     sqlite::claim(state.library(), key.to_owned(), requested, retry).await
 }
 
 // The claim excludes other tracked runs for this link. Subtracting its starting
 // totals includes every confirmed batch even when a later operation fails.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anki_failures_keep_their_sync_problem_and_their_domain_error() {
+        let rejected = || connect::upstream_error("Unknown method");
+        assert_eq!(SyncProblem::from(&rejected()), SyncProblem::AnkiError);
+        let shown = DomainError::from(rejected());
+        assert_eq!(shown.kind, ErrorKind::Internal);
+        assert_eq!(shown.body.error, "Unknown method");
+
+        for (kind, problem) in [
+            (ErrorKind::ServiceUnavailable, SyncProblem::Unreachable),
+            (ErrorKind::NotFound, SyncProblem::InvalidDeck),
+            (ErrorKind::UnprocessableEntity, SyncProblem::InvalidDeck),
+            (ErrorKind::Conflict, SyncProblem::Conflict),
+            (ErrorKind::GatewayTimeout, SyncProblem::Timeout),
+            (ErrorKind::Internal, SyncProblem::InternalError),
+        ] {
+            let error = AnkiError::from(DomainError::new(kind, "message"));
+            assert_eq!(SyncProblem::from(&error), problem);
+            assert_eq!(DomainError::from(error).kind, kind);
+        }
+    }
+}

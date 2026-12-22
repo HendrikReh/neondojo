@@ -1,13 +1,9 @@
 //! Persisted preferences and immutable engine configuration for new work.
 pub(crate) mod neongammon;
 use crate::configuration::sqlite;
-use crate::domain_error::DomainError;
+use crate::domain_error::{DomainError, DomainResult, ErrorKind};
 use crate::engines::{AnalysisEngine, EngineFork, EngineId, NeonGammonEngine, NeonGammonSnapshot};
-use crate::{
-    api::{ApiError, ApiResult, AppState},
-    engine::Engine,
-};
-use axum::http::StatusCode;
+use crate::{api::AppState, engine::Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -450,9 +446,9 @@ pub(crate) async fn for_play(mut snapshot: EngineSnapshot) -> EngineSnapshot {
     snapshot
 }
 
-fn validate_path(path: &str) -> ApiResult<()> {
+fn validate_path(path: &str) -> DomainResult<()> {
     if path.trim().is_empty() || path.len() > 4096 || path.chars().any(char::is_control) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "GNUbg path must be nonempty, at most 4096 bytes and contain no control characters",
         ));
     }
@@ -465,7 +461,7 @@ pub(crate) const TOP_TWO_PROFILE_ERROR: &str = "Top-2 play requires NeonGammon 2
 pub fn supports_top_two(engine: &str, plies: i32) -> bool {
     EngineId::parse(engine).is_some_and(|engine| engine.supports_top_two(plies))
 }
-async fn validate_threads(engine: EngineId, threads: Option<i32>) -> ApiResult<()> {
+async fn validate_threads(engine: EngineId, threads: Option<i32>) -> DomainResult<()> {
     let Some(threads) = threads else {
         return Ok(());
     };
@@ -475,12 +471,12 @@ async fn validate_threads(engine: EngineId, threads: Option<i32>) -> ApiResult<(
         .await
         .filter(|&maximum| maximum >= minimum)
         .ok_or_else(|| {
-            ApiError::invalid(format!(
+            DomainError::invalid(format!(
                 "No configurable thread range is available for {engine}"
             ))
         })?;
     if !(minimum..=maximum).contains(&threads) {
-        return Err(ApiError::invalid(format!(
+        return Err(DomainError::invalid(format!(
             "{engine} threads must be between {minimum} and {maximum}"
         )));
     }
@@ -515,20 +511,20 @@ pub(crate) fn valid_engine_depth(engine: &str, purpose: &str, plies: i32) -> boo
         .is_some_and(|provider| provider.depths(purpose).contains(&plies))
 }
 
-fn validate(settings: &AppSettings) -> ApiResult<()> {
+fn validate(settings: &AppSettings) -> DomainResult<()> {
     if !valid_tutor_threshold(settings.tutor_threshold) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "tutor_threshold must be greater than 0 and at most 1",
         ));
     }
     if settings.version < 0 || settings.version == i64::MAX {
-        return Err(ApiError::invalid("Invalid settings version"));
+        return Err(DomainError::invalid("Invalid settings version"));
     }
     if !valid_player_name(&settings.player_name) {
-        return Err(ApiError::invalid(PLAYER_NAME_RULE));
+        return Err(DomainError::invalid(PLAYER_NAME_RULE));
     }
     if settings.play_top_two && !supports_top_two(&settings.play_engine, settings.play_plies) {
-        return Err(ApiError::invalid(TOP_TWO_PROFILE_ERROR));
+        return Err(DomainError::invalid(TOP_TWO_PROFILE_ERROR));
     }
     for (id, purpose, plies) in [
         (
@@ -539,13 +535,15 @@ fn validate(settings: &AppSettings) -> ApiResult<()> {
         (&settings.play_engine, "play", settings.play_plies),
     ] {
         if !valid_engine_depth(id, purpose, plies) {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Engine or depth is not verified for this purpose",
             ));
         }
     }
     if !matches!(settings.bearoff_direction.as_str(), "right" | "left") {
-        return Err(ApiError::invalid("bearoff direction must be right or left"));
+        return Err(DomainError::invalid(
+            "bearoff direction must be right or left",
+        ));
     }
     validate_path(&settings.gnubg_path)
 }
@@ -558,7 +556,7 @@ pub(crate) async fn save_settings(
     let saved = load_row(state).await?;
     let current = saved.settings;
     if current.version != settings.version {
-        return Err(conflict().into());
+        return Err(conflict());
     }
     if settings.parallel_analysis_jobs != current.parallel_analysis_jobs
         && let Some(jobs) = settings.parallel_analysis_jobs
@@ -664,7 +662,7 @@ pub(crate) async fn store_settings(
         .library()
         .write(move |tx| {
             if sqlite::settings(tx)?.0.version != settings.version {
-                return Err(conflict().into());
+                return Err(conflict());
             }
             sqlite::save_app(tx, &settings)?;
             sqlite::save_host_settings(tx, &settings, version.as_deref())?;
@@ -673,10 +671,10 @@ pub(crate) async fn store_settings(
         .await
 }
 
-fn conflict() -> ApiError {
-    ApiError(
-        StatusCode::CONFLICT,
-        "Settings changed; reload the latest settings before saving".into(),
+fn conflict() -> DomainError {
+    DomainError::new(
+        ErrorKind::Conflict,
+        "Settings changed; reload the latest settings before saving",
     )
 }
 

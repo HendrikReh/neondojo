@@ -5,7 +5,7 @@ Apply the [root guidance](../AGENTS.md) as well. Run commands from the repositor
 ## Contracts and runtime
 
 - Expose desktop operations through the [in-process facade](src/facade/mod.rs). Preserve the shared database access guard for normal requests and exclusive access for restore. Map errors to [DomainError](src/domain_error.rs) with structured conflicts intact. Propagate input and resource errors with context. Avoid `unwrap()` and `expect()` on fallible runtime paths.
-- NeonDojo ships no HTTP server (the desktop talks solely to the in-process `BackendFacade`). For remaining internal `ApiError`/Axum request/response types, use `Json`, `Query` and `Path` from [crate::json_errors](src/json_errors.rs) to preserve `ErrorBody` rejections. Keep blocking I/O and CPU-heavy work off Tokio worker threads.
+- NeonDojo ships no HTTP server (the desktop talks solely to the in-process `BackendFacade`). Write operations as plain async functions with typed arguments that return `DomainResult`. Keep blocking I/O and CPU-heavy work off Tokio worker threads.
 - Keep answer validation and equity evaluation in [practice.rs](src/practice.rs). Register new facade scenarios in [tests/native/main.rs](tests/native/main.rs) because [Cargo](Cargo.toml) disables automatic test discovery.
 - Start the core with `CoreConfig::on_library(path)` on a local volume. Each process owns its library through the sibling `<library>.lock`. Call `CoreRuntime::shutdown()` to close connections and release the lock. Test backup, restore and recovery across library generations.
 

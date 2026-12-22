@@ -270,9 +270,9 @@ fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
 }
 
 /// The library row of one match, saved-position context included.
-pub(crate) async fn library_match(library: &Store, id: Uuid) -> ApiResult<DatabaseMatch> {
+pub(crate) async fn library_match(library: &Store, id: Uuid) -> DomainResult<DatabaseMatch> {
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             let sql = format!(
                 "WITH page AS MATERIALIZED (SELECT m.id AS id FROM matches m WHERE m.id = ?1),
                  {}
@@ -282,7 +282,7 @@ pub(crate) async fn library_match(library: &Store, id: Uuid) -> ApiResult<Databa
             );
             db.query_row(&sql, [Id(id)], database_match)
                 .optional()?
-                .ok_or_else(ApiError::missing)
+                .ok_or_else(DomainError::missing)
         })
         .await
 }
@@ -322,7 +322,7 @@ pub(crate) async fn unrated_match_ids_on_library(
     library: &Store,
     player_id: Uuid,
     virtual_profile: bool,
-) -> ApiResult<Vec<Uuid>> {
+) -> DomainResult<Vec<Uuid>> {
     use crate::player_insights::{InsightPlayer, PlayerStatsQuery};
     let player = if virtual_profile {
         InsightPlayer::Virtual(player_id)
@@ -330,7 +330,9 @@ pub(crate) async fn unrated_match_ids_on_library(
         InsightPlayer::Profile(player_id)
     };
     library
-        .read(move |db| -> ApiResult<_> { Ok(scoped_unrated(db, &PlayerStatsQuery::new(player))?) })
+        .read(move |db| -> DomainResult<_> {
+            Ok(scoped_unrated(db, &PlayerStatsQuery::new(player))?)
+        })
         .await
 }
 
@@ -384,7 +386,7 @@ pub(crate) const ELIGIBLE: &str = concat!(
 pub(crate) async fn unanalyzed_match_ids_on_library(
     library: &Store,
     database_id: Option<Uuid>,
-) -> ApiResult<Vec<Uuid>> {
+) -> DomainResult<Vec<Uuid>> {
     filtered_analysis_ids(
         library,
         LibraryQuery {
@@ -398,7 +400,7 @@ pub(crate) async fn unanalyzed_match_ids_on_library(
 pub(crate) async fn filtered_analysis_ids(
     library: &Store,
     mut p: LibraryQuery,
-) -> ApiResult<Vec<Uuid>> {
+) -> DomainResult<Vec<Uuid>> {
     let (plan, _) = prepare_browse_plan(&mut p)?;
     refresh_decisions(library, &p).await?;
     let mut q = filtered_query(&plan, &p, "DISTINCT m.id")?;
@@ -406,7 +408,7 @@ pub(crate) async fn filtered_analysis_ids(
         " AND {ELIGIBLE} ORDER BY m.played_on DESC NULLS LAST, m.created_at DESC, m.id"
     ));
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             let mut statement = db.prepare(&q.text)?;
             let rows = statement.query_map(rusqlite::params_from_iter(&q.params), |row| {
                 Ok(row.get::<_, Id>(0)?.0)
@@ -416,7 +418,7 @@ pub(crate) async fn filtered_analysis_ids(
         .await
 }
 
-async fn refresh_decisions(library: &Store, p: &LibraryQuery) -> ApiResult<()> {
+async fn refresh_decisions(library: &Store, p: &LibraryQuery) -> DomainResult<()> {
     if p.refinements.loss_milli.is_some() {
         crate::recurring_mistakes::sqlite::refresh_scope_opt(library, p.database_id, None, false)
             .await?;
@@ -529,8 +531,8 @@ fn packed_score(key: &str) -> Option<i64> {
 }
 
 /// The SQL value a cursor key stands for.
-fn key_value(key: &str, cast: &str) -> ApiResult<Value> {
-    let invalid = || ApiError::invalid("Cursor contains an invalid sort value");
+fn key_value(key: &str, cast: &str) -> DomainResult<Value> {
+    let invalid = || DomainError::invalid("Cursor contains an invalid sort value");
     Ok(match cast {
         "integer" | "bigint" => Value::Integer(key.parse().map_err(|_| invalid())?),
         "integer[]" => Value::Integer(packed_score(key).ok_or_else(invalid)?),
@@ -596,7 +598,7 @@ fn filters(
     p: &LibraryQuery,
     date_field: &str,
     player: Option<(&str, bool)>,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     let like = |q: &mut Sql, expr: &str, value: &Option<String>| {
         if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
             let pattern = q.bind(literal_pattern(v.trim()));
@@ -665,7 +667,7 @@ fn filters(
         if let Some(v) = p.date_to {
             let end = v
                 .succ_opt()
-                .ok_or_else(|| ApiError::invalid("date_to is out of range"))?;
+                .ok_or_else(|| DomainError::invalid("date_to is out of range"))?;
             let end = q.bind(micros(end));
             q.push(&format!(" AND m.created_at < {end}"));
         }
@@ -743,7 +745,7 @@ fn filters(
         match v.as_str() {
             "player_won" | "player_lost" => {
                 let (id, virtual_player) =
-                    player.ok_or_else(|| ApiError::invalid("Missing player"))?;
+                    player.ok_or_else(|| DomainError::invalid("Missing player"))?;
                 let sides = sides_expr(virtual_player, id);
                 let op = if v == "player_won" { ">" } else { "<" };
                 q.push(&format!(
@@ -864,7 +866,7 @@ fn from_filtered(
     player: Option<(&str, bool)>,
     note_join: bool,
     luck_join: bool,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     q.push(" FROM matches m");
     if plan.occurrences {
         q.push(PLAY_JOIN);
@@ -924,7 +926,7 @@ fn anchor_key(
     plan: &BrowsePlan,
     p: &LibraryQuery,
     c: &LibraryCursor,
-) -> ApiResult<Option<String>> {
+) -> DomainResult<Option<String>> {
     let mut q = Sql::default();
     let player = p
         .player_scope()
@@ -946,16 +948,19 @@ fn anchor_key(
         row.get::<_, Option<String>>(0)
     })
     .optional()?
-    .ok_or_else(|| ApiError::invalid("Cursor anchor is missing from the current filters"))
+    .ok_or_else(|| DomainError::invalid("Cursor anchor is missing from the current filters"))
 }
 
 /// `browse` on a library.
-pub(crate) async fn browse_library(library: &Store, mut p: LibraryQuery) -> ApiResult<LibraryPage> {
+pub(crate) async fn browse_library(
+    library: &Store,
+    mut p: LibraryQuery,
+) -> DomainResult<LibraryPage> {
     let (plan, after) = prepare_browse_plan(&mut p)?;
     let cursor = decode_browse_cursor(after, &plan)?;
     refresh_decisions(library, &p).await?;
     library
-        .read(move |db| -> ApiResult<_> { browse_on(db, &plan, &p, cursor, None) })
+        .read(move |db| -> DomainResult<_> { browse_on(db, &plan, &p, cursor, None) })
         .await
 }
 
@@ -967,16 +972,16 @@ pub(crate) async fn visit_player_matches(
     mut visit: impl FnMut(DatabaseMatch) -> Result<(), crate::domain_error::DomainError>
     + Send
     + 'static,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     if query.player_id.is_none() && query.virtual_player_id.is_none() {
-        return Err(ApiError::invalid("A player is required"));
+        return Err(DomainError::invalid("A player is required"));
     }
     query.page = None;
     query.after = None;
     let (plan, _) = prepare_browse_plan(&mut query)?;
     refresh_decisions(library, &query).await?;
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             browse_on(db, &plan, &query, None, Some(&mut visit))?;
             Ok(())
         })
@@ -989,7 +994,7 @@ pub(crate) async fn visit_player_matches(
 pub(crate) async fn library_insights(
     library: &Store,
     mut p: LibraryQuery,
-) -> ApiResult<LibraryInsights> {
+) -> DomainResult<LibraryInsights> {
     let (plan, _) = prepare_browse_plan(&mut p)?;
     refresh_decisions(library, &p).await?;
     let projection = if plan.filters_use_analysis {
@@ -1022,7 +1027,7 @@ pub(crate) async fn library_insights(
         UNION ALL SELECT 'month',month,n FROM months
         UNION ALL SELECT 'name',name,n FROM leaders",q.text);
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             let mut stmt = db.prepare(&q.text)?;
             let mut rows = stmt.query(rusqlite::params_from_iter(&q.params))?;
             let mut out = LibraryInsights::default();
@@ -1048,7 +1053,7 @@ pub(crate) async fn library_insights(
         .await
 }
 
-fn filtered_query(plan: &BrowsePlan, p: &LibraryQuery, projection: &str) -> ApiResult<Sql> {
+fn filtered_query(plan: &BrowsePlan, p: &LibraryQuery, projection: &str) -> DomainResult<Sql> {
     let mut q = Sql::default();
     let player = p.player_scope().map(|(id, v)| (q.bind(uuid(id)), v));
     let player_ref = player.as_ref().map(|(id, v)| (id.as_str(), *v));
@@ -1077,7 +1082,7 @@ fn browse_on(
     mut visit: Option<
         &mut dyn FnMut(DatabaseMatch) -> Result<(), crate::domain_error::DomainError>,
     >,
-) -> ApiResult<LibraryPage> {
+) -> DomainResult<LibraryPage> {
     let cursor = match cursor {
         Some(mut c) => {
             if c.anchor {
@@ -1264,7 +1269,7 @@ mod tests {
                 FROM matches WHERE match_no%5=0",[])?;
             Ok(())
         }).await.unwrap();
-        app.store().read(move|db|->ApiResult<()>{
+        app.store().read(move|db|->DomainResult<()>{
             for (tag,comment,count) in [(Some("race"),None,size/100),(None,Some("note"),size/5),(Some("race"),Some("note"),size/100)]{
                 let mut query=LibraryQuery{tag:tag.map(String::from),comment:comment.map(String::from),sort:Some("analysis_status".into()),page:Some(1),..Default::default()};
                 let (plan,_)=prepare_browse_plan(&mut query)?;

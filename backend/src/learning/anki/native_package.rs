@@ -62,7 +62,7 @@ fn card_records(
     );
     let mut decks = BTreeMap::new();
     for deck in options.decks.values() {
-        super::super::deck_name(&deck.name).map_err(|e| anyhow::anyhow!("{}", e.1.error))?;
+        super::super::deck_name(&deck.name).map_err(|e| anyhow::anyhow!("{}", e.body.error))?;
         ensure!(
             decks.insert(deck.name.clone(), 0).is_none(),
             "Duplicate Anki deck name"

@@ -12,8 +12,9 @@ use super::{
     PracticeRound, RoundAdvance, RoundAnswer, RoundResult, RoundSummary, check_version,
     practice_round, question_answer, question_card,
 };
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     learning::{
         CardContent, CardQuery, CardRow, conflict, evaluate_card,
         reviews::sqlite::attempt_card,
@@ -32,14 +33,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 /// The round `id`, if there is one.
-fn round(db: &Connection, id: Uuid) -> ApiResult<Round> {
+fn round(db: &Connection, id: Uuid) -> DomainResult<Round> {
     db.query_row(
         "SELECT id, version, pass, transfer, completed_at FROM card_practice_rounds WHERE id = ?1",
         [Id(id)],
         round_row,
     )
     .optional()?
-    .ok_or_else(ApiError::missing)
+    .ok_or_else(DomainError::missing)
 }
 
 fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Round> {
@@ -55,7 +56,7 @@ fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Round> {
 }
 
 /// The first item of the round's pass that has not been advanced.
-fn current(db: &Connection, round: &Round) -> ApiResult<Option<Item>> {
+fn current(db: &Connection, round: &Round) -> DomainResult<Option<Item>> {
     Ok(db
         .query_row(
             "SELECT ordinal, card_id, answered_by, submitted, result, question, marked
@@ -84,14 +85,14 @@ fn current(db: &Connection, round: &Round) -> ApiResult<Option<Item>> {
 }
 
 /// The card an item asks about: its saved question, or the card.
-fn item_card(db: &Connection, item: &Item) -> ApiResult<Option<CardRow>> {
+fn item_card(db: &Connection, item: &Item) -> DomainResult<Option<CardRow>> {
     match &item.question {
         Some(question) => Ok(Some(question_card(item.card_id, question))),
         None => read_card(db, item.card_id),
     }
 }
 
-fn snapshot(db: &Connection, round: Round) -> ApiResult<PracticeRound> {
+fn snapshot(db: &Connection, round: Round) -> DomainResult<PracticeRound> {
     let item = current(db, &round)?;
     let card = match &item {
         Some(item) => item_card(db, item)?,
@@ -132,7 +133,7 @@ fn snapshot(db: &Connection, round: Round) -> ApiResult<PracticeRound> {
 }
 
 /// Snapshot the round and complete a transfer round’s first pass when it reaches the end.
-fn finish(db: &Connection, round: Round, now: Micros) -> ApiResult<PracticeRound> {
+fn finish(db: &Connection, round: Round, now: Micros) -> DomainResult<PracticeRound> {
     let needs_completion = round.transfer.is_some() && round.completed_at.is_none();
     let snapshot = snapshot(db, round)?;
     if needs_completion && snapshot.pass == 1 && snapshot.index == snapshot.total {
@@ -145,7 +146,7 @@ fn finish(db: &Connection, round: Round, now: Micros) -> ApiResult<PracticeRound
 }
 
 /// A new version of the round, at the pass `pass`.
-fn bump(db: &Connection, round: Round, pass: i16) -> ApiResult<Round> {
+fn bump(db: &Connection, round: Round, pass: i16) -> DomainResult<Round> {
     Ok(db.query_row(
         "UPDATE card_practice_rounds SET version = version + 1, pass = ?2 WHERE id = ?1
          RETURNING id, version, pass, transfer, completed_at",
@@ -155,9 +156,9 @@ fn bump(db: &Connection, round: Round, pass: i16) -> ApiResult<Round> {
 }
 
 /// Refuse a card whose match is in a running competition.
-fn require_review_available(db: &Connection, content: &CardContent) -> ApiResult<()> {
+fn require_review_available(db: &Connection, content: &CardContent) -> DomainResult<()> {
     if review_blocked(db, content.source.match_id)? {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Complete the competition match before requesting analysis",
         ));
     }
@@ -165,7 +166,7 @@ fn require_review_available(db: &Connection, content: &CardContent) -> ApiResult
 }
 
 /// Deliberately omit the browser's filters and third-party faces in a blind drill.
-pub(crate) async fn start_mixed(library: &Store) -> ApiResult<PracticeRound> {
+pub(crate) async fn start_mixed(library: &Store) -> DomainResult<PracticeRound> {
     library
         .write(|tx| {
             let cards = tx
@@ -187,7 +188,7 @@ pub(super) async fn start(
     library: &Store,
     query: CardQuery,
     limit: i64,
-) -> ApiResult<PracticeRound> {
+) -> DomainResult<PracticeRound> {
     prepare_game_plans(library, &query).await?;
     library
         .write(move |tx| {
@@ -211,9 +212,11 @@ pub(super) async fn start(
 }
 
 /// Start an unscheduled drill for explicit card identities, preserving their order.
-pub(crate) async fn start_cards(library: &Store, cards: Vec<Uuid>) -> ApiResult<PracticeRound> {
+pub(crate) async fn start_cards(library: &Store, cards: Vec<Uuid>) -> DomainResult<PracticeRound> {
     if cards.is_empty() || cards.len() > 200 {
-        return Err(ApiError::invalid("Choose between 1 and 200 practice cards"));
+        return Err(DomainError::invalid(
+            "Choose between 1 and 200 practice cards",
+        ));
     }
     library.write(move |tx| {
         let count: usize = tx.query_row(
@@ -229,9 +232,9 @@ pub(crate) async fn start_cards(library: &Store, cards: Vec<Uuid>) -> ApiResult<
 fn create_round(
     tx: &crate::sqlite_store::WriteTx<'_>,
     cards: Vec<Uuid>,
-) -> ApiResult<PracticeRound> {
+) -> DomainResult<PracticeRound> {
     if cards.is_empty() {
-        return Err(ApiError::invalid("No cards match the practice filters"));
+        return Err(DomainError::invalid("No cards match the practice filters"));
     }
     let id = Uuid::new_v4();
     let now = Micros(tx.now());
@@ -257,7 +260,7 @@ pub(in crate::learning) fn start_transfer(
     now: Micros,
     metadata: serde_json::Value,
     questions: Vec<CardContent>,
-) -> ApiResult<PracticeRound> {
+) -> DomainResult<PracticeRound> {
     let id = Uuid::new_v4();
     db.execute(
         "INSERT INTO card_practice_rounds (id, transfer, started_at) VALUES (?1, ?2, ?3)",
@@ -281,7 +284,7 @@ pub(in crate::learning) fn start_transfer(
 }
 
 /// [`read`](super::read) on a library.
-pub(super) async fn read(library: &Store, id: Uuid) -> ApiResult<PracticeRound> {
+pub(super) async fn read(library: &Store, id: Uuid) -> DomainResult<PracticeRound> {
     library
         .write(move |tx| {
             let round = round(tx, id)?;
@@ -306,7 +309,7 @@ pub(super) async fn answer(
     id: Uuid,
     body: RoundAnswer,
     submitted: Option<serde_json::Value>,
-) -> ApiResult<PracticeRound> {
+) -> DomainResult<PracticeRound> {
     let (request_id, version, card_version, has_answer) = (
         body.request_id,
         body.version,
@@ -329,13 +332,13 @@ pub(super) async fn answer(
             if item.result.is_some() {
                 return Err(conflict("This practice card was already answered"));
             }
-            let card = item_card(tx, &item)?.ok_or_else(ApiError::missing)?;
+            let card = item_card(tx, &item)?.ok_or_else(DomainError::missing)?;
             if card.version != card_version {
                 return Err(conflict("Card changed; reload it before answering"));
             }
             let content = card.decision().cloned();
             if content.is_none() && has_answer {
-                return Err(ApiError::invalid(
+                return Err(DomainError::invalid(
                     "Reveal this Anki card to view the answer",
                 ));
             }
@@ -401,7 +404,7 @@ pub(super) async fn advance(
     library: &Store,
     id: Uuid,
     body: RoundAdvance,
-) -> ApiResult<PracticeRound> {
+) -> DomainResult<PracticeRound> {
     library
         .write(move |tx| {
             let now = Micros(tx.now());
@@ -437,7 +440,7 @@ pub(super) async fn mark(
     library: &Store,
     id: Uuid,
     body: RoundAdvance,
-) -> ApiResult<PracticeRound> {
+) -> DomainResult<PracticeRound> {
     library
         .write(move |tx| {
             let now = Micros(tx.now());
@@ -459,7 +462,7 @@ pub(super) async fn mark(
 }
 
 /// [`retry`](super::retry) on a library.
-pub(super) async fn retry(library: &Store, id: Uuid, version: i64) -> ApiResult<PracticeRound> {
+pub(super) async fn retry(library: &Store, id: Uuid, version: i64) -> DomainResult<PracticeRound> {
     library
         .write(move |tx| {
             let now = Micros(tx.now());

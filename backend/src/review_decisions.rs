@@ -1,6 +1,7 @@
 //! Read-only, bounded review of pinned native checkpoints and validated source evaluations.
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     configuration::ErrorThresholds,
     import::MatchFormat,
     imported_analysis::ImportedAnalysisData,
@@ -134,7 +135,7 @@ pub(crate) async fn load_review(
     state: &AppState,
     id: Uuid,
     query: ReviewQuery,
-) -> ApiResult<ReviewDecisionPage> {
+) -> DomainResult<ReviewDecisionPage> {
     sqlite::review(state.library(), id, query).await
 }
 
@@ -150,7 +151,7 @@ fn all_review_query(analysis_id: &str, game_no: Option<i32>, kind: Option<String
     }
 }
 
-fn review_bounds(query: &ReviewQuery, max_limit: i64) -> ApiResult<(i64, Option<i64>)> {
+fn review_bounds(query: &ReviewQuery, max_limit: i64) -> DomainResult<(i64, Option<i64>)> {
     let limit = query.limit.unwrap_or(50);
     if !(1..=max_limit).contains(&limit)
         || query.game_no.is_some_and(|g| g <= 0)
@@ -160,7 +161,7 @@ fn review_bounds(query: &ReviewQuery, max_limit: i64) -> ApiResult<(i64, Option<
             .as_deref()
             .is_some_and(|k| !matches!(k, "checker" | "cube"))
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Invalid review limit, game, player or kind",
         ));
     }
@@ -224,7 +225,7 @@ fn scope_key(
     query: &ReviewQuery,
     thresholds: ErrorThresholds,
     checkpoints: i64,
-) -> ApiResult<String> {
+) -> DomainResult<String> {
     Ok(serde_json::to_string(&(
         id,
         revision,
@@ -241,7 +242,7 @@ fn scope_key(
     .map_err(anyhow::Error::from)?)
 }
 
-fn decode_review_cursor(after: Option<&str>, scope: &str) -> ApiResult<Option<Cursor>> {
+fn decode_review_cursor(after: Option<&str>, scope: &str) -> DomainResult<Option<Cursor>> {
     const INVALID: &str =
         "Invalid review cursor or changed filters/checkpoints; restart pagination";
     let Some(after) = after else {
@@ -249,7 +250,7 @@ fn decode_review_cursor(after: Option<&str>, scope: &str) -> ApiResult<Option<Cu
     };
     let cursor: Cursor = crate::cursor::decode(after, crate::cursor::DEFAULT_MAX_LEN, INVALID)?;
     if cursor.scope != scope {
-        return Err(ApiError::invalid(INVALID));
+        return Err(DomainError::invalid(INVALID));
     }
     Ok(Some(cursor))
 }
@@ -404,7 +405,7 @@ fn finish_scan(
     continuation: Option<Cursor>,
     offset: Option<i64>,
     matched: i64,
-) -> ApiResult<ReviewDecisionPage> {
+) -> DomainResult<ReviewDecisionPage> {
     let next_cursor = continuation
         .map(|c| crate::cursor::encode(&c))
         .transpose()?;

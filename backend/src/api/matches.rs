@@ -1,12 +1,12 @@
-use super::{ApiError, ApiResult, AppState};
-use crate::domain_error::DomainError;
+use super::AppState;
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
     engine::valid_id,
     import::{self, MatchFormat},
     model::*,
     store,
 };
-use axum::body::Bytes;
+use bytes::Bytes;
 use serde::Deserialize;
 use std::path::Path as FsPath;
 use tokio::io::AsyncReadExt;
@@ -120,10 +120,10 @@ pub(crate) async fn import_match_from_path(
     import_match_bytes(state, filename, Bytes::from(bytes), database_id).await
 }
 
-pub(super) fn limit(value: Option<i64>) -> ApiResult<i64> {
+pub(super) fn limit(value: Option<i64>) -> DomainResult<i64> {
     let limit = value.unwrap_or(50);
     if !(1..=100).contains(&limit) {
-        return Err(ApiError::invalid("limit must be between 1 and 100"));
+        return Err(DomainError::invalid("limit must be between 1 and 100"));
     }
     Ok(limit)
 }
@@ -172,13 +172,13 @@ pub(super) async fn validate_game(
     state: &AppState,
     match_id: Uuid,
     game_no: Option<i32>,
-) -> ApiResult<Vec<MatchGame>> {
+) -> DomainResult<Vec<MatchGame>> {
     // Existence and scope come from the catalog; results are not needed here.
     let games = store::game_catalog_on(state, match_id)
         .await?
-        .ok_or_else(ApiError::missing)?;
+        .ok_or_else(DomainError::missing)?;
     if game_no.is_some_and(|n| !games.iter().any(|g| g.game_no == n)) {
-        return Err(ApiError::invalid("game_no is outside this match"));
+        return Err(DomainError::invalid("game_no is outside this match"));
     }
     Ok(games)
 }
@@ -202,7 +202,7 @@ pub struct PositionQuery {
 
 impl PositionQuery {
     pub(crate) fn page_limit(&self) -> Result<i64, DomainError> {
-        Ok(limit(self.limit)?)
+        limit(self.limit)
     }
 
     pub(crate) fn check_cursor(&self, p: &Position) -> Result<(), DomainError> {

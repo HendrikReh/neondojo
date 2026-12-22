@@ -4,8 +4,8 @@ use super::{
     Database, DatabaseRemoval, ExportFormat, ExportSources, LibraryBulkJobStatus, MAX_EXPORT_BYTES,
     MatchDate, MetadataWrite, XgSource, conflict,
 };
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult},
     engine_matches::ENGINE_DUELS_DATABASE_ID,
     play::{ACTIVE_COMPETITION_SQLITE, PAUSED_MATCHES_DATABASE_ID},
     sqlite_store::{
@@ -13,7 +13,6 @@ use crate::{
         codec::{Flag, Id, Ids, Micros},
     },
 };
-use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
@@ -58,9 +57,9 @@ fn database_by_id(db: &Connection, id: Uuid) -> rusqlite::Result<Database> {
     )
 }
 
-pub(super) async fn list(library: &Store) -> ApiResult<Vec<Database>> {
+pub(super) async fn list(library: &Store) -> DomainResult<Vec<Database>> {
     library
-        .read(|db| -> ApiResult<_> {
+        .read(|db| -> DomainResult<_> {
             let mut statement = db.prepare(&format!(
                 "{} WHERE NOT d.collection_only
                  ORDER BY d.is_default DESC, nd_lower(d.name), d.id",
@@ -72,10 +71,14 @@ pub(super) async fn list(library: &Store) -> ApiResult<Vec<Database>> {
         .await
 }
 
-pub(super) async fn create(library: &Store, name: &str, description: &str) -> ApiResult<Database> {
+pub(super) async fn create(
+    library: &Store,
+    name: &str,
+    description: &str,
+) -> DomainResult<Database> {
     let (name, description) = (name.to_owned(), description.to_owned());
     library
-        .write(move |tx| -> ApiResult<_> {
+        .write(move |tx| -> DomainResult<_> {
             let id = Uuid::new_v4();
             let now = Micros(tx.now());
             tx.execute(
@@ -94,10 +97,10 @@ pub(super) async fn rename(
     name: &str,
     description: &str,
     version: i64,
-) -> ApiResult<Database> {
+) -> DomainResult<Database> {
     let (name, description) = (name.to_owned(), description.to_owned());
     library
-        .write(move |tx| -> ApiResult<_> {
+        .write(move |tx| -> DomainResult<_> {
             let changed = tx.execute(
                 "UPDATE databases SET name = ?2, description = ?3, version = version + 1,
                      updated_at = ?5
@@ -118,7 +121,7 @@ pub(super) async fn rename(
                 return Err(match renamed_system {
                     Some(true) => conflict("System databases cannot be renamed"),
                     Some(false) => conflict("Database changed; reload before saving"),
-                    None => ApiError::missing(),
+                    None => DomainError::missing(),
                 });
             }
             Ok(database_by_id(tx, id)?)
@@ -134,9 +137,9 @@ pub(super) async fn remove(
     id: Uuid,
     expected_version: i64,
     removal: DatabaseRemoval,
-) -> ApiResult<StatusCode> {
+) -> DomainResult<()> {
     library
-        .write(move |tx| -> ApiResult<_> {
+        .write(move |tx| -> DomainResult<_> {
             let found = tx
                 .query_row(
                     "SELECT version, is_system FROM databases WHERE id = ?1 AND NOT collection_only",
@@ -145,7 +148,7 @@ pub(super) async fn remove(
                 )
                 .optional()?;
             let Some((version, is_system)) = found else {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             };
             match removal {
                 DatabaseRemoval::Delete { .. } if is_system => {
@@ -194,7 +197,7 @@ pub(super) async fn remove(
                     tx.execute("DELETE FROM databases WHERE id = ?1", [Id(id)])?
                 }
             };
-            Ok(StatusCode::NO_CONTENT)
+            Ok(())
         })
         .await
 }
@@ -204,9 +207,9 @@ pub(super) async fn write_match_metadata(
     library: &Store,
     id: Uuid,
     w: MetadataWrite,
-) -> ApiResult<()> {
+) -> DomainResult<()> {
     library
-        .write(move |tx| -> ApiResult<_> {
+        .write(move |tx| -> DomainResult<_> {
             let current = tx
                 .query_row(
                     "SELECT played_on FROM matches
@@ -224,7 +227,7 @@ pub(super) async fn write_match_metadata(
                 return Err(if exists {
                     conflict("Metadata changed; reload before saving")
                 } else {
-                    ApiError::missing()
+                    DomainError::missing()
                 });
             };
             let new_played_on = w.played_on.map(|date| date.to_string());
@@ -263,7 +266,10 @@ pub(crate) fn library_database_exists(db: &Connection, id: Uuid) -> rusqlite::Re
 }
 
 /// Why `id` cannot receive imported or moved matches, if it cannot.
-pub(super) fn destination_refusal(db: &Connection, id: Uuid) -> rusqlite::Result<Option<ApiError>> {
+pub(super) fn destination_refusal(
+    db: &Connection,
+    id: Uuid,
+) -> rusqlite::Result<Option<DomainError>> {
     if id == PAUSED_MATCHES_DATABASE_ID {
         return Ok(Some(conflict(
             "Only paused sessions can be added to Paused Matches",
@@ -274,7 +280,7 @@ pub(super) fn destination_refusal(db: &Connection, id: Uuid) -> rusqlite::Result
             "Only engine duels can be added to Engine Duels",
         )));
     }
-    Ok((!library_database_exists(db, id)?).then(ApiError::missing))
+    Ok((!library_database_exists(db, id)?).then(DomainError::missing))
 }
 
 /// Return one job status per requested ID, in request order.
@@ -323,9 +329,9 @@ pub(super) async fn load_export_sources(
     library: &Store,
     ids: Vec<Uuid>,
     format: ExportFormat,
-) -> ApiResult<ExportSources> {
+) -> DomainResult<ExportSources> {
     library
-        .read(move |db| -> ApiResult<_> {
+        .read(move |db| -> DomainResult<_> {
             let original = format == ExportFormat::Original;
             let sizes: Vec<i64> = db
                 .prepare(if original {
@@ -338,10 +344,10 @@ pub(super) async fn load_export_sources(
                 .query_map([Ids(&ids)], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             if sizes.len() != ids.len() {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             if sizes.iter().sum::<i64>() > MAX_EXPORT_BYTES {
-                return Err(ApiError::invalid("Export exceeds 64 MiB"));
+                return Err(DomainError::invalid("Export exceeds 64 MiB"));
             }
             Ok(if format == ExportFormat::Xg {
                 ExportSources::Xg(

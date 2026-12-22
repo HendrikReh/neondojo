@@ -327,7 +327,7 @@ pub(super) fn restore(db: &WriteTx<'_>, pkg: Opened, progress: bool, now: i64) -
     }
     let deck_id = mapped(&ids.decks, pkg.manifest.deck)?;
     super::super::super::sqlite::check_deck_capacity(db, deck_id)
-        .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+        .map_err(|error| anyhow::anyhow!("{}", error.body.error))?;
     for id in ids.edited_decks {
         db.execute("UPDATE decks SET version=version+1 WHERE id=?", [Id(id)])?;
     }

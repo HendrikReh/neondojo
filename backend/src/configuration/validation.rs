@@ -89,7 +89,7 @@ fn position_id(path: &str, value: &str) -> Result<()> {
 
 fn normalize_tag(path: &str, value: &mut String) -> Result<()> {
     *value = crate::annotations::normalize_tag(value)
-        .map_err(|error| ConfigurationError::invalid(path, error.1.error))?;
+        .map_err(|error| ConfigurationError::invalid(path, error.body.error))?;
     Ok(())
 }
 
@@ -410,7 +410,7 @@ fn normalize_positions(positions: &mut ConfigurationPositions) -> Result<()> {
         .definition
         .clone()
         .validate()
-        .map_err(|e| ConfigurationError::invalid("positions.definition", e.1.error))?;
+        .map_err(|e| ConfigurationError::invalid("positions.definition", e.body.error))?;
     Ok(())
 }
 

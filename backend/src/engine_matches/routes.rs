@@ -2,9 +2,9 @@ use super::{
     Competitor, CreateSeries, DuelFormat, ENGINE_DUELS_DATABASE_ID, MAX_BLOCK_GAMES, Series,
     SeriesConfig, SeriesDetails, SeriesEngines, SeriesPage, dice, runner, sqlite, summarize,
 };
-use crate::domain_error::DomainError;
+use crate::domain_error::{DomainError, DomainResult};
 use crate::{
-    api::{ApiError, ApiResult, AppState},
+    api::AppState,
     engine::{Engine, resolve_binary_async},
     engines::EngineId,
     model::MatchSummary,
@@ -270,7 +270,7 @@ pub(crate) async fn series_sgf(
     id: Uuid,
     index: i32,
 ) -> Result<String, DomainError> {
-    Ok(stored_sgf(state, id, index).await?)
+    stored_sgf(state, id, index).await
 }
 
 pub(crate) async fn series_library_match(
@@ -297,8 +297,8 @@ pub(crate) async fn series_library_match(
     Ok(restored.r#match)
 }
 
-async fn stored_sgf(state: &AppState, id: Uuid, index: i32) -> ApiResult<String> {
+async fn stored_sgf(state: &AppState, id: Uuid, index: i32) -> DomainResult<String> {
     sqlite::stored_sgf(state.library(), id, index)
         .await?
-        .ok_or_else(ApiError::missing)
+        .ok_or_else(DomainError::missing)
 }

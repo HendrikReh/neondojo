@@ -1,7 +1,7 @@
 //! The engine provider registry: identity, names, verified depths and
 //! capabilities of every supported engine.
 //!
-//! Stored data, settings and HTTP contracts keep the engine ID strings
+//! Stored data, settings and facade contracts keep the engine ID strings
 //! (`gnubg`, `neongammon`, `tachiai`, `tachiai_enhanced`, `puretd`). Code parses them into
 //! [`EngineId`] and asks a capability instead of comparing strings, so each
 //! rule that differs between engines is decided once here and a new engine is a

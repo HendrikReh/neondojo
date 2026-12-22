@@ -14,11 +14,10 @@ use super::{
     SkillVsLuckPoint, SkillVsLuckStats, ThemeInsight, impact, luck,
 };
 use crate::{
-    api::{ApiError, ApiResult},
     backgammon::board::has_contact,
     checker_themes::{CheckerTheme, CoachNote},
     configuration::ErrorThresholds,
-    domain_error::DomainError,
+    domain_error::{DomainError, DomainResult},
     player_directory::sqlite::{DISPLAY_NAME, PLAYED},
     recurring_mistakes::{MistakeKind, sqlite as decision_index},
     sqlite_store::{
@@ -176,7 +175,7 @@ fn require_player(db: &Connection, player: InsightPlayer) -> Result<(), DomainEr
     };
     db.query_row(sql, [Id(id)], |_| Ok(()))
         .optional()?
-        .ok_or_else(|| DomainError::from(ApiError::missing()))
+        .ok_or_else(DomainError::missing)
 }
 
 /// Apply the same profile membership, eligibility, filters and last-N order
@@ -1261,7 +1260,7 @@ pub(super) fn pending_luck(
     db: &Connection,
     query: &PlayerStatsQuery,
     limit: usize,
-) -> ApiResult<Vec<Uuid>> {
+) -> DomainResult<Vec<Uuid>> {
     let scope = ScopeParams::from_query(query);
     let base = scope.values();
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);

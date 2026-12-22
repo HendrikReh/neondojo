@@ -15,7 +15,7 @@ use crate::{
 use rusqlite::params;
 
 /// [`deck_card_rows`](super::cards) on the library.
-pub(super) async fn deck_card_rows(library: &Store, id: Uuid) -> ApiResult<Vec<CardRow>> {
+pub(super) async fn deck_card_rows(library: &Store, id: Uuid) -> DomainResult<Vec<CardRow>> {
     library
         .read(move |db| {
             let exists: bool = db.query_row(
@@ -24,7 +24,7 @@ pub(super) async fn deck_card_rows(library: &Store, id: Uuid) -> ApiResult<Vec<C
                 |row| row.get(0),
             )?;
             if !exists {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             Ok(db
                 .prepare(&format!(
@@ -38,7 +38,7 @@ pub(super) async fn deck_card_rows(library: &Store, id: Uuid) -> ApiResult<Vec<C
 }
 
 /// Whether `link` still links the deck `id` to Anki.
-pub(super) async fn linked(library: &Store, id: Uuid, link: Uuid) -> ApiResult<bool> {
+pub(super) async fn linked(library: &Store, id: Uuid, link: Uuid) -> DomainResult<bool> {
     library
         .read(move |db| {
             Ok(db.query_row(
@@ -51,7 +51,12 @@ pub(super) async fn linked(library: &Store, id: Uuid, link: Uuid) -> ApiResult<b
 }
 
 /// Count `sent` reviews towards the link `link` of the deck `id`.
-pub(super) async fn count_sent(library: &Store, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
+pub(super) async fn count_sent(
+    library: &Store,
+    id: Uuid,
+    link: Uuid,
+    sent: i64,
+) -> DomainResult<()> {
     library
         .write_background(move |tx| {
             tx.execute(
@@ -83,7 +88,7 @@ pub(super) async fn reconcile(
     matched: HashMap<Uuid, String>,
     remote: HashMap<i64, RemoteReview>,
     auto_link: Option<Uuid>,
-) -> ApiResult<(usize, Vec<OutgoingReview>)> {
+) -> DomainResult<(usize, Vec<OutgoingReview>)> {
     library
         .write_background(move |tx| {
             let exists: bool = tx.query_row(
@@ -92,7 +97,7 @@ pub(super) async fn reconcile(
                 |row| row.get(0),
             )?;
             if !exists {
-                return Err(ApiError::missing());
+                return Err(DomainError::missing());
             }
             if let Some(link) = auto_link {
                 let linked: bool = tx.query_row(
@@ -139,7 +144,7 @@ pub(super) async fn reconcile(
                 .query_map(params![Ids(&ids), MAX_REVIEWS + 1], local_review)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if local.len() > MAX_REVIEWS {
-                return Err(ApiError::invalid(
+                return Err(DomainError::invalid(
                     "The selected deck has more than 100000 NeonDojo reviews",
                 ));
             }
@@ -199,7 +204,7 @@ pub(super) async fn reconcile(
         .await
 }
 
-fn seed_unrated(tx: &WriteTx<'_>, cards: &[Uuid], arrived: &[Uuid]) -> ApiResult<()> {
+fn seed_unrated(tx: &WriteTx<'_>, cards: &[Uuid], arrived: &[Uuid]) -> DomainResult<()> {
     let reviews = tx
         .prepare(
             "SELECT a.card_id, a.review_id, a.rating FROM anki_received_reviews a

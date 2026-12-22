@@ -204,7 +204,7 @@ fn profile(db: &Connection, id: Uuid) -> Result<ConfigurationProfile> {
         .optional()?
         .ok_or_else(|| {
             ConfigurationError::new(
-                StatusCode::NOT_FOUND,
+                ErrorKind::NotFound,
                 "profile_not_found",
                 "Profile not found",
             )
@@ -652,7 +652,7 @@ pub(crate) async fn delete_profile(
             revision(input.expected_profile_revision, target.revision)?;
             if before.active_profile.id == id {
                 return Err(ConfigurationError::new(
-                    StatusCode::CONFLICT,
+                    ErrorKind::Conflict,
                     "active_profile",
                     "Activate another profile before deleting this profile",
                 ));

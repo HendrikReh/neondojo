@@ -254,14 +254,14 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, CardPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(learning::search_window(&self.state, query, sort).await?)
+            learning::search_window(&self.state, query, sort).await
         })
     }
 
     pub fn count_cards(&self, query: CardQuery) -> FacadeFuture<'_, i64> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(learning::search_count(&self.state, query).await?)
+            learning::search_count(&self.state, query).await
         })
     }
 
@@ -272,9 +272,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, Option<learning::DecisionHistory>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            learning::decision_history(self.state.library(), position, kind)
-                .await
-                .map_err(Into::into)
+            learning::decision_history(self.state.library(), position, kind).await
         })
     }
 
@@ -444,14 +442,14 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, (ReviewResult, Option<learning::RatingUndo>)> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(learning::rate_with_undo(self.state.library(), card, review).await?)
+            learning::rate_with_undo(self.state.library(), card, review).await
         })
     }
 
     pub fn undo_rating(&self, receipt: learning::RatingUndo) -> FacadeFuture<'_, ()> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(learning::undo_rating(self.state.library(), receipt).await?)
+            learning::undo_rating(self.state.library(), receipt).await
         })
     }
 
@@ -469,14 +467,14 @@ impl BackendFacade {
     pub fn practice_mixed(&self) -> FacadeFuture<'_, PracticeRound> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(learning::start_mixed(self.state.library()).await?)
+            learning::start_mixed(self.state.library()).await
         })
     }
 
     pub fn practice_cards(&self, cards: Vec<Uuid>) -> FacadeFuture<'_, PracticeRound> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(learning::start_cards(self.state.library(), cards).await?)
+            learning::start_cards(self.state.library(), cards).await
         })
     }
 
