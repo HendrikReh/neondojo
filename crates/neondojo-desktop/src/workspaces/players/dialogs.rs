@@ -6,7 +6,7 @@
 //! - Virtual Profile Delete (`VirtualProfileDeleteDialogView`): confirm delete + 409 reload recovery
 
 use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
-use crate::theme::{NeonTheme, NeonTypographyExt};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::choice::ChoiceGroup;
@@ -25,9 +25,9 @@ use crate::workspaces::players::summary::merge_search_seed;
 use crate::workspaces::players::{PlayersWorkspace, spawn_facade_read, spawn_facade_write};
 use crate::workspaces::positions::decision_dialogs::format_decision_deck_outcome;
 use gpui_kit::{
-    App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
-    Window,
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -39,7 +39,7 @@ use gpui_kit::{
     px,
 };
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
-use neondojo::domain_error::{DomainError, ErrorKind};
+use neondojo::domain_error::DomainError;
 use neondojo::learning::Deck;
 use neondojo::player_directory::{
     PLAYER_ALIAS_PLATFORMS, PlayerAliasWrite, PlayerDetails, PlayerNameWrite, PlayerProfileWrite,
@@ -53,8 +53,150 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use uuid::Uuid;
 
-pub fn is_revision_conflict(err: &DomainError) -> bool {
-    matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound)
+// ---------------------------------------------------------------------------
+// Pieces shared by the dialogs
+// ---------------------------------------------------------------------------
+
+/// Asks whether to drop unsaved changes, instead of closing the dialog right away.
+fn discard_question(
+    keep_id: &'static str,
+    discard_id: &'static str,
+    on_keep: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    locale: Locale,
+    p: NeonPalette,
+) -> impl IntoElement {
+    let label = |key| I18n::t(locale, "player-directory", key);
+    div()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .p(px(10.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(p.warning_text)
+        .bg(p.warning_bg)
+        .child(
+            div()
+                .text_label()
+                .text_color(p.warning_text)
+                .child(label("discardQuestion")),
+        )
+        .child(
+            div()
+                .h_flex()
+                .gap(px(6.0))
+                .child(
+                    ActionButton::new(keep_id)
+                        .label(label("keepEditing"))
+                        .palette(p)
+                        .on_click(on_keep),
+                )
+                .child(
+                    ActionButton::new(discard_id)
+                        .label(label("discard"))
+                        .danger()
+                        .palette(p)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+        )
+}
+
+/// Starts the player search for the text in `input` and passes the first page to `finish`.
+fn search_players<V: 'static>(
+    input: &Entity<InputState>,
+    exclude_id: Option<Uuid>,
+    cx: &mut Context<V>,
+    finish: impl FnOnce(&mut V, Result<Vec<PlayerSearchHit>, String>) + 'static,
+) -> Option<Task<()>> {
+    let text = input.read(cx).value().trim().to_string();
+    let query = PlayerQuery {
+        q: (!text.is_empty()).then_some(text),
+        after: None,
+        sort: PlayerSort::Matches,
+        direction: Some(PlayerSortDirection::Desc),
+        exclude_id,
+        page: Some(1),
+        limit: None,
+    };
+    let locale = current_locale(cx);
+    let read = spawn_facade_read(
+        cx,
+        move |facade| async move { facade.list_players(query).await },
+    )?;
+    Some(cx.spawn(async move |this, cx| {
+        let result = format_facade_task_result(locale, read.await);
+        let _ = this.update(cx, |view, cx| {
+            finish(view, result.map(|page| page.items));
+            cx.notify();
+        });
+    }))
+}
+
+fn search_field(
+    clear_id: &'static str,
+    input: &Entity<InputState>,
+    busy: bool,
+    p: NeonPalette,
+    cx: &App,
+) -> impl IntoElement {
+    let has_query = !input.read(cx).value().trim().is_empty();
+    let clear_input = input.clone();
+    div()
+        .h_flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(input).disabled(busy)),
+        )
+        .when(has_query, |row| {
+            row.child(
+                ActionButton::new(clear_id)
+                    .icon(ActionIconName::Clear)
+                    .tooltip(I18n::t(current_locale(cx), "position-editor", "remove"))
+                    .palette(p)
+                    .disabled(busy)
+                    .on_click(move |_, window, cx| {
+                        clear_input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }),
+            )
+        })
+}
+
+/// The scrollable search results, or a line saying that they are loading or empty.
+fn candidate_list(
+    id: &'static str,
+    max_height: Pixels,
+    rows: Vec<AnyElement>,
+    loading: bool,
+    locale: Locale,
+    p: NeonPalette,
+) -> impl IntoElement {
+    let placeholder = rows.is_empty().then(|| {
+        let key = if loading { "loading" } else { "empty" };
+        div()
+            .p(px(8.0))
+            .text_meta()
+            .text_color(p.muted)
+            .child(I18n::t(locale, "player-directory", key))
+    });
+    div()
+        .id(id)
+        .v_flex()
+        .gap(px(4.0))
+        .max_h(max_height)
+        .overflow_y_scroll()
+        .p(px(6.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.surface_alt)
+        .children(placeholder)
+        .children(rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -348,39 +490,24 @@ impl PlayerEditDialogView {
             return;
         };
 
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
         self.confirm_discard = false;
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(updated)) => {
-                        dlg.reset_profile_inputs(&updated, window, cx);
-                        dlg.details = updated.clone();
-                        dlg.saved_notice = true;
-                        parent.update(cx, |ws, cx| ws.on_player_updated(updated, cx));
-                    }
-                    Ok(Err(err)) => {
-                        let msg: SharedString = format_domain_error(locale, &err).into();
-                        if is_revision_conflict(&err) {
-                            dlg.conflict = Some(msg);
-                        } else {
-                            dlg.error = Some(msg);
-                        }
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                    }
+        self._task = Some(self.busy.run_task(
+            write_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(updated) => {
+                    dlg.reset_profile_inputs(&updated, window, cx);
+                    dlg.details = updated.clone();
+                    dlg.saved_notice = true;
+                    parent.update(cx, |ws, cx| ws.on_player_updated(updated, cx));
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => failure.show(&mut dlg.error, &mut dlg.conflict),
+            },
+        ));
     }
 
     fn add_alias(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -394,7 +521,6 @@ impl PlayerEditDialogView {
         let id = self.details.profile.id;
         let version = self.details.profile.version;
         let platform = self.alias_platform.to_owned();
-        let locale = current_locale(cx);
 
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
             facade
@@ -411,75 +537,51 @@ impl PlayerEditDialogView {
             return;
         };
 
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(updated)) => {
-                        dlg.details = updated.clone();
-                        dlg.alias_name_input
-                            .update(cx, |inp, cx| inp.set_value("", window, cx));
-                        dlg.saved_notice = true;
-                        parent.update(cx, |ws, cx| ws.on_player_updated(updated, cx));
-                    }
-                    Ok(Err(err)) => {
-                        let msg: SharedString = format_domain_error(locale, &err).into();
-                        if is_revision_conflict(&err) {
-                            dlg.conflict = Some(msg);
-                        } else {
-                            dlg.error = Some(msg);
-                        }
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                    }
+        self._task = Some(self.busy.run_task(
+            write_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(updated) => {
+                    dlg.details = updated.clone();
+                    dlg.alias_name_input
+                        .update(cx, |inp, cx| inp.set_value("", window, cx));
+                    dlg.saved_notice = true;
+                    parent.update(cx, |ws, cx| ws.on_player_updated(updated, cx));
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => failure.show(&mut dlg.error, &mut dlg.conflict),
+            },
+        ));
     }
 
     fn reload_after_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.details.profile.id;
-        let locale = current_locale(cx);
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
             facade.get_player_summary(id).await
         }) else {
             return;
         };
 
-        self.busy.set_busy_cx(true, cx);
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = read_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(fresh)) => {
-                        dlg.reset_profile_inputs(&fresh, window, cx);
-                        dlg.details = fresh.clone();
-                        dlg.conflict = None;
-                        dlg.error = None;
-                        dlg.confirm_discard = false;
-                        parent.update(cx, |ws, cx| ws.on_player_updated(fresh, cx));
-                    }
-                    Ok(Err(err)) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => dlg.error = Some(err.to_string().into()),
+        self._task = Some(self.busy.run_task(
+            read_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(fresh) => {
+                    dlg.reset_profile_inputs(&fresh, window, cx);
+                    dlg.details = fresh.clone();
+                    dlg.conflict = None;
+                    dlg.error = None;
+                    dlg.confirm_discard = false;
+                    parent.update(cx, |ws, cx| ws.on_player_updated(fresh, cx));
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => dlg.error = Some(failure.message),
+            },
+        ));
     }
 }
 
@@ -535,7 +637,6 @@ impl Render for PlayerEditDialogView {
         let busy = self.busy.is_busy_cx(cx);
         let add_ent = entity.clone();
         let reload_ent = entity.clone();
-        let keep_ent = entity.clone();
         let label = |key| I18n::t(locale, "player-directory", key);
         let field = |key| {
             div()
@@ -702,47 +803,16 @@ impl Render for PlayerEditDialogView {
                 )
             })
             .when(self.confirm_discard, |this| {
-                this.child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .p(px(10.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(p.warning_text)
-                        .bg(p.warning_bg)
-                        .child(div().text_label().text_color(p.warning_text).child(I18n::t(
-                            locale,
-                            "player-directory",
-                            "discardQuestion",
-                        )))
-                        .child(
-                            div()
-                                .h_flex()
-                                .gap(px(6.0))
-                                .child(
-                                    ActionButton::new("player-edit-keep")
-                                        .label(I18n::t(locale, "player-directory", "keepEditing"))
-                                        .palette(p)
-                                        .on_click(move |_, _, cx| {
-                                            keep_ent.update(cx, |dlg, cx| {
-                                                dlg.confirm_discard = false;
-                                                cx.notify();
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    ActionButton::new("player-edit-discard")
-                                        .label(I18n::t(locale, "player-directory", "discard"))
-                                        .danger()
-                                        .palette(p)
-                                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                                ),
-                        ),
-                )
+                this.child(discard_question(
+                    "player-edit-keep",
+                    "player-edit-discard",
+                    cx.listener(|dlg, _, _, cx| {
+                        dlg.confirm_discard = false;
+                        cx.notify();
+                    }),
+                    locale,
+                    p,
+                ))
             })
     }
 }
@@ -890,14 +960,14 @@ impl PlayerMergeDialogView {
             return;
         };
         self.preview_task = Some(cx.spawn(async move |this, cx| {
-            let result = read.await;
+            let result = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |dlg, cx| {
                 if dlg.selected_source.as_ref().map(|s| s.profile.id) != Some(source) {
                     return;
                 }
                 dlg.preview_task = None;
                 match result {
-                    Ok(Ok(preview))
+                    Ok(preview)
                         if preview.target.profile.version == dlg.target.profile.version
                             && dlg.selected_source.as_ref().is_some_and(|s| {
                                 s.profile.version == preview.source.profile.version
@@ -905,12 +975,11 @@ impl PlayerMergeDialogView {
                     {
                         dlg.preview = Some(preview);
                     }
-                    Ok(Ok(_)) => {
+                    Ok(_) => {
                         dlg.conflict =
                             Some(I18n::t(locale, "player-directory", "mergeChanged").into())
                     }
-                    Ok(Err(err)) => dlg.error = Some(format_domain_error(locale, &err).into()),
-                    Err(err) => dlg.error = Some(err.to_string().into()),
+                    Err(message) => dlg.error = Some(message.into()),
                 }
                 cx.notify();
             });
@@ -923,43 +992,23 @@ impl PlayerMergeDialogView {
         self.preview = None;
         self.selected_source = None;
         self.error = None;
-        let q_raw = self.search_input.read(cx).value().trim().to_string();
-        let query = PlayerQuery {
-            q: (!q_raw.is_empty()).then_some(q_raw),
-            after: None,
-            sort: PlayerSort::Matches,
-            direction: Some(PlayerSortDirection::Desc),
-            exclude_id: Some(self.target.profile.id),
-            page: Some(1),
-            limit: None,
-        };
-        let locale = current_locale(cx);
-        let Some(read_task) =
-            spawn_facade_read(
-                cx,
-                move |facade| async move { facade.list_players(query).await },
-            )
-        else {
-            return;
-        };
-        self.loading = true;
-        cx.notify();
-
-        self._search_task = Some(cx.spawn(async move |this, cx| {
-            let res = format_facade_task_result(locale, read_task.await);
-            let _ = this.update(cx, |dlg, cx| {
+        let search = search_players(
+            &self.search_input,
+            Some(self.target.profile.id),
+            cx,
+            |dlg: &mut Self, result| {
                 dlg.loading = false;
-                match res {
-                    Ok(page) => {
-                        dlg.candidates = page.items;
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.into());
-                    }
+                match result {
+                    Ok(hits) => dlg.candidates = hits,
+                    Err(message) => dlg.error = Some(message.into()),
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
+        if search.is_some() {
+            self.loading = true;
+            self._search_task = search;
+            cx.notify();
+        }
     }
 
     fn can_merge(&self, cx: &App) -> bool {
@@ -978,74 +1027,49 @@ impl PlayerMergeDialogView {
         };
         let source_id = preview.source.profile.id;
         let preview = preview.clone();
-        let locale = current_locale(cx);
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
             facade.confirm_player_merge(preview).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
         self.conflict = None;
         self.error = None;
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(merged)) => {
-                        parent.update(cx, |ws, cx| ws.on_player_merged(source_id, merged, cx));
-                        window.close_dialog(cx);
-                    }
-                    Ok(Err(err)) => {
-                        let msg: SharedString = format_domain_error(locale, &err).into();
-                        if is_revision_conflict(&err) {
-                            dlg.conflict = Some(msg);
-                        } else {
-                            dlg.error = Some(msg);
-                        }
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                        cx.notify();
-                    }
+        self._action_task = Some(self.busy.run_task(
+            write_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(merged) => {
+                    parent.update(cx, |ws, cx| ws.on_player_merged(source_id, merged, cx));
+                    window.close_dialog(cx);
                 }
-            });
-        }));
+                Err(failure) => failure.show(&mut dlg.error, &mut dlg.conflict),
+            },
+        ));
     }
 
-    fn reload_after_conflict(&mut self, cx: &mut Context<Self>) {
+    fn reload_after_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.target.profile.id;
-        let locale = current_locale(cx);
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
             facade.get_player_summary(id).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
-        cx.notify();
-
-        self._action_task = Some(cx.spawn(async move |this, cx| {
-            let res = format_facade_task_result(locale, read_task.await);
-            let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(fresh) => {
-                        dlg.target = fresh;
-                        dlg.conflict = None;
-                        dlg.error = None;
-                        dlg.search_candidates(cx);
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.into());
-                    }
+        self._action_task = Some(self.busy.run_task(
+            read_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, _, cx| match result {
+                Ok(fresh) => {
+                    dlg.target = fresh;
+                    dlg.conflict = None;
+                    dlg.error = None;
+                    dlg.search_candidates(cx);
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => dlg.error = Some(failure.message),
+            },
+        ));
     }
 }
 
@@ -1056,99 +1080,78 @@ impl Render for PlayerMergeDialogView {
         let entity = cx.entity().clone();
         let reload_ent = entity.clone();
 
-        let mut list = div()
-            .id("merge-candidates-list")
-            .v_flex()
-            .gap(px(4.0))
-            .max_h(px(220.0))
-            .overflow_y_scroll()
-            .p(px(6.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface_alt);
-
-        if self.loading && self.candidates.is_empty() {
-            list = list.child(
-                div()
-                    .p(px(8.0))
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "loading")),
+        let mut rows = Vec::new();
+        for hit in &self.candidates {
+            let selected = self
+                .selected_source
+                .as_ref()
+                .is_some_and(|s| s.profile.id == hit.profile.id);
+            let hit_clone = hit.clone();
+            let ent = entity.clone();
+            rows.push(
+                gpui_kit::base::Button::new(SharedString::from(format!(
+                    "merge-cand-{}",
+                    hit.profile.id
+                )))
+                .aria_selected(selected)
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .bg(if selected { p.selected } else { p.surface })
+                .border_1()
+                .border_color(if selected { p.accent } else { p.border })
+                .on_click(move |_, _, cx| {
+                    let chosen = hit_clone.clone();
+                    ent.update(cx, |dlg, cx| {
+                        dlg.preview_merge(chosen, cx);
+                    });
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_label()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .v_flex()
+                        .child(hit.profile.display_name.clone())
+                        .when_some(
+                            super::directory::hit_context(hit, locale),
+                            |row, context| {
+                                row.child(div().text_meta().text_color(p.muted).child(context))
+                            },
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "{} {}",
+                            format_int(locale, hit.profile.match_count),
+                            I18n::t(locale, "player-directory", "matches")
+                        )),
+                )
+                .into_any_element(),
             );
-        } else if self.candidates.is_empty() {
-            list = list.child(
-                div()
-                    .p(px(8.0))
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "empty")),
-            );
-        } else {
-            for hit in &self.candidates {
-                let selected = self
-                    .selected_source
-                    .as_ref()
-                    .is_some_and(|s| s.profile.id == hit.profile.id);
-                let hit_clone = hit.clone();
-                let ent = entity.clone();
-                list = list.child(
-                    gpui_kit::base::Button::new(SharedString::from(format!(
-                        "merge-cand-{}",
-                        hit.profile.id
-                    )))
-                    .aria_selected(selected)
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .bg(if selected { p.selected } else { p.surface })
-                    .border_1()
-                    .border_color(if selected { p.accent } else { p.border })
-                    .on_click(move |_, _, cx| {
-                        let chosen = hit_clone.clone();
-                        ent.update(cx, |dlg, cx| {
-                            dlg.preview_merge(chosen, cx);
-                        });
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_label()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.text)
-                            .v_flex()
-                            .child(hit.profile.display_name.clone())
-                            .when_some(
-                                super::directory::hit_context(hit, locale),
-                                |row, context| {
-                                    row.child(div().text_meta().text_color(p.muted).child(context))
-                                },
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_meta()
-                            .tabular_nums()
-                            .text_color(p.muted)
-                            .child(format!(
-                                "{} {}",
-                                format_int(locale, hit.profile.match_count),
-                                I18n::t(locale, "player-directory", "matches")
-                            )),
-                    ),
-                );
-            }
         }
+        let list = candidate_list(
+            "merge-candidates-list",
+            px(220.0),
+            rows,
+            self.loading,
+            locale,
+            p,
+        );
 
         let busy = self.busy.is_busy_cx(cx);
-        let has_query = !self.search_input.read(cx).value().trim().is_empty();
         div()
             .v_flex()
             .gap(px(12.0))
@@ -1267,31 +1270,13 @@ impl Render for PlayerMergeDialogView {
                     "mergeAlternative",
                 )))
             })
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.search_input).disabled(busy)),
-                    )
-                    .when(has_query, |row| {
-                        row.child(
-                            ActionButton::new("player-merge-clear-search")
-                                .icon(ActionIconName::Clear)
-                                .tooltip(I18n::t(locale, "position-editor", "remove"))
-                                .palette(p)
-                                .disabled(busy)
-                                .on_click(cx.listener(|dlg, _, window, cx| {
-                                    dlg.search_input
-                                        .update(cx, |input, cx| input.set_value("", window, cx));
-                                })),
-                        )
-                    }),
-            )
+            .child(search_field(
+                "player-merge-clear-search",
+                &self.search_input,
+                busy,
+                p,
+                cx,
+            ))
             .child(list)
             .when_some(self.conflict.clone(), |this, msg| {
                 this.child(
@@ -1299,8 +1284,9 @@ impl Render for PlayerMergeDialogView {
                         .palette(p)
                         .on_retry(
                             I18n::t(locale, "player-directory", "reload"),
-                            move |_, _, cx| {
-                                reload_ent.update(cx, |dlg, cx| dlg.reload_after_conflict(cx));
+                            move |_, window, cx| {
+                                reload_ent
+                                    .update(cx, |dlg, cx| dlg.reload_after_conflict(window, cx));
                             },
                         ),
                 )
@@ -1463,7 +1449,6 @@ impl VirtualProfileNameDialogView {
             return;
         }
         let name = self.name_input.read(cx).value().trim().to_string();
-        let locale = current_locale(cx);
         let rename_target = match &self.mode {
             VirtualNameMode::Create => None,
             VirtualNameMode::Rename { id, version, .. } => Some((*id, *version)),
@@ -1478,81 +1463,59 @@ impl VirtualProfileNameDialogView {
             return;
         };
 
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
         self.confirm_discard = false;
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(details)) => {
-                        parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(details, cx));
-                        window.close_dialog(cx);
-                    }
-                    Ok(Err(err)) => {
-                        let msg: SharedString = format_domain_error(locale, &err).into();
-                        if matches!(dlg.mode, VirtualNameMode::Rename { .. })
-                            && is_revision_conflict(&err)
-                        {
-                            dlg.conflict = Some(msg);
-                        } else {
-                            dlg.error = Some(msg);
-                        }
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                        cx.notify();
-                    }
+        self._task = Some(self.busy.run_task(
+            write_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(details) => {
+                    parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(details, cx));
+                    window.close_dialog(cx);
                 }
-            });
-        }));
+                // A profile that does not exist yet cannot be reloaded.
+                Err(failure) if matches!(dlg.mode, VirtualNameMode::Create) => {
+                    dlg.error = Some(failure.message);
+                }
+                Err(failure) => failure.show(&mut dlg.error, &mut dlg.conflict),
+            },
+        ));
     }
 
     fn reload_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let VirtualNameMode::Rename { id, .. } = self.mode else {
             return;
         };
-        let locale = current_locale(cx);
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
             facade.get_virtual_profile(id).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = format_facade_task_result(locale, read_task.await);
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(fresh) => {
-                        let fresh_name = fresh.profile.name.clone();
-                        dlg.mode = VirtualNameMode::Rename {
-                            id: fresh.profile.id,
-                            version: fresh.profile.version,
-                            original: fresh_name.clone(),
-                        };
-                        dlg.name_input
-                            .update(cx, |inp, cx| inp.set_value(fresh_name, window, cx));
-                        dlg.conflict = None;
-                        dlg.error = None;
-                        parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.into());
-                    }
+        self._task = Some(self.busy.run_task(
+            read_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(fresh) => {
+                    let fresh_name = fresh.profile.name.clone();
+                    dlg.mode = VirtualNameMode::Rename {
+                        id: fresh.profile.id,
+                        version: fresh.profile.version,
+                        original: fresh_name.clone(),
+                    };
+                    dlg.name_input
+                        .update(cx, |inp, cx| inp.set_value(fresh_name, window, cx));
+                    dlg.conflict = None;
+                    dlg.error = None;
+                    parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => dlg.error = Some(failure.message),
+            },
+        ));
     }
 }
 
@@ -1562,7 +1525,6 @@ impl Render for VirtualProfileNameDialogView {
         let locale = current_locale(cx);
         let entity = cx.entity().clone();
         let reload_ent = entity.clone();
-        let keep_ent = entity.clone();
 
         let busy = self.busy.is_busy_cx(cx);
         div()
@@ -1595,47 +1557,16 @@ impl Render for VirtualProfileNameDialogView {
                 this.child(StatusBanner::new("vp-name-error", BannerKind::Error, msg).palette(p))
             })
             .when(self.confirm_discard, |this| {
-                this.child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .p(px(10.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(p.warning_text)
-                        .bg(p.warning_bg)
-                        .child(div().text_label().text_color(p.warning_text).child(I18n::t(
-                            locale,
-                            "player-directory",
-                            "discardQuestion",
-                        )))
-                        .child(
-                            div()
-                                .h_flex()
-                                .gap(px(6.0))
-                                .child(
-                                    ActionButton::new("vp-name-keep")
-                                        .label(I18n::t(locale, "player-directory", "keepEditing"))
-                                        .palette(p)
-                                        .on_click(move |_, _, cx| {
-                                            keep_ent.update(cx, |d, cx| {
-                                                d.confirm_discard = false;
-                                                cx.notify();
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    ActionButton::new("vp-name-discard")
-                                        .label(I18n::t(locale, "player-directory", "discard"))
-                                        .danger()
-                                        .palette(p)
-                                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                                ),
-                        ),
-                )
+                this.child(discard_question(
+                    "vp-name-keep",
+                    "vp-name-discard",
+                    cx.listener(|dlg, _, _, cx| {
+                        dlg.confirm_discard = false;
+                        cx.notify();
+                    }),
+                    locale,
+                    p,
+                ))
             })
     }
 }
@@ -1812,117 +1743,72 @@ impl VirtualProfileMemberDialogView {
     }
 
     fn search_candidates(&mut self, cx: &mut Context<Self>) {
-        let q_raw = self.search_input.read(cx).value().trim().to_string();
-        let query = PlayerQuery {
-            q: (!q_raw.is_empty()).then_some(q_raw),
-            after: None,
-            sort: PlayerSort::Matches,
-            direction: Some(PlayerSortDirection::Desc),
-            exclude_id: None,
-            page: Some(1),
-            limit: None,
-        };
-        let locale = current_locale(cx);
-        let Some(read_task) =
-            spawn_facade_read(
-                cx,
-                move |facade| async move { facade.list_players(query).await },
-            )
-        else {
-            return;
-        };
-        self.loading = true;
-        cx.notify();
-
-        self._search_task = Some(cx.spawn(async move |this, cx| {
-            let res = format_facade_task_result(locale, read_task.await);
-            let _ = this.update(cx, |dlg, cx| {
-                dlg.loading = false;
-                match res {
-                    Ok(page) => dlg.candidates = page.items,
-                    Err(err) => dlg.error = Some(err.into()),
-                }
-                cx.notify();
-            });
-        }));
+        let search = search_players(&self.search_input, None, cx, |dlg: &mut Self, result| {
+            dlg.loading = false;
+            match result {
+                Ok(hits) => dlg.candidates = hits,
+                Err(message) => dlg.error = Some(message.into()),
+            }
+        });
+        if search.is_some() {
+            self.loading = true;
+            self._search_task = search;
+            cx.notify();
+        }
     }
 
-    fn add_member(&mut self, profile_id: Uuid, cx: &mut Context<Self>) {
+    fn add_member(&mut self, profile_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_busy_cx(cx) {
             return;
         }
         let vp_id = self.details.profile.id;
         let version = self.details.profile.version;
-        let locale = current_locale(cx);
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
             facade.add_virtual_member(vp_id, profile_id, version).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._action_task = Some(cx.spawn(async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(updated)) => {
-                        dlg.details = updated.clone();
-                        parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(updated, cx));
-                        dlg.search_candidates(cx);
-                    }
-                    Ok(Err(err)) => {
-                        let msg: SharedString = format_domain_error(locale, &err).into();
-                        if is_revision_conflict(&err) {
-                            dlg.conflict = Some(msg);
-                        } else {
-                            dlg.error = Some(msg);
-                        }
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                    }
+        self._action_task = Some(self.busy.run_task(
+            write_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, _, cx| match result {
+                Ok(updated) => {
+                    dlg.details = updated.clone();
+                    parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(updated, cx));
+                    dlg.search_candidates(cx);
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => failure.show(&mut dlg.error, &mut dlg.conflict),
+            },
+        ));
     }
 
-    fn reload_after_conflict(&mut self, cx: &mut Context<Self>) {
+    fn reload_after_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let vp_id = self.details.profile.id;
-        let locale = current_locale(cx);
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
             facade.get_virtual_profile(vp_id).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._action_task = Some(cx.spawn(async move |this, cx| {
-            let res = format_facade_task_result(locale, read_task.await);
-            let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(fresh) => {
-                        dlg.details = fresh.clone();
-                        dlg.conflict = None;
-                        dlg.error = None;
-                        parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
-                        dlg.search_candidates(cx);
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.into());
-                    }
+        self._action_task = Some(self.busy.run_task(
+            read_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, _, cx| match result {
+                Ok(fresh) => {
+                    dlg.details = fresh.clone();
+                    dlg.conflict = None;
+                    dlg.error = None;
+                    parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
+                    dlg.search_candidates(cx);
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => dlg.error = Some(failure.message),
+            },
+        ));
     }
 }
 
@@ -1935,122 +1821,101 @@ impl Render for VirtualProfileMemberDialogView {
         let vp_id = self.details.profile.id;
         let is_busy = self.busy.is_busy_cx(cx);
 
-        let mut list = div()
-            .id("vp-add-member-list")
-            .v_flex()
-            .gap(px(4.0))
-            .max_h(px(260.0))
-            .overflow_y_scroll()
-            .p(px(6.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface_alt);
-
-        if self.loading && self.candidates.is_empty() {
-            list = list.child(
-                div()
-                    .p(px(8.0))
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "loading")),
-            );
-        } else if self.candidates.is_empty() {
-            list = list.child(
-                div()
-                    .p(px(8.0))
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "empty")),
-            );
-        } else {
-            for hit in &self.candidates {
-                let pid = hit.profile.id;
-                let already_here = self.details.members.iter().any(|m| m.id == pid)
-                    || hit
-                        .profile
-                        .virtual_profile
-                        .as_ref()
-                        .is_some_and(|v| v.id == vp_id);
-                let other_group = hit
+        let mut rows = Vec::new();
+        for hit in &self.candidates {
+            let pid = hit.profile.id;
+            let already_here = self.details.members.iter().any(|m| m.id == pid)
+                || hit
                     .profile
                     .virtual_profile
                     .as_ref()
-                    .filter(|v| v.id != vp_id);
-                let ent = entity.clone();
+                    .is_some_and(|v| v.id == vp_id);
+            let other_group = hit
+                .profile
+                .virtual_profile
+                .as_ref()
+                .filter(|v| v.id != vp_id);
+            let ent = entity.clone();
 
-                let right_slot = if already_here {
-                    div()
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(I18n::t(locale, "virtual-player", "alreadyMember"))
-                        .into_any_element()
-                } else if let Some(other) = other_group {
-                    div()
-                        .text_meta()
-                        .text_color(p.warning_text)
-                        .child(I18n::format(
-                            locale,
-                            "virtual-player",
-                            "otherGroup",
-                            &[("name", Param::from(other.name.as_str()))],
-                        ))
-                        .into_any_element()
-                } else {
-                    ActionButton::new(SharedString::from(format!("vp-member-add-{pid}")))
-                        .icon(ActionIconName::Add)
-                        .label(I18n::t(locale, "virtual-player", "add"))
-                        .disabled(is_busy)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent.update(cx, |dlg, cx| dlg.add_member(pid, cx));
-                        })
-                        .into_any_element()
-                };
+            let right_slot = if already_here {
+                div()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(I18n::t(locale, "virtual-player", "alreadyMember"))
+                    .into_any_element()
+            } else if let Some(other) = other_group {
+                div()
+                    .text_meta()
+                    .text_color(p.warning_text)
+                    .child(I18n::format(
+                        locale,
+                        "virtual-player",
+                        "otherGroup",
+                        &[("name", Param::from(other.name.as_str()))],
+                    ))
+                    .into_any_element()
+            } else {
+                ActionButton::new(SharedString::from(format!("vp-member-add-{pid}")))
+                    .icon(ActionIconName::Add)
+                    .label(I18n::t(locale, "virtual-player", "add"))
+                    .disabled(is_busy)
+                    .palette(p)
+                    .on_click(move |_, window, cx| {
+                        ent.update(cx, |dlg, cx| dlg.add_member(pid, window, cx));
+                    })
+                    .into_any_element()
+            };
 
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("vp-cand-{pid}")))
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(p.border)
-                        .bg(p.surface)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .v_flex()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_label()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p.text)
-                                        .child(hit.profile.display_name.clone()),
-                                )
-                                .child(div().text_meta().tabular_nums().text_color(p.muted).child(
-                                    format!(
-                                        "{} {}",
-                                        format_int(locale, hit.profile.match_count),
-                                        I18n::t(locale, "player-directory", "matches")
-                                    ),
-                                )),
-                        )
-                        .child(div().flex_shrink_0().child(right_slot)),
-                );
-            }
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("vp-cand-{pid}")))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .v_flex()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_label()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .child(hit.profile.display_name.clone()),
+                            )
+                            .child(div().text_meta().tabular_nums().text_color(p.muted).child(
+                                format!(
+                                    "{} {}",
+                                    format_int(locale, hit.profile.match_count),
+                                    I18n::t(locale, "player-directory", "matches")
+                                ),
+                            )),
+                    )
+                    .child(div().flex_shrink_0().child(right_slot))
+                    .into_any_element(),
+            );
         }
+        let list = candidate_list(
+            "vp-add-member-list",
+            px(260.0),
+            rows,
+            self.loading,
+            locale,
+            p,
+        );
 
         let busy = self.busy.is_busy_cx(cx);
-        let has_query = !self.search_input.read(cx).value().trim().is_empty();
         div()
             .v_flex()
             .gap(px(10.0))
@@ -2059,31 +1924,13 @@ impl Render for VirtualProfileMemberDialogView {
                 "virtual-player",
                 "addMemberHint",
             )))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.search_input).disabled(busy)),
-                    )
-                    .when(has_query, |row| {
-                        row.child(
-                            ActionButton::new("vp-member-clear-search")
-                                .icon(ActionIconName::Clear)
-                                .tooltip(I18n::t(locale, "position-editor", "remove"))
-                                .palette(p)
-                                .disabled(busy)
-                                .on_click(cx.listener(|dlg, _, window, cx| {
-                                    dlg.search_input
-                                        .update(cx, |input, cx| input.set_value("", window, cx));
-                                })),
-                        )
-                    }),
-            )
+            .child(search_field(
+                "vp-member-clear-search",
+                &self.search_input,
+                busy,
+                p,
+                cx,
+            ))
             .child(list)
             .when_some(self.conflict.clone(), |this, msg| {
                 this.child(
@@ -2091,8 +1938,8 @@ impl Render for VirtualProfileMemberDialogView {
                         .palette(p)
                         .on_retry(
                             I18n::t(locale, "player-directory", "reload"),
-                            move |_, _, cx| {
-                                reload_ent.update(cx, |d, cx| d.reload_after_conflict(cx));
+                            move |_, window, cx| {
+                                reload_ent.update(cx, |d, cx| d.reload_after_conflict(window, cx));
                             },
                         ),
                 )
@@ -2182,76 +2029,51 @@ impl VirtualProfileDeleteDialogView {
         }
         let id = self.id;
         let version = self.version;
-        let locale = current_locale(cx);
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
             facade.delete_virtual_profile(id, version).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(())) => {
-                        parent.update(cx, |ws, cx| ws.on_virtual_profile_deleted(id, cx));
-                        window.close_dialog(cx);
-                    }
-                    Ok(Err(err)) => {
-                        let msg: SharedString = format_domain_error(locale, &err).into();
-                        if is_revision_conflict(&err) {
-                            dlg.conflict = Some(msg);
-                        } else {
-                            dlg.error = Some(msg);
-                        }
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                        cx.notify();
-                    }
+        self._task = Some(self.busy.run_task(
+            write_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(()) => {
+                    parent.update(cx, |ws, cx| ws.on_virtual_profile_deleted(id, cx));
+                    window.close_dialog(cx);
                 }
-            });
-        }));
+                Err(failure) => failure.show(&mut dlg.error, &mut dlg.conflict),
+            },
+        ));
     }
 
-    fn reload_after_conflict(&mut self, cx: &mut Context<Self>) {
+    fn reload_after_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
-        let locale = current_locale(cx);
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
             facade.get_virtual_profile(id).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn(async move |this, cx| {
-            let res = format_facade_task_result(locale, read_task.await);
-            let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(fresh) => {
-                        dlg.version = fresh.profile.version;
-                        dlg.name = fresh.profile.name.clone();
-                        dlg.conflict = None;
-                        dlg.error = None;
-                        parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.into());
-                    }
+        self._task = Some(self.busy.run_task(
+            read_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, _, cx| match result {
+                Ok(fresh) => {
+                    dlg.version = fresh.profile.version;
+                    dlg.name = fresh.profile.name.clone();
+                    dlg.conflict = None;
+                    dlg.error = None;
+                    parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(fresh, cx));
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => dlg.error = Some(failure.message),
+            },
+        ));
     }
 }
 
@@ -2286,8 +2108,8 @@ impl Render for VirtualProfileDeleteDialogView {
                         .palette(p)
                         .on_retry(
                             I18n::t(locale, "player-directory", "reload"),
-                            move |_, _, cx| {
-                                reload_ent.update(cx, |d, cx| d.reload_after_conflict(cx));
+                            move |_, window, cx| {
+                                reload_ent.update(cx, |d, cx| d.reload_after_conflict(window, cx));
                             },
                         ),
                 )
@@ -2402,7 +2224,6 @@ impl AddPlayerToVirtualDialogView {
             return;
         };
         let profile_id = self.profile_id;
-        let locale = current_locale(cx);
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
             facade
                 .add_virtual_member(vp.id, profile_id, vp.version)
@@ -2410,32 +2231,20 @@ impl AddPlayerToVirtualDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(_updated)) => {
-                        parent.update(cx, |ws, cx| {
-                            ws.on_member_added_to_virtual(profile_id, cx);
-                        });
-                        window.close_dialog(cx);
-                    }
-                    Ok(Err(err)) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                    }
+        self._task = Some(self.busy.run_task(
+            write_task,
+            window,
+            cx,
+            move |dlg: &mut Self, result, window, cx| match result {
+                Ok(_) => {
+                    parent.update(cx, |ws, cx| ws.on_member_added_to_virtual(profile_id, cx));
+                    window.close_dialog(cx);
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => dlg.error = Some(failure.message),
+            },
+        ));
     }
 }
 
@@ -2657,11 +2466,11 @@ impl PlayerBulkAnalysisDialogView {
             return;
         };
         self._load_task = Some(cx.spawn(async move |this, cx| {
-            let res = task.await;
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |view, cx| {
                 view.loading_engines = false;
                 match res {
-                    Ok(Ok((engines, cfg))) => {
+                    Ok((engines, cfg)) => {
                         if let Some(cfg) = cfg {
                             let defaults = &cfg.active_profile.configuration.analysis;
                             view.selected_engine = analysis_engine(&defaults.engine);
@@ -2670,12 +2479,7 @@ impl PlayerBulkAnalysisDialogView {
                         view.engines = engines;
                         view.clamp_depth_for_engine();
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        view.error = Some(err.to_string().into());
-                    }
+                    Err(message) => view.error = Some(message.into()),
                 }
                 cx.notify();
             });
@@ -2721,42 +2525,35 @@ impl PlayerBulkAnalysisDialogView {
                     Err(err) => failed.push((match_id, format_domain_error(locale, &err))),
                 }
             }
-            (accepted, failed)
+            Ok::<_, DomainError>((accepted, failed))
         }) else {
             return;
         };
 
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.failures.clear();
-        cx.notify();
-
         let parent = self.parent.clone();
-        self._submit_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok((accepted, failed)) => {
-                        view.accepted_count += accepted;
-                        view.failures = failed;
-                        if accepted > 0 {
-                            let total_accepted = view.accepted_count;
-                            parent.update(cx, |ws, cx| {
-                                ws.on_bulk_analysis_submitted(total_accepted, cx);
-                            });
-                        }
-                        if view.failures.is_empty() {
-                            window.close_dialog(cx);
-                        }
+        self._submit_task = Some(self.busy.run_task(
+            task,
+            window,
+            cx,
+            move |view: &mut Self, result, window, cx| match result {
+                Ok((accepted, failed)) => {
+                    view.accepted_count += accepted;
+                    view.failures = failed;
+                    if accepted > 0 {
+                        let total_accepted = view.accepted_count;
+                        parent.update(cx, |ws, cx| {
+                            ws.on_bulk_analysis_submitted(total_accepted, cx);
+                        });
                     }
-                    Err(err) => {
-                        view.error = Some(err.to_string().into());
+                    if view.failures.is_empty() {
+                        window.close_dialog(cx);
                     }
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => view.error = Some(failure.message),
+            },
+        ));
     }
 }
 
@@ -3039,29 +2836,23 @@ impl InsightDecisionDeckDialogView {
             return;
         };
         self.creating = true;
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
-
-        self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.creating = false;
-                view.busy.set_busy_cx(false, cx);
-                match format_facade_task_result(current_locale(cx), res) {
-                    Ok(deck) => {
-                        view.selected_deck_id = Some(deck.id);
-                        view.decks.push(deck);
-                        view.new_deck_input
-                            .update(cx, |s, cx| s.set_value(String::new(), window, cx));
-                    }
-                    Err(err) => {
-                        view.error = Some(err.into());
-                    }
-                }
-                cx.notify();
-            });
-        }));
+        self._action_task =
+            Some(
+                self.busy
+                    .run_task(task, window, cx, |view: &mut Self, result, window, cx| {
+                        view.creating = false;
+                        match result {
+                            Ok(deck) => {
+                                view.selected_deck_id = Some(deck.id);
+                                view.decks.push(deck);
+                                view.new_deck_input
+                                    .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                            }
+                            Err(failure) => view.error = Some(failure.message),
+                        }
+                    }),
+            );
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3079,30 +2870,24 @@ impl InsightDecisionDeckDialogView {
             return;
         };
         self.submitting = true;
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
-
-        self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
+        self._action_task = Some(self.busy.run_task(
+            task,
+            window,
+            cx,
+            |view: &mut Self, result, window, cx| {
                 view.submitting = false;
-                view.busy.set_busy_cx(false, cx);
-                let locale = current_locale(cx);
-                match format_facade_task_result(locale, res) {
+                match result {
                     Ok(outcome) => {
-                        let summary = format_decision_deck_outcome(locale, &outcome);
+                        let summary = format_decision_deck_outcome(current_locale(cx), &outcome);
                         let cb = Rc::clone(&view.on_done);
                         cb(summary.into(), cx);
                         window.close_dialog(cx);
                     }
-                    Err(err) => {
-                        view.error = Some(err.into());
-                    }
+                    Err(failure) => view.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        }));
+            },
+        ));
     }
 }
 
@@ -3230,18 +3015,11 @@ pub(super) fn open_add_decision_to_deck_dialog(
 mod tests {
     use super::*;
 
-    #[test]
-    fn revision_conflict_recognizes_409_and_404_only() {
-        assert!(is_revision_conflict(&DomainError::conflict("stale")));
-        assert!(is_revision_conflict(&DomainError::missing()));
-        assert!(!is_revision_conflict(&DomainError::invalid("bad input")));
-    }
-
     #[gpui_kit::test]
     async fn interrupted_tasks_unlock_the_dialogs_and_show_an_error(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use neondojo::player_directory::PlayerProfile;
+        use neondojo::player_directory::{MergeProfile, PlayerMergePreview, PlayerProfile};
 
         let (window, parent) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -3303,7 +3081,7 @@ mod tests {
                 (
                     cx.new(|cx| {
                         PlayerMergeDialogView::new(
-                            player,
+                            player.clone(),
                             merge_busy.clone(),
                             parent.clone(),
                             window,
@@ -3360,14 +3138,14 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             merge.update(cx, |dlg, cx| {
                 dlg.error = None;
-                dlg.reload_after_conflict(cx);
+                dlg.reload_after_conflict(window, cx);
             });
             rename.update(cx, |dlg, cx| dlg.reload_rename(window, cx));
             member.update(cx, |dlg, cx| {
                 dlg.error = None;
-                dlg.reload_after_conflict(cx);
+                dlg.reload_after_conflict(window, cx);
             });
-            delete.update(cx, |dlg, cx| dlg.reload_after_conflict(cx));
+            delete.update(cx, |dlg, cx| dlg.reload_after_conflict(window, cx));
             deck.update(cx, |dlg, cx| {
                 dlg.new_deck_input
                     .update(cx, |input, cx| input.set_value("Openings", window, cx));
@@ -3420,6 +3198,116 @@ mod tests {
         cx.read(|cx| {
             assert!(!deck.read(cx).submitting && !deck_busy.is_busy_cx(cx));
             assert_eq!(deck.read(cx).error.as_deref(), Some(message));
+        });
+
+        // Every write unlocks its dialog and explains the interruption the same way.
+        let [edit_busy, add_busy, bulk_busy] =
+            cx.update(|cx| [(); 3].map(|_| ModalBusyLock::new_entity(false, cx)));
+        let (edit, add, bulk) = cx
+            .update_window(window, |_, window, cx| {
+                let views = (
+                    cx.new(|cx| {
+                        PlayerEditDialogView::new(
+                            player.clone(),
+                            edit_busy.clone(),
+                            parent.clone(),
+                            window,
+                            cx,
+                        )
+                    }),
+                    cx.new(|_| {
+                        AddPlayerToVirtualDialogView::new(
+                            player.profile.id,
+                            "Alpha".into(),
+                            vec![group.profile.clone()],
+                            add_busy.clone(),
+                            parent.clone(),
+                        )
+                    }),
+                    cx.new(|cx| {
+                        PlayerBulkAnalysisDialogView::new(
+                            vec![Uuid::new_v4()],
+                            bulk_busy.clone(),
+                            parent.clone(),
+                            cx,
+                        )
+                    }),
+                );
+                for error in [&views.0.read(cx).error, &views.1.read(cx).error] {
+                    assert!(error.is_none());
+                }
+                merge.update(cx, |dlg, cx| {
+                    let side = MergeProfile {
+                        profile: player.profile.clone(),
+                        birth_year: None,
+                        profile_pr: None,
+                        comment: String::new(),
+                        tags: Vec::new(),
+                        aliases: Vec::new(),
+                    };
+                    dlg.preview = Some(PlayerMergePreview {
+                        target: side.clone(),
+                        source: side,
+                        distinct_matches: 1,
+                        combined_tags: Vec::new(),
+                    });
+                    dlg.execute_merge(window, cx);
+                });
+                rename.update(cx, |dlg, cx| dlg.submit(window, cx));
+                member.update(cx, |dlg, cx| {
+                    dlg.add_member(player.profile.id, window, cx);
+                });
+                delete.update(cx, |dlg, cx| dlg.execute_delete(window, cx));
+                views.0.update(cx, |dlg, cx| dlg.save_profile(window, cx));
+                views.1.update(cx, |dlg, cx| dlg.submit(window, cx));
+                let writes = [&merge_busy, &rename_busy, &member_busy, &delete_busy];
+                for busy in writes.into_iter().chain([&edit_busy, &add_busy]) {
+                    assert!(busy.is_busy_cx(cx));
+                }
+                views
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            for (busy, error) in [
+                (&merge_busy, &merge.read(cx).error),
+                (&rename_busy, &rename.read(cx).error),
+                (&member_busy, &member.read(cx).error),
+                (&delete_busy, &delete.read(cx).error),
+                (&edit_busy, &edit.read(cx).error),
+                (&add_busy, &add.read(cx).error),
+                (&bulk_busy, &bulk.read(cx).error),
+            ] {
+                assert!(!busy.is_busy_cx(cx));
+                assert_eq!(error.as_deref(), Some(message));
+            }
+            edit.update(cx, |dlg, cx| {
+                dlg.error = None;
+                dlg.alias_name_input
+                    .update(cx, |input, cx| input.set_value("Alfa", window, cx));
+                dlg.add_alias(window, cx);
+            });
+            bulk.update(cx, |dlg, cx| {
+                dlg.error = None;
+                dlg.engines = vec![EngineInfo {
+                    id: "gnubg".into(),
+                    name: "GNUbg".into(),
+                    available: true,
+                    plies: vec![3],
+                    version: None,
+                    fork: None,
+                    max_parallel_threads: None,
+                }];
+                dlg.submit_targets(vec![Uuid::new_v4()], window, cx);
+            });
+            assert!(edit_busy.is_busy_cx(cx) && bulk_busy.is_busy_cx(cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!edit_busy.is_busy_cx(cx) && !bulk_busy.is_busy_cx(cx));
+            assert_eq!(edit.read(cx).error.as_deref(), Some(message));
+            assert_eq!(bulk.read(cx).error.as_deref(), Some(message));
         });
     }
 }

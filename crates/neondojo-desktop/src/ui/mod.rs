@@ -15,6 +15,7 @@ pub mod icons;
 pub(crate) mod match_export;
 pub(crate) mod match_length;
 pub mod modal;
+pub(crate) mod modal_task;
 pub mod pagination;
 pub(crate) mod play_mode;
 pub(crate) mod player_aliases;

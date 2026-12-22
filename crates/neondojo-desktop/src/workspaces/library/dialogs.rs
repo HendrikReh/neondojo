@@ -2,7 +2,7 @@
 //! (Copy, Move, Tags, Delete), and Bulk Match Analysis.
 
 use crate::events::{ChangedMatches, WorkspaceEvent};
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
@@ -43,6 +43,7 @@ use neondojo::databases::{
     CreateLibraryFilter, Database, DatabaseMatch, DatabaseWrite, LibraryAction,
     LibraryFilterDefinition,
 };
+use neondojo::domain_error::DomainError;
 use neondojo::facade::BackendFacade;
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Param};
@@ -90,12 +91,7 @@ impl DatabaseFormView {
         let facade = self.facade.clone();
         let editing = self.editing.clone();
         let workspace = self.workspace.clone();
-        let busy = self.busy.clone();
-        busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
-
-        let locale = current_locale(cx);
         let task = TokioBridge::write(cx, move || async move {
             match editing {
                 Some(db) => {
@@ -123,16 +119,15 @@ impl DatabaseFormView {
         });
 
         let is_create = self.editing.is_none();
-        let window_handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(db)) => {
-                        let new_id = db.id;
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                move |view: &mut Self, result, window, cx| match result {
+                    Ok(db) => {
                         workspace.update(cx, |ws, cx| {
-                            ws.selected_database_id = Some(new_id);
+                            ws.selected_database_id = Some(db.id);
                             if is_create {
                                 ws.page = 1;
                                 ws.selection.clear();
@@ -142,22 +137,12 @@ impl DatabaseFormView {
                             ws.persist_library_prefs(cx);
                             ws.on_library_mutation_completed(ChangedMatches::None, cx);
                         });
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.close_dialog(cx);
-                        });
+                        window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+                    Err(failure) => view.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 }
 
@@ -275,10 +260,7 @@ impl ConfirmDatabaseView {
         let facade = self.facade.clone();
         let db = self.database.clone();
         let workspace = self.workspace.clone();
-        let locale = current_locale(cx);
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
 
         let task = TokioBridge::write(cx, move || async move {
             if db.is_system {
@@ -288,14 +270,14 @@ impl ConfirmDatabaseView {
             }
         });
 
-        let window_handle = window.window_handle();
         let deleted_user_db = !self.database.is_system;
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(())) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                move |view: &mut Self, result, window, cx| match result {
+                    Ok(()) => {
                         workspace.update(cx, |ws, cx| {
                             if deleted_user_db {
                                 ws.selected_database_id = None;
@@ -307,22 +289,12 @@ impl ConfirmDatabaseView {
                             ws.persist_library_prefs(cx);
                             ws.on_library_mutation_completed(ChangedMatches::Any, cx);
                         });
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.close_dialog(cx);
-                        });
+                        window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+                    Err(failure) => view.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 }
 
@@ -417,7 +389,6 @@ impl BatchActionModalView {
         if self.busy.is_busy_cx(cx) {
             return;
         }
-        let locale = current_locale(cx);
 
         let action_name = match self.kind {
             BatchDialogKind::Copy => "copy",
@@ -461,40 +432,28 @@ impl BatchActionModalView {
         };
         let facade = self.facade.clone();
         let workspace = self.workspace.clone();
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
 
         let task = TokioBridge::write(cx, move || async move {
             facade.apply_library_action(action).await
         });
 
-        let window_handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(response)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                move |view: &mut Self, result, window, cx| match result {
+                    Ok(response) => {
                         workspace.update(cx, |ws, cx| {
                             ws.apply_batch_action_response(&response, cx);
                         });
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.close_dialog(cx);
-                        });
+                        window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+                    Err(failure) => view.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 }
 
@@ -827,16 +786,16 @@ impl BulkAnalysisModalView {
         let task = TokioBridge::read(cx, move || async move {
             let engines = facade.list_engines().await?;
             let config = facade.get_configuration().await.ok();
-            Ok::<_, neondojo::domain_error::DomainError>((engines, config))
+            Ok::<_, DomainError>((engines, config))
         });
 
         let locale = current_locale(cx);
         cx.spawn(async move |this, cx| {
-            let res = task.await;
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |view, cx| {
                 view.loading_engines = false;
                 match res {
-                    Ok(Ok((engines, cfg))) => {
+                    Ok((engines, cfg)) => {
                         if let Some(cfg) = cfg {
                             let defaults = &cfg.active_profile.configuration.analysis;
                             view.selected_engine = analysis_engine(&defaults.engine);
@@ -844,17 +803,10 @@ impl BulkAnalysisModalView {
                         }
                         view.engines = engines;
                         view.clamp_depth_for_engine();
-                        cx.notify();
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        view.error = Some(SharedString::from(err.to_string()));
-                        cx.notify();
-                    }
+                    Err(message) => view.error = Some(message.into()),
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -894,10 +846,8 @@ impl BulkAnalysisModalView {
         let workspace = self.workspace.clone();
         let locale = current_locale(cx);
 
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.failures.clear();
-        cx.notify();
 
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.submitting = Some(stop.clone());
@@ -941,54 +891,48 @@ impl BulkAnalysisModalView {
                 }
                 let _ = progress.send(ix + 1);
             }
-            (jobs, failed)
+            Ok::<_, DomainError>((jobs, failed))
         });
 
-        let window_handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok((jobs, failed)) => {
-                        view.submitting = None;
-                        if !jobs.is_empty() {
-                            workspace.update(cx, |ws, cx| {
-                                for (mid, label) in &labels {
-                                    ws.bulk_tracker.remember_match_label(*mid, label.clone());
-                                }
-                                ws.track_bulk_analysis_jobs(&jobs, view.accepted_count > 0, cx);
-                            });
-                            view.accepted_count += jobs.len();
-                        }
-                        view.failures = failed;
-                        if view.failures.is_empty() {
-                            if view.matches.len() == 1
-                                && view.open_on_complete
-                                && let Some((job, _)) = jobs.first()
-                                && let Some(match_id) = job.match_uuid
-                            {
-                                view.watching_single_job = Some((job.id, match_id));
-                                view.single_job_progress = job.progress;
-                                view.start_watching_single_job(job.id, match_id, window_handle, cx);
-                                cx.notify();
-                            } else {
-                                let _ = window_handle.update(cx, |_, window, cx| {
-                                    window.close_dialog(cx);
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                move |view: &mut Self, result, window, cx| {
+                    view.submitting = None;
+                    match result {
+                        Ok((jobs, failed)) => {
+                            if !jobs.is_empty() {
+                                workspace.update(cx, |ws, cx| {
+                                    for (mid, label) in &labels {
+                                        ws.bulk_tracker.remember_match_label(*mid, label.clone());
+                                    }
+                                    ws.track_bulk_analysis_jobs(&jobs, view.accepted_count > 0, cx);
                                 });
+                                view.accepted_count += jobs.len();
                             }
-                        } else {
-                            cx.notify();
+                            view.failures = failed;
+                            if view.failures.is_empty() {
+                                if view.matches.len() == 1
+                                    && view.open_on_complete
+                                    && let Some((job, _)) = jobs.first()
+                                    && let Some(match_id) = job.match_uuid
+                                {
+                                    view.watching_single_job = Some((job.id, match_id));
+                                    view.single_job_progress = job.progress;
+                                    let window = window.window_handle();
+                                    view.start_watching_single_job(job.id, match_id, window, cx);
+                                } else {
+                                    window.close_dialog(cx);
+                                }
+                            }
                         }
+                        Err(failure) => view.error = Some(failure.message),
                     }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+                },
+            )
+            .detach();
     }
 
     fn start_watching_single_job(
@@ -1397,10 +1341,7 @@ impl SaveLibraryFilterView {
         let facade = self.facade.clone();
         let definition = self.definition.clone();
         let workspace = self.workspace.clone();
-        let locale = current_locale(cx);
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
 
         let task = TokioBridge::write(cx, move || async move {
             facade
@@ -1408,33 +1349,23 @@ impl SaveLibraryFilterView {
                 .await
         });
 
-        let window_handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(saved)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                move |view: &mut Self, result, window, cx| match result {
+                    Ok(saved) => {
                         workspace.update(cx, |ws, cx| {
                             ws.active_saved_filter_id = Some(saved.id);
                             ws.load_saved_filters(cx);
                         });
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.close_dialog(cx);
-                        });
+                        window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+                    Err(failure) => view.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 }
 
@@ -1929,6 +1860,171 @@ mod tests {
             }
             window.click("library-bulk-start", cx);
             assert!(!modal.read(cx).busy.is_busy_cx(cx));
+        })
+        .unwrap();
+    }
+
+    /// Lets the backend work until `done`, because its tasks run outside the test scheduler.
+    fn wait_until(cx: &mut gpui_kit::TestAppContext, done: impl Fn(&App) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            cx.run_until_parked();
+            if cx.read(&done) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "the backend is late");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn dialogs_close_after_a_save_and_explain_an_interruption(cx: &mut gpui_kit::TestAppContext) {
+        use neondojo::runtime::{CoreConfig, CoreRuntime};
+
+        let (window, workspace) = open_library_for_batch_action(cx, vec![], Uuid::new_v4());
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            TokioBridge::init(cx).unwrap();
+            let config = CoreConfig::on_library(dir.path().join("library.sqlite3"));
+            TokioBridge::handle(cx)
+                .block_on(CoreRuntime::start(config))
+                .unwrap()
+        });
+        let facade = runtime.facade();
+        let sample = workspace.update(cx, |ws, _| {
+            ws.facade = Some(facade.clone());
+            clone_database_match(&ws.matches[0])
+        });
+        let busy = cx.update(|cx| ModalBusyLock::new_entity(false, cx));
+        let database_form = |editing: Option<Database>, cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                let form = cx.new(|cx| DatabaseFormView {
+                    workspace: workspace.clone(),
+                    facade: facade.clone(),
+                    editing,
+                    name_input: cx.new(|cx| InputState::new(window, cx).default_value("League")),
+                    desc_input: cx.new(|cx| InputState::new(window, cx)),
+                    busy: busy.clone(),
+                    error: None,
+                });
+                let body = form.clone();
+                window.open_dialog(cx, move |dialog, _, _| dialog.child(body.clone()));
+                form.update(cx, |form, cx| form.submit(window, cx));
+                assert!(busy.is_busy_cx(cx));
+                form
+            })
+            .unwrap()
+        };
+
+        let form = database_form(None, cx);
+        wait_until(cx, |cx| !busy.is_busy_cx(cx));
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(form.read(cx).error, None);
+            assert!(!window.has_active_dialog(cx));
+            assert!(workspace.read(cx).selected_database_id.is_some());
+        })
+        .unwrap();
+        wait_until(cx, |cx| !workspace.read(cx).databases.is_empty());
+
+        // An outdated revision is rejected: the dialog stays open and says so.
+        let outdated = workspace.read_with(cx, |ws, _| {
+            let id = ws.selected_database_id;
+            let mut database = ws.databases.iter().find(|db| Some(db.id) == id).cloned();
+            database.as_mut().unwrap().version += 1;
+            database
+        });
+        let form = database_form(outdated, cx);
+        wait_until(cx, |cx| !busy.is_busy_cx(cx));
+        cx.update_window(window, |_, window, cx| {
+            assert!(form.read(cx).error.is_some());
+            assert!(window.has_active_dialog(cx));
+            window.close_all_dialogs(cx);
+        })
+        .unwrap();
+
+        cx.update(TokioBridge::use_shutdown_runtime_for_test);
+        let form = database_form(None, cx);
+        let (confirm, batch, filter, bulk) = cx
+            .update_window(window, |_, window, cx| {
+                let database = workspace.read(cx).databases[0].clone();
+                let mut lock = || ModalBusyLock::new_entity(false, cx);
+                let locks = [lock(), lock(), lock(), lock()];
+                let [confirm_lock, batch_lock, filter_lock, bulk_lock] = locks;
+                let confirm = cx.new(|_| ConfirmDatabaseView {
+                    workspace: workspace.clone(),
+                    facade: facade.clone(),
+                    database,
+                    busy: confirm_lock,
+                    error: None,
+                });
+                let batch = cx.new(|_| BatchActionModalView {
+                    workspace: workspace.clone(),
+                    facade: facade.clone(),
+                    kind: BatchDialogKind::Delete,
+                    matches: Vec::new(),
+                    source_database_id: None,
+                    target_databases: Vec::new(),
+                    selected_target_db: None,
+                    tag_inputs: None,
+                    tag_styles: None,
+                    busy: batch_lock,
+                    error: None,
+                });
+                let filter = cx.new(|cx| SaveLibraryFilterView {
+                    workspace: workspace.clone(),
+                    facade: facade.clone(),
+                    definition: LibraryFilterDefinition::from_query(Default::default()),
+                    name_input: cx.new(|cx| InputState::new(window, cx).default_value("Mine")),
+                    busy: filter_lock,
+                    error: None,
+                });
+                let bulk = cx.new(|cx| {
+                    BulkAnalysisModalView::new(
+                        workspace.clone(),
+                        facade.clone(),
+                        vec![clone_database_match(&sample)],
+                        0,
+                        bulk_lock,
+                        cx,
+                    )
+                });
+                confirm.update(cx, |view, cx| view.confirm(window, cx));
+                batch.update(cx, |view, cx| view.execute(window, cx));
+                filter.update(cx, |view, cx| view.submit(window, cx));
+                bulk.update(cx, |view, cx| {
+                    view.engines = vec![EngineInfo {
+                        id: "gnubg".into(),
+                        name: "GNUbg".into(),
+                        available: true,
+                        plies: vec![3],
+                        version: None,
+                        fork: None,
+                        max_parallel_threads: None,
+                    }];
+                    view.loading_engines = false;
+                    view.submit_targets(vec![sample], window, cx);
+                    assert!(view.submitting.is_some());
+                });
+                (confirm, batch, filter, bulk)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            let message = I18n::t(current_locale(cx), "app", "error.taskInterrupted");
+            for (busy, error) in [
+                (&form.read(cx).busy, &form.read(cx).error),
+                (&confirm.read(cx).busy, &confirm.read(cx).error),
+                (&batch.read(cx).busy, &batch.read(cx).error),
+                (&filter.read(cx).busy, &filter.read(cx).error),
+                (&bulk.read(cx).busy, &bulk.read(cx).error),
+            ] {
+                assert!(!busy.is_busy_cx(cx));
+                assert_eq!(error.as_deref(), Some(message));
+            }
+            assert!(window.has_active_dialog(cx));
+            // "Stop submitting" is gone with the submission.
+            assert!(bulk.read(cx).submitting.is_none());
         })
         .unwrap();
     }

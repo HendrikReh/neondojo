@@ -4,7 +4,7 @@
 //! confirm the last-used profile, switch to another saved profile, or create a
 //! new named profile from NeonDojo's built-in defaults.
 
-use crate::i18n::{UiText, current_locale, format_domain_error};
+use crate::i18n::{UiText, current_locale};
 use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
 use crate::settings::profiles::confirm_profile_switch;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
@@ -31,7 +31,7 @@ use neondojo::{
     configuration::{
         ConfigurationEngine, ConfigurationLocale, ConfigurationProfile, ConfigurationState,
     },
-    domain_error::{DomainError, ErrorKind},
+    domain_error::DomainError,
     facade::BackendFacade,
     profiles::{
         ActivateConfigurationProfile, CreateDefaultConfigurationProfile, ProfileSourceAction,
@@ -42,6 +42,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use tokio::task::JoinError;
 use uuid::Uuid;
 
 /// Async backend contract for [`StartupProfilePickerView`].
@@ -133,16 +134,13 @@ fn spawn_service_call<T: Send + Unpin + 'static>(
     is_write: bool,
     cx: &mut App,
     fut: StartupProfileFuture<T>,
-) -> Task<Result<Result<T, DomainError>, String>> {
+) -> Task<Result<Result<T, DomainError>, JoinError>> {
     if cx.try_global::<TokioBridge>().is_some() {
         if is_write {
-            let handle = TokioBridge::spawn_write(cx, fut);
-            cx.background_executor()
-                .spawn(async move { handle.await.map_err(|join_err| join_err.to_string()) })
+            TokioBridge::spawn_write(cx, fut)
         } else {
-            let handle = TokioBridge::spawn_read(cx, fut);
-            cx.background_executor()
-                .spawn(async move { handle.await.map_err(|join_err| join_err.to_string()) })
+            let read = TokioBridge::spawn_read(cx, fut);
+            cx.background_executor().spawn(read)
         }
     } else {
         cx.background_executor().spawn(async move { Ok(fut.await) })
@@ -270,10 +268,6 @@ impl StartupProfilePickerView {
         &self.name_input
     }
 
-    fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
-        self.busy.set_busy_cx(busy, cx);
-    }
-
     fn sync_row_focus_handles(&mut self, cx: &mut Context<Self>) {
         let existing = std::mem::take(&mut self.row_focus_handles);
         self.row_focus_handles = self
@@ -303,50 +297,36 @@ impl StartupProfilePickerView {
         self.working = false;
         self.working_status_key = None;
         self.action_error = None;
-        self.set_busy(true, cx);
-        cx.notify();
 
         let service = Arc::clone(&self.service);
         let task = spawn_service_call(false, cx, service.load());
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, _, cx| {
-                view.set_busy(false, cx);
-                let locale = current_locale(cx);
-                match result {
-                    Ok(Ok((cfg, profiles))) => {
-                        let preselect = cfg.active_profile.id;
-                        let selected = if profiles.iter().any(|p| p.id == preselect) {
-                            Some(preselect)
-                        } else {
-                            profiles.first().map(|p| p.id)
-                        };
-                        view.config_state = Some(cfg);
-                        view.profiles = profiles;
-                        view.selected_profile_id = selected;
-                        view.sync_row_focus_handles(cx);
-                        view.mode = PickerMode::Pick;
-                        view.action_error = None;
-                        view.needs_focus_selected = true;
-                    }
-                    Ok(Err(err)) => {
-                        let detail = format_domain_error(locale, &err);
-                        let heading = I18n::t(locale, "profile", "startupLoadFailed");
-                        let msg = if detail.is_empty() {
-                            heading.to_string()
-                        } else {
-                            format!("{heading} {detail}")
-                        };
-                        view.mode = PickerMode::LoadFailed(msg.into());
-                    }
-                    Err(join_err) => {
-                        let heading = I18n::t(locale, "profile", "startupLoadFailed");
-                        view.mode = PickerMode::LoadFailed(format!("{heading} {join_err}").into());
-                    }
+        self._task = Some(self.busy.run_task(
+            task,
+            window,
+            cx,
+            |view: &mut Self, result, _, cx| match result {
+                Ok((cfg, profiles)) => {
+                    let preselect = cfg.active_profile.id;
+                    let selected = if profiles.iter().any(|p| p.id == preselect) {
+                        Some(preselect)
+                    } else {
+                        profiles.first().map(|p| p.id)
+                    };
+                    view.config_state = Some(cfg);
+                    view.profiles = profiles;
+                    view.selected_profile_id = selected;
+                    view.sync_row_focus_handles(cx);
+                    view.mode = PickerMode::Pick;
+                    view.action_error = None;
+                    view.needs_focus_selected = true;
                 }
-                cx.notify();
-            });
-        }));
+                Err(failure) => {
+                    let heading = I18n::t(current_locale(cx), "profile", "startupLoadFailed");
+                    let msg = format!("{heading} {}", failure.message);
+                    view.mode = PickerMode::LoadFailed(msg.trim_end().to_owned().into());
+                }
+            },
+        ));
     }
 
     /// Refreshes `(config_state, profiles)` quietly after a revision conflict or
@@ -512,43 +492,42 @@ impl StartupProfilePickerView {
             source_action,
             current_configuration: cfg.current_configuration,
         };
-        self.working = true;
-        self.working_status_key = Some("startupActivating");
-        self.action_error = None;
-        self.set_busy(true, cx);
-        cx.notify();
+        let task = spawn_service_call(true, cx, self.service.activate(id, input));
+        self.finish_with("startupActivating", task, window, cx);
+    }
 
-        let service = Arc::clone(&self.service);
-        let task = spawn_service_call(true, cx, service.activate(id, input));
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.working = false;
-                view.working_status_key = None;
-                view.set_busy(false, cx);
-                match result {
-                    Ok(Ok(active_state)) => {
-                        let on_complete = view.on_complete.clone();
-                        window.close_dialog(cx);
-                        on_complete(active_state, window, cx);
-                    }
-                    Ok(Err(err)) => {
-                        let locale = current_locale(cx);
-                        let should_refresh =
-                            matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound);
-                        view.action_error = Some(format_domain_error(locale, &err).into());
-                        if should_refresh {
-                            view.refresh_snapshot_after_conflict(window, cx);
+    /// Shows `status_key` while `task` changes the active profile, then closes the picker.
+    fn finish_with(
+        &mut self,
+        status_key: &'static str,
+        task: Task<Result<Result<ConfigurationState, DomainError>, JoinError>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.working = true;
+        self.working_status_key = Some(status_key);
+        self.action_error = None;
+        self._task =
+            Some(
+                self.busy
+                    .run_task(task, window, cx, |view: &mut Self, result, window, cx| {
+                        view.working = false;
+                        view.working_status_key = None;
+                        match result {
+                            Ok(active_state) => {
+                                let on_complete = view.on_complete.clone();
+                                window.close_dialog(cx);
+                                on_complete(active_state, window, cx);
+                            }
+                            Err(failure) => {
+                                view.action_error = Some(failure.message);
+                                if failure.revision_conflict {
+                                    view.refresh_snapshot_after_conflict(window, cx);
+                                }
+                            }
                         }
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.action_error = Some(SharedString::from(join_err));
-                        cx.notify();
-                    }
-                }
-            });
-        }));
+                    }),
+            );
     }
 
     pub fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -601,43 +580,8 @@ impl StartupProfilePickerView {
             source_action,
             current_configuration: cfg.current_configuration,
         };
-        self.working = true;
-        self.working_status_key = Some("startupCreating");
-        self.action_error = None;
-        self.set_busy(true, cx);
-        cx.notify();
-
-        let service = Arc::clone(&self.service);
-        let task = spawn_service_call(true, cx, service.create_default(input));
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.working = false;
-                view.working_status_key = None;
-                view.set_busy(false, cx);
-                match result {
-                    Ok(Ok(active_state)) => {
-                        let on_complete = view.on_complete.clone();
-                        window.close_dialog(cx);
-                        on_complete(active_state, window, cx);
-                    }
-                    Ok(Err(err)) => {
-                        let locale = current_locale(cx);
-                        let should_refresh =
-                            matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound);
-                        view.action_error = Some(format_domain_error(locale, &err).into());
-                        if should_refresh {
-                            view.refresh_snapshot_after_conflict(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.action_error = Some(SharedString::from(join_err));
-                        cx.notify();
-                    }
-                }
-            });
-        }));
+        let task = spawn_service_call(true, cx, self.service.create_default(input));
+        self.finish_with("startupCreating", task, window, cx);
     }
 
     pub fn render_footer(&self, entity: Entity<Self>, cx: &App) -> gpui_kit::AnyElement {
@@ -1203,6 +1147,7 @@ mod tests {
         ConfigurationLocale, ConfigurationMode, ProfileConfiguration, UpdateConfiguration,
         default_profile_configuration,
     };
+    use neondojo::domain_error::ErrorKind;
     use std::collections::VecDeque;
     use std::sync::Mutex;
 

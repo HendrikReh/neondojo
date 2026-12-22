@@ -1,6 +1,6 @@
 //! Match archive export shared by the Analysis File command and Library selections.
 
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::current_locale;
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
@@ -82,7 +82,6 @@ impl MatchExportDialog {
         if self.busy.is_busy_cx(cx) {
             return;
         }
-        let locale = current_locale(cx);
         let default_dir = dirs::download_dir()
             .or_else(dirs::desktop_dir)
             .or_else(dirs::home_dir)
@@ -92,67 +91,43 @@ impl MatchExportDialog {
         let facade = self.facade.clone();
         let match_ids = self.matches.iter().map(|m| m.0).collect();
         let format = self.format;
-        let window_handle = window.window_handle();
 
         self.busy.set_busy_cx(true, cx);
         self.error = None;
         cx.notify();
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let picked = rx.await;
-            let dest = match picked {
-                Ok(Ok(Some(path))) => path,
-                Ok(Ok(None)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy_cx(false, cx);
-                        cx.notify();
+            let _ =
+                this.update_in(cx, |view, window, cx| {
+                    let dest = match picked {
+                        Ok(Ok(Some(dest))) => dest,
+                        cancelled_or_failed => {
+                            view.busy.set_busy_cx(false, cx);
+                            if let Ok(Err(err)) = cancelled_or_failed {
+                                view.error = Some(err.to_string().into());
+                            }
+                            cx.notify();
+                            return;
+                        }
+                    };
+                    let task = TokioBridge::write(cx, move || async move {
+                        facade
+                            .export_matches_to_path(match_ids, format, &dest)
+                            .await
                     });
-                    return;
-                }
-                Ok(Err(err)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy_cx(false, cx);
-                        view.error = Some(SharedString::from(err.to_string()));
-                        cx.notify();
-                    });
-                    return;
-                }
-                Err(_) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy_cx(false, cx);
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-
-            let write_task = cx.update(|cx| {
-                TokioBridge::write(cx, move || async move {
-                    facade
-                        .export_matches_to_path(match_ids, format, &dest)
-                        .await
-                })
-            });
-            let export_result = write_task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match export_result {
-                    Ok(Ok(written_path)) => {
-                        (view.on_saved)(written_path, cx);
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.close_dialog(cx);
-                        });
-                    }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
+                    view.busy
+                        .run_task(task, window, cx, |view: &mut Self, result, window, cx| {
+                            match result {
+                                Ok(written_path) => {
+                                    (view.on_saved)(written_path, cx);
+                                    window.close_dialog(cx);
+                                }
+                                Err(failure) => view.error = Some(failure.message),
+                            }
+                        })
+                        .detach();
+                });
         })
         .detach();
     }
@@ -287,5 +262,45 @@ mod tests {
             suggested_export_name(&matches, ExportFormat::Original),
             "neondojo-matches.zip"
         );
+    }
+
+    #[gpui_kit::test]
+    async fn a_cancelled_or_interrupted_export_unlocks_the_dialog(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, dialog) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            let facade = crate::app_context::connect_interrupted_test_backend(cx);
+            let busy = ModalBusyLock::new_entity(false, cx);
+            gpui_kit::open_window(Default::default(), cx, |_, cx| {
+                cx.new(|_| MatchExportDialog {
+                    facade,
+                    matches: vec![(Uuid::new_v4(), "final.xg".into())],
+                    format: ExportFormat::Original,
+                    busy,
+                    error: None,
+                    on_saved: Box::new(|_, _| panic!("nothing was saved")),
+                })
+            })
+            .unwrap()
+        });
+        let interrupted = I18n::t(cx.read(current_locale), "app", "error.taskInterrupted");
+        for (picked, error) in [
+            (None, None),
+            (Some(PathBuf::from("final.xg")), Some(interrupted)),
+        ] {
+            cx.update_window(window, |_, window, cx| {
+                dialog.update(cx, |view, cx| view.execute_export(window, cx));
+                assert!(dialog.read(cx).busy.is_busy_cx(cx));
+            })
+            .unwrap();
+            cx.simulate_new_path_selection(|_| picked);
+            cx.run_until_parked();
+            cx.read(|cx| {
+                assert!(!dialog.read(cx).busy.is_busy_cx(cx));
+                assert_eq!(dialog.read(cx).error.as_deref(), error);
+            });
+        }
     }
 }

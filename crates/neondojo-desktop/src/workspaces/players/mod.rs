@@ -47,6 +47,7 @@ pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
+use crate::ui::modal_task::CallFailure;
 use crate::ui::pagination::{
     NumberedSearchPagination, rows_per_page, save_page_size, saved_page_size,
 };
@@ -60,10 +61,9 @@ use crate::ui::tags::tag_badge;
 use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
 use comparison::{ComparisonFilter, profile_pr};
 use dialogs::{
-    is_revision_conflict, open_add_to_virtual_profile_dialog, open_add_virtual_member_dialog,
-    open_bulk_analysis_dialog, open_create_virtual_profile_dialog,
-    open_delete_virtual_profile_dialog, open_edit_player_dialog, open_merge_player_dialog,
-    open_rename_virtual_profile_dialog,
+    open_add_to_virtual_profile_dialog, open_add_virtual_member_dialog, open_bulk_analysis_dialog,
+    open_create_virtual_profile_dialog, open_delete_virtual_profile_dialog,
+    open_edit_player_dialog, open_merge_player_dialog, open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
     App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -1534,23 +1534,13 @@ impl PlayersWorkspace {
         cx.notify();
 
         self._remove_member_task = Some(cx.spawn(async move |this, cx| {
-            let res = write_task.await;
+            let res = CallFailure::check(locale, write_task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.removing_member = None;
                 match res {
-                    Ok(Ok(updated)) => {
-                        ws.on_virtual_profile_saved(updated, cx);
-                    }
-                    Ok(Err(err)) => {
-                        let msg: SharedString = format_domain_error(locale, &err).into();
-                        if is_revision_conflict(&err) {
-                            ws.conflict_message = Some(msg);
-                        } else {
-                            ws.error_message = Some(msg);
-                        }
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Ok(updated) => ws.on_virtual_profile_saved(updated, cx),
+                    Err(failure) => {
+                        failure.show(&mut ws.error_message, &mut ws.conflict_message);
                     }
                 }
                 cx.notify();

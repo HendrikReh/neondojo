@@ -1,11 +1,14 @@
 //! Practice rounds, saved topics and transfer practice.
 
 use super::*;
+use crate::i18n::format_task_interruption;
+use neondojo::learning::PracticeRound;
+use tokio::task::JoinError;
 
 impl StudyWorkspace {
     fn show_practice_round(
         &mut self,
-        round: neondojo::learning::PracticeRound,
+        round: PracticeRound,
         facade: &BackendFacade,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -215,11 +218,7 @@ impl StudyWorkspace {
             move || async move { facade.delete_card_topic(id).await },
         );
         cx.spawn(async move |this, cx| {
-            let result = match task.await {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(err)) => Err(format_domain_error(locale, &err)),
-                Err(err) => Err(err.to_string()),
-            };
+            let result = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| ws.finish_delete_topic(id, result, cx));
         })
         .detach();
@@ -245,7 +244,7 @@ impl StudyWorkspace {
     /// temporary failure can be retried with **Resume**.
     pub(super) fn resume_failed(
         &mut self,
-        failure: Result<DomainError, tokio::task::JoinError>,
+        failure: Result<DomainError, JoinError>,
         locale: Locale,
         cx: &mut Context<Self>,
     ) {
@@ -258,7 +257,7 @@ impl StudyWorkspace {
                 }
                 format_domain_error(locale, &err)
             }
-            Err(err) => err.to_string(),
+            Err(err) => format_task_interruption(locale, &err),
         };
         self.flashcards.as_mut(cx).transfer_error = Some(message);
         cx.notify();
@@ -285,6 +284,33 @@ impl StudyWorkspace {
                 .update(cx, |state, cx| state.sync_visuals(cx));
             cx.notify();
         }
+    }
+
+    /// Blocks the round's controls until `task` ends, then shows the updated round or the error.
+    fn finish_round_action(
+        &mut self,
+        task: Task<Result<Result<PracticeRound, DomainError>, JoinError>>,
+        turns: BackendFacade,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.practice_round.as_mut(cx).busy = true;
+        let locale = current_locale(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let res = format_facade_task_result(locale, task.await);
+            let _ = this.update_in(cx, |ws, window, cx| {
+                match res {
+                    Ok(updated) => ws.show_practice_round(updated, &turns, window, cx),
+                    Err(err) => {
+                        let mut practice = ws.practice_round.as_mut(cx);
+                        practice.busy = false;
+                        practice.error = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn submit_practice_round_item(
@@ -319,29 +345,11 @@ impl StudyWorkspace {
             confidence: self.practice_round.read(cx).confidence,
         };
         let rid = round.id;
-        self.practice_round.as_mut(cx).busy = true;
-        let locale = current_locale(cx);
-        let facade_turns = facade.clone();
-
+        let turns = facade.clone();
         let task = TokioBridge::write(cx, move || async move {
             facade.submit_practice_round_item(rid, payload).await
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let res = format_facade_task_result(locale, task.await);
-            let _ = this.update_in(cx, |ws, window, cx| {
-                match res {
-                    Ok(updated) => {
-                        ws.show_practice_round(updated, &facade_turns, window, cx);
-                    }
-                    Err(err) => {
-                        ws.practice_round.as_mut(cx).busy = false;
-                        ws.practice_round.as_mut(cx).error = Some(err);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.finish_round_action(task, turns, window, cx);
     }
 
     pub(super) fn advance_or_mark_round(
@@ -370,10 +378,7 @@ impl StudyWorkspace {
             lesson,
         };
         let rid = round.id;
-        self.practice_round.as_mut(cx).busy = true;
-        let locale = current_locale(cx);
-        let facade_turns = facade.clone();
-
+        let turns = facade.clone();
         let task = TokioBridge::write(cx, move || async move {
             if advance {
                 facade.advance_practice_round(rid, body).await
@@ -381,22 +386,7 @@ impl StudyWorkspace {
                 facade.mark_practice_round(rid, body).await
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let res = format_facade_task_result(locale, task.await);
-            let _ = this.update_in(cx, |ws, window, cx| {
-                match res {
-                    Ok(updated) => {
-                        ws.show_practice_round(updated, &facade_turns, window, cx);
-                    }
-                    Err(err) => {
-                        ws.practice_round.as_mut(cx).busy = false;
-                        ws.practice_round.as_mut(cx).error = Some(err);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.finish_round_action(task, turns, window, cx);
     }
 
     pub(super) fn retry_practice_round(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -408,29 +398,11 @@ impl StudyWorkspace {
             return;
         };
         let (rid, ver) = (round.id, round.version);
-        self.practice_round.as_mut(cx).busy = true;
-        let locale = current_locale(cx);
-        let facade_turns = facade.clone();
-
+        let turns = facade.clone();
         let task = TokioBridge::write(cx, move || async move {
             facade.retry_practice_round(rid, ver).await
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let res = format_facade_task_result(locale, task.await);
-            let _ = this.update_in(cx, |ws, window, cx| {
-                match res {
-                    Ok(updated) => {
-                        ws.show_practice_round(updated, &facade_turns, window, cx);
-                    }
-                    Err(err) => {
-                        ws.practice_round.as_mut(cx).busy = false;
-                        ws.practice_round.as_mut(cx).error = Some(err);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.finish_round_action(task, turns, window, cx);
     }
 
     pub(super) fn start_transfer_practice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
