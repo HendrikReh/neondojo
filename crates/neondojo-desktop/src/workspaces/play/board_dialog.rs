@@ -4,7 +4,7 @@
 //! - Clamped to window bounds with 16px margin while dragging the grip header.
 //! - Focus trap & `CTX_MODAL` key context when `modal == true`.
 //! - Non-dismissible via Escape, backdrop click, or Close button when
-//!   `dismissible == false` or `busy == true`.
+//!   `on_close` is `None` or `busy == true`.
 //! - Supports `modal == false && focus_on_open == false` for the Play empty-state
 //!   setup dialog so entering empty Play NEVER steals focus from header tabs!
 
@@ -158,9 +158,11 @@ pub struct PlayBoardDialogProps {
     pub heading: SharedString,
     pub width_px: f32,
     pub max_height_px: f32,
+    pub body: AnyElement,
     pub footer: Option<AnyElement>,
     pub modal_backdrop: Option<Hsla>,
-    pub dismissible: bool,
+    /// Closes the dialog. `None` keeps it open until its question is answered.
+    pub on_close: Option<VoidCallback>,
     pub busy: bool,
     pub palette: NeonPalette,
 }
@@ -169,23 +171,26 @@ type VoidCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 type DragStartCallback = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App) + 'static>;
 type DragMoveCallback = Rc<dyn Fn(Point<Pixels>, (f32, f32), &mut Window, &mut App) + 'static>;
 
+/// What dragging a board dialog by its header does.
+pub struct PlayBoardDialogDrag {
+    pub on_start: DragStartCallback,
+    pub on_move: DragMoveCallback,
+    pub on_end: VoidCallback,
+}
+
 /// Renders a draggable, clamped board-anchored dialog overlay.
-#[allow(clippy::too_many_arguments)]
 pub fn render_play_board_dialog(
     props: PlayBoardDialogProps,
     state: &PlayBoardDialogState,
-    body: AnyElement,
-    on_close: Option<VoidCallback>,
-    on_drag_start: DragStartCallback,
-    on_drag_move: DragMoveCallback,
-    on_drag_end: VoidCallback,
+    drag: PlayBoardDialogDrag,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
     let locale = current_locale(cx);
     let p = props.palette;
     let modal = props.modal_backdrop.is_some();
-    let can_dismiss = props.dismissible && !props.busy && on_close.is_some();
+    let on_close = props.on_close;
+    let can_dismiss = !props.busy && on_close.is_some();
 
     let viewport = window.viewport_size();
     let vp_w: f32 = viewport.width.into();
@@ -206,7 +211,7 @@ pub fn render_play_board_dialog(
     let drag_tip = I18n::t(locale, "play", "dragDialog");
     let close_tip = I18n::t(locale, "play", "closeDialog");
 
-    let on_drag_start_hdr = on_drag_start.clone();
+    let on_drag_start = drag.on_start;
     let mut header = div()
         .id(SharedString::from(format!("{}-drag-handle", props.id)))
         .test_support()
@@ -234,7 +239,7 @@ pub fn render_play_board_dialog(
                     MouseButton::Left,
                     move |event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        on_drag_start_hdr(event.position, window, cx);
+                        on_drag_start(event.position, window, cx);
                     },
                 )
                 .child(action_icon(ActionIconName::Grip, 16.0, p.muted))
@@ -254,9 +259,7 @@ pub fn render_play_board_dialog(
                 ),
         );
 
-    if props.dismissible
-        && let Some(close_cb) = on_close.clone()
-    {
+    if let Some(close_cb) = on_close.clone() {
         header = header.child(
             ActionButton::new(SharedString::from(format!("{}-close", props.id)))
                 .icon(ActionIconName::Close)
@@ -310,7 +313,7 @@ pub fn render_play_board_dialog(
                 .v_flex()
                 .min_h(px(0.0))
                 .overflow_y_scroll()
-                .child(div().v_flex().flex_shrink_0().child(body)),
+                .child(div().v_flex().flex_shrink_0().child(props.body)),
         )
         .when_some(props.footer, |el, footer| {
             el.child(div().v_flex().flex_shrink_0().child(footer))
@@ -350,6 +353,8 @@ pub fn render_play_board_dialog(
             .into_any_element()
     };
 
+    let on_drag_move = drag.on_move;
+    let on_drag_end = drag.on_end;
     let backdrop_bg = props.modal_backdrop.unwrap_or(hsla(0.0, 0.0, 0.0, 0.0));
 
     let mut overlay = div()

@@ -320,23 +320,38 @@ pub struct PlaySetupCallbacks {
     pub on_open_paused_matches: PlayVoidCallback,
 }
 
+/// What the New Match setup form shows.
+#[derive(Clone, Copy)]
+pub struct PlaySetupForm<'a> {
+    pub choices: &'a PlaySetupChoices,
+    pub name_input: &'a Entity<InputState>,
+    pub opponent_name_input: &'a Entity<InputState>,
+    pub engines: &'a [EngineInfo],
+    pub session: Option<&'a PlaySession>,
+    pub busy: bool,
+    pub palette: NeonPalette,
+    /// Whether the window has room for two columns.
+    pub wide: bool,
+}
+
 /// Renders the complete New Match setup form inside `PlayBoardDialog`.
-#[allow(clippy::too_many_arguments)]
 pub fn render_play_setup_form(
-    choices: &PlaySetupChoices,
-    name_input: &Entity<InputState>,
-    opponent_name_input: &Entity<InputState>,
-    engines: &[EngineInfo],
-    session: Option<&PlaySession>,
+    form: PlaySetupForm,
     error_banner: Option<AnyElement>,
-    busy: bool,
-    palette: NeonPalette,
     cb: PlaySetupCallbacks,
-    wide: bool,
     cx: &App,
 ) -> (AnyElement, AnyElement) {
     let locale = current_locale(cx);
-    let p = palette;
+    let PlaySetupForm {
+        choices,
+        name_input,
+        opponent_name_input,
+        engines,
+        session,
+        busy,
+        palette: p,
+        wide,
+    } = form;
     let is_human = choices.opponent == PlayOpponent::Human;
     let opponent_row = ChoiceGroup::new("play-setup-opponent-group")
         .flex_none()
@@ -420,7 +435,7 @@ pub fn render_play_setup_form(
         choices.mode(),
         ModeDescriptions::All,
         locale,
-        palette,
+        p,
         busy,
         move |mode, window, cx| (cb.on_mode)(mode, window, cx),
     );
