@@ -8,6 +8,7 @@
 //! - **Cards tab**: `AddCardsPanel` + `CardSuggestionsPanel` with deck picker,
 //!   inline deck creation, and mini `BoardView` previews per suggestion.
 
+use super::candidate_data::candidate_notation;
 use super::state::{
     ActionCb, ClickCb, MAX_ANNOTATION_TAGS, MAX_COMMENT_CHARS, NoteDraft, NoteTargetKey,
     NotesDraftCache,
@@ -97,7 +98,7 @@ pub struct NotesViewProps<'a> {
     pub palette: NeonPalette,
 }
 
-fn position_caption(position: &Position, cx: &App) -> String {
+pub(super) fn position_caption(position: &Position, cx: &App) -> String {
     let locale = current_locale(cx);
     let game = I18n::format(
         locale,
@@ -111,7 +112,8 @@ fn position_caption(position: &Position, cx: &App) -> String {
         "ply",
         &[("number", i64::from(position.ply).into())],
     );
-    format!("{game} · {ply} · {}", position.notation)
+    let notation = candidate_notation(locale, position, &position.notation);
+    format!("{game} · {ply} · {notation}")
 }
 
 /// Renders the Notes inspector tab (`Match` / `Game` / `Position` scopes + ImportNotes).
@@ -562,13 +564,13 @@ pub fn open_move_notes_dialog(
     drafts: Entity<NotesDraftCache>,
     game_no: i32,
     moves: Vec<StoredMove>,
-    initial_move_id: Option<Uuid>,
+    selected: Option<NoteTargetKey>,
     players: [String; 2],
     window: &mut Window,
     cx: &mut App,
 ) {
-    let initial_idx = initial_move_id
-        .and_then(|mid| moves.iter().position(|m| m.id == mid))
+    let initial_idx = selected
+        .and_then(|key| moves.iter().position(|mv| move_note_key(mv) == key))
         .unwrap_or(0);
 
     let board_view = cx.new(|cx| {

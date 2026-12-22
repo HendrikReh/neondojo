@@ -4274,12 +4274,29 @@ impl AnalysisWorkspace {
         .detach();
     }
 
-    fn open_move_notes_for(
-        &self,
-        initial_move_id: Option<Uuid>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The decision on the board, as the Move notes dialog identifies it.
+    fn selected_move_note(&self) -> Option<NoteTargetKey> {
+        let cube_move = match self.active_target {
+            Some(ActiveBoardTarget::RecordedCube { move_id, .. }) => Some(move_id),
+            _ => self.active_cube_decision().and_then(|cube| cube.move_id),
+        };
+        cube_move
+            .map(|target_id| NoteTargetKey {
+                kind: AnnotationKind::Move,
+                target_id,
+            })
+            .or_else(|| {
+                self.active_checker_position_id()
+                    .map(|target_id| NoteTargetKey {
+                        kind: AnnotationKind::Position,
+                        target_id,
+                    })
+            })
+    }
+
+    /// Opens the Move notes dialog at the selected decision.
+    fn open_move_notes(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected_move_note();
         let active_cube = self.active_cube_decision();
         let target_game_no = active_cube.map(|c| c.game_no).or(self.current_game_no);
         let Some(game_no) = target_game_no else {
@@ -4297,7 +4314,6 @@ impl AnalysisWorkspace {
                 .and_then(|ctx| ctx.facade())
         {
             let drafts = self.notes_drafts.clone();
-            let resolved_move_id = initial_move_id.or_else(|| active_cube.and_then(|c| c.move_id));
             let read = TokioBridge::read(cx, move || async move {
                 facade.get_move_catalog(match_id, game_no).await
             });
@@ -4309,7 +4325,7 @@ impl AnalysisWorkspace {
                                 drafts,
                                 game_no,
                                 catalog.items,
-                                resolved_move_id,
+                                selected,
                                 player_pair,
                                 window,
                                 cx,
@@ -4325,7 +4341,7 @@ impl AnalysisWorkspace {
             self.notes_drafts.clone(),
             game_no,
             self.source_moves.clone(),
-            initial_move_id,
+            selected,
             player_pair,
             window,
             cx,

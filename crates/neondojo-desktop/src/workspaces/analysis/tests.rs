@@ -3778,7 +3778,7 @@ async fn move_notes_editor_restores_multiline_drafts_when_changing_decisions(
                 ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
                 ws.active_tab = AnalysisDetailTab::Notes;
                 *ws.source_moves = moves;
-                ws.open_move_notes_for(None, window, cx);
+                ws.open_move_notes(window, cx);
             });
             window.render_frame(cx);
             window.click("move-notes-comment", cx);
@@ -3813,7 +3813,7 @@ async fn move_notes_editor_restores_multiline_drafts_when_changing_decisions(
         window.close_dialog(cx);
         let inspector = workspace.read(cx).comment_input.clone();
         assert_eq!(inspector.read(cx).value(), "Checker play\nReview the hit.");
-        workspace.update(cx, |ws, cx| ws.open_move_notes_for(None, window, cx));
+        workspace.update(cx, |ws, cx| ws.open_move_notes(window, cx));
         window.render_frame(cx);
         window.click("move-notes-comment", cx);
         let reopened = window
@@ -3871,7 +3871,7 @@ async fn move_notes_comment_and_save_need_no_scrolling_in_the_smallest_window(
             ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
             ws.active_tab = AnalysisDetailTab::Notes;
             *ws.source_moves = vec![cube];
-            ws.open_move_notes_for(None, window, cx);
+            ws.open_move_notes(window, cx);
         });
         window.render_frame(cx);
 
@@ -3944,6 +3944,218 @@ async fn notes_header_keeps_move_notes_button_whole_in_the_smallest_window(
             assert!(
                 caption.right() <= inspector.right(),
                 "{caption:?} {inspector:?}"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn notes_tab_opens_move_notes_at_the_selected_decision(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(w, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let positions = [1, 2].map(|ply| sample_position(match_id, 1, ply));
+    let moves: Vec<_> = [Some(&positions[0]), None, Some(&positions[1])]
+        .into_iter()
+        .zip(1..)
+        .map(|(pos, move_no)| StoredMove {
+            id: Uuid::new_v4(),
+            match_uuid: match_id,
+            game_no: 1,
+            move_no,
+            kind: if pos.is_some() { "checker" } else { "cube" }.into(),
+            player: 0,
+            notation: if pos.is_some() { "8/5 6/5" } else { "take" }.into(),
+            position_uuid: pos.map(|pos| pos.id),
+            board: positions[0].board.clone(),
+            dice: vec![],
+            position_id: positions[0].position_id.clone(),
+            gnubg_match_id: positions[0].gnubg_match_id.clone(),
+        })
+        .collect();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.open_match(match_id, Some(1), Some(positions[0].id), None, window, cx);
+            ws.current_game_id = Some(Uuid::new_v4());
+            *ws.positions = positions.to_vec();
+            *ws.source_moves = moves.clone();
+        });
+        for (selected, mv) in moves.iter().enumerate().rev() {
+            workspace.update(cx, |ws, cx| {
+                ws.select_recorded_move(mv.id, true, window, cx);
+            });
+            window.render_frame(cx);
+            window.click("open-move-notes-dialog-btn", cx);
+            window.render_frame(cx);
+            for ix in 0..moves.len() {
+                assert_eq!(
+                    window.find(format!("move-notes-item-{ix}")).selected(),
+                    Some(ix == selected),
+                    "decision {selected}, item {ix}"
+                );
+            }
+            window.close_dialog(cx);
+            window.render_frame(cx);
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn position_caption_translates_a_forced_pass(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let mut pos = sample_position(Uuid::new_v4(), 1, 7);
+    pos.notation = "Cannot move".into();
+    cx.update(|cx| {
+        for (locale, expected) in [
+            (neondojo_i18n::Locale::De, "Aussetzen"),
+            (neondojo_i18n::Locale::En, "Cannot move"),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            let caption = super::notes_cards::position_caption(&pos, cx);
+            assert!(caption.ends_with(&format!(" · {expected}")), "{caption}");
+        }
+    });
+}
+
+#[gpui_kit::test]
+async fn board_preview_line_translates_a_forced_pass(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(w, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let mut pos = sample_position(match_id, 1, 7);
+    pos.notation = "Cannot move".into();
+    cx.update_window(window, |_, window, cx| {
+        crate::i18n::set_locale(neondojo_i18n::Locale::De, cx);
+        workspace.update(cx, |ws, cx| {
+            ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
+            *ws.positions = vec![pos.clone()];
+            ws.select_checker_position(pos.id, window, cx);
+        });
+        window.render_frame(cx);
+        let label =
+            |window: &gpui_kit::Window| window.find("preview-summary").label().unwrap().to_owned();
+        assert!(label(window).ends_with("Aussetzen"), "{}", label(window));
+
+        for (best_notation, expected) in [
+            ("Cannot move", "6–6: Aussetzen"),
+            ("24/18 18/12", "6–6: 24/18 18/12"),
+        ] {
+            workspace.update(cx, |ws, cx| {
+                ws.preview.hypothetical_dice = Some(super::HypotheticalDicePreview {
+                    dice: [6, 6],
+                    best_notation: best_notation.into(),
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(label(window).ends_with(expected), "{}", label(window));
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn cube_outcomes_caption_wraps_in_the_smallest_window(cx: &mut TestAppContext) {
+    use gpui_kit::{Bounds, WindowBounds};
+    init_headless_test_env(cx);
+    let minimum = crate::window_size::minimum_content();
+    let (window, workspace) = cx
+        .update(|cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    minimum,
+                ))),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, |w, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(w, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let pos = sample_position(match_id, 1, 1);
+    let review = ReviewDecision {
+        imported_rollout_id: None,
+        id: "native:1".into(),
+        position_uuid: None,
+        move_id: None,
+        review_position: Some(pos.clone()),
+        next_checker_no: None,
+        game_no: 1,
+        decision: Decision {
+            decision_no: 1,
+            checker_no: None,
+            player: 0,
+            kind: "cube".into(),
+            played: "double".into(),
+            best: "no double".into(),
+            played_equity: Some(0.10),
+            best_equity: Some(0.25),
+            equity_loss: 0.15,
+            severity: "blunder".into(),
+            dice: None,
+            evaluation_status: "evaluated".into(),
+            checker_candidates: vec![],
+            cube_evaluation: Some(CubeEvaluation {
+                jacoby_cash: None,
+                unit: CubeEquityUnit::Cubeful,
+                no_double: 0.25,
+                double_take: 0.10,
+                double_pass: 1.0,
+                probabilities: None,
+            }),
+        },
+        source: AssessmentSource::Native,
+        engine: "GNUbg".into(),
+        depth: None,
+        depth_plies: None,
+        job_id: None,
+    };
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
+            ws.match_summary = Some(MatchSummary {
+                id: match_id,
+                manual_position: false,
+                source_available: true,
+                filename: "sample.xg".into(),
+                format: "xg".into(),
+                white: "Maximiliane Musterfrau-Beispiel".into(),
+                black: "Douglas Mayfield".into(),
+                match_length: 7,
+                position_count: 1,
+                created_at: Utc::now(),
+            });
+            *ws.positions = vec![pos.clone()];
+            *ws.cube_decisions = vec![review.clone()];
+            ws.active_tab = AnalysisDetailTab::Cube;
+            ws.select_cube_decision(review.id.clone(), 1, Some(pos.id), window, cx);
+        });
+        for locale in [neondojo_i18n::Locale::De, neondojo_i18n::Locale::En] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            let details = window.find("analysis-cube-details").bounds();
+            let caption = window.find("cube-outcomes-caption").bounds();
+            assert!(details.right() <= minimum.width, "{details:?}");
+            assert!(
+                caption.right() <= details.right(),
+                "{locale:?}: {caption:?} {details:?}"
             );
         }
     })
