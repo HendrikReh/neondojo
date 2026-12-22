@@ -11,13 +11,14 @@
 //!   Y ticks below `10%`, `1.5px` paired-bar gap, narrow-width label thinning, and hover tooltip.
 
 use crate::theme::{NeonPalette, NeonTypographyExt, tabular_nums_features};
-use crate::ui::chart::{paint_axis_label, paint_horizontal_grid, paint_marker_dot};
+use crate::ui::chart::{paint_axis_label, paint_horizontal_grid};
 use gpui_kit::{
     App, BorderStyle, Bounds, Corners, Font, FontWeight, Hsla, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Point,
     SharedString, StatefulInteractiveElement, Styled, TextAlign, TextRun, Window, base::StyledExt,
     canvas, div, fill, point, px, quad, size,
 };
+use neondojo_board::paint_circle;
 use neondojo_i18n::{Locale, format_decimal, format_equity};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -136,19 +137,13 @@ fn stroked_circle(
     stroke_width: f32,
     window: &mut Window,
 ) {
-    let r = px(radius);
-    let d = r * 2.0;
-    window.paint_quad(quad(
-        Bounds {
-            origin: point(center.x - r, center.y - r),
-            size: size(d, d),
-        },
-        Corners::all(r),
+    paint_circle(
+        window,
+        center,
+        px(radius),
         Hsla::transparent_black(),
-        px(stroke_width),
-        color,
-        BorderStyle::Solid,
-    ));
+        Some((color, px(stroke_width))),
+    );
 }
 
 fn label(
@@ -462,8 +457,8 @@ pub(super) fn radar(
                     let is_clipped = capped && *v > max * 1.001;
                     let is_active = active_spoke == Some(index);
                     if is_clipped {
-                        paint_marker_dot(window, *pt, px(6.5), entry.color.opacity(0.24), None);
-                        paint_marker_dot(
+                        paint_circle(window, *pt, px(6.5), entry.color.opacity(0.24), None);
+                        paint_circle(
                             window,
                             *pt,
                             px(3.5),
@@ -472,8 +467,8 @@ pub(super) fn radar(
                         );
                         clipped_pills.push((index, *v, entry.color));
                     } else if is_active {
-                        paint_marker_dot(window, *pt, px(6.0), entry.color.opacity(0.22), None);
-                        paint_marker_dot(
+                        paint_circle(window, *pt, px(6.0), entry.color.opacity(0.22), None);
+                        paint_circle(
                             window,
                             *pt,
                             px(3.5),
@@ -481,7 +476,7 @@ pub(super) fn radar(
                             Some((p.surface, px(1.25))),
                         );
                     } else {
-                        paint_marker_dot(window, *pt, px(2.5), entry.color, None);
+                        paint_circle(window, *pt, px(2.5), entry.color, None);
                     }
                 }
             }
@@ -829,15 +824,9 @@ pub(super) fn signed_bars(
                             ));
                             let head = plot.origin + point(px(center_x), px(y_val));
                             if is_hovered {
-                                paint_marker_dot(window, head, px(8.5), color.opacity(0.24), None);
+                                paint_circle(window, head, px(8.5), color.opacity(0.24), None);
                             }
-                            paint_marker_dot(
-                                window,
-                                head,
-                                px(5.5),
-                                color,
-                                Some((p.surface, px(1.5))),
-                            );
+                            paint_circle(window, head, px(5.5), color, Some((p.surface, px(1.5))));
                         } else {
                             let x = slot * index as f32 + (slot - width) / 2.0;
                             let (top, bottom) = if value >= 0.0 {
@@ -928,8 +917,8 @@ pub(super) fn signed_bars(
                     for (i, &pt) in pts.iter().enumerate() {
                         let is_hovered = hovered == Some(i);
                         if is_hovered {
-                            paint_marker_dot(window, pt, px(7.0), p.accent.opacity(0.24), None);
-                            paint_marker_dot(
+                            paint_circle(window, pt, px(7.0), p.accent.opacity(0.24), None);
+                            paint_circle(
                                 window,
                                 pt,
                                 px(4.0),
@@ -937,7 +926,7 @@ pub(super) fn signed_bars(
                                 Some((p.surface, px(1.25))),
                             );
                         } else if show_dots || pts.len() == 1 {
-                            paint_marker_dot(
+                            paint_circle(
                                 window,
                                 pt,
                                 px(if pts.len() == 1 { 5.0 } else { 2.8 }),
@@ -1571,11 +1560,11 @@ pub(super) fn cube_quadrant(
                     );
                 }
                 if is_hovered {
-                    paint_marker_dot(window, center, px(9.0), pt.color.opacity(0.24), None);
+                    paint_circle(window, center, px(9.0), pt.color.opacity(0.24), None);
                 }
                 if is_partial {
                     // Hollow ringed marker distinguishes 1D partial points from full 2D points.
-                    paint_marker_dot(
+                    paint_circle(
                         window,
                         center,
                         px(5.0),
@@ -1583,7 +1572,7 @@ pub(super) fn cube_quadrant(
                         Some((pt.color, px(2.0))),
                     );
                 } else {
-                    paint_marker_dot(
+                    paint_circle(
                         window,
                         center,
                         px(if is_hovered { 6.0 } else { 5.0 }),

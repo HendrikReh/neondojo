@@ -9,12 +9,10 @@ use crate::ui::choice::{Choice, ChoiceGroup};
 use chrono::{DateTime, Utc};
 use gpui_kit::{
     App, BorrowAppContext, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt, Window, base::StyledExt, component::checkbox::Checkbox,
-    div, px,
+    SharedString, Styled, TestSupportExt, base::StyledExt, component::checkbox::Checkbox, div, px,
 };
 use std::collections::BTreeSet;
 use std::collections::btree_map::Entry;
-use std::rc::Rc;
 
 /// A checker occurrence is addressed by its stored UUID. Cube decisions
 /// use the game-local decision number even when linked to a checker row.
@@ -67,18 +65,9 @@ impl AnalysisLink {
     }
 }
 
-/// Zero-argument GPUI UI callback alias.
-pub type UiAction = Rc<dyn Fn(&mut Window, &mut App)>;
-/// Single-argument GPUI UI callback alias.
-pub type UiCallback<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
-/// Two-argument GPUI UI callback alias.
-pub type UiCallback2<A, B> = Rc<dyn Fn(A, B, &mut Window, &mut App)>;
-/// Three-argument GPUI UI callback alias.
-pub type UiCallback3<A, B, C> = Rc<dyn Fn(A, B, C, &mut Window, &mut App)>;
-/// Four-argument GPUI UI callback alias.
-pub type UiCallback4<A, B, C, D> = Rc<dyn Fn(A, B, C, D, &mut Window, &mut App)>;
-/// Five-argument GPUI UI callback alias.
-pub type UiCallback5<A, B, C, D, E> = Rc<dyn Fn(A, B, C, D, E, &mut Window, &mut App)>;
+pub use crate::ui::wire::{
+    UiAction, UiCallback, UiCallback2, UiCallback3, UiCallback4, UiCallback5,
+};
 use neondojo::checker_themes::CheckerTheme;
 use neondojo::facade::BackendFacade;
 use neondojo::game_plan::GamePlan;

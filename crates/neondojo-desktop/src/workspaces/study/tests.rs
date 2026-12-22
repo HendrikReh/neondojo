@@ -15,6 +15,7 @@ use neondojo::model::Position;
 use neondojo::play::{PlayEngine, PlayMode, PlayPhase, PlayReview, PlaySession};
 use neondojo::recurring_mistakes::{MistakeGroup, MistakeKind, MistakeRates};
 use neondojo::study::StudyReportSummary;
+use neondojo_board::BoardViewMode;
 use neondojo_rules::backgammon::initial_board;
 use std::sync::{Arc, Mutex};
 
@@ -23,7 +24,7 @@ use self::common::{
     parse_and_clamp_new_cards_per_day,
 };
 use self::flashcards::group_decks;
-use self::fsrs_review::FsrsIdempotencyTracker;
+use self::fsrs_review::{ArrowComparisonTarget, FsrsIdempotencyTracker};
 use self::overview::{
     OverviewCardsInput, OverviewMistakesInput, RecommendedStudyAction, default_study_player,
     rank_mistake_groups, recommend_study_action,
@@ -3908,4 +3909,318 @@ async fn interrupted_batch_card_action_shows_an_error(cx: &mut gpui_kit::TestApp
             "the selection is kept for a retry"
         );
     });
+}
+
+const BEST_PLAY: &str = "8/5 6/5";
+const CHOSEN_PLAY: &str = "24/23 13/10";
+const PLAYED_BEFORE: &str = "13/10 6/5";
+
+fn practice_evaluation(chosen: &str) -> neondojo::practice::evaluation::PracticeEvaluation {
+    serde_json::from_value(serde_json::json!({
+        "verdict": "error",
+        "chosen": chosen,
+        "best": BEST_PLAY,
+        "chosen_equity": null,
+        "best_equity": null,
+        "equity_loss": 0.1,
+        "provenance": {"kind": "stored", "engine": "gnubg", "plies": 2},
+    }))
+    .unwrap()
+}
+
+fn saved_answer() -> CardAnswer {
+    let mut decision = sample_review().games.remove(0).decisions.remove(0);
+    decision.best = BEST_PLAY.into();
+    CardAnswer {
+        solution: Some(neondojo::learning::CardSolution {
+            imported_best_action: None,
+            engine: "GNUbg".into(),
+            plies: Some(1),
+            imported: None,
+            candidates: vec![],
+            decision: Some(decision),
+        }),
+        notes: String::new(),
+        tags: vec![],
+        played: PLAYED_BEFORE.into(),
+    }
+}
+
+/// The play `board` shows with arrows, whether it takes a turn, and whether a double is offered.
+#[track_caller]
+fn assert_board(
+    board: &Entity<BoardView>,
+    position: &Position,
+    play: Option<&str>,
+    entry: bool,
+    cx: &App,
+) {
+    let board = board.read(cx);
+    let expected = play.map(|play| common::preview_for_notation(position, play).unwrap());
+    let mode = if play.is_some() {
+        BoardViewMode::Arrows
+    } else {
+        BoardViewMode::Before
+    };
+    assert_eq!(board.preview(), (expected.as_ref(), mode));
+    assert_eq!(board.interaction().is_some(), entry);
+    assert_eq!(
+        board.position(),
+        &common::position_to_board_position(position)
+    );
+}
+
+#[gpui_kit::test]
+fn every_study_board_shows_the_open_question_and_then_the_chosen_and_best_play(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use neondojo::learning::{AttemptedCard, RoundResult};
+    use neondojo::practice::evaluation::PracticeAnswer;
+    use neondojo::recurring_mistakes::{
+        MistakeAnswer, MistakeAttempt, MistakePracticeQuestion, MistakeReference,
+    };
+
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let position = opening_checker_position();
+        let mut card = study_card_question("checker");
+        card.position = Some(position.clone());
+        let revealed = |card: &CardQuestion| RevealedCard {
+            card_id: card.id,
+            version: card.version,
+            answer: saved_answer(),
+            intervals: RatingIntervals {
+                again: 1,
+                hard: 2,
+                good: 3,
+                easy: 4,
+            },
+            session_id: Uuid::new_v4(),
+        };
+        let submitted = || PracticeAnswer::Checker { steps: vec![] };
+        let targets = |best, yours| {
+            [
+                (ArrowComparisonTarget::BestPlay, best),
+                (ArrowComparisonTarget::YourMove, yours),
+            ]
+        };
+
+        // FSRS review: open, revealed, then checked.
+        let fsrs = study.read(cx).fsrs.clone();
+        fsrs.update(cx, |s, cx| {
+            let next = NextCard {
+                home: None,
+                card: Some(card.clone()),
+                counts: ReviewCounts {
+                    total: 1,
+                    due: 1,
+                    new: 0,
+                    new_available: 0,
+                },
+                active_attempt: None,
+            };
+            s.apply_next_card(next, None, cx);
+            assert_board(&s.board_view, &position, None, true, cx);
+            s.apply_revealed(revealed(&card), cx);
+            for (target, play) in targets(BEST_PLAY, PLAYED_BEFORE) {
+                s.arrow_target = target;
+                s.sync_visuals(cx);
+                assert_board(&s.board_view, &position, Some(play), false, cx);
+            }
+            s.revealed = None;
+            let attempt = AttemptedCard {
+                revealed: revealed(&card),
+                submitted: submitted(),
+                evaluation: practice_evaluation(CHOSEN_PLAY),
+            };
+            s.apply_attempt(attempt, cx);
+            for (target, play) in targets(BEST_PLAY, CHOSEN_PLAY) {
+                s.arrow_target = target;
+                s.sync_visuals(cx);
+                assert_board(&s.board_view, &position, Some(play), false, cx);
+            }
+        });
+
+        // A practice round falls back to the best play without a chosen one.
+        let round_state = study.read(cx).practice_round.clone();
+        round_state.update(cx, |s, cx| {
+            let mut round = cube_practice_round("checker");
+            round.card = Some(card.clone());
+            s.apply_round(round, None, window, cx);
+            assert_board(&s.board_view, &position, None, true, cx);
+            for (chosen, yours) in [(CHOSEN_PLAY, CHOSEN_PLAY), ("", BEST_PLAY)] {
+                s.round.as_mut().unwrap().result = Some(RoundResult {
+                    answer: saved_answer(),
+                    evaluation: Some(practice_evaluation(chosen)),
+                    submitted: Some(submitted()),
+                    confidence: None,
+                });
+                for (target, play) in targets(BEST_PLAY, yours) {
+                    s.arrow_target = target;
+                    s.sync_visuals(cx);
+                    assert_board(&s.board_view, &position, Some(play), false, cx);
+                }
+            }
+        });
+
+        // Mistake practice.
+        let modal = study.update(cx, |ws, cx| {
+            ws.launch_mistake_practice(GamePlan::Opening, MistakeKind::MissedDouble, window, cx)
+        });
+        modal.update(cx, |s, cx| {
+            let original = || MistakeAnswer {
+                best: BEST_PLAY.into(),
+                played: PLAYED_BEFORE.into(),
+                equity_loss: 0.1,
+                engine: "gnubg".into(),
+                plies: Some(2),
+                depth: None,
+                method: None,
+                source: None,
+            };
+            s.items = vec![MistakePracticeQuestion {
+                reference: MistakeReference {
+                    job_id: Some(Uuid::new_v4()),
+                    imported_analysis_id: None,
+                    game_no: 1,
+                    decision_no: 1,
+                },
+                kind: "checker".into(),
+                position: position.clone(),
+                players: ["White".into(), "Black".into()],
+                engine: "gnubg".into(),
+                plies: Some(2),
+                depth: None,
+                method: None,
+                source: None,
+            }];
+            s.load_current_question(None, cx);
+            assert_board(&s.board_view, &position, None, true, cx);
+            s.revealed = Some(original());
+            for (target, play) in targets(BEST_PLAY, PLAYED_BEFORE) {
+                s.arrow_target = target;
+                s.sync_board(cx);
+                assert_board(&s.board_view, &position, Some(play), false, cx);
+            }
+            s.revealed = None;
+            s.attempt = Some(MistakeAttempt {
+                evaluation: practice_evaluation(CHOSEN_PLAY),
+                original: original(),
+            });
+            for (target, play) in targets(BEST_PLAY, CHOSEN_PLAY) {
+                s.arrow_target = target;
+                s.sync_board(cx);
+                assert_board(&s.board_view, &position, Some(play), false, cx);
+            }
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn card_previews_show_the_side_of_the_card_and_the_offered_double(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::anki_webview::{AnkiCardFaceView, AnkiCardSide};
+    use fsrs_review::TimedPreviewModalState;
+    use neondojo::learning::{CardBrowseContext, CardBrowseItem, CardPage};
+
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, _, cx| {
+        let position = opening_checker_position();
+        let items = || {
+            ["checker", "cube_response", "anki"].map(|kind| {
+                let mut card = study_card_question(kind);
+                card.position = (kind != "anki").then(|| position.clone());
+                CardBrowseItem {
+                    card,
+                    browse: CardBrowseContext::default(),
+                }
+            })
+        };
+        let side = |view: &Entity<AnkiCardFaceView>, cx: &App| {
+            view.read(cx).request().and_then(|r| r.side_enum())
+        };
+
+        let cards = study.read(cx).flashcards.clone();
+        cards.update(cx, |s, cx| {
+            let items = items();
+            let [checker, response, anki] = items.each_ref().map(|i| i.card.id);
+            s.set_page(CardPage {
+                items: items.into(),
+                next_cursor: None,
+                total: 3,
+            });
+            s.preview_card_id = Some(checker);
+            s.sync_preview_visuals(true, cx);
+            assert_board(&s.preview_board_view, &position, None, false, cx);
+            s.preview_answer = Some(saved_answer());
+            s.sync_preview_visuals(true, cx);
+            assert_board(&s.preview_board_view, &position, Some(BEST_PLAY), false, cx);
+            s.preview_card_id = Some(response);
+            s.sync_preview_visuals(true, cx);
+            assert_board(&s.preview_board_view, &position, None, false, cx);
+            assert!(s.preview_board_view.read(cx).cube_offer_pending());
+            assert_eq!(side(&s.preview_anki_view, cx), None);
+            s.preview_card_id = Some(anki);
+            s.sync_preview_visuals(false, cx);
+            assert_eq!(side(&s.preview_anki_view, cx), Some(AnkiCardSide::Back));
+            assert!(!s.preview_anki_view.read(cx).is_visible());
+            s.preview_answer = None;
+            s.sync_preview_visuals(true, cx);
+            assert_eq!(side(&s.preview_anki_view, cx), Some(AnkiCardSide::Front));
+            assert!(s.preview_anki_view.read(cx).is_visible());
+        });
+
+        let board_view = cx.new(|cx| themed_board("test-timed-preview", cx));
+        let anki_face_view = cx.new(|cx| AnkiCardFaceView::new(None, cx));
+        let mut timed = TimedPreviewModalState {
+            cards: items().into(),
+            index: 0,
+            showing_answer: false,
+            running: false,
+            viewed_count: 1,
+            question_seconds: 8,
+            answer_seconds: 4,
+            current_answer: None,
+            board_view,
+            anki_face_view,
+            timer_task: None,
+            preview_task: None,
+            preview_gen: 0,
+        };
+        timed.sync_visuals(cx);
+        assert_board(&timed.board_view, &position, None, false, cx);
+        timed.showing_answer = true;
+        timed.sync_visuals(cx);
+        assert_board(&timed.board_view, &position, None, false, cx);
+        timed.current_answer = Some(saved_answer());
+        timed.sync_visuals(cx);
+        assert_board(&timed.board_view, &position, Some(BEST_PLAY), false, cx);
+        timed.index = 2;
+        timed.current_answer = None;
+        timed.sync_visuals(cx);
+        assert_eq!(side(&timed.anki_face_view, cx), Some(AnkiCardSide::Back));
+        timed.index = 1;
+        timed.showing_answer = false;
+        timed.sync_visuals(cx);
+        assert_eq!(side(&timed.anki_face_view, cx), None);
+        assert_board(&timed.board_view, &position, None, false, cx);
+        assert!(timed.board_view.read(cx).cube_offer_pending());
+    })
+    .unwrap();
 }

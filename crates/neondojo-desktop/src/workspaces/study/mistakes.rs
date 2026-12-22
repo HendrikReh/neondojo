@@ -7,13 +7,14 @@ use super::common::{
     UiCallback, UiCallback2, checker_theme_label, clamp_mistake_practice_board_width_for_viewport,
     cube_eval_to_view_data, cube_offer_radios, cube_response_radios, engine_display_name,
     game_plan_label, independent_only_checkbox, mistake_kind_label,
-    mistake_practice_modal_width_px, position_to_board_position, preview_for_notation,
-    render_match_context_strip, score_situation_label, study_board_height_px,
+    mistake_practice_modal_width_px, render_match_context_strip, score_situation_label,
+    study_board_height_px,
 };
 use super::fsrs_review::{
     ArrowComparisonTarget, StudyBoardResizeProps, render_practice_evaluation_card,
     render_study_board_splitter,
 };
+use super::question_board::{QuestionBoard, pending_answer};
 use crate::i18n::current_locale;
 use crate::keybindings::{
     CTX_STUDY_EXERCISE, CheckOrContinue, CubeDouble, CubeDrop, CubeNoDouble, CubeTake, ShowAnswer,
@@ -340,34 +341,19 @@ impl RecurringMistakesState {
     }
 
     pub fn sync_inspector_board(&self, cx: &mut App) {
-        let Some(hit) = self.active_inspector_hit() else {
+        let Some(InspectorHit { hit, .. }) = self.active_inspector_hit() else {
             return;
         };
-        let q = &hit.hit.question;
-        let bp = position_to_board_position(&q.position);
-        let notation = if self.inspector_show_best {
-            hit.hit.best.as_str()
+        let play = if self.inspector_show_best {
+            &hit.best
         } else {
-            hit.hit.played.as_str()
+            &hit.played
         };
-        let preview = if q.kind == "checker" {
-            preview_for_notation(&q.position, notation)
-        } else {
-            None
-        };
-        let mode = if preview.is_some() {
-            BoardViewMode::Arrows
-        } else {
-            BoardViewMode::Before
-        };
-        self.inspector_board_view.update(cx, |bv, cx| {
-            bv.set_players(q.players[0].clone(), q.players[1].clone(), cx);
-            bv.set_cube_offer_pending(q.kind == "cube_response", cx);
-            bv.set_show_pip_counts(true, cx);
-            bv.set_position(bp, cx);
-            bv.set_interaction(None, cx);
-            bv.set_preview(preview, mode, cx);
-        });
+        QuestionBoard {
+            play: Some(play),
+            ..QuestionBoard::mistake(&hit.question)
+        }
+        .show(&self.inspector_board_view, cx);
     }
 }
 
@@ -1582,74 +1568,37 @@ impl MistakePracticeModalState {
     }
 
     pub fn build_pending_answer(&self) -> Option<PracticeAnswer> {
-        let q = self.current()?;
-        match q.kind.as_str() {
-            "checker" => {
-                self.checker
-                    .as_ref()
-                    .filter(|c| c.is_complete())
-                    .map(|c| PracticeAnswer::Checker {
-                        steps: c.play_steps(),
-                    })
-            }
-            "cube_offer" => self
-                .selected_cube_offer
-                .map(|action| PracticeAnswer::CubeOffer { action }),
-            "cube_response" => self
-                .selected_cube_response
-                .map(|action| PracticeAnswer::CubeResponse { action }),
-            _ => None,
-        }
+        pending_answer(
+            &self.current()?.kind,
+            self.checker.as_ref(),
+            self.selected_cube_offer,
+            self.selected_cube_response,
+        )
     }
 
     pub fn sync_board(&self, cx: &mut App) {
         let Some(q) = self.current() else {
             return;
         };
-        let mut bp = position_to_board_position(&q.position);
-        let answered = self.attempt.is_some() || self.revealed.is_some();
-        let interaction = if !answered && q.kind == "checker" {
-            if let Some(ctrl) = &self.checker {
-                bp.board = ctrl.current_board();
-                bp.dice = ctrl.displayed_dice();
-                Some(ctrl.interaction_state())
-            } else {
-                None
-            }
-        } else {
-            None
+        let evaluation = self.attempt.as_ref().map(|a| &a.evaluation);
+        let revealed = self.revealed.as_ref();
+        let play = match self.arrow_target {
+            ArrowComparisonTarget::BestPlay => evaluation
+                .map(|e| e.best.as_str())
+                .or_else(|| revealed.map(|r| r.best.as_str())),
+            ArrowComparisonTarget::YourMove => evaluation
+                .map(|e| e.chosen.as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| revealed.map(|r| r.played.as_str())),
         };
-        let preview = if answered && q.kind == "checker" {
-            let notation = match self.arrow_target {
-                ArrowComparisonTarget::BestPlay => self
-                    .attempt
-                    .as_ref()
-                    .map(|a| a.evaluation.best.as_str())
-                    .or_else(|| self.revealed.as_ref().map(|r| r.best.as_str())),
-                ArrowComparisonTarget::YourMove => self
-                    .attempt
-                    .as_ref()
-                    .map(|a| a.evaluation.chosen.as_str())
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| self.revealed.as_ref().map(|r| r.played.as_str())),
-            };
-            notation.and_then(|n| preview_for_notation(&q.position, n))
-        } else {
-            None
-        };
-        let mode = if preview.is_some() {
-            self.preview_mode
-        } else {
-            BoardViewMode::Before
-        };
-        self.board_view.update(cx, |bv, cx| {
-            bv.set_players(q.players[0].clone(), q.players[1].clone(), cx);
-            bv.set_cube_offer_pending(q.kind == "cube_response", cx);
-            bv.set_show_pip_counts(true, cx);
-            bv.set_position(bp, cx);
-            bv.set_interaction(interaction, cx);
-            bv.set_preview(preview, mode, cx);
-        });
+        let answered = evaluation.is_some() || revealed.is_some();
+        QuestionBoard {
+            entry: self.checker.as_ref().filter(|_| !answered),
+            play,
+            mode: self.preview_mode,
+            ..QuestionBoard::mistake(q)
+        }
+        .show(&self.board_view, cx);
     }
 }
 

@@ -1,15 +1,14 @@
 //! Shared chart rendering helpers backed by `gpui_kit::component::plot`.
 //!
 //! Centralizes gridlines (`plot::Grid`), linear series strokes (`plot::shape::Line`),
-//! circular data markers, and tabular-numeral axis labels for `PlayerRatingTrendView`
+//! and tabular-numeral axis labels for `PlayerRatingTrendView`
 //! and `SimilarPracticeChartView`.
 
 use crate::theme::tabular_nums_features;
 use gpui_kit::{
-    App, BorderStyle, Bounds, Corners, Font, FontWeight, Hsla, Pixels, Point, SharedString,
-    TextAlign, TextRun, Window,
+    App, Bounds, Font, FontWeight, Hsla, Pixels, Point, SharedString, TextAlign, TextRun, Window,
     component::plot::{Curve, Grid, shape::Line},
-    point, px, quad, size,
+    point,
 };
 
 /// Paints horizontal grid lines across `plot_bounds` at local `y_offsets` (from top of `plot_bounds`)
@@ -46,30 +45,6 @@ pub fn paint_line_series(
         .stroke(color)
         .stroke_width(stroke_width)
         .paint(plot_bounds, window);
-}
-
-/// Paints a circular scatter/highlight marker centered at `center`.
-pub fn paint_marker_dot(
-    window: &mut Window,
-    center: Point<Pixels>,
-    radius: Pixels,
-    fill_color: Hsla,
-    stroke: Option<(Hsla, Pixels)>,
-) {
-    let d = radius * 2.0;
-    let bounds = Bounds {
-        origin: point(center.x - radius, center.y - radius),
-        size: size(d, d),
-    };
-    let (border_color, border_width) = stroke.unwrap_or((Hsla::transparent_black(), px(0.0)));
-    window.paint_quad(quad(
-        bounds,
-        Corners::all(radius),
-        fill_color,
-        border_width,
-        border_color,
-        BorderStyle::Solid,
-    ));
 }
 
 /// Paints a tabular-numeral chart axis label at `anchor` aligned by `align`.

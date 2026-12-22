@@ -11,7 +11,8 @@ use super::insight_common::{
     DualFigureDelta, FilterBarOptions, PlayerDetailEvent, PlayersPrefUpdate, RankingMode,
     StatsFilter, card_with_header, category_label, cube_kind_label, dual_figure, figure,
     figure_with_subtext, filter_bar, impact_text, info_icon_tooltip, insight_player, legend_dot,
-    note, note_advice, note_label, rate_text, score_situation_label, t, theme_label,
+    note, note_advice, note_label, rate_text, replace_databases, score_situation_label, t,
+    theme_label,
 };
 use super::summary::PlayerSelection;
 use crate::app_context::{DesktopAppContext, themed_board};
@@ -245,14 +246,7 @@ impl PlayerInsightsView {
     }
 
     pub fn set_databases(&mut self, databases: Vec<Database>, cx: &mut Context<Self>) {
-        let changed = self.databases.len() != databases.len()
-            || self
-                .databases
-                .iter()
-                .zip(&databases)
-                .any(|(a, b)| a.id != b.id || a.name != b.name);
-        if changed {
-            self.databases = databases;
+        if replace_databases(&mut self.databases, databases) {
             cx.notify();
         }
     }
@@ -1857,18 +1851,8 @@ impl PlayerInsightsView {
             .iter()
             .filter(|e| e.errors_ge_error > 0 || e.own.decisions > 0 || e.opponent.decisions > 0)
             .collect();
-        match self.ranking_mode {
-            RankingMode::Absolute | RankingMode::Rate => {
-                entries.sort_by(|a, b| b.own.loss.total_cmp(&a.own.loss));
-            }
-            RankingMode::Impact => {
-                entries.sort_by(|a, b| {
-                    b.impact
-                        .unwrap_or(f64::MIN)
-                        .total_cmp(&a.impact.unwrap_or(f64::MIN))
-                });
-            }
-        }
+        self.ranking_mode
+            .sort_errors(&mut entries, |e| (e.own.loss, e.impact));
 
         let has_compare = self.compare.is_some();
         let cmp_label: String = self
@@ -2000,18 +1984,8 @@ impl PlayerInsightsView {
             .iter()
             .filter(|entry| entry.errors_ge_error > 0 || entry.own.decisions > 0)
             .collect();
-        match self.ranking_mode {
-            RankingMode::Absolute | RankingMode::Rate => {
-                notes.sort_by(|a, b| b.own.loss.total_cmp(&a.own.loss));
-            }
-            RankingMode::Impact => {
-                notes.sort_by(|a, b| {
-                    b.impact
-                        .unwrap_or(f64::MIN)
-                        .total_cmp(&a.impact.unwrap_or(f64::MIN))
-                });
-            }
-        }
+        self.ranking_mode
+            .sort_errors(&mut notes, |e| (e.own.loss, e.impact));
 
         let has_compare = self.compare.is_some();
         let cmp_label: String = self

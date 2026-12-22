@@ -15,11 +15,13 @@ use super::common::{
     ALL_GAME_PLANS, AnalysisLink, CheckerExerciseController, STUDY_BOARD_SPLITTER_WIDTH, UiAction,
     UiCallback, UiCallback2, UiCallback3, card_kind_label, clamp_study_board_width_for_viewport,
     cube_eval_to_view_data, cube_offer_radios, cube_response_radios, engine_display_name,
-    format_interval, game_plan_label, position_to_board_position, preview_for_notation,
-    rating_label, recommended_fsrs_rating, render_match_context_strip, study_board_height_px,
-    verdict_label,
+    format_interval, game_plan_label, position_to_board_position, rating_label,
+    recommended_fsrs_rating, render_match_context_strip, study_board_height_px, verdict_label,
 };
-use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
+use super::question_board::{
+    AnkiFace, QuestionBoard, pending_answer, show_anki_face, show_card_preview,
+};
+use crate::anki_webview::AnkiCardFaceView;
 use crate::i18n::{current_locale, localized_input};
 use crate::keybindings::{CTX_SPLITTER, CTX_STUDY_EXERCISE};
 use crate::review::cube_details::CubeDecisionDetailsView;
@@ -308,22 +310,12 @@ impl FsrsReviewState {
 
     /// Builds a [`PracticeAnswer`] from the user's current interactive selection, if complete.
     pub fn build_pending_answer(&self) -> Option<PracticeAnswer> {
-        let card = self.current_card()?;
-        match card.kind.as_str() {
-            "checker" => {
-                let ctrl = self.checker.as_ref()?;
-                ctrl.is_complete().then(|| PracticeAnswer::Checker {
-                    steps: ctrl.play_steps(),
-                })
-            }
-            "cube_offer" => self
-                .selected_cube_offer
-                .map(|action| PracticeAnswer::CubeOffer { action }),
-            "cube_response" => self
-                .selected_cube_response
-                .map(|action| PracticeAnswer::CubeResponse { action }),
-            _ => None,
-        }
+        pending_answer(
+            &self.current_card()?.kind,
+            self.checker.as_ref(),
+            self.selected_cube_offer,
+            self.selected_cube_response,
+        )
     }
 
     /// Resets per-card state when loading a newly fetched [`NextCard`].
@@ -421,85 +413,36 @@ impl FsrsReviewState {
     /// Synchronizes `BoardView` (interactive state or Your Move vs Best Play arrows)
     /// and the original face when selected.
     pub fn sync_visuals(&self, cx: &mut App) {
-        let Some(card) = self.current_card() else {
-            self.anki_face_view
-                .update(cx, |v, cx| v.set_request(None, cx));
-            return;
-        };
-
-        let is_revealed = self.effective_revealed().is_some();
-
-        if self.is_anki_card() {
-            let side = if is_revealed {
-                AnkiCardSide::Back
-            } else {
-                AnkiCardSide::Front
-            };
-            let req = AnkiCardFaceRequest::new(card.id, side);
-            self.anki_face_view.update(cx, |v, cx| {
-                v.set_visible(self.active, cx);
-                v.set_request(Some(req), cx);
-            });
+        let card = self.current_card();
+        let revealed = self.effective_revealed();
+        let face = card.filter(|_| self.is_anki_card()).map(|card| AnkiFace {
+            card_id: card.id,
+            answered: revealed.is_some(),
+            visible: self.active,
+        });
+        show_anki_face(&self.anki_face_view, face, cx);
+        if face.is_some() {
             return;
         }
-
-        // Non-Anki card: ensure WKWebView is torn down.
-        self.anki_face_view
-            .update(cx, |v, cx| v.set_request(None, cx));
-
-        let Some(pos) = &card.position else {
+        let Some(board) = card.and_then(QuestionBoard::card) else {
             return;
         };
-        let mut bp = position_to_board_position(pos);
-        let white = card.players[0].clone();
-        let black = card.players[1].clone();
-        let cube_pending = card.kind == "cube_response";
-
-        if !is_revealed && card.kind == "checker" {
-            if let Some(ctrl) = &self.checker {
-                bp.board = ctrl.current_board();
-                bp.dice = ctrl.displayed_dice();
-                let interaction = ctrl.interaction_state();
-                self.board_view.update(cx, |bv, cx| {
-                    bv.set_players(white, black, cx);
-                    bv.set_cube_offer_pending(false, cx);
-                    bv.set_position(bp, cx);
-                    bv.set_preview(None, BoardViewMode::Before, cx);
-                    bv.set_interaction(Some(interaction), cx);
-                });
+        let evaluation = self.active_attempt().map(|a| &a.evaluation);
+        let play = revealed.and_then(|r| match self.arrow_target {
+            ArrowComparisonTarget::YourMove => {
+                Some(evaluation.map_or(r.answer.played.as_str(), |e| e.chosen.as_str()))
             }
-        } else {
-            // Revealed or cube decision: show Your Move vs Best Play arrows for checker cards.
-            let preview = if is_revealed && card.kind == "checker" {
-                let notation = match self.arrow_target {
-                    ArrowComparisonTarget::YourMove => self
-                        .active_attempt()
-                        .map(|a| a.evaluation.chosen.as_str())
-                        .or_else(|| self.effective_revealed().map(|r| r.answer.played.as_str())),
-                    ArrowComparisonTarget::BestPlay => self.effective_revealed().and_then(|r| {
-                        review_best(
-                            &r.answer,
-                            self.active_attempt().map(|a| a.evaluation.best.as_str()),
-                        )
-                    }),
-                };
-                notation.and_then(|n| preview_for_notation(pos, n))
-            } else {
-                None
-            };
-            let mode = if preview.is_some() {
-                self.preview_mode
-            } else {
-                BoardViewMode::Before
-            };
-            self.board_view.update(cx, |bv, cx| {
-                bv.set_players(white, black, cx);
-                bv.set_cube_offer_pending(cube_pending, cx);
-                bv.set_position(bp, cx);
-                bv.set_interaction(None, cx);
-                bv.set_preview(preview, mode, cx);
-            });
+            ArrowComparisonTarget::BestPlay => {
+                review_best(&r.answer, evaluation.map(|e| e.best.as_str()))
+            }
+        });
+        QuestionBoard {
+            entry: self.checker.as_ref().filter(|_| revealed.is_none()),
+            play,
+            mode: self.preview_mode,
+            ..board
         }
+        .show(&self.board_view, cx);
     }
 }
 
@@ -1518,96 +1461,44 @@ impl PracticeRoundState {
     }
 
     pub fn build_pending_answer(&self) -> Option<PracticeAnswer> {
-        let card = self.round.as_ref()?.card.as_ref()?;
-        match card.kind.as_str() {
-            "checker" => {
-                self.checker
-                    .as_ref()
-                    .filter(|c| c.is_complete())
-                    .map(|c| PracticeAnswer::Checker {
-                        steps: c.play_steps(),
-                    })
-            }
-            "cube_offer" => self
-                .selected_cube_offer
-                .map(|action| PracticeAnswer::CubeOffer { action }),
-            "cube_response" => self
-                .selected_cube_response
-                .map(|action| PracticeAnswer::CubeResponse { action }),
-            _ => None,
-        }
+        pending_answer(
+            &self.round.as_ref()?.card.as_ref()?.kind,
+            self.checker.as_ref(),
+            self.selected_cube_offer,
+            self.selected_cube_response,
+        )
     }
 
     pub fn sync_visuals(&self, cx: &mut App) {
-        let Some(round) = &self.round else {
-            self.anki_face_view
-                .update(cx, |v, cx| v.set_request(None, cx));
-            return;
-        };
-        let Some(card) = &round.card else {
-            self.anki_face_view
-                .update(cx, |v, cx| v.set_request(None, cx));
-            return;
-        };
-        if card.kind == "anki" {
-            let side = if round.result.is_some() {
-                AnkiCardSide::Back
-            } else {
-                AnkiCardSide::Front
-            };
-            self.anki_face_view.update(cx, |v, cx| {
-                v.set_visible(true, cx);
-                v.set_request(Some(AnkiCardFaceRequest::new(card.id, side)), cx);
-            });
+        let round = self.round.as_ref();
+        let card = round.and_then(|r| r.card.as_ref());
+        let result = round.and_then(|r| r.result.as_ref());
+        let face = card.filter(|c| c.kind == "anki").map(|card| AnkiFace {
+            card_id: card.id,
+            answered: result.is_some(),
+            visible: true,
+        });
+        show_anki_face(&self.anki_face_view, face, cx);
+        if face.is_some() {
             return;
         }
-        self.anki_face_view
-            .update(cx, |v, cx| v.set_request(None, cx));
-        if let Some(pos) = &card.position {
-            let mut bp = position_to_board_position(pos);
-            let interaction = if round.result.is_none() && card.kind == "checker" {
-                if let Some(ctrl) = &self.checker {
-                    bp.board = ctrl.current_board();
-                    bp.dice = ctrl.displayed_dice();
-                    Some(ctrl.interaction_state())
-                } else {
-                    None
-                }
+        let Some(board) = card.and_then(QuestionBoard::card) else {
+            return;
+        };
+        let play = result.and_then(|r| r.evaluation.as_ref()).map(|e| {
+            if self.arrow_target == ArrowComparisonTarget::YourMove && !e.chosen.is_empty() {
+                e.chosen.as_str()
             } else {
-                None
-            };
-            let preview = if round.result.is_some() && card.kind == "checker" {
-                round.result.as_ref().and_then(|r| {
-                    let eval = r.evaluation.as_ref()?;
-                    let notation = match self.arrow_target {
-                        ArrowComparisonTarget::BestPlay => eval.best.as_str(),
-                        ArrowComparisonTarget::YourMove => {
-                            if eval.chosen.is_empty() {
-                                eval.best.as_str()
-                            } else {
-                                eval.chosen.as_str()
-                            }
-                        }
-                    };
-                    preview_for_notation(pos, notation)
-                })
-            } else {
-                None
-            };
-            let mode = if preview.is_some() {
-                self.preview_mode
-            } else {
-                BoardViewMode::Before
-            };
-            self.board_view.update(cx, |bv, cx| {
-                bv.set_players(card.players[0].clone(), card.players[1].clone(), cx);
-                bv.set_cube_offer_pending(card.kind == "cube_response", cx);
-                bv.set_show_pip_counts(true, cx);
-                bv.set_position(bp, cx);
-                bv.set_interaction(interaction, cx);
-                bv.set_preview(preview, mode, cx);
-            });
+                e.best.as_str()
+            }
+        });
+        QuestionBoard {
+            entry: self.checker.as_ref().filter(|_| result.is_none()),
+            play,
+            mode: self.preview_mode,
+            ..board
         }
+        .show(&self.board_view, cx);
     }
 }
 
@@ -2603,24 +2494,12 @@ pub struct ScoreVariantsModalState {
 
 impl ScoreVariantsModalState {
     pub fn sync_board(&self, cx: &mut App) {
-        if let Some(q) = self
+        let question = self
             .practice
             .as_ref()
-            .and_then(|p| p.questions.get(self.index))
-            && let Some(pos) = &q.card.position
-        {
-            let bp = position_to_board_position(pos);
-            let white = q.card.players[0].clone();
-            let black = q.card.players[1].clone();
-            let pending = q.card.kind == "cube_response";
-            self.board_view.update(cx, |bv, cx| {
-                bv.set_players(white, black, cx);
-                bv.set_show_pip_counts(true, cx);
-                bv.set_cube_offer_pending(pending, cx);
-                bv.set_position(bp, cx);
-                bv.set_interaction(None, cx);
-                bv.set_preview(None, BoardViewMode::Before, cx);
-            });
+            .and_then(|p| p.questions.get(self.index));
+        if let Some(board) = question.and_then(|q| QuestionBoard::card(&q.card)) {
+            board.show(&self.board_view, cx);
         }
     }
 }
@@ -2863,56 +2742,19 @@ pub struct TimedPreviewModalState {
 
 impl TimedPreviewModalState {
     pub fn sync_visuals(&self, cx: &mut App) {
-        let Some(item) = self.cards.get(self.index) else {
+        let Some(CardBrowseItem { card, .. }) = self.cards.get(self.index) else {
             return;
         };
-        if item.card.kind == "anki" {
-            let side = if self.showing_answer {
-                AnkiCardSide::Back
-            } else {
-                AnkiCardSide::Front
-            };
-            self.anki_face_view.update(cx, |v, cx| {
-                v.set_visible(true, cx);
-                v.set_request(Some(AnkiCardFaceRequest::new(item.card.id, side)), cx);
-            });
-            return;
-        }
-        self.anki_face_view
-            .update(cx, |v, cx| v.set_request(None, cx));
-        if let Some(pos) = &item.card.position {
-            let bp = position_to_board_position(pos);
-            let preview = if self.showing_answer && item.card.kind == "checker" {
-                self.current_answer
-                    .as_ref()
-                    .and_then(|a| a.solution.as_ref())
-                    .and_then(|s| {
-                        s.decision
-                            .as_ref()
-                            .map(|d| d.best.as_str())
-                            .or_else(|| s.candidates.first().map(|c| c.notation.as_str()))
-                    })
-                    .and_then(|n| preview_for_notation(pos, n))
-            } else {
-                None
-            };
-            let mode = if preview.is_some() {
-                BoardViewMode::Arrows
-            } else {
-                BoardViewMode::Before
-            };
-            self.board_view.update(cx, |bv, cx| {
-                bv.set_players(
-                    item.card.players[0].clone(),
-                    item.card.players[1].clone(),
-                    cx,
-                );
-                bv.set_show_pip_counts(true, cx);
-                bv.set_position(bp, cx);
-                bv.set_interaction(None, cx);
-                bv.set_preview(preview, mode, cx);
-            });
-        }
+        let answer = self.current_answer.as_ref();
+        show_card_preview(
+            card,
+            answer,
+            self.showing_answer,
+            &self.board_view,
+            &self.anki_face_view,
+            true,
+            cx,
+        );
     }
 }
 
