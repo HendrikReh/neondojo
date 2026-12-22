@@ -268,7 +268,7 @@
     "chooseTag": "Tag auswählen",
     "clearTags": "Tags leeren",
     "comment": "Kommentar",
-    "commentPlaceholder": "Was möchtest du dir zu dieser Entscheidung merken?",
+    "commentPlaceholder": "Was möchtest du dir merken?",
     "commentTooLong": "Ein Kommentar darf höchstens 20.000 Zeichen enthalten.",
     "confirmDeleteTag": "„{tag}“ aus der Liste löschen und aus {count, plural, one {# Eintrag} other {# Einträgen}} entfernen?",
     "copyRecoveredNotes": "Ungespeicherte Notizen kopieren",

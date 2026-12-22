@@ -268,7 +268,7 @@
     "chooseTag": "Choose a tag",
     "clearTags": "Clear tags",
     "comment": "Comment",
-    "commentPlaceholder": "What do you want to remember about this decision?",
+    "commentPlaceholder": "What do you want to remember?",
     "commentTooLong": "A comment can contain at most 20,000 characters.",
     "confirmDeleteTag": "Delete “{tag}” from the catalog and remove it from {count, plural, one {# record} other {# records}}?",
     "copyRecoveredNotes": "Copy Unsaved Notes",
