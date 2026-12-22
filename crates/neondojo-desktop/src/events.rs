@@ -229,6 +229,8 @@ pub enum WorkspaceEvent {
     AnnotationSaved {
         match_id: Uuid,
     },
+    /// Notify listeners that My player profile was set in the player database.
+    MyPlayerProfileChanged,
     /// Request a full desktop entity reset (for example after restoring a database backup).
     TriggerAppReset {
         reason: SharedString,
