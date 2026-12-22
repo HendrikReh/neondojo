@@ -1303,23 +1303,7 @@ impl DecisionSearchView {
                         view.databases = databases;
                         view.error_thresholds = thresholds;
                         view.saved_searches = saved;
-                        if !players.players.contains(&view.draft.player)
-                            && view.applied_query.is_none()
-                        {
-                            view.draft.player = if view.player_manually_chosen {
-                                String::new()
-                            } else {
-                                players.resolved_player.unwrap_or_default()
-                            };
-                        }
-                        view.player_picker.set_players(players.players);
-                        if !view.auto_search_done
-                            && !view.player_manually_chosen
-                            && !view.draft.player.is_empty()
-                        {
-                            view.auto_search_done = true;
-                            view.submit_search(cx);
-                        }
+                        view.apply_players(players.players, players.resolved_player, cx);
                     }
                     Ok(Err(err)) => {
                         view.initialized = false;
@@ -1334,6 +1318,42 @@ impl DecisionSearchView {
             });
         }));
         cx.notify();
+    }
+
+    /// Follows My player profile until the user picks a player or searches
+    /// across all players. A shown result is searched again for the new player.
+    fn apply_players(
+        &mut self,
+        players: Vec<String>,
+        resolved: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.player_manually_chosen {
+            if self.applied_query.is_none() && !players.contains(&self.draft.player) {
+                self.draft.player.clear();
+            }
+        } else if let Some(applied) = &mut self.applied_query {
+            if let Some(player) = resolved
+                && !applied.player.is_empty()
+                && applied.player != player
+            {
+                applied.player.clone_from(&player);
+                self.draft.player = player;
+                self.clear_selection(cx);
+                self.selected_key = None;
+                self.items.clear();
+                self.sync_table(cx);
+                self.page = 1;
+                self.execute_search(cx);
+            }
+        } else if resolved.is_some() || !players.contains(&self.draft.player) {
+            self.draft.player = resolved.unwrap_or_default();
+        }
+        self.player_picker.set_players(players);
+        if !self.auto_search_done && !self.player_manually_chosen && !self.draft.player.is_empty() {
+            self.auto_search_done = true;
+            self.submit_search(cx);
+        }
     }
 
     pub(super) fn batch_ids(&self) -> Vec<Uuid> {
@@ -3522,6 +3542,62 @@ mod tests {
         let query = restored.to_query(0.02, LossDirection::Desc, 1, 50).unwrap();
         assert_eq!(query.min_loss, None);
         assert_eq!(query.max_loss, Some(0.01));
+    }
+
+    #[gpui_kit::test]
+    fn player_follows_my_profile_until_one_is_picked(cx: &mut gpui_kit::TestAppContext) {
+        let (_, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| DecisionSearchView::new(window, cx))
+            })
+            .unwrap()
+        });
+        fn my_profile(
+            view: &mut DecisionSearchView,
+            name: Option<&str>,
+            cx: &mut Context<DecisionSearchView>,
+        ) {
+            let players = ["Alice", "Bob", "Carol"].map(str::to_owned).to_vec();
+            view.apply_players(players, name.map(str::to_owned), cx);
+        }
+        let applied = |view: &DecisionSearchView| {
+            view.applied_query
+                .as_ref()
+                .map(|query| query.player.clone())
+        };
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                my_profile(view, None, cx);
+                assert_eq!(applied(view), None);
+                my_profile(view, Some("Alice"), cx);
+                assert_eq!(applied(view).as_deref(), Some("Alice"));
+
+                // Filters that were not searched yet stay in the draft.
+                view.draft.kind = Some(DecisionKind::CubeResponse);
+                view.page = 3;
+                my_profile(view, Some("Bob"), cx);
+                assert_eq!(view.draft.player, "Bob");
+                assert_eq!(applied(view).as_deref(), Some("Bob"));
+                assert_eq!(view.applied_query.as_ref().unwrap().kind, None);
+                assert_eq!(view.draft.kind, Some(DecisionKind::CubeResponse));
+                assert_eq!(view.page, 1);
+
+                // A search across all players is a choice of its own.
+                view.draft.player.clear();
+                view.submit_search(cx);
+                my_profile(view, Some("Alice"), cx);
+                assert_eq!(applied(view).as_deref(), Some(""));
+
+                view.player_manually_chosen = true;
+                view.draft.player = "Carol".into();
+                view.submit_search(cx);
+                my_profile(view, Some("Alice"), cx);
+                assert_eq!(view.draft.player, "Carol");
+                assert_eq!(applied(view).as_deref(), Some("Carol"));
+            });
+        });
     }
 
     #[gpui_kit::test]

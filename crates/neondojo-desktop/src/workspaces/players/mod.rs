@@ -1495,6 +1495,7 @@ impl PlayersWorkspace {
                         }
                         ws.status_notice =
                             Some(I18n::t(locale, "virtual-player", "applyMyProfile").into());
+                        cx.emit(WorkspaceEvent::MyPlayerProfileChanged);
                         ws.load_virtuals_and_databases(cx);
                         ws.load_selected_details(cx);
                     }

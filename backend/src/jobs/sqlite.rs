@@ -313,35 +313,40 @@ pub(crate) async fn cancel(library: &Store, id: Uuid) -> Result<Option<(bool, Jo
         .await
 }
 
+/// The progress a running job keeps when it goes back to the queue: matches
+/// and rollouts resume from what they saved, everything else starts over.
+/// PostgreSQL's `least(99, NULL)` is 99, so a checker rollout without lines
+/// keeps 99.
+const REQUEUED_PROGRESS: &str = "CASE
+        WHEN kind = 'match' THEN progress
+        WHEN kind = 'rollout' THEN CASE
+            WHEN result ->> 'subject' = 'checker'
+                THEN min(99, coalesce(json_array_length(result -> 'lines') * 50, 99))
+            WHEN json_array_length(result -> 'lines') IN (3, 4) THEN 99
+            ELSE 0
+        END
+        ELSE 0
+    END";
+
 /// Requeue or fail the running jobs whose lease expired, or every running
 /// job with `all`, as PostgreSQL's `RECOVER_EXPIRED`. A lease whose token is
 /// in `owned` belongs to a live task of this process and is kept however
-/// long ago it was renewed. PostgreSQL's `least(99, NULL)` is 99, so a
-/// checker rollout without lines keeps 99.
+/// long ago it was renewed.
 fn recover_expired_in(tx: &WriteTx<'_>, all: bool, owned: &[Uuid]) -> Result<Vec<Uuid>> {
     // Repeat the partial index predicate for jobs_active_claim in both worker queries.
     let mut expired = tx
-        .prepare_cached(
+        .prepare_cached(&format!(
             "UPDATE jobs SET
                  status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END,
                  error = CASE WHEN attempts >= 3 THEN 'Worker lease expired after 3 attempts' END,
                  lease_token = NULL, lease_until = NULL,
-                 progress = CASE
-                     WHEN kind = 'match' THEN progress
-                     WHEN kind = 'rollout' THEN CASE
-                         WHEN result ->> 'subject' = 'checker'
-                             THEN min(99, coalesce(json_array_length(result -> 'lines') * 50, 99))
-                         WHEN json_array_length(result -> 'lines') IN (3, 4) THEN 99
-                         ELSE 0
-                     END
-                     ELSE 0
-                 END,
+                 progress = {REQUEUED_PROGRESS},
                  updated_at = ?1
              WHERE status IN ('queued', 'running') AND status = 'running'
                  AND (?2 OR (lease_until < ?1
                      AND coalesce(lease_token NOT IN (SELECT unhex(value) FROM json_each(?3)), 1)))
-             RETURNING id, kind, status",
-        )?
+             RETURNING id, kind, status"
+        ))?
         .query_map(params![Micros(tx.now()), all, Ids(owned)], |row| {
             Ok((
                 row.get::<_, Id>(0)?.0,
@@ -428,22 +433,15 @@ pub(crate) async fn release_leases(
             for (id, token) in claims {
                 let kind: Option<String> = tx
                     .query_row(
-                        "UPDATE jobs SET status = 'queued', error = NULL,
-                             attempts = max(attempts - 1, 0), lease_token = NULL,
-                             lease_until = NULL,
-                             progress = CASE
-                                 WHEN kind = 'match' THEN progress
-                                 WHEN kind = 'rollout' THEN CASE
-                                     WHEN result ->> 'subject' = 'checker'
-                                         THEN min(99, coalesce(json_array_length(result -> 'lines') * 50, 99))
-                                     WHEN json_array_length(result -> 'lines') IN (3, 4) THEN 99
-                                     ELSE 0
-                                 END
-                                 ELSE 0
-                             END,
-                             updated_at = ?3
-                         WHERE id = ?1 AND lease_token = ?2 AND status = 'running'
-                         RETURNING kind",
+                        &format!(
+                            "UPDATE jobs SET status = 'queued', error = NULL,
+                                 attempts = max(attempts - 1, 0), lease_token = NULL,
+                                 lease_until = NULL,
+                                 progress = {REQUEUED_PROGRESS},
+                                 updated_at = ?3
+                             WHERE id = ?1 AND lease_token = ?2 AND status = 'running'
+                             RETURNING kind"
+                        ),
                         params![Id(id), Id(token), Micros(tx.now())],
                         |row| row.get(0),
                     )

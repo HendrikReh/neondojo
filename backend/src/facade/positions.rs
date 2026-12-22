@@ -7,9 +7,9 @@ use crate::{
     model::Position,
     position_bookmarks::{self, PositionBookmark},
     position_browser::{
-        self, CreateDecisionSearch, CreatePositionFilter, PositionAnalysisReadiness,
-        PositionBrowserPage, PositionFilterDefinition, SavedDecisionSearch, SavedPositionFilter,
-        UpdateDecisionSearch, UpdatePositionFilter,
+        self, CreateDecisionSearch, CreatePositionFilter, DecisionFilterDefinition,
+        PositionAnalysisReadiness, PositionBrowserPage, PositionFilterDefinition,
+        SavedDecisionSearch, SavedPositionFilter, UpdateDecisionSearch, UpdatePositionFilter,
     },
     position_editor::{self, PositionSetup},
     recurring_mistakes::{self, DecisionSearchPage, DecisionSearchQuery},
@@ -128,7 +128,12 @@ impl BackendFacade {
     pub fn delete_saved_search(&self, id: Uuid, expected_version: i64) -> FacadeFuture<'_, ()> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::delete_saved_filter(&self.state, id, expected_version).await
+            position_browser::delete_saved_filter::<PositionFilterDefinition>(
+                &self.state,
+                id,
+                expected_version,
+            )
+            .await
         })
     }
 
@@ -137,7 +142,7 @@ impl BackendFacade {
     pub fn list_saved_decision_searches(&self) -> FacadeFuture<'_, Vec<SavedDecisionSearch>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::list_saved_decision_searches(&self.state).await
+            position_browser::list_saved_filters(&self.state).await
         })
     }
 
@@ -147,7 +152,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, SavedDecisionSearch> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::create_saved_decision_search(&self.state, input).await
+            position_browser::create_saved_filter(&self.state, input).await
         })
     }
 
@@ -158,7 +163,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, SavedDecisionSearch> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::update_saved_decision_search(&self.state, id, input).await
+            position_browser::update_saved_filter(&self.state, id, input).await
         })
     }
 
@@ -169,7 +174,12 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, ()> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::delete_saved_decision_search(&self.state, id, expected_version).await
+            position_browser::delete_saved_filter::<DecisionFilterDefinition>(
+                &self.state,
+                id,
+                expected_version,
+            )
+            .await
         })
     }
 

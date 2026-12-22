@@ -968,3 +968,207 @@ async fn wave4_saved_library_filters_crud_and_isolation() {
 
     library.close().await;
 }
+
+/// The three kinds of saved filter share one table and the same rules and
+/// errors, whichever facade methods reach them.
+#[tokio::test]
+async fn saved_filters_of_every_kind_follow_the_same_rules() {
+    use crate::databases::{CreateLibraryFilter, LibraryFilterDefinition, UpdateLibraryFilter};
+    use crate::domain_error::{DomainError, ErrorKind};
+    use crate::position_browser::{
+        CreateDecisionSearch, CreatePositionFilter, DecisionFilterDefinition,
+        PositionFilterDefinition, UpdateDecisionSearch, UpdatePositionFilter,
+    };
+    use crate::recurring_mistakes::DecisionSearchQuery;
+    use uuid::Uuid;
+
+    fn refused<T>(result: Result<T, DomainError>) -> (ErrorKind, String) {
+        let error = result.err().expect("the change is refused");
+        (error.kind, error.body.error)
+    }
+    fn position(database_id: Option<Uuid>) -> PositionFilterDefinition {
+        PositionFilterDefinition {
+            database_id,
+            ..Default::default()
+        }
+    }
+    fn decision(database_id: Option<Uuid>) -> DecisionFilterDefinition {
+        let query = DecisionSearchQuery {
+            database_id,
+            ..Default::default()
+        };
+        DecisionFilterDefinition::from_query(query, None)
+    }
+    fn matches(database_id: Option<Uuid>) -> LibraryFilterDefinition {
+        LibraryFilterDefinition::from_query(LibraryQuery {
+            database_id,
+            ..Default::default()
+        })
+    }
+    let duplicate = (
+        ErrorKind::Conflict,
+        "A position filter with this name already exists".to_owned(),
+    );
+    let stale = |action| {
+        (
+            ErrorKind::Conflict,
+            format!("Position filter was changed; reload before {action}"),
+        )
+    };
+    let missing = (ErrorKind::NotFound, "Not found".to_owned());
+    let invalid = |message: &str| (ErrorKind::UnprocessableEntity, message.to_owned());
+
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+
+    macro_rules! check {
+        ($definition:ident, $create:ident, $update:ident, $list:ident, $save:ident, $change:ident, $delete:ident, $others:expr) => {{
+            let create = |name: &str, database| {
+                facade.$save($create {
+                    name: name.into(),
+                    definition: $definition(database),
+                })
+            };
+            let change = |id, name: &str, database, expected_version| {
+                facade.$change(
+                    id,
+                    $update {
+                        name: name.into(),
+                        definition: $definition(database),
+                        expected_version,
+                    },
+                )
+            };
+            let kind = stringify!($definition);
+            let first = create(&format!(" {kind} b "), None).await.unwrap();
+            assert_eq!(
+                (first.name.as_str(), first.version, first.database_missing),
+                (format!("{kind} b").as_str(), 1, false)
+            );
+            let second = create(&format!("{kind} A"), None).await.unwrap();
+            let listed = facade.$list().await.unwrap();
+            assert_eq!(
+                listed.iter().map(|f| f.id).collect::<Vec<_>>(),
+                [second.id, first.id]
+            );
+
+            // Names are unique without regard to case, across all kinds.
+            for name in [format!("{kind} a"), "TAKEN".to_owned()] {
+                assert_eq!(refused(create(&name, None).await), duplicate);
+                assert_eq!(refused(change(first.id, &name, None, 1).await), duplicate);
+            }
+            assert_eq!(
+                refused(create(" ", None).await),
+                invalid("Filter name must be 1–120 characters without control characters")
+            );
+
+            let gone = Some(Uuid::new_v4());
+            let no_database = invalid(
+                "The filter's database no longer exists; choose an existing database explicitly",
+            );
+            assert_eq!(refused(create("new", gone).await), no_database);
+            assert_eq!(refused(change(first.id, "new", gone, 1).await), no_database);
+
+            let changed = change(first.id, &format!("{kind} c"), None, 1)
+                .await
+                .unwrap();
+            assert_eq!((changed.id, changed.version), (first.id, 2));
+            assert_eq!(changed.created_at, first.created_at);
+            assert_eq!(
+                refused(change(first.id, "new", None, 1).await),
+                stale("saving")
+            );
+            assert_eq!(
+                refused(facade.$delete(first.id, 1).await),
+                stale("deleting")
+            );
+            let version = invalid("expected_version must be positive");
+            assert_eq!(refused(change(first.id, "new", None, 0).await), version);
+            assert_eq!(refused(facade.$delete(first.id, 0).await), version);
+
+            // Filters of another kind are as absent as unknown ones.
+            for id in $others.into_iter().chain([Uuid::new_v4()]) {
+                assert_eq!(refused(change(id, "new", None, 1).await), missing);
+                assert_eq!(refused(facade.$delete(id, 1).await), missing);
+            }
+            facade.$delete(first.id, 2).await.unwrap();
+            assert_eq!(refused(facade.$delete(first.id, 2).await), missing);
+            second.id
+        }};
+    }
+    let taken = facade
+        .save_position_search(CreatePositionFilter {
+            name: "Taken".into(),
+            definition: position(None),
+        })
+        .await
+        .unwrap();
+    let search = check!(
+        decision,
+        CreateDecisionSearch,
+        UpdateDecisionSearch,
+        list_saved_decision_searches,
+        save_decision_search,
+        update_saved_decision_search,
+        delete_saved_decision_search,
+        [taken.id]
+    );
+    let smart = check!(
+        matches,
+        CreateLibraryFilter,
+        UpdateLibraryFilter,
+        list_saved_library_filters,
+        save_library_filter,
+        update_library_filter,
+        delete_library_filter,
+        [taken.id, search]
+    );
+    facade.delete_saved_search(taken.id, 1).await.unwrap();
+    facade
+        .save_decision_search(CreateDecisionSearch {
+            name: "Taken".into(),
+            definition: decision(None),
+        })
+        .await
+        .unwrap();
+    check!(
+        position,
+        CreatePositionFilter,
+        UpdatePositionFilter,
+        list_saved_searches,
+        save_position_search,
+        update_saved_search,
+        delete_saved_search,
+        [search, smart]
+    );
+
+    // Four filters are left. The limit counts all kinds together.
+    for n in 4..200 {
+        facade
+            .save_position_search(CreatePositionFilter {
+                name: format!("Filter {n}"),
+                definition: position(None),
+            })
+            .await
+            .unwrap();
+    }
+    let full = invalid("At most 200 saved position filters are supported");
+    let name = || "One too many".to_owned();
+    let input = CreatePositionFilter {
+        name: name(),
+        definition: position(None),
+    };
+    assert_eq!(refused(facade.save_position_search(input).await), full);
+    let input = CreateDecisionSearch {
+        name: name(),
+        definition: decision(None),
+    };
+    assert_eq!(refused(facade.save_decision_search(input).await), full);
+    let input = CreateLibraryFilter {
+        name: name(),
+        definition: matches(None),
+    };
+    assert_eq!(refused(facade.save_library_filter(input).await), full);
+
+    library.close().await;
+}

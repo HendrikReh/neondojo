@@ -9,7 +9,9 @@ use crate::{
     },
     duplicate_matches::{self, DuplicateMatchPage, DuplicateMatchQuery},
     model::{ImportResponse, MatchSummary},
-    position_browser::{self, CreateLibraryFilter, SavedLibraryFilter, UpdateLibraryFilter},
+    position_browser::{
+        self, CreateLibraryFilter, LibraryFilterDefinition, SavedLibraryFilter, UpdateLibraryFilter,
+    },
 };
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -108,7 +110,7 @@ impl BackendFacade {
     pub fn list_saved_library_filters(&self) -> FacadeFuture<'_, Vec<SavedLibraryFilter>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::list_saved_library_filters(&self.state).await
+            position_browser::list_saved_filters(&self.state).await
         })
     }
 
@@ -118,7 +120,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, SavedLibraryFilter> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::create_saved_library_filter(&self.state, input).await
+            position_browser::create_saved_filter(&self.state, input).await
         })
     }
 
@@ -129,14 +131,19 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, SavedLibraryFilter> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::update_saved_library_filter(&self.state, id, input).await
+            position_browser::update_saved_filter(&self.state, id, input).await
         })
     }
 
     pub fn delete_library_filter(&self, id: Uuid, expected_version: i64) -> FacadeFuture<'_, ()> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            position_browser::delete_saved_library_filter(&self.state, id, expected_version).await
+            position_browser::delete_saved_filter::<LibraryFilterDefinition>(
+                &self.state,
+                id,
+                expected_version,
+            )
+            .await
         })
     }
 

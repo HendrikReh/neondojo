@@ -317,6 +317,7 @@ pub struct BoardView {
     cube_offer_pending: bool,
     show_pip_counts: bool,
     show_player_bars: bool,
+    min_canvas_height: f32,
     show_move_chooser: bool,
     show_both_dice_colors: bool,
     review_outline: Option<Hsla>,
@@ -349,7 +350,7 @@ impl EventEmitter<BoardEvent> for BoardView {}
 impl EventEmitter<BoardLayoutChanged> for BoardView {}
 
 impl BoardView {
-    /// Minimum canvas height, excluding the optional player bars.
+    /// Default minimum canvas height, excluding the optional player bars.
     pub const MIN_CANVAS_HEIGHT: f32 = 160.0;
 
     pub fn new(id: impl Into<ElementId>, atlas: Arc<Mutex<ThemeAtlasCache>>) -> Self {
@@ -370,6 +371,7 @@ impl BoardView {
             cube_offer_pending: false,
             show_pip_counts: true,
             show_player_bars: true,
+            min_canvas_height: Self::MIN_CANVAS_HEIGHT,
             show_move_chooser: true,
             show_both_dice_colors: false,
             review_outline: None,
@@ -525,6 +527,13 @@ impl BoardView {
             return;
         }
         self.show_pip_counts = show;
+        cx.notify();
+    }
+
+    /// Lets a thumbnail shrink the board below [`Self::MIN_CANVAS_HEIGHT`], so
+    /// that its frame shows the whole board.
+    pub fn allow_thumbnail_size(&mut self, cx: &mut Context<Self>) {
+        self.min_canvas_height = 0.0;
         cx.notify();
     }
 
@@ -1581,7 +1590,7 @@ impl Render for BoardView {
             .relative()
             .flex_1()
             .w_full()
-            .min_h(px(Self::MIN_CANVAS_HEIGHT))
+            .min_h(px(self.min_canvas_height))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_down(

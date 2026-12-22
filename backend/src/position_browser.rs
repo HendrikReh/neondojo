@@ -6,7 +6,7 @@ use crate::{
     search::literal_pattern,
 };
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
@@ -19,10 +19,7 @@ mod sqlite;
 pub(crate) use browse::explain as browse_explain;
 pub(crate) use browse::search_saved_positions;
 pub(crate) use filters::{
-    create_saved_decision_search, create_saved_filter, create_saved_library_filter,
-    delete_saved_decision_search, delete_saved_filter, delete_saved_library_filter,
-    list_saved_decision_searches, list_saved_filters, list_saved_library_filters,
-    update_saved_decision_search, update_saved_filter, update_saved_library_filter,
+    create_saved_filter, delete_saved_filter, list_saved_filters, update_saved_filter,
 };
 pub(crate) use routes::check_analysis_readiness;
 use routes::*;
@@ -113,8 +110,14 @@ impl Default for PositionFilterDefinition {
     }
 }
 
-impl PositionFilterDefinition {
-    pub(crate) fn validate(mut self) -> DomainResult<Self> {
+impl FilterDefinition for PositionFilterDefinition {
+    const SCOPE: &'static str = "positions";
+
+    fn database_id(&self) -> Option<Uuid> {
+        self.database_id
+    }
+
+    fn validate(mut self) -> DomainResult<Self> {
         if self.schema_version != 1 {
             return Err(DomainError::invalid(
                 "Unsupported position filter schema_version; expected 1",
@@ -300,30 +303,57 @@ struct TableCursor {
     anchor: Uuid,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SavedPositionFilter {
+/// A filter saved under a name in `position_filters`. `D` is its definition,
+/// one of the kinds of [`FilterDefinition`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedFilter<D> {
     pub id: Uuid,
     pub name: String,
-    pub definition: PositionFilterDefinition,
+    pub definition: D,
     pub version: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub database_missing: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CreatePositionFilter {
+pub struct CreateFilter<D> {
     pub name: String,
-    pub definition: PositionFilterDefinition,
+    pub definition: D,
 }
-#[derive(Deserialize)]
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct UpdatePositionFilter {
+pub struct UpdateFilter<D> {
     pub name: String,
-    pub definition: PositionFilterDefinition,
+    pub definition: D,
     pub expected_version: i64,
 }
+
+pub type SavedPositionFilter = SavedFilter<PositionFilterDefinition>;
+pub type CreatePositionFilter = CreateFilter<PositionFilterDefinition>;
+pub type UpdatePositionFilter = UpdateFilter<PositionFilterDefinition>;
+
+pub type SavedDecisionSearch = SavedFilter<DecisionFilterDefinition>;
+pub type CreateDecisionSearch = CreateFilter<DecisionFilterDefinition>;
+pub type UpdateDecisionSearch = UpdateFilter<DecisionFilterDefinition>;
+
+pub type SavedLibraryFilter = SavedFilter<LibraryFilterDefinition>;
+pub type CreateLibraryFilter = CreateFilter<LibraryFilterDefinition>;
+pub type UpdateLibraryFilter = UpdateFilter<LibraryFilterDefinition>;
+
+/// What a kind of saved filter adds to the rules they all share.
+pub(crate) trait FilterDefinition: Serialize + DeserializeOwned + Send + 'static {
+    /// The `scope` of the stored definition. Position filters leave it out.
+    const SCOPE: &'static str;
+
+    /// The definition as it is stored, or what is wrong with it.
+    fn validate(self) -> DomainResult<Self>;
+
+    fn database_id(&self) -> Option<Uuid>;
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeletePositionFilter {
@@ -351,19 +381,27 @@ impl DecisionFilterDefinition {
     ) -> Self {
         Self {
             schema_version: 1,
-            scope: "decisions".to_owned(),
+            scope: Self::SCOPE.to_owned(),
             query,
             period: period.filter(|p| !p.trim().is_empty() && p != "all"),
         }
     }
+}
 
-    pub(crate) fn validate(mut self) -> DomainResult<Self> {
+impl FilterDefinition for DecisionFilterDefinition {
+    const SCOPE: &'static str = "decisions";
+
+    fn database_id(&self) -> Option<Uuid> {
+        self.query.database_id
+    }
+
+    fn validate(mut self) -> DomainResult<Self> {
         if self.schema_version != 1 {
             return Err(DomainError::invalid(
                 "Unsupported decision filter schema_version; expected 1",
             ));
         }
-        if self.scope != "decisions" {
+        if self.scope != Self::SCOPE {
             return Err(DomainError::invalid(
                 "Unsupported decision filter scope; expected 'decisions'",
             ));
@@ -375,32 +413,6 @@ impl DecisionFilterDefinition {
         crate::recurring_mistakes::validate_search_query(&self.query)?;
         Ok(self)
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SavedDecisionSearch {
-    pub id: Uuid,
-    pub name: String,
-    pub definition: DecisionFilterDefinition,
-    pub version: i64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub database_missing: bool,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateDecisionSearch {
-    pub name: String,
-    pub definition: DecisionFilterDefinition,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateDecisionSearch {
-    pub name: String,
-    pub definition: DecisionFilterDefinition,
-    pub expected_version: i64,
 }
 
 /// Stored definition for a named Saved Library Filter (Smart Collection) inside
@@ -421,18 +433,26 @@ impl LibraryFilterDefinition {
         query.limit = None;
         Self {
             schema_version: 1,
-            scope: "library".to_owned(),
+            scope: Self::SCOPE.to_owned(),
             query,
         }
     }
+}
 
-    pub(crate) fn validate(mut self) -> DomainResult<Self> {
+impl FilterDefinition for LibraryFilterDefinition {
+    const SCOPE: &'static str = "library";
+
+    fn database_id(&self) -> Option<Uuid> {
+        self.query.database_id
+    }
+
+    fn validate(mut self) -> DomainResult<Self> {
         if self.schema_version != 1 {
             return Err(DomainError::invalid(
                 "Unsupported library filter schema_version; expected 1",
             ));
         }
-        if self.scope != "library" {
+        if self.scope != Self::SCOPE {
             return Err(DomainError::invalid(
                 "Unsupported library filter scope; expected 'library'",
             ));
@@ -468,32 +488,6 @@ impl LibraryFilterDefinition {
         }
         Ok(self)
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SavedLibraryFilter {
-    pub id: Uuid,
-    pub name: String,
-    pub definition: LibraryFilterDefinition,
-    pub version: i64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub database_missing: bool,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateLibraryFilter {
-    pub name: String,
-    pub definition: LibraryFilterDefinition,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateLibraryFilter {
-    pub name: String,
-    pub definition: LibraryFilterDefinition,
-    pub expected_version: i64,
 }
 
 #[derive(Debug, Serialize)]

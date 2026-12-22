@@ -178,3 +178,90 @@ async fn a_job_keeps_its_claim_while_another_write_holds_the_writer() -> anyhow:
     on_library.close().await;
     Ok(())
 }
+
+/// Matches and rollouts resume from what they saved, so a job that goes back
+/// to the queue shows that much progress, whether its worker gave it up or a
+/// new process found it.
+#[tokio::test]
+async fn a_requeued_job_shows_the_progress_it_resumes_from() -> anyhow::Result<()> {
+    use crate::{
+        jobs::sqlite,
+        sqlite_store::codec::{Id, Json, Micros},
+    };
+    use rusqlite::params;
+
+    let on_library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analysis-game1.sgf");
+    let match_id = on_library
+        .facade
+        .import_match_path(&source, None)
+        .await?
+        .r#match
+        .id;
+    let library = on_library.store().clone();
+    let rollout = |subject, lines| json!({"subject": subject, "lines": vec![0; lines]});
+    let cases = [
+        ("match", None, 40),
+        ("analysis", None, 0),
+        ("rollout", Some(rollout("checker", 0)), 0),
+        ("rollout", Some(rollout("checker", 1)), 50),
+        ("rollout", Some(rollout("checker", 2)), 99),
+        ("rollout", Some(json!({"subject": "checker"})), 99),
+        ("rollout", Some(rollout("cube", 2)), 0),
+        ("rollout", Some(rollout("cube", 3)), 99),
+        ("rollout", None, 0),
+    ];
+    for release in [true, false] {
+        for (kind, result, expected) in cases.clone() {
+            let (id, token) = (Uuid::new_v4(), Uuid::new_v4());
+            library
+                .write(move |tx| -> anyhow::Result<()> {
+                    tx.execute(
+                        "INSERT INTO jobs (id, position_uuid, match_uuid, kind, plies, status,
+                             progress, attempts, lease_token, lease_until, engine_config,
+                             engine_snapshot, source_revision, created_at, updated_at, result)
+                         VALUES (?1, iif(?3 = 'analysis', (SELECT id FROM positions
+                                 WHERE match_uuid = ?2 ORDER BY ordinal LIMIT 1), NULL),
+                             iif(?3 = 'analysis', NULL, ?2), ?3, 1, 'running', 40, 1, ?4, ?5,
+                             'test', '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\"}', 0,
+                             ?5, ?5, ?6)",
+                        params![
+                            Id(id),
+                            Id(match_id),
+                            kind,
+                            Id(token),
+                            Micros(tx.now()),
+                            result.map(Json)
+                        ],
+                    )?;
+                    Ok(())
+                })
+                .await?;
+            if release {
+                assert_eq!(
+                    sqlite::release_leases(&library, vec![(id, token)]).await?,
+                    [id]
+                );
+            } else {
+                assert_eq!(sqlite::recover_interrupted(&library).await?, 1);
+            }
+            let requeued: (String, i32) = library
+                .write(move |tx| -> anyhow::Result<_> {
+                    Ok(tx.query_row(
+                        "DELETE FROM jobs WHERE id = ?1 RETURNING status, progress",
+                        [Id(id)],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?)
+                })
+                .await?;
+            assert_eq!(
+                requeued,
+                ("queued".to_owned(), expected),
+                "{kind}, release {release}"
+            );
+        }
+    }
+    on_library.close().await;
+    Ok(())
+}

@@ -548,6 +548,7 @@ pub(super) fn suggestion_board(
         view.set_players(players[0].as_ref(), players[1].as_ref(), cx);
         view.set_show_player_bars(false, cx);
         view.set_show_pip_counts(false, cx);
+        view.allow_thumbnail_size(cx);
         view.set_position(position, cx);
         view
     })
@@ -679,12 +680,15 @@ pub fn open_move_notes_dialog(
             let cur_move = s.moves.get(s.selected_idx);
             let total = s.moves.len();
             let sel_idx = s.selected_idx;
+            // Tall enough for the board, tags and comment where the window allows it.
+            let body_height =
+                (window.viewport_size().height - px(200.0)).clamp(px(520.0), px(760.0));
 
             let move_list = div()
                 .id("move-notes-dialog-list")
                 .v_flex()
                 .w(px(210.0))
-                .max_h(px(420.0))
+                .max_h(body_height)
                 .overflow_y_scroll()
                 .gap(px(3.0))
                 .pr(px(6.0))
@@ -744,7 +748,7 @@ pub fn open_move_notes_dialog(
                     .v_flex()
                     .flex_1()
                     .min_w_0()
-                    .max_h(px(520.0))
+                    .max_h(body_height)
                     .overflow_y_scroll()
                     .gap(px(10.0))
                     .child(
@@ -808,8 +812,11 @@ pub fn open_move_notes_dialog(
                     )
                     .child(
                         div()
+                            .id("move-notes-board")
+                            .test_support()
                             .w(px(390.0))
                             .h(px(250.0))
+                            .flex_shrink_0()
                             .rounded(px(8.0))
                             .overflow_hidden()
                             .border_1()
