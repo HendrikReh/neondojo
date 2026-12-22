@@ -47,7 +47,7 @@ an analysis.
 
 Can you already see ranked moves? An imported file may include an evaluation.
 You can [read those moves now](#candidate-moves). If the right side says
-**No candidate moves recorded**, the game is open and still needs an evaluation.
+**No candidate values recorded**, the game is open and still needs an evaluation.
 
 [![White’s roll is present but the right panel has no evaluation yet](images/analysis-empty.webp)](images/analysis-empty.webp)
 
@@ -64,7 +64,7 @@ You can [read those moves now](#candidate-moves). If the right side says
 
 For just one roll, use **Checker → Candidate moves → Recalculate position**.
 For a folder of games, use [bulk analysis](library.md#bulk-actions).
-**Cancel analysis** keeps completed games. The remaining coverage may be partial.
+**Cancel** beside a running analysis keeps completed games. The remaining coverage may be partial.
 
 [How estimates work](../reference/analysis.md#analysis-time-estimates) · [Jobs and retries](../reference/analysis.md#analysis-jobs) · [Depth by engine](../reference/settings.md#ply-convention)
 
@@ -124,7 +124,7 @@ Select any row to preview another route. **Hover preview** follows the pointer.
 and **Reset preview** returns to the recording. Use **⌥↑** and **⌥↓** to
 step through the current sort order.
 
-[Work through these two rows, including the 0.253 loss](reading-results.md#one-move) · [Candidate details and grading](../reference/analysis.md#candidate-comparison-and-decision-review) · [Error colors](settings-and-extras.md#error-grades)
+[Work through these two rows, including the 0.255 loss](reading-results.md#one-move) · [Candidate details and grading](../reference/analysis.md#candidate-comparison-and-decision-review) · [Error colors](settings-and-extras.md#error-grades)
 
 ### Trying two lines
 
@@ -167,7 +167,7 @@ Black’s point 20 is White’s point 5 because each player counts in their own
 direction. On B, White owns that point and Black cannot land there.
 
 **Read the sign from Black’s side.** In this example the top reply is worth
-about +0.182 on A and −0.168 on B. The larger value favors Black.
+about +0.203 on A and −0.183 on B. The larger value favors Black.
 White gave Black a stronger reply on A. The example uses NeonGammon at
 3-ply in Explore. This calculation can use a different depth from your saved
 2-ply analysis.
@@ -186,8 +186,8 @@ The picture shows the first four rows. Scroll to see the rest.
 
 [![Two independently centered grids showing the highlighted 2–4 and 4–2 replies and Black’s average equity](images/analysis-replies.webp)](images/analysis-replies.webp)
 
-Look at the averages in the example. Black gets **+0.021** on A and
-**−0.220** on B. The best move for White still looks better when we
+Look at the averages in the example. Black gets **+0.020** on A and
+**−0.238** on B. The best move for White still looks better when we
 consider all rolls. [Why 21 rolls cover 36 possible results](#dice-equity)
 
 #### Change only the match score
@@ -321,7 +321,8 @@ A game row narrows the review to that game. **Inaccuracies** combines all four
 [error grades](settings-and-extras.md#error-grades).
 
 **PR** means performance rating. Lower means less equity lost per rated decision.
-In the lesson you can see individual losses even though the PR field is blank.
+The lesson shows 397.0 for White and 175.6 for Black. Those figures come from
+two decisions and one, so they say nothing about how well anyone plays.
 For a PR, analyze the **Entire match** with any available engine.
 **Partial coverage** means some decisions are missing. Check coverage before
 comparing totals. [Why a PR can be missing](reference-and-help.md#troubleshooting)
@@ -351,7 +352,7 @@ why both players can make a mistake even when one wins.
    The cost of the pass belongs to White. Use **Back to the checker move**
    to revisit the board.
 
-For another match, turn off **Inaccuracies only** to include good decisions.
+For another match, turn off **Inaccuracies** to include good decisions.
 Use the player, game and grade filters, **E** and **Shift+E**, **Load more**
 or **Reset filters** to work through the list.
 
@@ -362,7 +363,7 @@ outcomes as well as the raw winning chances. **Calculate winning chances**
 fills in missing probabilities on demand. **Too good to double** means
 playing on is worth more than cashing in a pass.
 
-[Why Black’s double cost 0.398 despite winning](reading-results.md#a-double-and-a-reply) · [Score and cube calculations](../reference/analysis.md#cube-context-take-point-and-move-explanations)
+[Why Black’s double cost 0.351 despite winning](reading-results.md#a-double-and-a-reply) · [Score and cube calculations](../reference/analysis.md#cube-context-take-point-and-move-explanations)
 
 ## Notes
 

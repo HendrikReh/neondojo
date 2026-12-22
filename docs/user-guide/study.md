@@ -35,7 +35,7 @@ pauses new native cards while allowing scheduled reviews to continue.
 [![The opening question with White on roll, dice 3–1, the board and the Check move control](images/study-card.webp)](images/study-card.webp)
 
 1. Read the question above the controls. Check the player, dice, match score
-   and cube. The strip says **Money** for the opening example, so there is
+   and cube. The strip says **Money game** for the opening example, so there is
    no target score.
 2. On the example card, use the 3 from point 8 and the 1 from point 6.
    Click the checkers on **8** and **6** in that order with 3 first.
@@ -165,7 +165,7 @@ one analyzed game can be enough. Treat a small sample as a source of examples.
 
 At the end compare **Practice avg loss** with **Original avg loss** for the
 same checked decisions. Lower practice loss means you gave up less value
-this time. A reveal has no score. **Add missed positions to deck** lets you
+this time. A reveal has no score. **Add … missed positions to deck** lets you
 keep the questions that still need work.
 
 [![A one-question practice round with the same original and practice loss and an option to add the missed position](images/study-recap.webp)](images/study-recap.webp)

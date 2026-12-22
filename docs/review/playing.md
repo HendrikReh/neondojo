@@ -2,7 +2,7 @@
 
 Reviewed on December 13, 2026 at `965a6e4d`. This records the findings and proposals before implementation. See [Playing](../reference/playing.md) for the updated controls.
 
-![Coach on the 4–2 turn](../user-guide/images/playing-match.webp)
+![The Playing workspace with move history, board and turn controls](../user-guide/images/playing-match.webp)
 
 ## What to preserve
 

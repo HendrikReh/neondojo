@@ -59,9 +59,9 @@ engine to play and get advice without GNUbg.
    **Pass**. Once confirmed, find your move in the history.
 
 **Example from the picture.** On 6–1, clicking point 8 uses the 6 to reach
-point 2. Clicking that checker again uses the 1 to hit on point 1. The
-asterisk in `8/1*` marks the hit. That sequence is legal. Tutor will show
-why another play is preferable here. Your own opening roll will vary.
+point 2 and hits the lone checker there. Clicking your checker again uses the 1
+to hit on point 1. Each asterisk in `8/2*/1*` marks a hit. That sequence is
+legal. Tutor will show why another play is preferable here. Your own opening roll will vary.
 
 **Prefer the keyboard?** Tab to **Choose a checker move**, press **Return**,
 choose a step with the arrow keys and press **Return** again. Repeat and
@@ -98,10 +98,11 @@ overtime, play continues and the score stays the same.
 | Detailed numbers | **Training** | Compare winning chances and the cost of each play. Use **Hint** on demand if automatic analysis is off. |
 | A test without assistance | **Competition** | Finish before reviewing. During play, the app hides hints, pip counts, error marks and performance ratings. |
 
-[![Tutor shows the cost of 8/1* with Try again and Play anyway next to the solution](images/playing-tutor.webp)](images/playing-tutor.webp)
+[![Tutor shows the cost of 8/2*/1* with Try again and Play anyway next to the solution](images/playing-tutor.webp)](images/playing-tutor.webp)
 
-In the example, look at the two green arrows. The suggested `24/18* 6/5*`
-hits two opposing checkers. Compare that with the single hit you made.
+In the example, look at the two green arrows. The suggested `24/18 24/23*`
+hits one opposing checker and gets both of your back checkers moving. Your
+move hit two and still costs 0.147. More hits do not always make a better play.
 When you retry, the learning review keeps the first attempt so you can see
 what changed.
 
