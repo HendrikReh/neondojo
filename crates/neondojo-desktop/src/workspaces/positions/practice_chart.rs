@@ -10,9 +10,7 @@
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
-use crate::ui::chart::{
-    paint_axis_label, paint_horizontal_grid, paint_line_series, paint_marker_dot,
-};
+use crate::ui::chart::{paint_axis_label, paint_horizontal_grid, paint_line_series};
 use crate::ui::choice::ChoiceGroup;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::StatefulInteractiveElement;
@@ -23,6 +21,7 @@ use gpui_kit::{
     base::StyledExt, canvas, div, point, prelude::FluentBuilder, px, quad, size,
 };
 use neondojo::similar_positions::SimilarPracticeSummary;
+use neondojo_board::paint_circle;
 use neondojo_i18n::{
     I18n, Locale, Param, format_date_medium_local, format_datetime_medium_local,
     format_datetime_medium_with_seconds, format_decimal, format_int,
@@ -737,10 +736,10 @@ fn paint_practice_chart(
         if is_active {
             let mut halo = p.accent;
             halo.a = 0.28;
-            paint_marker_dot(window, center, px(9.5), halo, Some((p.accent, px(1.5))));
+            paint_circle(window, center, px(9.5), halo, Some((p.accent, px(1.5))));
         }
         if pt.is_retry {
-            paint_marker_dot(
+            paint_circle(
                 window,
                 center,
                 px(4.5),
@@ -748,7 +747,7 @@ fn paint_practice_chart(
                 Some((p.warning_text, px(2.0))),
             );
         } else {
-            paint_marker_dot(
+            paint_circle(
                 window,
                 center,
                 px(4.5),
