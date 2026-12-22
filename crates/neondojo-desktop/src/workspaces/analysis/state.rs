@@ -5,7 +5,6 @@
 
 use crate::i18n::UiText;
 use crate::local_state::AnalysisBoardWidths;
-use gpui_kit::{App, ClickEvent, Window};
 use neondojo::{
     analysis_timing::{AnalysisRemainingTime, RemainingTimeState},
     annotations::{Annotation, AnnotationKind, AnnotationUpdate},
@@ -21,13 +20,10 @@ use neondojo::{
 use neondojo_board::default_analysis_board_width;
 use neondojo_rules::options::analysis_board_width_bounds;
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
 use uuid::Uuid;
 
-/// Shared GPUI UI callback aliases avoiding repetitive `Rc<dyn Fn(...)>` signatures.
-pub type ClickCb = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-pub type ActionCb<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
-pub type Action2Cb<A, B> = Rc<dyn Fn(A, B, &mut Window, &mut App)>;
+// Shared callback aliases under the names this workspace uses.
+pub use crate::ui::wire::{ClickCb, UiCallback as ActionCb, UiCallback2 as Action2Cb};
 
 /// Maximum tags per annotation enforced by backend (`annotations::MAX_TAGS`).
 pub const MAX_ANNOTATION_TAGS: usize = 30;
