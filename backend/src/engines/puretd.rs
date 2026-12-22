@@ -560,6 +560,17 @@ fn scoring(player: i32, cube: Cube, stake: Stake) -> Result<Scoring> {
     }
 }
 
+/// A handle on `engine` with the reply filter of PureTD's 3-ply analysis. The
+/// calls that take a depth instead of a preset read the filter from the config.
+fn with_analysis_replies(engine: &Engine) -> Result<Engine> {
+    let mut config = *engine.config();
+    config.level1_filter = AnalysisPreset::Analysis2Ply.level1_filter();
+    engine
+        .with_met(Arc::clone(engine.met()))
+        .with_config(config)
+        .map_err(search_err)
+}
+
 /// Evaluate a single successor board `after` (opponent's turn) from the mover's
 /// view at `puretd_depth` (`0..=2`), in NeonDojo's equity units.
 fn evaluate_successor(
@@ -607,19 +618,13 @@ fn evaluate_successor(
             let mover_mwc = if after.is_game_over() {
                 ctx.terminal_win_mwc(after.game_result(), met)
             } else {
-                // Match the streaming search's reply filter on a shared handle.
-                // The single-board API reads its filter from the engine config.
-                let mut config = *eng.config();
-                if puretd_depth == 2 {
-                    config.level1_filter = AnalysisPreset::Analysis2Ply.level1_filter();
-                }
-                let opp_mwc = eng
-                    .with_met(Arc::clone(met))
-                    .with_config(config)
-                    .map_err(search_err)?
-                    .eval_match_pre_cube(after, ctx.flipped(), puretd_depth)
-                    .map_err(search_err)?;
-                1.0 - opp_mwc
+                let opp = ctx.flipped();
+                let opp_mwc = if puretd_depth == 2 {
+                    with_analysis_replies(eng)?.eval_match_pre_cube(after, opp, puretd_depth)
+                } else {
+                    eng.eval_match_pre_cube(after, opp, puretd_depth)
+                };
+                1.0 - opp_mwc.map_err(search_err)?
             };
             match_mwc_to_emg(mover_mwc, &ctx, met)
         }
@@ -628,15 +633,27 @@ fn evaluate_successor(
     Ok((equity, probs))
 }
 
-/// PureTD ranks match plays by depth first, then equity. A screened move
-/// retains its earlier score. Even at 4-ply, checker search caps at 3-ply.
+/// The legal plays a 3-ply search values at 3-ply. Shallower searches always
+/// value all of them at the requested depth.
+#[derive(Clone, Copy)]
+enum FullDepth {
+    /// The best plays of a shallower search. Match play returns the others
+    /// with their earlier score, money play leaves them out.
+    Screened(AnalysisPreset),
+    /// Every legal play, searched together, with the replies of
+    /// [`AnalysisPreset::Analysis2Ply`].
+    EveryPlay,
+}
+
+/// PureTD ranks match plays by depth first, then equity. Even at 4-ply,
+/// checker search caps at 3-ply.
 fn checker_plays(
     loaded: &LoadedPureTd,
     turn: &Turn,
     dice: (i32, i32),
     neondojo_plies: i32,
     cubeful: bool,
-    preset_2ply: AnalysisPreset,
+    full_depth: FullDepth,
 ) -> Result<Vec<Scored>> {
     let depth = puretd_plies(neondojo_plies)?;
     let checker_depth = depth.min(AnalysisPreset::Analysis3PlyCube.checker_max_depth());
@@ -652,21 +669,22 @@ fn checker_plays(
             } else {
                 (&loaded.prob5_cubeless, None)
             };
-            let moves = if checker_depth == 2 {
-                eng.analyze_moves_streaming(
-                    &turn.position.board,
-                    dice,
-                    cube_arg,
-                    preset_2ply,
-                    &cancel,
-                    |_| {},
-                )
-                .map_err(search_err)?
-            } else {
-                let mut sc = eng.new_scratch();
-                eng.analyze_moves(&turn.position.board, dice, cube_arg, checker_depth, &mut sc)
-                    .map_err(search_err)?
-            };
+            let board = &turn.position.board;
+            let moves = match full_depth {
+                FullDepth::Screened(preset) if checker_depth == 2 => {
+                    eng.analyze_moves_streaming(board, dice, cube_arg, preset, &cancel, |_| {})
+                }
+                FullDepth::EveryPlay if checker_depth == 2 => {
+                    let eng = with_analysis_replies(eng)?;
+                    let mut sc = eng.new_scratch();
+                    eng.analyze_moves(board, dice, cube_arg, checker_depth, &mut sc)
+                }
+                _ => {
+                    let mut sc = eng.new_scratch();
+                    eng.analyze_moves(board, dice, cube_arg, checker_depth, &mut sc)
+                }
+            }
+            .map_err(search_err)?;
             for m in moves {
                 if !m.evaluated || !m.score.is_finite() {
                     continue;
@@ -698,20 +716,16 @@ fn checker_plays(
                 &loaded.prob5_cubeless
             };
             let met = eng.met();
-            let moves = if checker_depth == 2 {
-                eng.analyze_match_moves_streaming(
-                    &turn.position.board,
-                    dice,
-                    ctx,
-                    preset_2ply,
-                    &cancel,
-                    |_| {},
-                )
-                .map_err(search_err)?
-            } else {
-                eng.analyze_match_moves_at_depth(&turn.position.board, dice, ctx, checker_depth)
-                    .map_err(search_err)?
-            };
+            let board = &turn.position.board;
+            let moves = match full_depth {
+                FullDepth::Screened(preset) if checker_depth == 2 => {
+                    eng.analyze_match_moves_streaming(board, dice, ctx, preset, &cancel, |_| {})
+                }
+                FullDepth::EveryPlay if checker_depth == 2 => with_analysis_replies(eng)?
+                    .analyze_match_moves_at_depth(board, dice, ctx, checker_depth),
+                _ => eng.analyze_match_moves_at_depth(board, dice, ctx, checker_depth),
+            }
+            .map_err(search_err)?;
             for m in moves {
                 let text = play_notation(&turn.absolute, turn.player, &m.play);
                 let probs = match m.probs5 {
@@ -905,14 +919,14 @@ fn cube_choice(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Resul
     }
 }
 
-/// Match review and practice grade one board. Live feedback compares every
-/// legal board, so it needs all of them at the requested checker depth.
+/// The best plays with the play that leads to `after` among them, valued at the
+/// requested checker depth, for match review and practice.
 fn graded_plays(
     loaded: &LoadedPureTd,
     turn: &Turn,
     neondojo_plies: i32,
     cubeful: bool,
-    played: Option<[i32; 26]>,
+    after: [i32; 26],
 ) -> Result<Vec<Scored>> {
     let dice = turn.dice.context("Missing dice")?;
     let mut scored = checker_plays(
@@ -921,53 +935,46 @@ fn graded_plays(
         dice,
         neondojo_plies,
         cubeful,
-        AnalysisPreset::Analysis2Ply,
+        FullDepth::Screened(AnalysisPreset::Analysis2Ply),
     )?;
     let checker_neondojo_plies = neondojo_plies.min(3);
     let checker_depth = puretd_plies(checker_neondojo_plies)?;
-    let evaluate = |after: &[i32; 26]| {
-        let board = board_from_absolute(after, 1 - turn.player)?;
+    let evaluate = || {
+        let board = board_from_absolute(&after, 1 - turn.player)?;
         evaluate_successor(loaded, turn, &board, checker_depth, cubeful)
     };
-    let mut rerank = false;
-    for play in &mut scored {
-        if played.is_some_and(|after| play.after != after)
-            || play.candidate.plies == Some(checker_neondojo_plies)
-        {
-            continue;
+    match scored.iter_mut().find(|s| s.after == after) {
+        Some(played) if played.candidate.plies == Some(checker_neondojo_plies) => {
+            return Ok(scored);
         }
-        let (equity, probs) = evaluate(&play.after)?;
-        play.candidate.equity = equity;
-        play.candidate.probabilities = probs.to_vec();
-        play.candidate.plies = Some(checker_neondojo_plies);
-        rerank = true;
+        Some(played) => {
+            let (equity, probs) = evaluate()?;
+            played.candidate.equity = equity;
+            played.candidate.probabilities = probs.to_vec();
+            played.candidate.plies = Some(checker_neondojo_plies);
+        }
+        None => {
+            let notation = turn.notation_to(after)?;
+            let (equity, probs) = evaluate()?;
+            scored.push(Scored {
+                candidate: Candidate {
+                    rank: 0,
+                    path: (after != turn.absolute).then(|| notation.clone()),
+                    notation,
+                    equity,
+                    probabilities: probs.to_vec(),
+                    plies: Some(checker_neondojo_plies),
+                },
+                after,
+            });
+        }
     }
-    if let Some(after) = played
-        && !scored.iter().any(|s| s.after == after)
-    {
-        let notation = turn.notation_to(after)?;
-        let (equity, probs) = evaluate(&after)?;
-        scored.push(Scored {
-            candidate: Candidate {
-                rank: 0,
-                path: (after != turn.absolute).then(|| notation.clone()),
-                notation,
-                equity,
-                probabilities: probs.to_vec(),
-                plies: Some(checker_neondojo_plies),
-            },
-            after,
-        });
-        rerank = true;
-    }
-    if rerank {
-        scored.sort_by(|a, b| {
-            b.candidate
-                .plies
-                .cmp(&a.candidate.plies)
-                .then_with(|| b.candidate.equity.total_cmp(&a.candidate.equity))
-        });
-    }
+    scored.sort_by(|a, b| {
+        b.candidate
+            .plies
+            .cmp(&a.candidate.plies)
+            .then_with(|| b.candidate.equity.total_cmp(&a.candidate.equity))
+    });
     Ok(scored)
 }
 
@@ -1052,8 +1059,8 @@ impl Backend for PureTdSnapshot {
         plies: i32,
         cubeful: bool,
     ) -> Result<Vec<Scored>> {
-        let preset = AnalysisPreset::Analysis2Ply;
-        checker_plays(loaded, turn, dice, plies, cubeful, preset)
+        let full_depth = FullDepth::Screened(AnalysisPreset::Analysis2Ply);
+        checker_plays(loaded, turn, dice, plies, cubeful, full_depth)
     }
 
     fn plays_including(
@@ -1064,18 +1071,18 @@ impl Backend for PureTdSnapshot {
         cubeful: bool,
         after: [i32; 26],
     ) -> Result<Vec<Scored>> {
-        graded_plays(loaded, turn, plies, cubeful, Some(after))
+        graded_plays(loaded, turn, plies, cubeful, after)
     }
 
     fn legal_plays(
         &self,
         loaded: &LoadedPureTd,
         turn: &Turn,
-        _dice: (i32, i32),
+        dice: (i32, i32),
         plies: i32,
         cubeful: bool,
     ) -> Result<Vec<LegalPlay>> {
-        let plays = graded_plays(loaded, turn, plies, cubeful, None)?;
+        let plays = checker_plays(loaded, turn, dice, plies, cubeful, FullDepth::EveryPlay)?;
         Ok(plays.into_iter().map(LegalPlay::from).collect())
     }
 
@@ -1096,8 +1103,8 @@ impl Backend for PureTdSnapshot {
         plies: i32,
         cubeful: bool,
     ) -> Result<Option<[i32; 26]>> {
-        let preset = AnalysisPreset::Play2Ply;
-        let plays = checker_plays(loaded, turn, dice, plies, cubeful, preset)?;
+        let full_depth = FullDepth::Screened(AnalysisPreset::Play2Ply);
+        let plays = checker_plays(loaded, turn, dice, plies, cubeful, full_depth)?;
         Ok(plays
             .first()
             .filter(|best| best.candidate.path.is_some())
@@ -1118,8 +1125,8 @@ impl Backend for PureTdSnapshot {
         let Some(dice) = turn.dice else {
             return before_roll(loaded, turn, plies, cubeful);
         };
-        let preset = AnalysisPreset::Play2Ply;
-        let plays = checker_plays(loaded, turn, dice, plies, cubeful, preset)?;
+        let full_depth = FullDepth::Screened(AnalysisPreset::Play2Ply);
+        let plays = checker_plays(loaded, turn, dice, plies, cubeful, full_depth)?;
         Ok(plays[0].candidate.equity)
     }
 
@@ -1631,7 +1638,8 @@ mod tests {
         let mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [3, 1]);
         let turn = Turn::decode(&pid, &mid).unwrap();
         let preset = AnalysisPreset::Analysis2Ply;
-        let raw = checker_plays(&loaded, &turn, (3, 1), 3, true, preset).unwrap();
+        let screen = FullDepth::Screened(preset);
+        let raw = checker_plays(&loaded, &turn, (3, 1), 3, true, screen).unwrap();
         let screened = raw
             .iter()
             .find(|s| s.candidate.plies < Some(3))
@@ -1684,6 +1692,19 @@ mod tests {
                 .find(|m| board_to_absolute(&m.state) == choice.after)
                 .unwrap();
             assert!((choice.equity - match_mwc_to_emg(m.mwc, &ctx, eng.met())).abs() < 1e-10);
+        }
+
+        // The money search leaves out the plays it screens. Feedback has them,
+        // and values the others as the search does.
+        let mid = ids::match_id(0, [0, 0], 1, 3, false, true, 0, [3, 1]);
+        let turn = Turn::decode(&pid, &mid).unwrap();
+        let kept = checker_plays(&loaded, &turn, (3, 1), 3, true, screen).unwrap();
+        let feedback = engine.legal_plays(&pid, &mid, 3).await.unwrap();
+        assert!(kept.len() < feedback.len());
+        assert_eq!(feedback.len(), reference.len());
+        for play in kept {
+            let choice = feedback.iter().find(|c| c.after == play.after).unwrap();
+            assert!((choice.equity - play.candidate.equity).abs() < 1e-10);
         }
     }
 
