@@ -6,6 +6,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Changed
+
+- **PureTD 0.1.7.** NeonDojo builds with the PureTD 0.1.7 crates. Both 5L-Wide networks and the bearoff table are unchanged from 0.1.6, so profiles saved with 0.1.6 stay usable. The faster money search in 0.1.7 covers a cube mode that NeonDojo does not use. [PureTD](docs/reference/settings.md#puretd)
+
 ### Removed
 
 - **Retired Stage 12 research tools.** Removed the 47 Stage 12, Snake and suite scripts from `tools/neongammon/` and their 17 `tools/test_*.py` files. They built example binaries that 3.0.0 no longer has. Run them from a checkout of `v2.12.0`. [Experimental Stage 12](docs/neongammon-native.md#experimental-stage-12)
