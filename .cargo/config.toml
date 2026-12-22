@@ -1,0 +1,5 @@
+[env]
+# SQLite otherwise counts every allocation under one process-wide mutex, so
+# connections to different databases wait for each other. Nothing reads the
+# counters. https://www.sqlite.org/compile.html#recommended_compile_time_options
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

@@ -221,6 +221,20 @@ async fn an_unreleased_version_refuses_files_from_another_draft() -> Result<()> 
     Ok(())
 }
 
+/// Set in `.cargo/config.toml`. With the counters on, every allocation takes one
+/// process-wide mutex and connections to different databases block each other.
+#[test]
+fn sqlite_is_built_without_allocation_counters() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    let off: bool = db.query_row(
+        "SELECT sqlite_compileoption_used('DEFAULT_MEMSTATUS=0')",
+        [],
+        |row| row.get(0),
+    )?;
+    assert!(off, "LIBSQLITE3_FLAGS from .cargo/config.toml is missing");
+    Ok(())
+}
+
 #[tokio::test]
 async fn writer_enforces_durable_wal_settings_and_readers_are_read_only() -> Result<()> {
     let f = fixture();
