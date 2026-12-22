@@ -61,7 +61,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 ### 5. Analysis and rollouts
 
-- [ ] Run a game or match analysis with **NeonGammon**, **GNUbg**, and **PureTD**. Verify live progress, remaining-time estimates, and **Cancel analysis**.
+- [ ] Run a game or match analysis with **NeonGammon**, **GNUbg**, and **PureTD**. Verify live progress, remaining-time estimates, and **Cancel** beside the running job.
 - [ ] Switch **Displayed analysis** between imported and local results; confirm missing positions show `—` / **Not evaluated** without mixing engines.
 - [ ] Verify a dead-cube double analyzed by PureTD displays **Not evaluated** in **Cube** and **Partial** in **Match database**, with **Roll out cube decision** disabled and an explanatory tooltip.
 - [ ] Run a short checker rollout (for example 36 trials at 1-ply) and a cube rollout on `WC2014.xg`, reopen via **Saved rollouts**, and confirm trial counts and intervals display properly.

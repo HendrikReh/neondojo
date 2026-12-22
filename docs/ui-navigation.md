@@ -574,7 +574,7 @@ The global header contains the profile switcher with the active name, change mar
 
 The profile category shows the active profile and the number of changes from the saved profile at the top. The selected profile determines the comparison with the current configuration. The full saved configuration can be expanded below. Timestamps in the profile list follow the app language.
 
-**Save in profile** shows the selected target profile. **Save as new profile** sits next to it. **Profile actions** contains **Rename** and **Delete**. **Restore saved profile** applies the active profile's saved values after confirmation. In the comparison, columns keep their width and long values wrap within their cell.
+**Save in profile** shows the selected target profile. **Save as new profile** sits next to it. The pencil and bin icons **Rename** and **Delete** a profile. **Reset all changes** applies the active profile's saved values after confirmation. In the comparison, columns keep their width and long values wrap within their cell.
 
 On a profile conflict, the notice appears in the app language directly below **Active profile**, before the profile list and the save actions. There you can choose **Load server settings** or **Save local changes as a new profile**.
 

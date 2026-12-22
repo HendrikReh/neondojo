@@ -33,11 +33,11 @@ one legal way to use the dice. Read just these two rows first.
 
 | White with 3–1 | Played `13/10 6/5` | Best `8/5 6/5` |
 | --- | ---: | ---: |
-| Rank | 3 | 1 |
-| Equity | −0.019 | +0.234 |
-| Loss in the table | −0.253 | 0.000 |
-| Chance of winning this game | 49.8% | 55.4% |
-| Chance of losing a gammon or worse | 14.9% | 11.7% |
+| Rank | 2 | 1 |
+| Equity | −0.018 | +0.237 |
+| Loss in the table | −0.255 | 0.000 |
+| Chance of winning this game | 49.9% | 55.4% |
+| Chance of losing a gammon or worse | 14.4% | 11.9% |
 | Opposing rolls that can hit | 18 of 36 | 0 of 36 |
 
 These are the figures in the NeonGammon 2-ply example. Another engine or
@@ -45,8 +45,8 @@ depth can give different estimates.
 
 **Win** asks how often White would win if the game continued from that
 board. Think of 100 similar games. About 50 wins become about 55.
-The change is **55.4 − 49.8 = 5.6 percentage points** (pp). **Lose G+**
-drops by about three percentage points. G+ includes backgammons. In the
+The change is **55.4 − 49.9 = 5.5 percentage points** (pp). **Lose G+**
+drops by 2.5 percentage points. G+ includes backgammons. In the
 detailed **Probabilities** table, Gammon and Backgammon are separate parts
 of the total. Adding them to the total would count them twice.
 
@@ -57,10 +57,10 @@ can pay twice, a backgammon three times, and the cube can raise the stakes.
 So a play can win slightly less often yet be worth more.
 
 **Loss** measures the distance from the best choice. Subtract the played
-value from the best value. Here `0.234 − (−0.019) = 0.253`. The move row
-shows **−0.253** to mark a shortfall. Summaries can show its size as
-**0.253**. The cost is in equity units. It is different from the change of
-5.6 percentage points in game wins.
+value from the best value. Here `0.237 − (−0.018) = 0.255`. The move row
+shows **−0.255** to mark a shortfall. Summaries can show its size as
+**0.255**. The cost is in equity units. It is different from the change of
+5.5 percentage points in game wins.
 
 **What to take to the board.** Select **Final**. On the better board White
 has two checkers together on point 5. Black cannot land there. On the other
@@ -84,8 +84,8 @@ evaluation now belongs to **Black**. A higher number helps Black.
 
 | What you ask | A after White’s recorded move | B after White’s best move |
 | --- | ---: | ---: |
-| What is Black’s best reply worth on 4–2? | +0.182 | −0.168 |
-| What is Black’s average over all rolls? | +0.021 | −0.220 |
+| What is Black’s best reply worth on 4–2? | +0.203 | −0.183 |
+| What is Black’s average over all rolls? | +0.020 | −0.238 |
 
 The 4–2 example shows **how** Black can hit. The average checks whether
 the advantage persists across rolls. A is better for Black in both rows.
@@ -104,9 +104,9 @@ each possible roll would be if played well.
   2 out of 36, or 5.56%. A double like 6–6 appears once, or 2.78%.
   A roll with no legal play still counts. The player passes.
 - **Ø** is the average, also called the mean. Give every square equal
-  weight, so 3–1 counts twice. The pictured mean is +0.105.
+  weight, so 3–1 counts twice. The pictured mean is +0.108.
   **Δ from mean** tells you how far above or below that average a roll lies.
-  White’s +0.234 is about 0.13 higher. The app uses unrounded values, so
+  White’s +0.237 is about 0.13 higher. The app uses unrounded values, so
   the final digit may differ when you subtract what you see.
 - **Percentile** counts the share of squares at or below this value.
   If 27 of 36 are at or below it, that is the 75th percentile. It says
@@ -124,13 +124,13 @@ the player named above the table. The current cube is 1.
 
 | Choice | Value for Black | Meaning |
 | --- | ---: | --- |
-| No double | +0.019 | Keep playing at the current stakes. |
-| Double / take | −0.379 | White accepts. The cube becomes 2 and White owns it. |
+| No double | +0.018 | Keep playing at the current stakes. |
+| Double / take | −0.333 | White accepts. The cube becomes 2 and White owns it. |
 | Double / pass | +1.000 | White gives up one point. This actually happened. |
 
 **Why is a winning offer marked wrong?** White gets to choose after the
-offer. A well-played reply gives Black −0.379. Keeping the cube where it
-is gives +0.019. Black’s mistake therefore costs **0.398**. Now select
+offer. A well-played reply gives Black −0.333. Keeping the cube where it
+is gives +0.018. Black’s mistake therefore costs **0.351**. Now select
 White’s **Pass**. White gave up a favorable game. The two decisions have
 different owners. **Too good to double** describes another situation where
 playing on is worth more than collecting a pass.
@@ -211,8 +211,8 @@ estimates and check XG’s player perspective and units before comparing.
 ## One match
 
 Open [Analysis → Statistics](analysis.md#statistics) on the practice file.
-Read White’s **Checker**, **Cube** and **Total** boxes. White gave up 0.253
-on the checker move and 1.379 on the pass, for a total of 1.632 in normalized
+Read White’s **Checker**, **Cube** and **Total** boxes. White gave up 0.255
+on the checker move and 1.333 on the pass, for a total of 1.588 in normalized
 equity. The recorded result is **one point** to Black. Adding the costs of
 decisions answers a different question from counting points won.
 
@@ -224,7 +224,8 @@ Click the cube count first. Even with equal counts the pass cost much more.
 
 In the games table, **Score** is where the game started, **Result** is
 what happened, and **Moves** counts checker moves. **PR White / Black**
-and **Luck W / B** need their own calculations. **Partial coverage** warns
+needs a complete analysis. **Luck W / B** shows a dash until you choose
+**Calculate luck**. **Partial coverage** warns
 that some decisions have no evaluation. A short list of errors may simply
 reflect missing games.
 
@@ -254,11 +255,12 @@ the moves you made there.
    `Pass → Take` means the player passed and the engine preferred taking.
    The arrow does not say the player corrected the mistake.
 3. **First-attempt equity loss** totals the cost of the original choices.
-   Here the pass accounts for 1.696. Where retries are available, expand
+   Here the pass accounts for the whole 1.791. Where retries are available, expand
    **Attempts** to see how the player got to the final play. A corrected
    choice can look good in the recording while the initial try still cost value.
 4. **First-attempt PR** needs complete analysis and eligible decisions.
-   A dash here leaves the individual feedback useful. Pick the costly row,
+   Here 447.9 rests on just two decisions, one of them very costly. Without
+   enough data you see a dash. Either way, pick the costly row,
    cover the answer and explain what accepting would have changed.
 
 A saved report describes the session as reviewed. A later analysis can use
@@ -314,8 +316,9 @@ at 1-ply. The opening comparison uses only the 15 non-doubles. The regular
 [Dice equity grid](#dice-equity) can use a different depth and all 21 pairs.
 
 - **Player luck** adds your rolls. **Net luck** subtracts your opponent’s
-  luck. In the Stats example player luck is +0.348. If the opponent had
-  −0.452, the net is **+0.800**. These are equity values.
+  luck. In the Stats example player luck is −0.346 and the net is **+1.113**.
+  The opponent’s luck was therefore about −1.459. Both sides rolled below
+  average, the opponent more so. These are equity values.
 - **Per match** and **Per game** divide by those counts. **Per 100 rolls**
   helps compare selections with different lengths. **Cumulative** adds
   results in sequence. Check **Matches with luck** for missing calculations.

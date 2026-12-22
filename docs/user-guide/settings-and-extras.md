@@ -65,7 +65,7 @@ on the same sample every time. Try this before analyzing a large folder.
    You can analyze at the quicker depth and revisit a close choice later.
    Matching runs also help NeonDojo [estimate analysis time](../reference/analysis.md#analysis-time-estimates).
 
-[![The 2-ply benchmark for WC2014 with total time and average time per move in History](images/extras-benchmark.webp)](images/extras-benchmark.webp)
+[![The 2-ply and 3-ply benchmarks for WC2014 with total time and average time per move in History](images/extras-benchmark.webp)](images/extras-benchmark.webp)
 
 For the delay between your move and the bot’s response, choose **Play-turn
 latency** and **Measure play-turn latency**. This times eleven sample turns.
@@ -241,8 +241,8 @@ each time you use **Create AI assessment**.
 Select a preset to compare its saved values with the current settings.
 In the picture, the board, display mode and interface theme have changed.
 Use **Save in profile** to update the selected preset or **Save as new profile**
-to keep both. **Restore saved profile** brings back its saved values.
-**Profile actions** includes rename and delete for inactive profiles.
+to keep both. **Reset all changes** brings back the values saved in the
+active profile. The pencil renames a profile and the bin deletes an inactive one.
 
 [![Standard compared with the current Pelagic board, Dark mode and Ocean interface](images/settings-profiles.webp)](images/settings-profiles.webp)
 

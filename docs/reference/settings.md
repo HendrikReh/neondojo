@@ -154,7 +154,7 @@ The header shows the active configuration profile and flags it **modified** when
   - **Local to this Mac (`ui-state.json`):** The dice and checker sound pair, window size limits and position, database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (`~/Library/Application Support/NeonDojo/ui-state.json`).
   - **Local to this Mac (engine installation):** GNUbg executable path, thread overrides, and simultaneous job limit.
   - **Shared across all profiles in the library:** **My player profile**.
-- **Managing profiles:** In **Settings → Profiles**, compare any profile against current settings, update with **Save in profile**, create with **Save as new profile**, restore with **Restore saved profile**, or use **Profile actions** to **Rename** or **Delete** an inactive profile. Running analyses and live matches keep the settings snapshot captured when they started.
+- **Managing profiles:** In **Settings → Profiles**, compare any profile against current settings, update with **Save in profile**, create with **Save as new profile**, restore the active profile’s saved values with **Reset all changes**, **Rename** a profile with the pencil icon, or **Delete** an inactive one with the bin icon. Running analyses and live matches keep the settings snapshot captured when they started.
 
 ---
 
