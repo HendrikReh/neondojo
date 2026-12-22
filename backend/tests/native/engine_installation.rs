@@ -8,7 +8,7 @@ async fn bundled_engines_report_release_versions() {
     let engines = facade.list_engines().await.unwrap();
     let puretd = engines.iter().find(|e| e.id == "puretd").unwrap();
     assert!(puretd.available, "PureTD failed its opening probe");
-    assert_eq!(puretd.version.as_deref(), Some("PureTD (0.1.6)"));
+    assert_eq!(puretd.version.as_deref(), Some("PureTD (0.1.7)"));
 
     let native = engines.iter().find(|e| e.id == "neongammon").unwrap();
     assert!(native.available, "NeonGammon failed its opening probe");

@@ -42,7 +42,7 @@ Building the workspace requires:
 
 - **Apple Silicon M2 or later** (`ARMv8.6-A i8mm`, macOS 14+).
 - A sibling NeonGammon checkout (`../neongammon` or `../bgsage`, or `NEONDOJO_NEONGAMMON_SRC`) at the commit pinned in [`tools/neongammon/revision`](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/revision) (`912ddcd09910e435c551923c7634f79216aeca1e`, tag `v6.0.0`). `crates/neongammon-engine/build.rs` compiles the required C++17 sources directly into the Rust binary via `cc`.
-- A sibling `../puretd` checkout at the commit pinned in [`tools/puretd/revision`](https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision) (v0.1.6) for the embedded PureTD crates.
+- A sibling `../puretd` checkout at the commit pinned in [`tools/puretd/revision`](https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision) (v0.1.7) for the embedded PureTD crates.
 - The verified `models/sl_s13_cubeful.dcfn` model extracted from the pinned NeonGammon 6.0.0 wheel (cp312 wheel SHA-256 `38d753f6d5b7b59f435d9b4ca3bb26b1a5c699622c0b6642b5322834908e4b11`) under `local-data/neongammon-6.0.0/assets/`.
 
 NeonDojo does not need a Python virtual environment, `pip`, or NumPy at runtime. Run the commands below from the repository root.
