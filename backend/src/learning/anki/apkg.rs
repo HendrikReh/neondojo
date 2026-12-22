@@ -127,9 +127,8 @@ pub(super) fn build(deck_id: Uuid, name: &str, cards: &[ExportCard]) -> anyhow::
     for (index, card) in cards.iter().enumerate() {
         let nid = numeric_id(card.signature.as_bytes(), b"note");
         let cid = numeric_id(card.signature.as_bytes(), b"card");
-        tx.execute(
-            "INSERT INTO notes VALUES(?1,?2,?3,?4,-1,?5,?6,?7,0,0,?8)",
-            params![
+        tx.prepare_cached("INSERT INTO notes VALUES(?1,?2,?3,?4,-1,?5,?6,?7,0,0,?8)")?
+            .execute(params![
                 nid,
                 card.guid,
                 MODEL_ID,
@@ -138,13 +137,10 @@ pub(super) fn build(deck_id: Uuid, name: &str, cards: &[ExportCard]) -> anyhow::
                 card.fields,
                 card.signature,
                 card.structured,
-            ],
-        )?;
+            ])?;
         // Exports intentionally contain new Anki cards; local FSRS history stays in the library.
-        tx.execute(
-            "INSERT INTO cards VALUES(?1,?2,?3,0,?4,-1,0,0,?5,0,0,0,0,0,0,0,0,'')",
-            params![cid, nid, did, timestamp, index + 1],
-        )?;
+        tx.prepare_cached("INSERT INTO cards VALUES(?1,?2,?3,0,?4,-1,0,0,?5,0,0,0,0,0,0,0,0,'')")?
+            .execute(params![cid, nid, did, timestamp, index + 1])?;
         media.insert(index.to_string(), &card.filename);
         images.push(&card.image);
     }

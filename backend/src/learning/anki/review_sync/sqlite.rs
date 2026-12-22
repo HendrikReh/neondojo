@@ -164,30 +164,31 @@ pub(super) async fn reconcile(
                 incoming,
             } = plan(&local, occupied, &matched, &remote)?;
             for (card, request, id) in reserved {
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT INTO anki_review_exports (card_id, request_id, review_id)
                      VALUES (?1, ?2, ?3)",
-                    params![Id(card), Id(request), id],
-                )?;
+                )?
+                .execute(params![Id(card), Id(request), id])?;
             }
 
             let mut added = BTreeMap::<Uuid, i64>::new();
             for (card, id, rating) in incoming {
-                if tx.execute(
-                    "INSERT INTO anki_received_reviews (card_id, review_id, rating)
-                     VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-                    params![Id(card), id, rating.as_str()],
-                )? == 1
-                {
+                let received = tx
+                    .prepare_cached(
+                        "INSERT INTO anki_received_reviews (card_id, review_id, rating)
+                         VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+                    )?
+                    .execute(params![Id(card), id, rating.as_str()])?;
+                if received == 1 {
                     *added.entry(card).or_default() += 1;
                 }
             }
             for (card, count) in &added {
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE learning_cards SET anki_review_count = anki_review_count + ?2
                      WHERE id = ?1",
-                    params![Id(*card), count],
-                )?;
+                )?
+                .execute(params![Id(*card), count])?;
             }
             let received = added.values().sum::<i64>() as usize;
             seed_unrated(tx, &ids, &added.keys().copied().collect::<Vec<_>>())?;
@@ -220,16 +221,16 @@ fn seed_unrated(tx: &WriteTx<'_>, cards: &[Uuid], arrived: &[Uuid]) -> DomainRes
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for seed in anki_seeds(reviews)? {
-        tx.execute(
+        tx.prepare_cached(
             "UPDATE learning_cards SET stability = ?2, difficulty = ?3, last_review = ?4
              WHERE id = ?1 AND review_count = 0",
-            params![
-                Id(seed.card),
-                seed.stability,
-                seed.difficulty,
-                Micros(seed.last_review)
-            ],
-        )?;
+        )?
+        .execute(params![
+            Id(seed.card),
+            seed.stability,
+            seed.difficulty,
+            Micros(seed.last_review)
+        ])?;
     }
     Ok(())
 }

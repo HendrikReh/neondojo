@@ -238,12 +238,12 @@ fn update_card_tags(
     remove: &BTreeSet<String>,
 ) -> DomainResult<()> {
     if let Some(next) = next_tags(card, add, remove)? {
-        *card = tx.query_row(
-            "UPDATE learning_cards SET tags = ?2, tags_version = tags_version + 1 WHERE id = ?1
-             RETURNING id, tags, tags_version",
-            params![Id(card.id), Json(next)],
-            card_tags,
-        )?;
+        *card = tx
+            .prepare_cached(
+                "UPDATE learning_cards SET tags = ?2, tags_version = tags_version + 1
+                 WHERE id = ?1 RETURNING id, tags, tags_version",
+            )?
+            .query_row(params![Id(card.id), Json(next)], card_tags)?;
     }
     Ok(())
 }
@@ -270,32 +270,29 @@ pub(super) async fn write_cards(
             for (signature, (content, tags)) in unique {
                 let payload = serde_json::to_value(&content).map_err(anyhow::Error::from)?;
                 let existing: Option<(Id, Json<Value>)> = tx
-                    .query_row(
-                        "SELECT id, payload FROM learning_cards WHERE signature = ?1",
-                        [&signature],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
+                    .prepare_cached("SELECT id, payload FROM learning_cards WHERE signature = ?1")?
+                    .query_row([&signature], |row| Ok((row.get(0)?, row.get(1)?)))
                     .optional()?;
                 let (card_id, changed) = match existing {
                     None => {
                         let id = Uuid::new_v4();
-                        tx.execute(
+                        let mut insert = tx.prepare_cached(
                             "INSERT INTO learning_cards (id, signature, payload, due_at,
                                  created_at, updated_at)
                              VALUES (?1, ?2, ?3, ?4, ?4, ?4)",
-                            params![Id(id), signature, Json(&payload), now],
                         )?;
+                        insert.execute(params![Id(id), signature, Json(&payload), now])?;
                         (id, false)
                     }
                     Some((Id(id), Json(stored))) => match policy {
                         CardConflictPolicy::UpdatePayload if stored != payload => {
                             // No FSRS fields are overwritten.
-                            tx.execute(
+                            let mut update = tx.prepare_cached(
                                 "UPDATE learning_cards SET payload = ?2, version = version + 1,
                                      updated_at = ?3
                                  WHERE id = ?1",
-                                params![Id(id), Json(&payload), now],
                             )?;
+                            update.execute(params![Id(id), Json(&payload), now])?;
                             (id, true)
                         }
                         // Portable imports retain any richer local source
@@ -304,18 +301,20 @@ pub(super) async fn write_cards(
                     },
                 };
                 if !tags.is_empty() {
-                    let mut card = tx.query_row(
-                        "SELECT id, tags, tags_version FROM learning_cards WHERE id = ?1",
-                        [Id(card_id)],
-                        card_tags,
-                    )?;
+                    let mut card = tx
+                        .prepare_cached(
+                            "SELECT id, tags, tags_version FROM learning_cards WHERE id = ?1",
+                        )?
+                        .query_row([Id(card_id)], card_tags)?;
                     update_card_tags(tx, &mut card, &tags, &BTreeSet::new())?;
                 }
-                let added = tx.execute(
-                    "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2)
-                     ON CONFLICT DO NOTHING",
-                    params![Id(deck_id), Id(card_id)],
-                )? == 1;
+                let added = tx
+                    .prepare_cached(
+                        "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2)
+                         ON CONFLICT DO NOTHING",
+                    )?
+                    .execute(params![Id(deck_id), Id(card_id)])?
+                    == 1;
                 cards.insert(
                     signature,
                     CardWrite {

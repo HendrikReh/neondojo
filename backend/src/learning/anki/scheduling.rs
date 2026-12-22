@@ -319,15 +319,15 @@ pub(super) fn apply(tx: &WriteTx<'_>, package: &str) -> Result<()> {
             (false, -3 | -2) => Some(timing.next_day.timestamp_micros()),
             _ => None,
         };
-        tx.execute("INSERT INTO anki_imported_progress VALUES (?1,?2,?3,?4)
-            ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,source_id=excluded.source_id,held_until=excluded.held_until",
-            params![card,package,cid,hold])?;
+        tx.prepare_cached("INSERT INTO anki_imported_progress VALUES (?1,?2,?3,?4)
+            ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,source_id=excluded.source_id,held_until=excluded.held_until")?
+            .execute(params![card,package,cid,hold])?;
         if rated_here {
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE learning_cards SET anki_review_count=?2,version=version+1,updated_at=?3
                         WHERE id=?1 AND anki_review_count!=?2",
-                params![card, reps, Micros(tx.now())],
-            )?;
+            )?
+            .execute(params![card, reps, Micros(tx.now())])?;
             continue;
         }
         let state = if kind == 0 {
@@ -342,19 +342,19 @@ pub(super) fn apply(tx: &WriteTx<'_>, package: &str) -> Result<()> {
                 row.get(9)?,
             )?
         };
-        tx.execute(
+        tx.prepare_cached(
             "UPDATE learning_cards SET due_at=coalesce(?2,created_at),anki_review_count=?3,
             stability=?4,difficulty=?5,last_review=?6,version=version+1,updated_at=?7 WHERE id=?1",
-            params![
-                card,
-                due.map(Micros),
-                reps,
-                state.map(|s| s.0),
-                state.map(|s| s.1),
-                state.map(|s| s.2),
-                Micros(tx.now())
-            ],
-        )?;
+        )?
+        .execute(params![
+            card,
+            due.map(Micros),
+            reps,
+            state.map(|s| s.0),
+            state.map(|s| s.1),
+            state.map(|s| s.2),
+            Micros(tx.now())
+        ])?;
     }
     Ok(())
 }

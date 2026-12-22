@@ -17,7 +17,7 @@
 
 use crate::{
     engine_matches::ENGINE_DUELS_DATABASE_ID,
-    sqlite_store::codec::{Flag, Id},
+    sqlite_store::codec::{Flag, Id, Ids},
 };
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -250,18 +250,12 @@ pub(crate) fn mark_imported_analysis_rows(db: &Connection, match_ids: &[Uuid]) -
     // PostgreSQL writes the id of the transaction; any token that differs
     // from every earlier one serves.
     let revision = format!("tx:{}", Uuid::new_v4().simple());
-    let mut ids = match_ids.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
-    for id in ids {
-        db.execute(
-            "INSERT INTO imported_analysis_revisions (match_id, revision)
-             SELECT id, ?2 FROM matches WHERE id = ?1
-             ON CONFLICT (match_id) DO UPDATE SET revision = excluded.revision
-             WHERE revision <> excluded.revision",
-            params![Id(id), revision],
-        )?;
-    }
+    db.execute(
+        "INSERT INTO imported_analysis_revisions (match_id, revision)
+         SELECT id, ?2 FROM matches WHERE id IN (SELECT unhex(value) FROM json_each(?1))
+         ON CONFLICT (match_id) DO UPDATE SET revision = excluded.revision",
+        params![Ids(match_ids), revision],
+    )?;
     Ok(())
 }
 
@@ -270,26 +264,22 @@ pub(crate) fn mark_imported_analysis_rows(db: &Connection, match_ids: &[Uuid]) -
 /// Jobs that no longer exist are skipped.
 pub(crate) fn mark_native_analysis_rows(db: &Connection, job_ids: &[Uuid]) -> Result<()> {
     let revision = format!("tx:{}", Uuid::new_v4().simple());
-    let mut ids = job_ids.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
-    for id in ids {
-        db.execute(
-            "INSERT INTO native_analysis_revisions (job_id, revision)
-             SELECT id, ?2 FROM jobs WHERE id = ?1
-             ON CONFLICT (job_id) DO UPDATE SET revision = excluded.revision
-             WHERE revision <> excluded.revision",
-            params![Id(id), revision],
-        )?;
-    }
+    db.execute(
+        "INSERT INTO native_analysis_revisions (job_id, revision)
+         SELECT id, ?2 FROM jobs WHERE id IN (SELECT unhex(value) FROM json_each(?1))
+         ON CONFLICT (job_id) DO UPDATE SET revision = excluded.revision",
+        params![Ids(job_ids), revision],
+    )?;
     Ok(())
 }
 
 /// Drop the stored review hits of matches whose imported analyses changed.
 pub(crate) fn drop_review_hits(db: &Connection, match_ids: &[Uuid]) -> Result<()> {
-    for &id in match_ids {
-        db.execute("DELETE FROM review_hit_sets WHERE match_id = ?1", [Id(id)])?;
-    }
+    db.execute(
+        "DELETE FROM review_hit_sets
+         WHERE match_id IN (SELECT unhex(value) FROM json_each(?1))",
+        [Ids(match_ids)],
+    )?;
     Ok(())
 }
 
@@ -310,4 +300,75 @@ pub(crate) fn forget_decision_index_match(db: &Connection, match_id: Uuid) -> Re
         [Id(match_id)],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
+
+    #[tokio::test]
+    async fn changed_rows_get_one_new_revision_and_lose_their_review_hits() -> Result<()> {
+        let app = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        app.store()
+            .write(|tx| -> Result<()> {
+                let [a, b, other, missing] = [1, 2, 3, 4].map(Uuid::from_u128);
+                for (no, id) in [a, b, other].into_iter().enumerate() {
+                    tx.execute(
+                        "INSERT INTO matches (id, filename, format, sha256, white, black,
+                             match_length, position_count, created_at, match_no, original, sgf)
+                         VALUES (?1, '', 'sgf', ?2, 'W', 'B', 0, 0, 0, ?2, x'', '')",
+                        params![Id(id), 1000 + no as i64],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO jobs (id, kind, plies, status, created_at, updated_at,
+                             match_uuid, engine_config, engine_snapshot, source_revision)
+                         VALUES (?1, 'match', 1, 'completed', 0, 0, ?1, '', '{}', 0)",
+                        [Id(id)],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO review_hit_sets VALUES (?1, 'analysis', '', 0)",
+                        [Id(id)],
+                    )?;
+                }
+                let read = |sql: &str| -> Result<Vec<(Uuid, String)>> {
+                    Ok(tx
+                        .prepare(sql)?
+                        .query_map([], |row| Ok((row.get::<_, Id>(0)?.0, row.get(1)?)))?
+                        .collect::<rusqlite::Result<_>>()?)
+                };
+                type Mark = fn(&Connection, &[Uuid]) -> Result<()>;
+                let marks: [(Mark, _); 2] = [
+                    (
+                        mark_imported_analysis_rows,
+                        "SELECT match_id, revision FROM imported_analysis_revisions ORDER BY 1",
+                    ),
+                    (
+                        mark_native_analysis_rows,
+                        "SELECT job_id, revision FROM native_analysis_revisions ORDER BY 1",
+                    ),
+                ];
+                for (mark, rows) in marks {
+                    mark(tx, &[])?;
+                    assert!(read(rows)?.is_empty());
+                    mark(tx, &[b, missing, a, b])?;
+                    let first = read(rows)?;
+                    assert_eq!([first[0].0, first[1].0], [a, b]);
+                    assert_eq!((first.len(), &first[0].1), (2, &first[1].1));
+                    mark(tx, &[b])?;
+                    let second = read(rows)?;
+                    assert_eq!(second[0], first[0]);
+                    assert_ne!(second[1].1, first[1].1);
+                }
+                let hits = "SELECT match_id, analysis_id FROM review_hit_sets ORDER BY 1";
+                drop_review_hits(tx, &[])?;
+                assert_eq!(read(hits)?.len(), 3);
+                drop_review_hits(tx, &[b, missing, a, b])?;
+                assert_eq!(read(hits)?, [(other, "analysis".to_owned())]);
+                Ok(())
+            })
+            .await?;
+        app.close().await;
+        Ok(())
+    }
 }
