@@ -1,5 +1,6 @@
 use super::*;
 use crate::api::AppState;
+use crate::position_browser::FilterDefinition as _;
 
 pub(crate) const LIBRARY_COLUMNS: &[(&str, i32)] = &[
     ("id", 44),
