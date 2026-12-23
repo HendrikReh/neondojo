@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn anthropic_request_uses_adaptive_thinking_for_claude_5_and_legacy_temperature_for_claude_4() {
-        assert!(anthropic_uses_adaptive_thinking("claude-sonnet-5-5"));
+        assert!(anthropic_uses_adaptive_thinking("claude-sonnet-5-6"));
         assert!(anthropic_uses_adaptive_thinking("claude-opus-5-5"));
         assert!(anthropic_uses_adaptive_thinking("claude-sonnet-4-7"));
         assert!(!anthropic_uses_adaptive_thinking(
@@ -561,7 +561,7 @@ mod tests {
             "claude-3-7-sonnet-20250219"
         ));
 
-        let v5 = ProviderKind::Anthropic.body(&request("claude-sonnet-5-5", "sys", "usr"));
+        let v5 = ProviderKind::Anthropic.body(&request("claude-sonnet-5-6", "sys", "usr"));
         assert_eq!(v5["thinking"]["type"], "adaptive");
         assert_eq!(v5["output_config"]["effort"], "medium");
         assert!(v5.get("temperature").is_none());

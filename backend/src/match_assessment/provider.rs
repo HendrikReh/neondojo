@@ -18,7 +18,7 @@ pub const OMLX_BASE_URL: &str = "http://127.0.0.1:8000/v1";
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_MODEL: &str = "Qwen4-35B-A3B-4bit";
-pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-5-6";
 pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6.2-sol";
 pub const DEFAULT_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::High;
 pub const DEFAULT_ANTHROPIC_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::Medium;
@@ -192,7 +192,7 @@ impl AssessmentProvider {
     /// Process values win over dotenv layers; an unknown effort counts as unset.
     /// Resolution order:
     /// 1. `OMLX_BASE_URL` or `OMLX_API_KEY` -> local oMLX (default `http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`).
-    /// 2. `ANTHROPIC_API_KEY` -> Anthropic cloud (`https://api.anthropic.com/v1`, `claude-sonnet-5-5`, effort `medium`).
+    /// 2. `ANTHROPIC_API_KEY` -> Anthropic cloud (`https://api.anthropic.com/v1`, `claude-sonnet-5-6`, effort `medium`).
     /// 3. `OPENAI_API_KEY` -> OpenAI cloud (`https://api.openai.com/v1`, `gpt-6.2-sol`).
     /// 4. None set -> zero-config local oMLX default (`http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`).
     fn from_env_values_layers<B: AsRef<[u8]>>(
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(zero_cfg.base_url(), OMLX_BASE_URL);
         assert_eq!(zero_cfg.model(), DEFAULT_MODEL);
 
-        // Explicit ANTHROPIC_API_KEY without OMLX_* uses Claude Sonnet 5.5 (effort: medium)
+        // Explicit ANTHROPIC_API_KEY without OMLX_* uses Claude Sonnet 5.6 (effort: medium)
         let anthropic_dotenv = b"ANTHROPIC_API_KEY=sk-ant-test-123\n";
         let anthropic = AssessmentProvider::from_env_values_layers(
             None,
