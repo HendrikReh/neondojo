@@ -759,18 +759,15 @@ impl BenchmarkWorkspace {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.starting = None;
-                match res {
-                    Ok(Ok(mut created)) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(mut created) => {
                         created.extend(ws.runs.clone());
                         ws.runs = created;
                         ws.set_queue_active(true, cx);
                         ws.reload_history_only(cx);
                     }
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -802,17 +799,14 @@ impl BenchmarkWorkspace {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.starting = None;
-                match res {
-                    Ok(Ok(created)) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(created) => {
                         ws.runs.insert(0, created);
                         ws.set_queue_active(true, cx);
                         ws.reload_history_only(cx);
                     }
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -838,13 +832,10 @@ impl BenchmarkWorkspace {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.cancelling = None;
-                match res {
-                    Ok(Ok(_)) => ws.reload_history_only(cx),
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                match format_facade_task_result(locale, res) {
+                    Ok(_) => ws.reload_history_only(cx),
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -870,17 +861,14 @@ impl BenchmarkWorkspace {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.deleting = None;
-                match res {
-                    Ok(Ok(())) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(()) => {
                         ws.runs.retain(|r| r.id != id);
                         ws.confirming_delete = None;
                         ws.expanded_details.remove(&id);
                     }
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();

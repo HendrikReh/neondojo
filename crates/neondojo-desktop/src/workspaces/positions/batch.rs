@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     app_context::DesktopAppContext,
-    i18n::format_domain_error,
+    i18n::{format_domain_error, format_facade_task_result, format_task_interruption},
     ui::{
         engine_choices::{
             EnginePurpose, analysis_engine, depth_radios, engine_id, engine_radios,
@@ -63,16 +63,13 @@ pub(super) fn open(
         cx.spawn(async move |this, cx| {
             let data = task.await;
             let _ = this.update(cx, |v: &mut Batch, cx| {
-                match data {
-                    Ok(Ok((config, engines))) => {
+                match format_facade_task_result(locale, data) {
+                    Ok((config, engines)) => {
                         let defaults = config.current_configuration.analysis;
                         v.options =
                             Some((engines, analysis_engine(&defaults.engine), defaults.plies));
                     }
-                    Ok(Err(err)) => v.result = Some(format_domain_error(locale, &err)),
-                    Err(_) => {
-                        v.result = Some(I18n::t(locale, "app", "error.invalidResponse").to_owned())
-                    }
+                    Err(message) => v.result = Some(message),
                 }
                 cx.notify();
             });
@@ -187,7 +184,7 @@ impl Batch {
                     )
                     .to_owned(),
                     Ok(Err(message)) => message,
-                    Err(_) => I18n::t(locale, "app", "error.invalidResponse").to_owned(),
+                    Err(err) => format_task_interruption(locale, &err),
                 });
                 v.owner.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 cx.notify();

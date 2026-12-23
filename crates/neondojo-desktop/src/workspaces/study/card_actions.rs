@@ -88,7 +88,7 @@ impl StudyWorkspace {
     /// Applies a finished write, or shows its error above the browser.
     fn finish_card_write<T: 'static>(
         &self,
-        task: Task<Result<Result<T, DomainError>, tokio::task::JoinError>>,
+        task: Task<Result<Result<T, DomainError>, crate::tokio_bridge::TaskInterrupted>>,
         window: &mut Window,
         cx: &mut Context<Self>,
         saved: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
@@ -97,14 +97,10 @@ impl StudyWorkspace {
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
-                match res {
-                    Ok(Ok(value)) => saved(w, value, window, cx),
-                    Ok(Err(err)) => {
-                        w.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
-                    }
-                    Err(err) => {
-                        w.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                match format_facade_task_result(locale, res) {
+                    Ok(value) => saved(w, value, window, cx),
+                    Err(message) => {
+                        w.flashcards.as_mut(cx).transfer_error = Some(message);
                     }
                 }
                 cx.notify();

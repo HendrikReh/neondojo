@@ -17,7 +17,9 @@ use super::saved_dialogs::PositionDeckTransferDialog;
 use super::{PreviewSplitterState, spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
-use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+};
 use crate::local_state::{LocalUiState, PendingSimilarPractice, PracticeStore};
 use crate::review::preview_controls::{ArrowComparisonTarget, move_preview_radios};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
@@ -521,20 +523,14 @@ impl SimilarPositionsView {
             let _ = this.update(cx, |v, cx| {
                 v.paste_lookup_task = None;
                 let locale = current_locale(cx);
-                match res {
-                    Ok(Ok(page)) if after.is_none() && page.items.is_empty() => v.use_external(cx),
-                    Ok(Ok(mut page)) if after.is_none() && page.items.len() == 1 => {
+                match format_facade_task_result(locale, res) {
+                    Ok(page) if after.is_none() && page.items.is_empty() => v.use_external(cx),
+                    Ok(mut page) if after.is_none() && page.items.len() == 1 => {
                         let (pos, name) = page.items.remove(0);
                         v.set_source(pos, name, cx);
                     }
-                    Ok(Ok(page)) => v.occurrences = Some(page),
-                    Ok(Err(err)) => {
-                        v.paste_id_error = Some(format_domain_error(locale, &err).into())
-                    }
-                    Err(_) => {
-                        v.paste_id_error =
-                            Some(I18n::t(locale, "app", "error.invalidResponse").into())
-                    }
+                    Ok(page) => v.occurrences = Some(page),
+                    Err(message) => v.paste_id_error = Some(message.into()),
                 }
                 cx.notify();
             });
@@ -678,11 +674,7 @@ impl SimilarPositionsView {
             let _ = this.update(cx, |v, cx| {
                 v.loading = false;
                 let locale = current_locale(cx);
-                let result = match res {
-                    Ok(res) => res.map_err(|err| format_domain_error(locale, &err)),
-                    Err(_) => Err(I18n::t(locale, "app", "error.invalidResponse").to_string()),
-                };
-                match result {
+                match format_facade_task_result(locale, res) {
                     Ok(resp) => v.hits = resp.items,
                     Err(message) => {
                         v.hits.clear();
@@ -782,7 +774,7 @@ impl SimilarPositionsView {
     /// and shows its error, so **Retry** stays available.
     fn finish_flush(
         &mut self,
-        result: Result<(Vec<Uuid>, Option<DomainError>), tokio::task::JoinError>,
+        result: Result<(Vec<Uuid>, Option<DomainError>), crate::tokio_bridge::TaskInterrupted>,
         cx: &mut Context<Self>,
     ) {
         self.flushing_pending = false;
@@ -791,7 +783,10 @@ impl SimilarPositionsView {
                 succeeded,
                 first_error.map(|err| format_domain_error(current_locale(cx), &err)),
             ),
-            Err(err) => (Vec::new(), Some(err.to_string())),
+            Err(err) => (
+                Vec::new(),
+                Some(format_task_interruption(current_locale(cx), &err)),
+            ),
         };
         let any_saved = !succeeded.is_empty();
         for id in succeeded {
@@ -2315,16 +2310,12 @@ impl SimilarPracticeSessionView {
         &mut self,
         payload: PendingPracticeSummaryPayload,
         round_id: Uuid,
-        result: Result<Result<T, DomainError>, tokio::task::JoinError>,
+        result: Result<Result<T, DomainError>, crate::tokio_bridge::TaskInterrupted>,
         cx: &mut Context<Self>,
     ) {
         self.saving_summary = false;
         self.busy.set_busy_cx(false, cx);
-        let error = match result {
-            Ok(Ok(_)) => None,
-            Ok(Err(err)) => Some(format_domain_error(current_locale(cx), &err)),
-            Err(err) => Some(err.to_string()),
-        };
+        let error = format_facade_task_result(current_locale(cx), result).err();
         match error {
             None => {
                 self.summary_saved = true;
@@ -2761,18 +2752,6 @@ mod tests {
     use super::*;
     use gpui_kit::{WindowOptions, test::TestWindowExt};
 
-    /// The error of a background task that ended without a result.
-    fn failed_task() -> tokio::task::JoinError {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let task = tokio::spawn(std::future::pending::<()>());
-                task.abort();
-                task.await.unwrap_err()
-            })
-    }
-
     fn summary() -> PendingPracticeSummaryPayload {
         PendingPracticeSummaryPayload {
             id: Uuid::new_v4(),
@@ -2891,7 +2870,7 @@ mod tests {
             parent.update(cx, |view, cx| {
                 view.enqueue_pending_summary(summary(), cx);
                 view.flushing_pending = true;
-                view.finish_flush(Err(failed_task()), cx);
+                view.finish_flush(Err(crate::tokio_bridge::TaskInterrupted::for_test()), cx);
                 assert!(!view.flushing_pending, "Retry stays disabled");
                 assert!(view.pending_retry_error.is_some(), "the failure is hidden");
                 assert_eq!(view.pending_queue.entries.len(), 1);
@@ -2922,7 +2901,12 @@ mod tests {
                 let payload = summary();
                 view.saving_summary = true;
                 view.busy.set_busy_cx(true, cx);
-                view.finish_summary_save::<()>(payload.clone(), payload.id, Err(failed_task()), cx);
+                view.finish_summary_save::<()>(
+                    payload.clone(),
+                    payload.id,
+                    Err(crate::tokio_bridge::TaskInterrupted::for_test()),
+                    cx,
+                );
                 assert!(!view.saving_summary);
                 assert!(!view.busy.is_busy_cx(cx), "the dialog stays locked");
                 assert!(view.summary_save_error.is_some(), "the failure is hidden");

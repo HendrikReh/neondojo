@@ -2,6 +2,7 @@ use super::{
     AnalysisDetailTab, AnalysisWorkspace, CheckerCandidate, CheckerSubTab, CompareEngineSlot,
     DesktopAppContext, TokioBridge, extract_candidates,
 };
+use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
 use gpui_kit::{Context, Task, Window};
 
 #[derive(Default)]
@@ -64,6 +65,7 @@ impl AnalysisWorkspace {
         if missing.iter().all(Option::is_none) {
             return;
         }
+        let locale = current_locale(cx);
         let read = TokioBridge::read(cx, move || async move {
             let mut loaded = Vec::new();
             let mut errors = Vec::new();
@@ -92,7 +94,11 @@ impl AnalysisWorkspace {
                         loaded.push((slot, extract_candidates(&result, player, Some(slot))))
                     }
                     Ok(None) => {}
-                    Err(error) => errors.push(format!("{}: {error}", slot.label())),
+                    Err(error) => errors.push(format!(
+                        "{}: {}",
+                        slot.label(),
+                        format_domain_error(locale, &error)
+                    )),
                 }
             }
             (loaded, errors)
@@ -115,7 +121,9 @@ impl AnalysisWorkspace {
                             ws.comparison.error = Some(errors.join(" · "));
                         }
                     }
-                    Err(error) => ws.comparison.error = Some(error.to_string()),
+                    Err(error) => {
+                        ws.comparison.error = Some(format_task_interruption(locale, &error))
+                    }
                 }
                 if ws.comparison.error.is_some() {
                     ws.comparison.sources = None;

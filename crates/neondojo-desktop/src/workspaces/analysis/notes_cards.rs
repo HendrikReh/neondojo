@@ -1190,11 +1190,10 @@ fn save_move_note_from_dialog(
                         err.into()
                     })
                 }
-                Err(err) => Some(
-                    neondojo_i18n::AppError::new("annotation", "saveInterrupted")
-                        .with_diagnostic(err.to_string())
-                        .into(),
-                ),
+                Err(err) => {
+                    tracing::warn!(?err, "Saving a note was interrupted");
+                    Some(neondojo_i18n::AppError::new("annotation", "saveInterrupted").into())
+                }
             };
             let Some(st) = state_weak.upgrade() else {
                 return;

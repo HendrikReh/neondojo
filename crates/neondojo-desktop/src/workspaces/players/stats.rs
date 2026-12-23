@@ -13,7 +13,7 @@ use super::rating_trend::{
     PlayerRatingTrendView, RATING_WINDOW, RatingPointContext, RatingTrendEvent,
 };
 use super::summary::{PlayerSelection, rating_histories_by_profile};
-use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
+use crate::i18n::{current_locale, format_facade_task_result};
 use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
@@ -497,11 +497,11 @@ impl PlayerStatsView {
                     cx.notify();
                     return;
                 }
-                match result {
-                    Ok(Ok(LuckProgress {
+                match format_facade_task_result(locale, result) {
+                    Ok(LuckProgress {
                         calculated,
                         pending,
-                    })) => {
+                    }) => {
                         view.luck = LuckState::Idle;
                         if let Some(stats) = &mut view.stats {
                             stats.luck.pending = pending;
@@ -509,13 +509,9 @@ impl PlayerStatsView {
                         // Quietly patch only luck + skill_vs_luck without reloading the full page.
                         view.patch_luck_only(calculated > 0 && pending > 0, cx);
                     }
-                    Ok(Err(error)) => {
+                    Err(message) => {
                         view.luck = LuckState::Failed;
-                        view.luck_error = Some(format_domain_error(locale, &error).into());
-                    }
-                    Err(error) => {
-                        view.luck = LuckState::Failed;
-                        view.luck_error = Some(error.to_string().into());
+                        view.luck_error = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -553,11 +549,11 @@ impl PlayerStatsView {
                     Ok(Ok(luck)) => luck,
                     error => {
                         view.luck = LuckState::Failed;
-                        view.luck_error = Some(match error {
-                            Ok(Err(err)) => format_domain_error(current_locale(cx), &err).into(),
-                            Err(err) => err.to_string().into(),
-                            _ => unreachable!(),
-                        });
+                        view.luck_error =
+                            Some(match format_facade_task_result(current_locale(cx), error) {
+                                Err(message) => message.into(),
+                                _ => unreachable!(),
+                            });
                         cx.notify();
                         return;
                     }

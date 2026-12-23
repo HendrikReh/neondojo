@@ -5964,16 +5964,6 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
         })
         .unwrap()
     });
-    let failed_task = || {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let task = tokio::spawn(std::future::pending::<()>());
-                task.abort();
-                task.await.unwrap_err()
-            })
-    };
     let open = Uuid::new_v4();
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
@@ -6009,7 +5999,12 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
             true,
             false,
         ),
-        (open, Err(failed_task()), true, false),
+        (
+            open,
+            Err(crate::tokio_bridge::TaskInterrupted::for_test()),
+            true,
+            false,
+        ),
         (
             Uuid::new_v4(),
             Ok(DomainError::conflict("other match")),
@@ -6593,5 +6588,27 @@ fn move_list_follows_a_switched_analysis_without_a_render_in_between(cx: &mut Te
         let rows = ws.interleaved_rows();
         ws.history_cube_review.clear();
         assert!(std::rc::Rc::ptr_eq(&rows, &ws.interleaved_rows()));
+    });
+}
+
+#[gpui_kit::test]
+fn an_interrupted_analysis_job_call_is_explained_in_german(cx: &mut TestAppContext) {
+    let jobs = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        crate::i18n::set_locale(neondojo_i18n::Locale::De, cx);
+        crate::app_context::connect_interrupted_test_backend(cx);
+        cx.new(super::jobs::MatchAnalysisJobEntity::new)
+    });
+    cx.run_until_parked();
+    let job = Uuid::new_v4();
+    jobs.update(cx, |jobs, cx| jobs.cancel_job(job, cx));
+    cx.run_until_parked();
+    jobs.read_with(cx, |jobs, _| {
+        assert_eq!(
+            jobs.last_error.as_deref(),
+            Some("Der Vorgang wurde unterbrochen. Versuche es erneut.")
+        );
+        assert!(jobs.cancelling_jobs.is_empty());
     });
 }

@@ -26,7 +26,9 @@ use super::{
 };
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::{DecisionSearchPreset, WorkspaceEvent, open_player_by_name};
-use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+};
 use crate::local_state::LocalUiState;
 use crate::review::cube_details::format_cube_context_line;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
@@ -1297,21 +1299,17 @@ impl DecisionSearchView {
             let _ = this.update(cx, |view, cx| {
                 view.metadata_task = None;
                 let locale = current_locale(cx);
-                match result {
-                    Ok(Ok((players, databases, thresholds, saved))) => {
+                match format_facade_task_result(locale, result) {
+                    Ok((players, databases, thresholds, saved)) => {
                         view.initialized = true;
                         view.databases = databases;
                         view.error_thresholds = thresholds;
                         view.saved_searches = saved;
                         view.apply_players(players.players, players.resolved_player, cx);
                     }
-                    Ok(Err(err)) => {
+                    Err(message) => {
                         view.initialized = false;
-                        view.error = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(_) => {
-                        view.initialized = false;
-                        view.error = Some(I18n::t(locale, "app", "error.invalidResponse").into());
+                        view.error = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -1556,8 +1554,8 @@ impl DecisionSearchView {
             let _ = this.update(cx, |view, cx| {
                 view.saved_busy = false;
                 let locale = current_locale(cx);
-                match result {
-                    Ok(Ok(saved)) => {
+                match format_facade_task_result(locale, result) {
+                    Ok(saved) => {
                         view.active_saved_search_id = Some(saved.id);
                         if let Some(slot) =
                             view.saved_searches.iter_mut().find(|s| s.id == saved.id)
@@ -1575,11 +1573,8 @@ impl DecisionSearchView {
                             dismissible: true,
                         }));
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(_) => {
-                        view.error = Some(I18n::t(locale, "app", "error.invalidResponse").into());
+                    Err(message) => {
+                        view.error = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -1813,10 +1808,7 @@ impl DecisionSearchView {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
                 let locale = current_locale(cx);
-                let page = match result {
-                    Ok(result) => result.map_err(|e| format_domain_error(locale, &e).into()),
-                    Err(_) => Err(I18n::t(locale, "app", "error.invalidResponse").into()),
-                };
+                let page = format_facade_task_result(locale, result).map_err(SharedString::from);
                 view.apply_search_page(generation, page, cx);
                 cx.notify();
             });

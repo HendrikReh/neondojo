@@ -185,18 +185,14 @@ impl AnalysisWorkspace {
                     return;
                 };
                 pin.pending = None;
-                match result {
-                    Ok(Ok(evaluation)) => {
+                match format_facade_task_result(current_locale(cx), result) {
+                    Ok(evaluation) => {
                         pin.result = Some(match evaluation {
                             Evaluation::Checker(a) => PinEvaluation::Checker(a),
                             Evaluation::Rolls(d) => PinEvaluation::Rolls(d.into()),
                         });
                     }
-                    Ok(Err(err)) => {
-                        pin.failure =
-                            Some(crate::i18n::format_domain_error(current_locale(cx), &err))
-                    }
-                    Err(err) => pin.failure = Some(err.to_string()),
+                    Err(message) => pin.failure = Some(message),
                 }
                 cx.notify();
             });

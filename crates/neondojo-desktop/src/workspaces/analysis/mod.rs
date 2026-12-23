@@ -2013,15 +2013,9 @@ impl AnalysisWorkspace {
                     return false;
                 }
                 let locale = crate::i18n::current_locale(cx);
-                match result {
-                    Ok(Ok(value)) => ws.position_result = value,
-                    Ok(Err(err)) => {
-                        ws.position_error = Some(crate::i18n::format_domain_error(locale, &err))
-                    }
-                    Err(_) => {
-                        ws.position_error =
-                            Some(neondojo_i18n::I18n::t(locale, "candidate", "loadFailed").into())
-                    }
+                match format_facade_task_result(locale, result) {
+                    Ok(value) => ws.position_result = value,
+                    Err(message) => ws.position_error = Some(message),
                 }
                 ws.position_result_loading = false;
                 ws.load_visible_comparison(window, cx);
@@ -2346,7 +2340,7 @@ impl AnalysisWorkspace {
         &mut self,
         match_id: Uuid,
         notice_id: &'static str,
-        failure: Result<neondojo::domain_error::DomainError, tokio::task::JoinError>,
+        failure: Result<neondojo::domain_error::DomainError, crate::tokio_bridge::TaskInterrupted>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2642,19 +2636,13 @@ impl AnalysisWorkspace {
                     return;
                 }
                 ws.match_luck_calculating = false;
-                match res {
-                    Ok(Ok(luck)) => {
+                match format_facade_task_result(crate::i18n::current_locale(cx), res) {
+                    Ok(luck) => {
                         ws.match_luck = Some(luck);
                         ws.match_luck_error = None;
                     }
-                    Ok(Err(err)) => {
-                        ws.match_luck_error = Some(crate::i18n::format_domain_error(
-                            crate::i18n::current_locale(cx),
-                            &err,
-                        ));
-                    }
-                    Err(err) => {
-                        ws.match_luck_error = Some(err.to_string());
+                    Err(message) => {
+                        ws.match_luck_error = Some(message);
                     }
                 }
                 cx.notify();
@@ -3031,10 +3019,7 @@ impl AnalysisWorkspace {
                 .await
         });
         self.compare_stats[slot_idx].task = Some(cx.spawn(async move |this, cx| {
-            let stats = read
-                .await
-                .map_err(|err| err.to_string())
-                .and_then(|res| res.map_err(|err| crate::i18n::format_domain_error(locale, &err)));
+            let stats = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.apply_compare_statistics(match_id, slot_a, &analysis_id_check, stats);
                 cx.notify();
@@ -3079,17 +3064,12 @@ impl AnalysisWorkspace {
                 if ws.match_id != Some(match_id) || ws.observed_rolls_game_no() != game_no {
                     return;
                 }
-                match res {
-                    Ok(Ok(stats)) => {
+                match format_facade_task_result(current_locale(cx), res) {
+                    Ok(stats) => {
                         ws.observed_rolls = Some(stats);
                         ws.observed_rolls_error = None;
                     }
-                    Ok(Err(err)) => {
-                        ws.observed_rolls_error = Some(err.to_string());
-                    }
-                    Err(err) => {
-                        ws.observed_rolls_error = Some(err.to_string());
-                    }
+                    Err(message) => ws.observed_rolls_error = Some(message),
                 }
                 cx.notify();
             });
@@ -3208,10 +3188,10 @@ impl AnalysisWorkspace {
                         }
                     }
                     Err(err) => {
+                        tracing::warn!(?err, "Saving a note was interrupted");
                         if ws.current_note_target_key() == Some(key) {
                             ws.notes_validation_error = Some(
                                 neondojo_i18n::AppError::new("annotation", "saveInterrupted")
-                                    .with_diagnostic(err.to_string())
                                     .into(),
                             );
                         }
@@ -3661,7 +3641,7 @@ impl AnalysisWorkspace {
                         }
                     }
                     Ok(Err(err)) => err.into(),
-                    Err(err) => err.to_string().into(),
+                    Err(err) => UiText::from(format_task_interruption(current_locale(cx), &err)),
                 };
                 if let Some(position_id) = checker_id {
                     ws.checker_card_feedback = Some((position_id, message));

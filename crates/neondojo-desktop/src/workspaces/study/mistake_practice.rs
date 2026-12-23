@@ -450,8 +450,8 @@ impl StudyWorkspace {
                                         let res = task.await;
                                         let _ = cx.update(|window, cx| {
                                             busy_r.update(cx, |b, _| *b = false);
-                                            match res {
-                                                Ok(Ok(outcome)) => {
+                                            match format_facade_task_result(locale, res) {
+                                                Ok(outcome) => {
                                                     let _ = ws_r.update(cx, |w, cx| {
                                                         w.load_decks_and_cards(cx);
                                                         w.load_overview(cx);
@@ -475,16 +475,9 @@ impl StudyWorkspace {
                                                     });
                                                     window.close_dialog(cx);
                                                 }
-                                                Ok(Err(err)) => {
+                                                Err(message) => {
                                                     status_r.update(cx, |s, cx| {
-                                                        *s =
-                                                            Some(format_domain_error(locale, &err));
-                                                        cx.notify();
-                                                    });
-                                                }
-                                                Err(err) => {
-                                                    status_r.update(cx, |s, cx| {
-                                                        *s = Some(err.to_string());
+                                                        *s = Some(message);
                                                         cx.notify();
                                                     });
                                                 }
@@ -534,11 +527,7 @@ impl StudyWorkspace {
                 .await
         });
         self.unanalyzed_read = Some(cx.spawn(async move |this, cx| {
-            let result = match read.await {
-                Ok(Ok(items)) => Ok(items),
-                Ok(Err(err)) => Err(format_domain_error(locale, &err)),
-                Err(err) => Err(err.to_string()),
-            };
+            let result = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.mistakes
                     .update(cx, |state, _| state.finish_unanalyzed(result));

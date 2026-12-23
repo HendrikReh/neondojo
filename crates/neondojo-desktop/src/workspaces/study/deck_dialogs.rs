@@ -162,21 +162,17 @@ impl StudyWorkspace {
                     let res = read.await;
                     cx.update(|cx| {
                         st.update(cx, |s, cx| {
-                            match res {
-                                Ok(Ok(decks)) => {
+                            match format_facade_task_result(locale, res) {
+                                Ok(decks) => {
                                     s.decks = decks;
                                     s.error = None;
                                     s.notice = Some(
                                         I18n::t(locale, "deck-management", "refreshed").to_string(),
                                     );
                                 }
-                                Ok(Err(err)) => {
+                                Err(message) => {
                                     s.notice = None;
-                                    s.error = Some(format_domain_error(locale, &err));
-                                }
-                                Err(err) => {
-                                    s.notice = None;
-                                    s.error = Some(err.to_string());
+                                    s.error = Some(message);
                                 }
                             }
                             cx.notify();
@@ -624,8 +620,8 @@ impl StudyWorkspace {
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
-                match res {
-                    Ok(Ok(deck)) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(deck) => {
                         w.flashcards.as_mut(cx).show_create_deck = false;
                         w.flashcards
                             .read(cx)
@@ -636,12 +632,8 @@ impl StudyWorkspace {
                         update_local_ui_state(cx, |s| s.study.deck_id = deck.id.to_string());
                         w.load_decks_and_cards(cx);
                     }
-                    Ok(Err(err)) => {
-                        w.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
-                    }
-                    Err(err) => {
-                        w.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    Err(message) => {
+                        w.flashcards.as_mut(cx).transfer_error = Some(message);
                     }
                 }
                 cx.notify();
@@ -676,8 +668,8 @@ impl StudyWorkspace {
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
-                match res {
-                    Ok(Ok(topic)) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(topic) => {
                         w.flashcards.as_mut(cx).saved_topics.push(topic);
                         w.flashcards
                             .read(cx)
@@ -685,12 +677,8 @@ impl StudyWorkspace {
                             .clone()
                             .update(cx, |i, cx| i.set_value(String::new(), window, cx));
                     }
-                    Ok(Err(err)) => {
-                        w.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
-                    }
-                    Err(err) => {
-                        w.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    Err(message) => {
+                        w.flashcards.as_mut(cx).transfer_error = Some(message);
                     }
                 }
                 cx.notify();
@@ -740,8 +728,8 @@ impl StudyWorkspace {
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
-                match res {
-                    Ok(Ok(_)) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(_) => {
                         w.flashcards
                             .read(cx)
                             .edit_tag_input
@@ -749,12 +737,8 @@ impl StudyWorkspace {
                             .update(cx, |i, cx| i.set_value(String::new(), window, cx));
                         w.load_cards_only(cx);
                     }
-                    Ok(Err(err)) => {
-                        w.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
-                    }
-                    Err(err) => {
-                        w.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    Err(message) => {
+                        w.flashcards.as_mut(cx).transfer_error = Some(message);
                     }
                 }
                 cx.notify();
@@ -815,8 +799,8 @@ impl StudyWorkspace {
             window
                 .spawn(cx, async move |cx| {
                     let res = task.await;
-                    let _ = cx.update(|window, cx| match res {
-                        Ok(Ok(updated)) => {
+                    let _ = cx.update(|window, cx| match format_facade_task_result(locale, res) {
+                        Ok(updated) => {
                             if let Some(first) = updated.first() {
                                 ver_c.update(cx, |v, _| *v = first.tags_version);
                             }
@@ -832,15 +816,9 @@ impl StudyWorkspace {
                                 }
                             });
                         }
-                        Ok(Err(err)) => {
+                        Err(message) => {
                             status_c.update(cx, |s, cx| {
-                                *s = Some(format_domain_error(locale, &err));
-                                cx.notify();
-                            });
-                        }
-                        Err(err) => {
-                            status_c.update(cx, |s, cx| {
-                                *s = Some(err.to_string());
+                                *s = Some(message);
                                 cx.notify();
                             });
                         }

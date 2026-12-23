@@ -17,7 +17,7 @@ use super::insight_common::{
 use super::summary::PlayerSelection;
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::DecisionSearchPreset;
-use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
+use crate::i18n::{current_locale, format_facade_task_result};
 use crate::local_state::{LocalUiState, TrainingView};
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
@@ -557,19 +557,13 @@ impl PlayerInsightsView {
         self.hits_loading = true;
         cx.notify();
         self._hits_task = Some(cx.spawn(async move |this, cx| {
-            let result = task
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| {
-                    result.map_err(|error| format_domain_error(locale, &error).to_string())
-                })
-                .and_then(|values| {
-                    values
-                        .into_iter()
-                        .map(serde_json::from_value)
-                        .collect::<Result<Vec<DecisionHitRow>, _>>()
-                        .map_err(|error| error.to_string())
-                });
+            let result = format_facade_task_result(locale, task.await).and_then(|values| {
+                values
+                    .into_iter()
+                    .map(serde_json::from_value)
+                    .collect::<Result<Vec<DecisionHitRow>, _>>()
+                    .map_err(|error| error.to_string())
+            });
             let _ = this.update(cx, |view, cx| {
                 view.hits_loading = false;
                 match result {

@@ -142,7 +142,7 @@ fn german_seed_labels_respect_database_identity_and_custom_names() {
     }
 }
 
-fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
+pub(super) fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
     DatabaseMatch {
         source_revision: 0,
         analysis_id: None,

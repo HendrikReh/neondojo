@@ -1,5 +1,5 @@
 use crate::{
-    i18n::{current_locale, format_domain_error, localized_input},
+    i18n::{current_locale, localized_input},
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
     ui::{
@@ -30,7 +30,6 @@ use neondojo::{
         Annotation, AnnotationKind, AnnotationTag, AnnotationTagColor, AnnotationTagStyle,
         AnnotationUpdate,
     },
-    domain_error::ErrorKind,
     facade::BackendFacade,
 };
 use neondojo_i18n::{I18n, Param};
@@ -125,7 +124,7 @@ pub(crate) fn open_tag_manager(
             }
         })
         .detach();
-        view.load(cx);
+        view.load(window, cx);
         view
     });
     open_modal_dialog(
@@ -141,20 +140,17 @@ pub(crate) fn open_tag_manager(
 }
 
 impl TagManager {
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.busy.set_busy_cx(true, cx);
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let facade = self.facade.clone();
         let task = TokioBridge::read(
             cx,
             move || async move { facade.annotation_tag_catalog().await },
         );
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
+        self.busy
+            .run_task(task, window, cx, |view: &mut Self, result, _, _| {
                 view.loaded = true;
                 match result {
-                    Ok(Ok(entries)) => {
+                    Ok(entries) => {
                         if view
                             .selected
                             .as_ref()
@@ -164,15 +160,10 @@ impl TagManager {
                         }
                         view.entries = entries;
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(format_domain_error(current_locale(cx), &err).into())
-                    }
-                    Err(err) => view.error = Some(err.to_string().into()),
+                    Err(failure) => view.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            })
+            .detach();
     }
 
     fn select(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -238,31 +229,28 @@ impl TagManager {
                     .map(|()| CatalogResult::Recolor),
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(result)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                |view: &mut Self, result, window, cx| match result {
+                    Ok(result) => {
                         if let CatalogResult::Select(name) = result {
                             view.select(name, window, cx);
                         }
                         (view.on_change)(cx);
-                        view.load(cx);
+                        view.load(window, cx);
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(format_domain_error(current_locale(cx), &err).into());
-                        if matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound) {
-                            view.load(cx);
+                    Err(failure) => {
+                        view.error = Some(failure.message);
+                        if failure.revision_conflict {
+                            view.load(window, cx);
                         }
                     }
-                    Err(err) => view.error = Some(err.to_string().into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+                },
+            )
+            .detach();
     }
 }
 
@@ -681,30 +669,27 @@ pub(crate) fn open_record_tags(
     let field = new_tag_input(String::new(), window, cx);
     let data = facade.clone();
     let task = TokioBridge::read(cx, move || async move {
-        tokio::join!(data.get_annotations(kind, id), data.annotation_tag_styles(),)
+        let (annotation, styles) =
+            tokio::join!(data.get_annotations(kind, id), data.annotation_tag_styles());
+        annotation.map(|annotation| (annotation, styles.unwrap_or_default()))
     });
     let view = cx.new(|cx: &mut Context<RecordTagEditor>| {
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok((Ok(annotation), names)) => {
-                        view.field.update(cx, |input, cx| {
-                            input.set_value(annotation.tags.join("\n"), window, cx)
-                        });
-                        view.tag_styles = names.unwrap_or_default();
-                        view.annotation = Some(annotation);
-                    }
-                    Ok((Err(err), _)) => {
-                        view.error = Some(format_domain_error(current_locale(cx), &err).into())
-                    }
-                    Err(err) => view.error = Some(err.to_string().into()),
+        busy.run_task(
+            task,
+            window,
+            cx,
+            |view: &mut RecordTagEditor, result, window, cx| match result {
+                Ok((annotation, styles)) => {
+                    view.field.update(cx, |input, cx| {
+                        input.set_value(annotation.tags.join("\n"), window, cx)
+                    });
+                    view.tag_styles = styles;
+                    view.annotation = Some(annotation);
                 }
-                cx.notify();
-            });
-        })
+                Err(failure) => view.error = Some(failure.message),
+            },
+        )
         .detach();
         RecordTagEditor {
             kind,
@@ -748,26 +733,20 @@ impl RecordTagEditor {
             facade.save_annotations(kind, id, update).await
         });
         self.error = None;
-        self.busy.set_busy_cx(true, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(_)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                |view: &mut Self, result, window, cx| match result {
+                    Ok(_) => {
                         (view.on_change)(cx);
                         window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => {
-                        view.error = Some(format_domain_error(current_locale(cx), &err).into())
-                    }
-                    Err(err) => view.error = Some(err.to_string().into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+                    Err(failure) => view.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 }
 
@@ -949,6 +928,79 @@ mod tests {
             assert_eq!(window.find("tag-cloud-bearoff").checked(), Some(true));
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn interrupted_tasks_unlock_the_tag_dialogs_and_show_an_error(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::WindowOptions;
+
+        let (window, facade) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            crate::i18n::set_locale(neondojo_i18n::Locale::De, cx);
+            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+            .unwrap();
+            (
+                window,
+                crate::app_context::connect_interrupted_test_backend(cx),
+            )
+        });
+        let message = I18n::t(neondojo_i18n::Locale::De, "app", "error.taskInterrupted");
+        let (manager, editor) = cx
+            .update_window(window, |_, window, cx| {
+                let manager = cx.new(|cx| TagManager {
+                    facade: facade.clone(),
+                    entries: Vec::new(),
+                    loaded: false,
+                    selected: None,
+                    name: localized_input("annotation", "tagName", window, cx),
+                    pending_removal: None,
+                    sort_by_usage: false,
+                    unused_only: false,
+                    error: None,
+                    busy: ModalBusyLock::new_entity(false, cx),
+                    on_change: Rc::new(|_| panic!("an interrupted edit changes nothing")),
+                });
+                let id = uuid::Uuid::new_v4();
+                let editor = cx.new(|cx| RecordTagEditor {
+                    kind: AnnotationKind::Match,
+                    id,
+                    annotation: Some(Annotation {
+                        id: None,
+                        target_kind: AnnotationKind::Match,
+                        target_id: id,
+                        tags: Vec::new(),
+                        comment: String::new(),
+                        version: 0,
+                        updated_at: None,
+                    }),
+                    field: new_tag_input("race".into(), window, cx),
+                    tag_styles: Vec::new(),
+                    facade,
+                    busy: ModalBusyLock::new_entity(false, cx),
+                    error: None,
+                    on_change: Rc::new(|_| panic!("an interrupted save changes nothing")),
+                });
+                manager.update(cx, |view, cx| view.load(window, cx));
+                editor.update(cx, |view, cx| view.save(window, cx));
+                assert!(
+                    manager.read(cx).busy.is_busy_cx(cx) && editor.read(cx).busy.is_busy_cx(cx)
+                );
+                (manager, editor)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let (manager, editor) = (manager.read(cx), editor.read(cx));
+            assert!(manager.loaded);
+            assert!(!manager.busy.is_busy_cx(cx) && !editor.busy.is_busy_cx(cx));
+            assert_eq!(manager.error.as_deref(), Some(message));
+            assert_eq!(editor.error.as_deref(), Some(message));
+        });
     }
 
     #[test]

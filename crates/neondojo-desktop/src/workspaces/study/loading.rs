@@ -331,7 +331,8 @@ impl StudyWorkspace {
                 let (decks, topics, tags, transfer_hist) = match result {
                     Ok(metadata) => metadata,
                     Err(err) => {
-                        ws.flashcards.as_mut(cx).decks_error = Some(err.to_string());
+                        ws.flashcards.as_mut(cx).decks_error =
+                            Some(format_task_interruption(locale, &err));
                         cx.notify();
                         return;
                     }
@@ -550,7 +551,7 @@ impl StudyWorkspace {
                 let (mistakes, similar, transfer) = match result {
                     Ok(lists) => lists,
                     Err(err) => {
-                        ws.history.as_mut(cx).error = Some(err.to_string());
+                        ws.history.as_mut(cx).error = Some(format_task_interruption(locale, &err));
                         cx.notify();
                         return;
                     }
@@ -599,11 +600,7 @@ impl StudyWorkspace {
             facade.list_similar_practice_history(Some(cursor)).await
         });
         cx.spawn(async move |this, cx| {
-            let result = match read.await {
-                Ok(Ok(page)) => Ok(page),
-                Ok(Err(err)) => Err(format_domain_error(locale, &err)),
-                Err(err) => Err(err.to_string()),
-            };
+            let result = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.history
                     .update(cx, |state, cx| state.finish_more_similar(seq, result, cx));
