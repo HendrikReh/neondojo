@@ -12,6 +12,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ### Fixed
 
+- **Notes on cube decisions.** With a cube decision selected, **Notes → Position** showed and saved the note of an earlier checker move. It now uses the note of the selected double, take or pass. A skipped double shares the note of the checker play after it, and **Move notes** opens there. [Tags and comments](docs/reference/analysis.md#tags-and-comments)
 - **PureTD money reviews.** A money play outside PureTD's 3-ply shortlist is now valued with the same reply search as the best plays, so its equity loss is consistent. New reviews and practice answers can differ slightly from saved ones.
 
 ### Removed

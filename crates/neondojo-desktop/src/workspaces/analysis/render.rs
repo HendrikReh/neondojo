@@ -673,14 +673,32 @@ impl AnalysisWorkspace {
         .into_any_element()
     }
 
+    /// Names the decision that a position note belongs to.
+    pub(super) fn note_target_caption(&self, cx: &App) -> Option<String> {
+        if self.notes_scope != AnnotationKind::Position {
+            return None;
+        }
+        let key = self.decision_note_key()?;
+        self.positions
+            .iter()
+            .find(|pos| key.kind == AnnotationKind::Position && pos.id == key.target_id)
+            .map(|pos| position_caption(pos, cx))
+            .or_else(|| {
+                self.active_recorded_move()
+                    .map(|mv| cube_caption(mv.game_no, &mv.notation, cx))
+            })
+            .or_else(|| {
+                self.active_cube_decision()
+                    .map(|cube| cube_caption(cube.game_no, &cube.decision.played, cx))
+            })
+    }
+
     fn notes_inspector(
         &self,
         p: NeonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let recorded_move = self.active_recorded_move();
-        let current_pos = self.shown_position();
         let target_key = self.current_note_target_key();
 
         let selected = target_key
@@ -723,9 +741,8 @@ impl AnalysisWorkspace {
                 comment_input: &self.comment_input,
                 import_warnings: &self.import_warnings,
                 has_game_target: self.current_game_id.is_some(),
-                has_position_target: current_pos.is_some() || recorded_move.is_some(),
-                position: current_pos,
-                recorded_move,
+                has_position_target: self.decision_note_key().is_some(),
+                target_caption: self.note_target_caption(cx),
                 source_available: self.source_available(),
                 callbacks: notes_callbacks(&cx.entity()),
                 palette: p,
