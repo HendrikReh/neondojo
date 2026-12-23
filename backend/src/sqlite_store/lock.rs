@@ -50,11 +50,13 @@ impl FileLock {
         }
         anyhow::ensure!(metadata.is_file(), "Invalid library lock file");
         let file = File::open(path)?;
-        // SAFETY: the initialized range describes the whole file. F_GETLK
-        // writes the conflicting lock into it while the descriptor is live.
+        // SAFETY: `flock` is plain data and all zeroes is valid. A zero start
+        // and length cover the whole file.
         let mut range: libc::flock = unsafe { std::mem::zeroed() };
         range.l_type = libc::F_WRLCK as libc::c_short;
         range.l_whence = libc::SEEK_SET as libc::c_short;
+        // SAFETY: `file` keeps the descriptor open for the call, and F_GETLK
+        // writes only the conflicting lock into `range`.
         if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut range) } == -1 {
             return Err(io::Error::last_os_error().into());
         }

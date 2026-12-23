@@ -461,7 +461,10 @@ mod macos {
 
     fn fail_task(task: &ProtocolObject<dyn WKURLSchemeTask>, code: NSInteger, _message: &str) {
         let domain = NSString::from_str("org.neondojo.anki-scheme");
+        // SAFETY: `userInfo` is absent, so no value in it can have a wrong type.
         let err = unsafe { NSError::errorWithDomain_code_userInfo(&domain, code, None) };
+        // SAFETY: every caller runs on the main thread with a task that WebKit has
+        // not stopped and that has not finished.
         unsafe {
             task.didFailWithError(&err);
         }
@@ -482,6 +485,7 @@ mod macos {
                 _web_view: &WKWebView,
                 url_scheme_task: &ProtocolObject<dyn WKURLSchemeTask>,
             ) {
+                // SAFETY: WebKit passes a live task on the main thread.
                 let request = unsafe { url_scheme_task.request() };
                 let range = request
                     .valueForHTTPHeaderField(&NSString::from_str("Range"))
@@ -509,6 +513,8 @@ mod macos {
                     prev.store(true, Ordering::Release);
                 }
 
+                // SAFETY: the pointer comes from a live reference, so it is valid
+                // to retain.
                 let retained_task: Retained<ProtocolObject<dyn WKURLSchemeTask>> =
                     unsafe { Retained::retain(std::ptr::from_ref(url_scheme_task).cast_mut()) }
                         .expect("retain WKURLSchemeTask");
@@ -619,6 +625,8 @@ mod macos {
                 active_tasks: Arc::new(Mutex::new(HashMap::new())),
                 review_state,
             });
+            // SAFETY: `NSObject`'s `init` has this signature, and the instance
+            // variables are set.
             unsafe { msg_send![super(this), init] }
         }
 
@@ -649,6 +657,7 @@ mod macos {
                 navigation_action: &WKNavigationAction,
                 decision_handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
             ) {
+                // SAFETY: WebKit passes a live action on the main thread.
                 let url_str = unsafe { navigation_action.request() }
                     .URL()
                     .and_then(|u| u.absoluteString())
@@ -667,6 +676,8 @@ mod macos {
     impl NeondojoAnkiNavigationDelegate {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
             let this = mtm.alloc::<Self>().set_ivars(());
+            // SAFETY: `NSObject`'s `init` has this signature, and the instance
+            // variables are set.
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -741,6 +752,8 @@ mod macos {
     impl NeondojoAnkiUiDelegate {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
             let this = mtm.alloc::<Self>().set_ivars(());
+            // SAFETY: `NSObject`'s `init` has this signature, and the instance
+            // variables are set.
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -773,11 +786,13 @@ mod macos {
             window: &mut Window,
             cx: &mut App,
         ) -> Option<Self> {
+            let mtm = MainThreadMarker::new()?;
             // Never initialize AppKit in headless test processes where NSApplication was never launched.
+            // SAFETY: AppKit defines `NSApp` for the life of the process and only
+            // writes it on the main thread, where this runs.
             if unsafe { NSApp.is_null() } {
                 return None;
             }
-            let mtm = MainThreadMarker::new()?;
 
             let appearance = Arc::new(Mutex::new((palette, current_locale(cx))));
             let handler = NeondojoAnkiSchemeHandler::new(
@@ -790,11 +805,16 @@ mod macos {
             let nav_delegate = NeondojoAnkiNavigationDelegate::new(mtm);
             let ui_delegate = NeondojoAnkiUiDelegate::new(mtm);
 
+            // SAFETY: `mtm` proves this is the main thread, which WebKit requires here
+            // and for the calls below.
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
             super::xg2anki::install_reveal_handler(mtm, &config, reveal);
+            // SAFETY: on the main thread, as `mtm` proves.
             let data_store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
             let scheme = NSString::from_str(ANKI_SCHEME);
             let handler_proto = ProtocolObject::from_ref(&*handler);
+            // SAFETY: on the main thread. The scheme is a valid custom one that WebKit
+            // does not handle itself, and this new configuration has no handler for it.
             unsafe {
                 config.setMediaTypesRequiringUserActionForPlayback(
                     objc2_web_kit::WKAudiovisualMediaTypes::Video,
@@ -804,9 +824,12 @@ mod macos {
             }
 
             let zero_rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+            // SAFETY: on the main thread, and `config` is fully set up. WebKit copies it.
             let web_view = unsafe {
                 WKWebView::initWithFrame_configuration(mtm.alloc::<WKWebView>(), zero_rect, &config)
             };
+            // SAFETY: on the main thread. WebKit holds both delegates weakly, so it
+            // never uses one that is gone.
             unsafe {
                 web_view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*nav_delegate)));
                 web_view.setUIDelegate(Some(ProtocolObject::from_ref(&*ui_delegate)));
@@ -861,6 +884,7 @@ mod macos {
                 );
             } else {
                 self._handler.ivars().review_state.clear();
+                // SAFETY: `web_view` is live and can only be used on the main thread.
                 let _ = unsafe { self.web_view.loadRequest(&request) };
             }
         }
@@ -903,6 +927,8 @@ mod macos {
             let cleanup_js = NSString::from_str(
                 "(function(){try{document.querySelectorAll('audio,video').forEach(function(m){m.pause();m.src='';});window.scrollTo(0,0);if(document.body){document.body.innerHTML='';}}catch(_){}})();",
             );
+            // SAFETY: `web_view` is live and can only be used on the main thread. No
+            // completion handler is passed.
             unsafe {
                 self.web_view.stopLoading();
                 self.web_view
@@ -915,6 +941,7 @@ mod macos {
             if !self.torn_down {
                 self.stop_and_reset_for_card_transition();
                 self.torn_down = true;
+                // SAFETY: `web_view` is live and can only be used on the main thread.
                 unsafe {
                     self.web_view.stopLoading();
                     self.web_view.setNavigationDelegate(None);
@@ -978,6 +1005,7 @@ mod macos {
     }
 
     fn apply_appearance(view: &NSView, dark_mode: bool) {
+        // SAFETY: AppKit defines both names for the life of the process.
         let name = unsafe {
             if dark_mode {
                 NSAppearanceNameDarkAqua
