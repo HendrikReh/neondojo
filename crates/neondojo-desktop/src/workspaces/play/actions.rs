@@ -305,7 +305,12 @@ impl PlayWorkspace {
         if mode == s.play_mode {
             return;
         }
-        if !s.is_human_vs_human() && s.play_mode == PlayMode::Competition && !s.learning_used {
+        // Before the first decision, returning to Competition keeps the match rated.
+        if !s.is_human_vs_human()
+            && s.play_mode == PlayMode::Competition
+            && !s.learning_used
+            && !s.is_unplayed()
+        {
             let identity = (s.id, s.version);
             let locale = current_locale(cx);
             let t = |key| I18n::t(locale, "play", key);

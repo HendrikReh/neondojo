@@ -392,8 +392,11 @@ fn prune_after_rewind(tx: &WriteTx<'_>, session: &PlaySession) -> Result<()> {
 }
 
 /// Rebuild the player catalog when a bot match changes its play mode.
+///
+/// A match stays assisted once it was, except while it is still unplayed.
 fn update_mode_metadata(tx: &WriteTx<'_>, session: &PlaySession, id: Uuid) -> Result<()> {
     let assisted = library::assisted(session);
+    let keep = !session.is_unplayed();
     if session.is_human_vs_human() {
         tx.execute(
             "UPDATE matches SET play_assisted = play_assisted OR ?2 WHERE id = ?1",
@@ -402,9 +405,9 @@ fn update_mode_metadata(tx: &WriteTx<'_>, session: &PlaySession, id: Uuid) -> Re
     } else {
         let mode = play_mode_text(session.play_mode)?;
         let changed = tx.execute(
-            "UPDATE matches SET play_mode = ?2, play_assisted = play_assisted OR ?3
+            "UPDATE matches SET play_mode = ?2, play_assisted = (play_assisted AND ?4) OR ?3
              WHERE id = ?1 AND play_mode IS NOT ?2",
-            params![Id(id), mode, assisted],
+            params![Id(id), mode, assisted, keep],
         )?;
         if changed > 0 {
             derived::catalog_match_players(tx, id)?;
