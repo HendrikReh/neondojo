@@ -208,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -356,6 +356,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -407,7 +423,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1182,6 +1198,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -1360,6 +1403,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -1689,6 +1758,9 @@
 
 
 <h1 id="centered-jacoby-offers-in-stage-12">Centered Jacoby offers in Stage 12</h1>
+<blockquote>
+<p><strong>Retired in NeonDojo 3.0.0.</strong> Stage 12 and its <code>tools/neongammon</code> scripts were removed. Run the commands on this page from a checkout of <a href="https://github.com/HendrikReh/neondojo/tree/v2.12.0"><code>v2.12.0</code></a>.</p>
+</blockquote>
 <p><strong>Keep the correction opt-in at 1 ply.</strong> A <a href="#independent-confirmation">whole-game confirmation</a> gained 4.21 points per 1,000 games against an equal mix of Stage 11R and original Stage 12. The estimate against original Stage 12 alone remains uncertain. <a href="#independent-rollouts-and-deeper-cube-decisions">Deeper checks</a> found identical actions and equities from 2 through 4 ply. Stage 11R remains the default. The <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md">suite register</a> tracks the evidence.</p>
 <h2 id="which-decision-changes">Which decision changes?</h2>
 <p>The <a href="../stage126/#independent-check-of-the-centered-offer-rule">Stage 12.6 experiment</a> froze a rule before generating 512 further games. On an ordinary contact root with a centered cube worth one, at full-strength 1-ply in uncapped Jacoby money play without beavers, double if the receiver is expected to pass. Change only a no-double. Retain the original take or pass and all raw equity estimates. At equal take and pass equities the receiver takes.</p>
@@ -1778,7 +1850,7 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 </code></pre></div>
 <p>Run <code>centered-cube-126-04</code> found no disagreements in 13,919 offer decisions and 674 replies across the same 512 games. All 40 changes occurred at the expected turns. Ten separate test prefixes replaced the affected double/take with a roll and stopped after the checker move. Each recommended double/pass and scored waiting at zero loss. The archived sessions also agreed. On game 444, both paths matched original Stage 12 at depths 2 through 4. This verifies one deeper position. Keep the replays separate from strength measurements.</p>
 <h2 id="reproduce-the-comparison">Reproduce the comparison</h2>
-<p>Use the <a href="../../neongammon-native/#developer-setup">Stage 12 developer setup</a> and the <a href="https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision">pinned PureTD revision</a>. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> and <code>NEONDOJO_PURETD_HOME</code> to the verified assets. Use the same licensed referee assets as the archived run. Use Python with NumPy. Set <code>ARCHIVE</code> to the local Stage 12.6 archive and <code>OUT</code> to a new ignored experiment directory.</p>
+<p>Use the <a href="https://github.com/HendrikReh/neondojo/blob/v2.12.0/docs/neongammon-native.md#developer-setup">Stage 12 developer setup</a> and the <a href="https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/tools/puretd/revision">pinned PureTD revision</a>. Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> and <code>NEONDOJO_PURETD_HOME</code> to the verified assets. Use the same licensed referee assets as the archived run. Use Python with NumPy. Set <code>ARCHIVE</code> to the local Stage 12.6 archive and <code>OUT</code> to a new ignored experiment directory.</p>
 <p>From the NeonDojo checkout, run the focused tests and build both examples.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">CARGO_TARGET_DIR</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/target"</span>
 cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>stage12_cash<span class="w"> </span>--example<span class="w"> </span>stage12_cube_referee

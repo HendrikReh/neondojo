@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1392,6 +1408,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1570,6 +1613,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -1857,7 +1926,7 @@ pauses new native cards while allowing scheduled reviews to continue.</p>
 <p><a href="../images/study-card.webp"><img alt="The opening question with White on roll, dice 3–1, the board and the Check move control" src="../images/study-card.webp" /></a></p>
 <ol>
 <li>Read the question above the controls. Check the player, dice, match score
-   and cube. The strip says <strong>Money</strong> for the opening example, so there is
+   and cube. The strip says <strong>Money game</strong> for the opening example, so there is
    no target score.</li>
 <li>On the example card, use the 3 from point 8 and the 1 from point 6.
    Click the checkers on <strong>8</strong> and <strong>6</strong> in that order with 3 first.
@@ -2016,7 +2085,7 @@ one analyzed game can be enough. Treat a small sample as a source of examples.</
 <p><a href="../images/study-mistakes.webp"><img alt="Mistakes grouped by game plan and type. The first wrong take is based on just two opportunities" src="../images/study-mistakes.webp" /></a></p>
 <p>At the end compare <strong>Practice avg loss</strong> with <strong>Original avg loss</strong> for the
 same checked decisions. Lower practice loss means you gave up less value
-this time. A reveal has no score. <strong>Add missed positions to deck</strong> lets you
+this time. A reveal has no score. <strong>Add … missed positions to deck</strong> lets you
 keep the questions that still need work.</p>
 <p><a href="../images/study-recap.webp"><img alt="A one-question practice round with the same original and practice loss and an option to add the missed position" src="../images/study-recap.webp" /></a></p>
 <p>If the list is empty, check the selected player, minimum loss, active filters
@@ -2050,8 +2119,10 @@ when it ends. For an imported file, use <a href="../analysis/">Analysis</a> inst
 what <strong>Pass → Take</strong>, first-attempt loss and the retry count mean.</p>
 <h3 id="choosing-an-ai-assessment">Choosing an AI assessment</h3>
 <p>Open a point-match report with at least one evaluated decision of your own.
-Select <strong>AI assessment</strong>. Before you start, check
-<a href="../settings-and-extras/#ai-provider">what leaves your Mac</a>.</p>
+Select <strong>AI assessment</strong>. With the default local <strong>oMLX</strong> provider, match data
+stays on your Mac; if you configure a remote HTTPS provider, it receives your
+prompt and anonymized match data. Check your
+<a href="../settings-and-extras/#ai-provider">provider settings</a> before you start.</p>
 <ol>
 <li>Click <strong>Create AI assessment</strong> to see your prompts. Opening the menu sends
    nothing. The default from Settings appears first.</li>
@@ -2066,7 +2137,8 @@ Select <strong>AI assessment</strong>. Before you start, check
 </ol>
 <p>NeonDojo keeps one result per prompt for each report version and interface
 language. Editing or renaming a prompt leaves its saved result unchanged.
-To try a variation on the same report, go to
+To inspect the immutable grounding rules (<strong>Show base prompt</strong>) or try a
+variation on the same report, go to
 <a href="../../reference/settings/#ai-provider"><strong>Settings → AI provider → Assessment prompt</strong></a>,
 choose <strong>Duplicate</strong>, edit the copy and click <strong>Apply</strong>. Then choose the copy
 from <strong>Create AI assessment</strong>.</p>

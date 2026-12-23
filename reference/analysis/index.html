@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1541,6 +1557,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1719,6 +1762,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -2155,12 +2224,12 @@ Then choose the kind of comparison you need.</p>
 <li><strong>Keyboard shortcuts:</strong> Outside text inputs and modals, <strong>←</strong> / <strong>→</strong> always step to the previous or next position, <strong>E</strong> / <strong>Shift+E</strong> step to the next or previous error (or decision in <strong>Cube</strong>), <strong>V</strong> or <strong>Space</strong> cycles board views (<strong>Initial</strong> / <strong>Arrows</strong> / <strong>Final</strong>), <strong>[</strong> and <strong>]</strong> jump directly to <strong>Initial</strong> and <strong>Final</strong>, <strong>1</strong>–<strong>5</strong> switch Analysis tabs, <strong>B</strong> toggles the <strong>Save position</strong> bookmark, and <strong>⌘S</strong> saves the active note draft (including while typing in <strong>Notes</strong>).</li>
 </ul>
 <h3 id="reviewing-errors-and-testing-yourself">Reviewing errors and testing yourself</h3>
-<p><strong>Mixed errors</strong> combines checker and cube errors in match order. Set the player
+<p><strong>Review errors</strong> combines checker and cube errors in match order. Set the player
 and grade in move history. <strong>E</strong> and <strong>Shift+E</strong> cycle through those matching
 decisions across games. A missed double and the subsequent checker play remain
 separate.</p>
 <p><strong>Loss timeline</strong> lists errors in match order. Choose <strong>Both</strong> (the default),
-<strong>White</strong>, or <strong>Black</strong> beside the timeline button. The timeline shares the
+<strong>White</strong>, or <strong>Black</strong> above the list. The timeline shares the
 severity filter with move history and has its own player filter.</p>
 <p>Each row identifies the game, decision number and player. <strong>C</strong> marks the
 Crawford game. A circle marks a checker play with its roll when available.
@@ -2176,6 +2245,9 @@ choice outside the saved list has no saved grade. <strong>Reveal</strong> shows 
 without an attempt. <strong>Mark reviewed</strong> and <strong>Skip</strong> update temporary progress.
 The saved count tracks errors added to a deck in this session. Testing a
 decision never submits a study rating.</p>
+<p>The review tools sit beside the game selector, after the Analysis tabs. In a narrow
+window both move to a row below the tabs. An open timeline, error queue or test appears in its own row below. Tools that are
+switched on are highlighted; click one again to switch it off.</p>
 <p><strong>Focus</strong> hides history. <strong>Compact history</strong> shows a narrower list with indicators for notes, bookmarks,
 checker cards in a deck and completed rollouts. Switch
 back to the full history to change the player or grade filter. The board keeps
@@ -2241,7 +2313,7 @@ purpose. It lets you try the current roll again before confirming a live turn.</
 <ul>
 <li><strong>Move history:</strong> Shows all checker moves in the selected game by default with uniform row height and signed equity loss (<code>0.000</code> for zero loss, <code>—</code> when unevaluated). Combine severity filters (<strong>All moves</strong>, <strong>All errors</strong>, or a single grade) with the <strong>All | White | Black</strong> player filter without changing the board selection. Under <strong>All moves</strong>, recorded doubles, takes, and passes appear inline between checker moves (showing <strong>Not evaluated</strong> when unevaluated); clicking one opens its review in <strong>Cube</strong>.</li>
 <li><strong>Checker &amp; Cube error stepping:</strong> When the displayed analysis has matching errors, <strong>Previous error</strong> / <strong>Next error</strong> (<strong>Shift+E</strong> / <strong>E</strong>) step across the entire match (<code>Match error i of N</code>, jumping across games when needed) in <strong>Checker</strong> and across matching decisions (<code>Decision i of N</code>) in <strong>Cube</strong>.</li>
-<li><strong>Cube review filters &amp; pagination:</strong> A compact two-row filter bar provides <strong>Inaccuracies only</strong> (starting at <strong>Questionable</strong>; toggle off for all cube decisions), player, severity, game (or <strong>All games in this analysis</strong>), and <strong>Reset filters</strong>. Long cube lists paginate with <code>Showing X of Y</code> and a <strong>Load more</strong> button. Opening <strong>Cube</strong> with no cube decision selected jumps to the next matching decision from the current board; <strong>Back to the checker move</strong> returns to the checker position.</li>
+<li><strong>Cube review filters &amp; pagination:</strong> A compact two-row filter bar provides <strong>Inaccuracies</strong> (starting at <strong>Questionable</strong>; toggle off for all cube decisions), player, severity, game (or <strong>All games in this analysis</strong>), and <strong>Reset filters</strong>. Long cube lists paginate with <code>Showing X of Y</code> and a <strong>Load more</strong> button. Opening <strong>Cube</strong> with no cube decision selected jumps to the next matching decision from the current board; <strong>Back to the checker move</strong> returns to the checker position.</li>
 <li><strong>PR calculation</strong> in <a href="../settings/#pr-calculation">Settings → Analysis</a> switches between Classic and XG-style ratings for complete local analyses. The setting applies to both sides of a comparison.</li>
 <li><strong>Statistics drill-down, luck &amp; comparison:</strong> Clicking any count in <strong>Statistics</strong> opens <strong>Checker</strong> (jumping straight to the first matching game) or <strong>Cube</strong> filtered to that player, severity, and game scope. Statistics also displays match <strong>Luck</strong> KPIs per player (with on-demand <strong>Calculate luck</strong> when not yet computed) and per-game <strong>Result</strong>, <strong>Moves</strong>, <strong>Luck W</strong>, <strong>Luck B</strong>, and color-coded <strong>PR</strong> columns. <strong>Compare saved analyses</strong> places any two catalog entries side by side without altering <strong>Displayed analysis</strong>.</li>
 <li><strong>Engine rules &amp; coverage edge cases:</strong></li>
@@ -2264,7 +2336,7 @@ uses the evaluation. The offer is priced against the opponent’s best response.
 The other response has no offer loss. Select the responder's decision to
 inspect their loss.</p>
 <ul>
-<li><strong>Compact candidate layout:</strong> Local, imported, and opening-book tables place a single-row action bar above the grid (<strong>EMG</strong> / <strong>MWC</strong> unit toggle in match play, <strong>Hover preview</strong>, <strong>Rollout (N)</strong> / <strong>Roll out selected moves</strong>, quick flashcard add, and <strong>Recalculate position</strong>). Rows mark <strong>Best</strong> and <strong>Played</strong> separately from <strong>Preview</strong>, show signed loss with severity pills, render an inline win/loss proportion bar, and display <strong>Wins</strong> and <strong>Losses</strong> (total, gammon, backgammon; total includes gammons/backgammons, gammon excludes backgammons) at one decimal place. Missing or inconsistent values appear as dashes. Equity differences require the same known unit; MWC differences use percentage points, and converted match-play values are labeled <strong>converted</strong>.</li>
+<li><strong>Compact candidate layout:</strong> Local, imported, and opening-book tables place a single-row action bar above the grid (<strong>EMG</strong> / <strong>MWC</strong> unit choice in match play, <strong>Rollout (N)</strong> / <strong>Roll out selected moves</strong>, quick flashcard add, and <strong>Recalculate position</strong>). The row below switches between the played and best move and turns <strong>Probabilities</strong> and <strong>Hover preview</strong> on or off. Rows mark <strong>Best</strong> and <strong>Played</strong> separately from <strong>Preview</strong>, show signed loss with severity pills, render an inline win/loss proportion bar, and display <strong>Wins</strong> and <strong>Losses</strong> (total, gammon, backgammon; total includes gammons/backgammons, gammon excludes backgammons) at one decimal place. Missing or inconsistent values appear as dashes. Equity differences require the same known unit; MWC differences use percentage points, and converted match-play values are labeled <strong>converted</strong>.</li>
 <li>Hover over <strong>EMG</strong> or <strong>MWC</strong> to see how to read the table. <strong>EMG</strong> (Equivalent Money Game) uses +1 for a single win and −1 for a single loss at the current cube value. <strong>MWC</strong> (Match Winning Chance) estimates the chance of winning the whole match after the move. If the best move gives 55% and another gives 54%, <strong>Loss</strong> for the second move is −1 percentage point.</li>
 <li><strong>Hover preview &amp; rollout badges:</strong> Enable <strong>Hover preview</strong> to display board arrows while hovering over candidate rows (or step with <strong>Alt+↑</strong> / <strong>Alt+↓</strong>). Whenever saved local or imported rollouts exist for the current position, a clickable <strong>Rollout (N)</strong> badge opens <strong>Saved rollouts</strong> directly.</li>
 <li><strong>Compare moves</strong> aligns plays reaching the same end board across saved <strong>eXtreme Gammon</strong>, <strong>GNU Backgammon</strong>, <strong>NeonGammon</strong>, and <strong>PureTD</strong> analyses with dynamic engine columns. Each column starts on its latest, deepest saved analysis (switchable via column header menus, with searchable dropdowns when 5+ analyses exist).</li>
@@ -2351,7 +2423,7 @@ inspect their loss.</p>
 <p><strong>Statistics</strong> reports <strong>Total / Checker / Cube</strong> counts per player for <strong>Inaccuracies</strong> (all four grades combined), <strong>Questionable</strong>, <strong>Error</strong>, <strong>Blunder</strong>, and <strong>Large Blunder</strong>, computed from stored decisions of fully checkpointed games. Forced, unavailable, and zero-loss decisions are excluded. Clicking any count jumps directly to those filtered decisions in <strong>Checker</strong> or <strong>Cube</strong>.</p>
 <hr />
 <h2 id="tags-and-comments">Tags and comments</h2>
-<p>Open <strong>Analysis → Notes</strong> and select <strong>Match</strong>, <strong>Game</strong>, or <strong>Position</strong> (or <strong>Cube and move notes</strong> for game notes and recorded doubles, takes, passes, and resignations across games, loaded on demand). Press <strong>⌘S</strong> to save the current draft from anywhere in Analysis, including while typing in a Notes field.</p>
+<p>Open <strong>Analysis → Notes</strong> and select <strong>Match</strong>, <strong>Game</strong>, or <strong>Position</strong> (or <strong>Cube and move notes</strong> for game notes and recorded doubles, takes, passes, and resignations across games, loaded on demand). With a double, take or pass selected, <strong>Position</strong> holds the note of that cube decision. A skipped double shares the note of the checker play after it. Press <strong>⌘S</strong> to save the current draft from anywhere in Analysis, including while typing in a Notes field.</p>
 <ul>
 <li><strong>Limits &amp; tag picker:</strong> Up to 30 normalized tags per note (64 chars each) using the shared tag input and filter cloud, and 20,000-character plain-text comments.</li>
 <li><strong>Draft safety:</strong> Drafts persist across tabs during a session; quitting, closing the window, switching libraries, or restoring a backup prompts <strong>Save</strong>, <strong>Don't Save</strong>, or <strong>Cancel</strong> (optimistic version checks protect against overwriting concurrent edits).</li>
@@ -2371,7 +2443,7 @@ inspect their loss.</p>
 <li><strong>Lifecycle &amp; deduplication:</strong> Jobs progress <code>queued → running → completed|failed</code>. Active jobs deduplicate by target, scope, depth, engine, and pinned installation/version. Up to <code>1–8</code> simultaneous jobs run (default <code>1</code>, configured in <strong>Settings → Engines</strong>), sharing the host CPU budget with interactive playing/hints/Study reserved ahead of background batches.</li>
 <li><strong>Checkpointing &amp; recovery:</strong> Match analyses validate and checkpoint each completed game atomically in batches of 500 decisions so completed games survive cancellations or later failures. Workers renew a 120-second lease every 20 seconds (retrying transient errors); expired jobs reclaim automatically up to 3 attempts, resuming at the next incomplete game.</li>
 <li><strong>Time limits:</strong> Limits begin only once the job acquires its CPU threads. GNUbg allows 90 s per position/dice roll and 600 s per game; NeonGammon allows 180 s per batch row/evaluation, 600 s per game, and 120 s for init/verification.</li>
-<li><strong>Cancellation &amp; deletion:</strong> <strong>Cancel analysis</strong> terminates queued or running jobs immediately (ending as <code>failed</code> / <code>Cancelled by user</code>, shown as cancelled, while retaining finished games). <strong>Delete analysis</strong> under <strong>Displayed analysis</strong> permanently removes a saved analysis without touching the match or source file.</li>
+<li><strong>Cancellation &amp; deletion:</strong> <strong>Cancel</strong> terminates queued or running jobs immediately (ending as <code>failed</code> / <code>Cancelled by user</code>, shown as cancelled, while retaining finished games). <strong>Delete analysis</strong> under <strong>Displayed analysis</strong> permanently removes a saved analysis without touching the match or source file.</li>
 <li><strong>Saved candidates &amp; forced passes:</strong> New native game/match analyses persist ranked checker candidates, equities, probabilities, and actual depths (export cap 64 MiB for GNUbg SGF output). Forced passes record zero loss with no alternative equity (<code>forced</code>). Cube equities use the deciding player's perspective and pre-offer cube value.</li>
 </ul>
 

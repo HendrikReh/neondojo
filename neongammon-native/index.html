@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1174,6 +1190,33 @@
     
   
   Architecture & Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
 
     
   </span>
@@ -2342,6 +2385,32 @@
   
   
     <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
         
   
@@ -3368,7 +3437,7 @@
 <ul>
 <li><strong>Apple Silicon M2 or later</strong> (<code>ARMv8.6-A i8mm</code>, macOS 14+).</li>
 <li>A sibling NeonGammon checkout (<code>../neongammon</code> or <code>../bgsage</code>, or <code>NEONDOJO_NEONGAMMON_SRC</code>) at the commit pinned in <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/revision"><code>tools/neongammon/revision</code></a> (<code>912ddcd09910e435c551923c7634f79216aeca1e</code>, tag <code>v6.0.0</code>). <code>crates/neongammon-engine/build.rs</code> compiles the required C++17 sources directly into the Rust binary via <code>cc</code>.</li>
-<li>A sibling <code>../puretd</code> checkout at the commit pinned in <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision"><code>tools/puretd/revision</code></a> (v0.1.6) for the embedded PureTD crates.</li>
+<li>A sibling <code>../puretd</code> checkout at the commit pinned in <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision"><code>tools/puretd/revision</code></a> (v0.1.7) for the embedded PureTD crates.</li>
 <li>The verified <code>models/sl_s13_cubeful.dcfn</code> model extracted from the pinned NeonGammon 6.0.0 wheel (cp312 wheel SHA-256 <code>38d753f6d5b7b59f435d9b4ca3bb26b1a5c699622c0b6642b5322834908e4b11</code>) under <code>local-data/neongammon-6.0.0/assets/</code>.</li>
 </ul>
 <p>NeonDojo does not need a Python virtual environment, <code>pip</code>, or NumPy at runtime. Run the commands below from the repository root.</p>
@@ -3395,7 +3464,7 @@ gh<span class="w"> </span>release<span class="w"> </span>download<span class="w"
 <ul>
 <li><strong>Checker play.</strong> Stage 13 evaluates all legal moves at 1-ply; at 2–4 ply, it searches the 1-ply move-filter survivors (plus any forced/played board) at full depth and drops lower-ply entries so depths are never mixed. Hints and live move feedback request every legal move at the requested depth. Forced single-legal turns are scored at the full requested depth.</li>
 <li><strong>2-ply + Top-2 (10 mEq).</strong> With <code>play_top_two</code> at 2-ply, in contact positions where the two leading checker plays are at most 0.010 equity apart, both are rescored at 3-ply and the better one is played. Races, wider gaps and all cube decisions stay at 2-ply. It cannot be combined with a difficulty preset.</li>
-<li><strong>Difficulty presets.</strong> Beginner, Casual and Intermediate sample Stage 13 1-ply checker alternatives and close cube decisions with NeonGammon 6.0.0's recalibrated <code>DifficultyPolicy</code>. Full Strength plays Stage 13 at 3-ply checker moves and 2-ply cube decisions; Full Strength matches started with earlier builds keep their saved depth. <a href="../reference/playing/#neongammon-difficulty-presets">Opponent presets</a></li>
+<li><strong>Difficulty presets.</strong> Beginner, Casual and Intermediate sample Stage 13 1-ply checker alternatives and close cube decisions with NeonGammon 6.0.0's recalibrated <code>DifficultyPolicy</code>. Full Strength plays Stage 13 at 3-ply checker moves and 2-ply cube decisions. Unfinished NeonGammon matches, jobs, rollouts and engine duels saved by NeonDojo 2.12.0 or earlier (NeonGammon 5.0.0) cannot be resumed and fail with <code>Unsupported NeonGammon package version</code>. <a href="../reference/playing/#neongammon-difficulty-presets">Opponent presets</a></li>
 <li><strong>Cube and resignations.</strong> Responses negate the doubler's take and pass equities. Bot cube actions and the continuation of a resignation use <code>DirectCubefulEngine</code> cube evaluation; analysis, hints and feedback also return the 6-way cubeless winning probabilities. For an offered resignation, NeonGammon compares the continuation with a finished game of the offered level in the same match and cube context.</li>
 <li><strong>Cubeless money games &amp; duels.</strong> Cubeless money play (no cube, Jacoby off, beavers off) is evaluated directly by Stage 13 under a structurally dead cube (<code>max_cube_value = 1</code>, <code>jacoby = false</code>, <code>beaver = false</code>).</li>
 <li><strong>Probabilities.</strong> Gammons are capped at wins and backgammons at gammons. Finite float32 rounding deviations of up to <code>1e-6</code> from 0 or 1 are clamped to the endpoint; larger deviations, non-finite values and inconsistent nested probabilities are errors. Equities are not changed.</li>
@@ -3453,7 +3522,7 @@ cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span
 <blockquote>
 <p><strong>Historical archive (retired in NeonGammon 6.0.0):</strong> The experimental Stage 12 hybrid evaluator (<code>stage12</code>, <code>stage12-cash</code>, <code>stage12-snake-*</code>) and the Stage 11R Rust port were retired when NeonDojo upgraded to NeonGammon 6.0.0 (<strong>Stage 13</strong>, <code>DCFN v6.3</code>). The sections below are preserved as historical experiment records referenced by the <code>docs/development/stage12*.md</code> notes.</p>
 </blockquote>
-<p>The historical Stage 12 experiment ran alongside Stage 11R in NeonDojo 2.12.0 and earlier. To inspect or reproduce those historical experiments, check out NeonDojo <code>v2.12.0</code> with its pinned NeonGammon 5.0.0 and PureTD 0.1.6 assets.</p>
+<p>The historical Stage 12 experiment ran alongside Stage 11R in NeonDojo 2.12.0 and earlier. To inspect or reproduce those historical experiments, check out NeonDojo <code>v2.12.0</code> with its pinned NeonGammon 5.0.0 and PureTD 0.1.6 assets. The <code>tools/neongammon</code> scripts and <code>tools/test_*</code> files these sections run were removed in NeonDojo 3.0.0 and exist only in that tag.</p>
 <h3 id="reproduce-the-stage-12-comparison">Reproduce the Stage 12 comparison</h3>
 <p>Use an external NeonGammon checkout containing the local benchmark files. The two asset paths below assume a main checkout with extracted assets. In a separate worktree, point them at the main checkout's <code>local-data</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">NEONDOJO_NEONGAMMON_ASSETS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/local-data/neongammon-5.0.0/assets"</span>

@@ -20,7 +20,7 @@
         <link rel="prev" href="../../import-corpus-results/">
       
       
-        <link rel="next" href="../api/">
+        <link rel="next" href="../ai-assessment-prompt-pipeline/">
       
       
         
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1403,6 +1419,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -1581,6 +1624,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -1851,7 +1920,7 @@
 </tr>
 <tr>
 <td><code>../puretd/rust/puretd-{nn,search,sys}</code></td>
-<td>Sibling-repository embedded PureTD 0.1.6 Rust engine (linked via path dependencies in <code>backend/Cargo.toml</code>)</td>
+<td>Sibling-repository embedded PureTD 0.1.7 Rust engine (<code>search</code> and <code>sys</code> linked via path dependencies in <code>backend/Cargo.toml</code>, <code>nn</code> through <code>search</code>)</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-rules"><code>crates/neondojo-rules/</code></a></td>
@@ -1863,11 +1932,11 @@
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-board"><code>crates/neondojo-board/</code></a></td>
-<td>GPU-accelerated GPUI <code>BoardView</code>, 9 built-in themes + direct Rust BGBlitz ZIP loader, <code>ThemeAtlasCache</code>, 60–120fps animation state, and <code>rodio</code> play audio</td>
+<td>GPU-accelerated GPUI <code>BoardView</code>, 11 built-in boards + direct Rust BGBlitz ZIP loader, <code>ThemeAtlasCache</code>, 60–120fps animation state, and <code>rodio</code> play audio</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-desktop"><code>crates/neondojo-desktop/</code></a></td>
-<td>Native macOS GPUI desktop shell (<code>AppShell</code>), <code>TokioBridge</code>, <code>NeonTheme</code> (6 palettes), <code>Settings</code>, shared <code>review/</code>, all 7 workspaces, and scoped <code>WKWebView</code> for third-party HTML/JS Anki cards</td>
+<td>Native macOS GPUI desktop shell (<code>AppShell</code>), <code>TokioBridge</code>, <code>NeonTheme</code> (5 interface palettes: Graphite, Club, Paper, Ocean, Leonie — 10 resolved Light/Dark palettes), <code>Settings</code>, shared <code>review/</code>, all 7 workspaces, and scoped <code>WKWebView</code> for third-party HTML/JS Anki cards</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/lib.rs"><code>backend/src/lib.rs</code></a></td>
@@ -1883,7 +1952,7 @@
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/backend/src/engines"><code>backend/src/engines/</code></a></td>
-<td>Engine providers, capability checks, and in-process adapters for NeonGammon (<code>native.rs</code>) and PureTD (<code>puretd.rs</code>)</td>
+<td>Engine providers, capability checks, and in-process adapters for NeonGammon (<code>native.rs</code>), PureTD (<code>puretd.rs</code>) and TachiAI (<code>tachiai.rs</code>). PureTD and TachiAI share one analysis and bot-play driver (<code>in_process.rs</code>)</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/jobs.rs"><code>backend/src/jobs.rs</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/match_jobs.rs"><code>backend/src/match_jobs.rs</code></a></td>
@@ -1900,6 +1969,10 @@
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/player_directory.rs"><code>backend/src/player_directory.rs</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/player_scope.rs"><code>backend/src/player_scope.rs</code></a></td>
 <td>Player profiles, virtual player profiles, and PR scoping</td>
+</tr>
+<tr>
+<td><a href="https://github.com/HendrikReh/neondojo/tree/main/backend/src/match_assessment"><code>backend/src/match_assessment/</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/position_facts.rs"><code>backend/src/position_facts.rs</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/position_explainer.rs"><code>backend/src/position_explainer.rs</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/neonjudge_trace.rs"><code>backend/src/neonjudge_trace.rs</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/bin/neonjudge_eval.rs"><code>backend/src/bin/neonjudge_eval.rs</code></a></td>
+<td>Deterministic player-relative position/match facts, immutable <code>BASE_SYSTEM_PROMPT</code> grounding, local oMLX+Splash+DFlash2+Qwen4 default provider, and NeonJudge trace export (<a href="../ai-assessment-prompt-pipeline/">AI Assessment Prompt Pipeline</a>)</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/tree/main/backend/src/sqlite_store"><code>backend/src/sqlite_store/</code></a></td>
@@ -1944,7 +2017,7 @@
 </tr>
 <tr>
 <td><strong>Native build linkage</strong></td>
-<td>Cargo path dependencies (<code>puretd-{nn,search,sys}</code>) in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/Cargo.toml"><code>backend/Cargo.toml</code></a></td>
+<td>Cargo path dependencies (<code>puretd-{search,sys}</code>) in <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/Cargo.toml"><code>backend/Cargo.toml</code></a></td>
 <td>Thin <code>cc</code> FFI adapter crate <a href="https://github.com/HendrikReh/neondojo/tree/main/crates/neongammon-engine"><code>crates/neongammon-engine/</code></a> (<code>build.rs</code> + <code>cpp_shim/stage13_ffi.cpp</code>)</td>
 </tr>
 <tr>
@@ -2008,6 +2081,7 @@
 <p>Timing is off at the normal log level. Enable it briefly when investigating contention because writing diagnostic logs can itself delay later work. See the <a href="../testing/#writer-scheduling-under-contention">writer scheduling benchmarks</a>.</p>
 <p><strong>Time and notifications.</strong> <code>WriteTx::now()</code> supplies the transaction's timestamp. Hooks registered with <code>WriteTx::after_commit</code> run after the commit, so subscribers never see an uncommitted change.</p>
 <p><strong>Durability.</strong> The writer uses WAL with 4 KiB pages, <code>synchronous=FULL</code>, <code>fullfsync=ON</code>, enforced foreign keys, <code>trusted_schema=OFF</code> and a five-second busy timeout. A separate thread (<code>neondojo-sqlite-checkpoint</code>) runs a passive checkpoint after 128 commits or about 4 MiB of new WAL. <code>ensure_supported_sqlite()</code> refuses to run on a linked SQLite older than 3.51.3.</p>
+<p><strong>Allocation counters.</strong> <a href="https://github.com/HendrikReh/neondojo/blob/main/.cargo/config.toml">.cargo/config.toml</a> builds SQLite with <code>SQLITE_DEFAULT_MEMSTATUS=0</code>. With the counters on, every allocation takes one process-wide mutex, so connections to different databases wait for each other. Cargo does not override <code>LIBSQLITE3_FLAGS</code> when it is already set in the environment, so include this option when you set that variable yourself.</p>
 <p><strong>Schema versions.</strong> A <code>Schema</code> names the library's <code>application_id</code> (<code>0x4e444a32</code>, <code>NDJ2</code>), its <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/mod.rs">ordered upgrade steps</a>, and the SQL functions it needs. Step <em>n</em> upgrades a library from <code>user_version</code> <em>n</em> − 1 to <em>n</em>. Opening an older library writes a <code>NeonDojo-before-v…-to-v…-….neondojo-sqlite</code> snapshot beside the file first, then applies all missing steps in one transaction so an interrupted upgrade leaves the previous version intact. A file with another application ID or a newer version is refused before anything is written to it. Released steps are immutable. Subsequent schema changes must append a new step and upgrade existing files cleanly.</p>
 <p><strong>Schema functions.</strong> SQLite's <code>lower()</code> folds ASCII only. <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/functions.rs"><code>functions.rs</code></a> registers <code>nd_lower</code>, a deterministic Unicode lowercase, on every connection for case-insensitive names, search keys and unique indexes. A registered function is part of the file format: its results must stay stable once a released schema version uses it.</p>
 <p><strong>Column codecs.</strong> <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/codec.rs"><code>codec.rs</code></a> fixes one encoding per type.</p>
@@ -2043,9 +2117,9 @@
 </table>
 <p><code>codec::finite</code> rejects non-finite numbers before they reach a <code>REAL</code> column.</p>
 <h2 id="database-schema">Database schema</h2>
-<p>The library has a versioned SQLite schema (<code>application_id</code> <code>0x4e444a32</code>, <code>NDJ2</code>). See the <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/schema_v1.sql">main library schema</a> for tables and indexes.</p>
+<p>The library has a versioned SQLite schema (<code>application_id</code> <code>0x4e444a32</code>, <code>NDJ2</code>, currently at <strong>v21</strong>). See the <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/schema_v1.sql">main library schema</a> and <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/mod.rs"><code>SCHEMA.steps</code></a> for tables, migrations, and indexes.</p>
 <h3 id="settings">Settings</h3>
-<p>Settings, configuration profiles and their revisions are stored in the library. Desktop bootstrap settings select the library file. Engine credentials remain in the local private configuration.</p>
+<p>Settings, configuration profiles and their revisions are stored in the library. Desktop bootstrap settings select the library file. AI provider credentials and the prompt library remain in local private configuration (<code>assessment-provider.json</code> and <code>assessment-prompts.json</code> in <code>~/Library/Application Support/NeonDojo/</code>).</p>
 <h3 id="locking">Locking</h3>
 <p>One NeonDojo process owns an open library. The single writer serializes changes. Read operations use snapshots. See the <a href="#main-app-sqlite-store">main-app SQLite store</a> for the transaction and durability rules.</p>
 <h2 id="how-matches-and-positions-are-stored">How matches and positions are stored</h2>

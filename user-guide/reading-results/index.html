@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1476,6 +1492,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1654,6 +1697,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -2064,28 +2133,28 @@ one legal way to use the dice. Read just these two rows first.</p>
 <tbody>
 <tr>
 <td>Rank</td>
-<td style="text-align: right;">3</td>
+<td style="text-align: right;">2</td>
 <td style="text-align: right;">1</td>
 </tr>
 <tr>
 <td>Equity</td>
-<td style="text-align: right;">−0.019</td>
-<td style="text-align: right;">+0.234</td>
+<td style="text-align: right;">−0.018</td>
+<td style="text-align: right;">+0.237</td>
 </tr>
 <tr>
 <td>Loss in the table</td>
-<td style="text-align: right;">−0.253</td>
+<td style="text-align: right;">−0.255</td>
 <td style="text-align: right;">0.000</td>
 </tr>
 <tr>
 <td>Chance of winning this game</td>
-<td style="text-align: right;">49.8%</td>
+<td style="text-align: right;">49.9%</td>
 <td style="text-align: right;">55.4%</td>
 </tr>
 <tr>
 <td>Chance of losing a gammon or worse</td>
-<td style="text-align: right;">14.9%</td>
-<td style="text-align: right;">11.7%</td>
+<td style="text-align: right;">14.4%</td>
+<td style="text-align: right;">11.9%</td>
 </tr>
 <tr>
 <td>Opposing rolls that can hit</td>
@@ -2098,8 +2167,8 @@ one legal way to use the dice. Read just these two rows first.</p>
 depth can give different estimates.</p>
 <p><strong>Win</strong> asks how often White would win if the game continued from that
 board. Think of 100 similar games. About 50 wins become about 55.
-The change is <strong>55.4 − 49.8 = 5.6 percentage points</strong> (pp). <strong>Lose G+</strong>
-drops by about three percentage points. G+ includes backgammons. In the
+The change is <strong>55.4 − 49.9 = 5.5 percentage points</strong> (pp). <strong>Lose G+</strong>
+drops by 2.5 percentage points. G+ includes backgammons. In the
 detailed <strong>Probabilities</strong> table, Gammon and Backgammon are separate parts
 of the total. Adding them to the total would count them twice.</p>
 <p><strong>Equity</strong> asks what those games are worth on average. Imagine ten games at
@@ -2108,10 +2177,10 @@ leave you two points ahead, or <strong>+0.200 per game</strong>. In real play a 
 can pay twice, a backgammon three times, and the cube can raise the stakes.
 So a play can win slightly less often yet be worth more.</p>
 <p><strong>Loss</strong> measures the distance from the best choice. Subtract the played
-value from the best value. Here <code>0.234 − (−0.019) = 0.253</code>. The move row
-shows <strong>−0.253</strong> to mark a shortfall. Summaries can show its size as
-<strong>0.253</strong>. The cost is in equity units. It is different from the change of
-5.6 percentage points in game wins.</p>
+value from the best value. Here <code>0.237 − (−0.018) = 0.255</code>. The move row
+shows <strong>−0.255</strong> to mark a shortfall. Summaries can show its size as
+<strong>0.255</strong>. The cost is in equity units. It is different from the change of
+5.5 percentage points in game wins.</p>
 <p><strong>What to take to the board.</strong> Select <strong>Final</strong>. On the better board White
 has two checkers together on point 5. Black cannot land there. On the other
 board Black has a chance to hit on half the ordinary dice results. That is
@@ -2161,13 +2230,13 @@ evaluation now belongs to <strong>Black</strong>. A higher number helps Black.</
 <tbody>
 <tr>
 <td>What is Black’s best reply worth on 4–2?</td>
-<td style="text-align: right;">+0.182</td>
-<td style="text-align: right;">−0.168</td>
+<td style="text-align: right;">+0.203</td>
+<td style="text-align: right;">−0.183</td>
 </tr>
 <tr>
 <td>What is Black’s average over all rolls?</td>
-<td style="text-align: right;">+0.021</td>
-<td style="text-align: right;">−0.220</td>
+<td style="text-align: right;">+0.020</td>
+<td style="text-align: right;">−0.238</td>
 </tr>
 </tbody>
 </table>
@@ -2186,9 +2255,9 @@ each possible roll would be if played well.</p>
   2 out of 36, or 5.56%. A double like 6–6 appears once, or 2.78%.
   A roll with no legal play still counts. The player passes.</li>
 <li><strong>Ø</strong> is the average, also called the mean. Give every square equal
-  weight, so 3–1 counts twice. The pictured mean is +0.105.
+  weight, so 3–1 counts twice. The pictured mean is +0.108.
   <strong>Δ from mean</strong> tells you how far above or below that average a roll lies.
-  White’s +0.234 is about 0.13 higher. The app uses unrounded values, so
+  White’s +0.237 is about 0.13 higher. The app uses unrounded values, so
   the final digit may differ when you subtract what you see.</li>
 <li><strong>Percentile</strong> counts the share of squares at or below this value.
   If 27 of 36 are at or below it, that is the 75th percentile. It says
@@ -2213,12 +2282,12 @@ the player named above the table. The current cube is 1.</p>
 <tbody>
 <tr>
 <td>No double</td>
-<td style="text-align: right;">+0.019</td>
+<td style="text-align: right;">+0.018</td>
 <td>Keep playing at the current stakes.</td>
 </tr>
 <tr>
 <td>Double / take</td>
-<td style="text-align: right;">−0.379</td>
+<td style="text-align: right;">−0.333</td>
 <td>White accepts. The cube becomes 2 and White owns it.</td>
 </tr>
 <tr>
@@ -2229,8 +2298,8 @@ the player named above the table. The current cube is 1.</p>
 </tbody>
 </table>
 <p><strong>Why is a winning offer marked wrong?</strong> White gets to choose after the
-offer. A well-played reply gives Black −0.379. Keeping the cube where it
-is gives +0.019. Black’s mistake therefore costs <strong>0.398</strong>. Now select
+offer. A well-played reply gives Black −0.333. Keeping the cube where it
+is gives +0.018. Black’s mistake therefore costs <strong>0.351</strong>. Now select
 White’s <strong>Pass</strong>. White gave up a favorable game. The two decisions have
 different owners. <strong>Too good to double</strong> describes another situation where
 playing on is worth more than collecting a pass.</p>
@@ -2330,8 +2399,8 @@ trials for that roll. More trials can make a sum larger. Use the displayed
 estimates and check XG’s player perspective and units before comparing.</p>
 <h2 id="one-match">One match</h2>
 <p>Open <a href="../analysis/#statistics">Analysis → Statistics</a> on the practice file.
-Read White’s <strong>Checker</strong>, <strong>Cube</strong> and <strong>Total</strong> boxes. White gave up 0.253
-on the checker move and 1.379 on the pass, for a total of 1.632 in normalized
+Read White’s <strong>Checker</strong>, <strong>Cube</strong> and <strong>Total</strong> boxes. White gave up 0.255
+on the checker move and 1.333 on the pass, for a total of 1.588 in normalized
 equity. The recorded result is <strong>one point</strong> to Black. Adding the costs of
 decisions answers a different question from counting points won.</p>
 <p>The counts below tell you how often a grade occurred. At the <a href="../settings-and-extras/#error-grades">default
@@ -2341,7 +2410,8 @@ combines all four grades. White has two large blunders, one in each column.
 Click the cube count first. Even with equal counts the pass cost much more.</p>
 <p>In the games table, <strong>Score</strong> is where the game started, <strong>Result</strong> is
 what happened, and <strong>Moves</strong> counts checker moves. <strong>PR White / Black</strong>
-and <strong>Luck W / B</strong> need their own calculations. <strong>Partial coverage</strong> warns
+needs a complete analysis. <strong>Luck W / B</strong> shows a dash until you choose
+<strong>Calculate luck</strong>. <strong>Partial coverage</strong> warns
 that some decisions have no evaluation. A short list of errors may simply
 reflect missing games.</p>
 <h2 id="comparing-groups-of-matches">Comparing groups of matches</h2>
@@ -2390,11 +2460,12 @@ the moves you made there.</p>
    <code>Pass → Take</code> means the player passed and the engine preferred taking.
    The arrow does not say the player corrected the mistake.</li>
 <li><strong>First-attempt equity loss</strong> totals the cost of the original choices.
-   Here the pass accounts for 1.696. Where retries are available, expand
+   Here the pass accounts for the whole 1.791. Where retries are available, expand
    <strong>Attempts</strong> to see how the player got to the final play. A corrected
    choice can look good in the recording while the initial try still cost value.</li>
 <li><strong>First-attempt PR</strong> needs complete analysis and eligible decisions.
-   A dash here leaves the individual feedback useful. Pick the costly row,
+   Here 447.9 rests on just two decisions, one of them very costly. Without
+   enough data you see a dash. Either way, pick the costly row,
    cover the answer and explain what accepting would have changed.</li>
 </ol>
 <p>A saved report describes the session as reviewed. A later analysis can use
@@ -2474,8 +2545,9 @@ at 1-ply. The opening comparison uses only the 15 non-doubles. The regular
 <a href="#dice-equity">Dice equity grid</a> can use a different depth and all 21 pairs.</p>
 <ul>
 <li><strong>Player luck</strong> adds your rolls. <strong>Net luck</strong> subtracts your opponent’s
-  luck. In the Stats example player luck is +0.348. If the opponent had
-  −0.452, the net is <strong>+0.800</strong>. These are equity values.</li>
+  luck. In the Stats example player luck is −0.346 and the net is <strong>+1.113</strong>.
+  The opponent’s luck was therefore about −1.459. Both sides rolled below
+  average, the opponent more so. These are equity values.</li>
 <li><strong>Per match</strong> and <strong>Per game</strong> divide by those counts. <strong>Per 100 rolls</strong>
   helps compare selections with different lengths. <strong>Cumulative</strong> adds
   results in sequence. Check <strong>Matches with luck</strong> for missing calculations.</li>

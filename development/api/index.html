@@ -17,7 +17,7 @@
       
       
       
-        <link rel="prev" href="../architecture/">
+        <link rel="prev" href="../ai-assessment-prompt-pipeline/">
       
       
         <link rel="next" href="../../neongammon-native/">
@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1190,6 +1206,33 @@
                   
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
     
   
   
@@ -1482,6 +1525,32 @@
   
   
     <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
         
   
@@ -1649,14 +1718,15 @@
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/settings.rs"><code>settings.rs</code></a></td>
-<td>Settings, configuration profiles, engine installation probes, opening books, and AI provider credentials</td>
+<td>Settings, configuration profiles, engine installation probes, and opening books</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/study.rs"><code>study.rs</code></a></td>
-<td>Study overview, FSRS flashcards, decks, <code>.ndeck</code>/<code>.apkg</code>/<code>.colpkg</code> import &amp; export, AnkiConnect sync, reports, AI assessments, and recurring mistakes</td>
+<td>Study overview, FSRS flashcards, decks, <code>.ndeck</code>/<code>.apkg</code>/<code>.colpkg</code> import &amp; export, AnkiConnect sync, reports, AI assessments (<code>get_match_assessment</code>, <code>start_match_assessment</code>), and recurring mistakes</td>
 </tr>
 </tbody>
 </table>
+<p>AI provider credentials (<code>assessment-provider.json</code>) and the prompt library (<code>assessment-prompts.json</code>) are managed locally by the desktop client (<a href="https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/settings/provider.rs"><code>provider.rs</code></a>, <a href="https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/settings/prompts.rs"><code>prompts.rs</code></a>) and published into <code>AppState</code> (<code>set_desktop_assessment_provider</code>, <code>set_assessment_prompts</code>). Standalone benchmark evaluation via <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/bin/neonjudge_eval.rs"><code>neonjudge_eval</code></a> calls <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/position_explainer.rs"><code>position_explainer.rs</code></a> directly without opening a SQLite library; see <a href="../ai-assessment-prompt-pipeline/">AI Assessment Prompt Pipeline</a>.</p>
 <hr />
 <h2 id="concurrency-errors-and-push-updates">Concurrency, errors, and push updates</h2>
 <ul>

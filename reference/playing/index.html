@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1380,6 +1396,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1558,6 +1601,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -1817,7 +1886,7 @@ Only a GNUbg opponent needs GNU Backgammon with embedded Python. <a href="../../
 <tr>
 <td><strong>PureTD</strong></td>
 <td>1–3 ply (native 0–2 ply; uses <code>play-2ply</code> at 3-ply)</td>
-<td>Embedded in process (0.1.6). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules.</td>
+<td>Embedded in process (0.1.7). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules.</td>
 </tr>
 </tbody>
 </table>
@@ -1858,7 +1927,7 @@ Only a GNUbg opponent needs GNU Backgammon with embedded Python. <a href="../../
 </tr>
 </tbody>
 </table>
-<p>All four presets were recalibrated for NeonGammon 6.0.0 Stage 13 on 240 five-point matches against Stage 13 3-ply (<a href="../../neongammon-native/#five-point-preset-pr-benchmark">Five-point preset PR benchmark</a>). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Full Strength matches started under earlier 2-ply builds continue at their saved depth on resume.</p>
+<p>All four presets were recalibrated for NeonGammon 6.0.0 Stage 13 on 240 five-point matches against Stage 13 3-ply (<a href="../../neongammon-native/#five-point-preset-pr-benchmark">Five-point preset PR benchmark</a>). When the selected match length is 5 points, the preset labels show these rounded PR estimates. Unfinished NeonGammon matches saved by NeonDojo 2.12.0 or earlier cannot be resumed in 3.0.0 or later; start them again.</p>
 <h3 id="start-resume-or-end-a-match">Start, resume, or end a match</h3>
 <p>Open <strong>Playing</strong> to start a 1–25-point match or a <strong>Money game</strong>. Setup opens as a dialog over the playing view while keeping the header active and any current board visible behind it. If the header still has keyboard focus when setup appears, press <strong>⌘N</strong> to focus the dialog. Press <strong>⌘Enter</strong> to start with the selected options, or <strong>Close</strong> / <strong>Escape</strong> to dismiss.</p>
 <ul>
@@ -1952,7 +2021,7 @@ Only a GNUbg opponent needs GNU Backgammon with embedded Python. <a href="../../
 </table>
 <ul>
 <li><strong>Fixed-width info column:</strong> A fixed column beside the board keeps the board at constant size throughout the match, placing opponent and player cards aligned with the board edges and centering the scoreboard, turn status, and turn controls or Coach feedback between them. In Classic, the scoreboard shows both scores on large tiles around the match length, the points each player still needs, the game number, and the Crawford or post-Crawford game.</li>
-<li><strong>Live mode switching:</strong> The match bar preserves your position, dice order and unconfirmed steps when you change modes. Leaving unassisted Competition in a bot match requires confirmation. Once learning aids are used, switching back keeps that match out of ratings. In Tutor mode, editing <strong>Tutor warning threshold</strong> rechecks any pending warning immediately.</li>
+<li><strong>Live mode switching:</strong> The match bar preserves your position, dice order and unconfirmed steps when you change modes. You can still switch a bot match to <strong>Competition</strong> before your first move, cube decision or hint, and it stays eligible for ratings. With manual dice, take-backs are possible, so choose <strong>Competition</strong> when you set up the match. After your first decision, leaving unassisted Competition requires confirmation, and a match that used a learning mode stays out of ratings even if you switch back. In Tutor mode, editing <strong>Tutor warning threshold</strong> rechecks any pending warning immediately.</li>
 <li><strong>Coach interaction flow:</strong> When Coach intercepts a checker error or missed double, choose <strong>Continue</strong>, press <strong>Enter</strong>, or click your dice again to proceed — or use <strong>Try again</strong> (<strong>R</strong>) to change the decision. <strong>Explain</strong> (<strong>E</strong>) opens the alternatives. With the default <strong>All</strong> setting, each double, take and drop also shows Coach feedback (confirm with <strong>Continue</strong>, <strong>Enter</strong>, or clicking the cube). When a retry replaces an earlier choice, the move history records the first attempt and its loss underneath the played row.</li>
 <li><strong>Competition protections:</strong> Ongoing Competition matches reopen in Playing rather than Analysis, hide pip counts, and clear cached analysis if switched into Competition mid-match. They become available for review once the match or money game finishes. Until then <strong>Copy</strong> is unavailable for the match in <strong>Match database</strong>, so no copy can be analyzed or rated ahead of it.</li>
 <li><strong>Learning review &amp; first-attempt PR:</strong> Learning reviews distinguish first attempts, retries, final choices, and assistance even across mixed-mode matches. First-attempt PR is <code>500 × original normalized equity loss / native-relevant decisions</code> over the positions actually reached, excluding forced checker plays and applying GNUbg's close-cube rule to no-double decisions. NeonGammon and PureTD use NeonDojo PR v1. GNUbg supplies its own statistics. Incomplete coverage or no eligible choices leaves the rating blank. The match database omits PR for any match that used learning aids.</li>

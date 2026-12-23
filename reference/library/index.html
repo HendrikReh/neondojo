@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1492,6 +1508,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1670,6 +1713,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -2134,7 +2203,7 @@ without a prompt.</p>
 <p>Search the tag cloud by name, sort by usage, or show unused tags. The number beside each tag counts the notes that use it. Click a tag to rename it or assign one of the eight colors. The color follows the tag across matches and positions and survives renames. <strong>Rename tag</strong> updates existing assignments. Right-click a tag in <strong>Manage Tags</strong> and choose <strong>Delete tag</strong>. The confirmation shows how many records use it. Confirm to remove the tag from the catalog and those records.</p>
 <hr />
 <h2 id="import-formats">Import formats</h2>
-<p>Each uploaded/imported file has a <strong>16 MiB</strong> size limit and is deduplicated within a database by SHA-256 hash. Original file, canonical SGF, resolved import warnings, and normalized positions commit atomically in one SQLite write transaction.</p>
+<p>Each imported file has a <strong>32 MiB</strong> size limit (<strong>16 MiB</strong> for <code>.bgf</code> and <code>.ogxm</code>) and is deduplicated within a database by SHA-256 hash. Original file, canonical SGF, resolved import warnings, and normalized positions commit atomically in one SQLite write transaction.</p>
 <table>
 <thead>
 <tr>

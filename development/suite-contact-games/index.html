@@ -208,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -356,6 +356,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -407,7 +423,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1182,6 +1198,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -1378,6 +1421,32 @@
   
   
     <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
         
   
@@ -1490,6 +1559,9 @@
 
 
 <h1 id="shared-contact-games">Shared contact games</h1>
+<blockquote>
+<p><strong>Retired in NeonDojo 3.0.0.</strong> Stage 12 and its <code>tools/neongammon</code> scripts were removed. Run the commands on this page from a checkout of <a href="https://github.com/HendrikReh/neondojo/tree/v2.12.0"><code>v2.12.0</code></a>.</p>
+</blockquote>
 <p>The <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md">NeonGammonSuite register</a> coordinates this dataset. PureTD owns the contact bank. NeonDojo generates positions and checks move legality and exclusions. Standalone NeonGammon contributes the original 1-ply policy and historical benchmarks. Use the same frozen training and validation rows for broad and targeted weighting. Keep the parent checkpoint as a separate control.</p>
 <h2 id="audit-result">Audit result</h2>
 <p>The December 16, 2026 audit retained <strong>79,505 training, 12,888 validation and 59,105 sealed test decisions</strong>. It regenerated the routes and legal moves on all 435,672 turns. None of the retained roots or their 3,231,684 alternatives intersected the protected history or any higher-priority raw split. These are counts of the frozen files. No playing strength has been measured on them.</p>

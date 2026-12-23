@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1392,6 +1408,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1570,6 +1613,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -1862,11 +1931,14 @@
 <li><strong>Review results.</strong> Select a prompt name beside <strong>Create AI assessment</strong> to switch between results and check progress. Each prompt has one result per report version and interface language. The menu marks saved and pending prompts and prevents duplicate requests. For a failed request, select that prompt again in the menu to retry.</li>
 <li><strong>Saved names.</strong> Each result keeps the name used when you requested it. If you reuse a name, the newer button gets a number, such as <strong>Quick review (2)</strong>. Results saved before NeonDojo recorded prompt names appear as <strong>Earlier assessment</strong>.</li>
 <li><strong>Configuration (<code>Settings → AI provider → Connection</code>):</strong></li>
-<li><strong>OpenAI (default):</strong> Uses the Responses API with default model <code>gpt-6.2-sol</code> and configurable <strong>Reasoning effort</strong> (<code>low</code>, <code>medium</code>, <code>high</code> [default], <code>xhigh</code>, <code>max</code>). Requests time out after 10 minutes.</li>
-<li><strong>Compatible providers:</strong> Enter any HTTPS Chat Completions base URL (e.g. <code>https://provider.example/v1</code>) and model ID (reasoning effort is omitted).</li>
-<li><strong>Credential storage:</strong> Saved in plaintext with owner-only permissions (<code>0600</code>) at <code>~/Library/Application Support/NeonDojo/assessment-provider.json</code> (excluded from database backups). <strong>Remove saved key</strong> reverts to environment fallback (<code>OPENAI_API_KEY</code>, <code>NEONDOJO_ASSESSMENT_MODEL</code>, <code>NEONDOJO_ASSESSMENT_REASONING_EFFORT</code> in <code>~/Library/Application Support/NeonDojo/.env</code> or process environment).</li>
-<li><strong><a href="../settings/#ai-provider">Assessment prompt</a></strong> lets you select, write and edit coaching instructions for future requests. <strong>Apply</strong> sets the default across profiles and libraries on this Mac. Choosing a prompt in a report leaves that default unchanged.</li>
-<li><strong>Privacy</strong> · The provider receives your prompt and the game and decision data needed for the report. NeonDojo excludes player names, free-text notes and raw SGF from the match data. Diagnostic logs omit API keys, prompts, match data and response text.</li>
+<li><strong>Quick presets:</strong> One-click buttons pre-fill <strong>OpenAI <code>gpt-6.2-sol</code> (Top Cloud · Medium)</strong>, <strong>Claude Sonnet 5.5 (Cloud · Medium)</strong>, or <strong>Local oMLX (<code>$0</code> · Offline)</strong>.</li>
+<li><strong>OpenAI <code>gpt-6.2-sol</code> (top cloud coach):</strong> Uses <code>https://api.openai.com/v1</code> (Responses API) with default model <code>gpt-6.2-sol</code> and configurable <strong>Reasoning effort</strong> (<code>low</code>, <code>medium</code> [recommended for preset], <code>high</code>, <code>xhigh</code>, <code>max</code>). With NeonDojo's deterministic <code>canonical_facts</code>, <code>medium</code> delivers top-ranked Grandmaster coaching in ~6 s at ~$0.009/position.</li>
+<li><strong>Claude Sonnet 5.5 (recommended Anthropic cloud coach):</strong> Uses Anthropic's Messages API (<code>https://api.anthropic.com/v1</code>, default model <code>claude-sonnet-5-5</code>, recommended <strong>Reasoning effort</strong> <code>medium</code> via adaptive thinking). With NeonDojo's deterministic <code>canonical_facts</code>, this delivers reliable Grandmaster coaching in ~6 s at ~$0.014/position.</li>
+<li><strong>Local oMLX (zero-config offline default, experimental):</strong> Uses local Apple Silicon <strong>oMLX + Splash + DFlash2 + Qwen4</strong> at <code>http://127.0.0.1:8000/v1</code> with default model <code>Qwen4-35B-A3B-4bit</code>, optional API key on loopback (<code>127.0.0.1</code>, <code>localhost</code>, <code>::1</code>), no per-request reasoning override (server-side <code>model_settings.json</code> applies; keep on <code>low / 1536</code>), <code>max_tokens: 6144</code>, and <code>temperature: 0.2</code>. Best suited for free offline drafts rather than Grandmaster-verified coaching.</li>
+<li><strong>Other compatible providers:</strong> Enter any HTTPS Chat Completions base URL (e.g. <code>https://provider.example/v1</code>), model ID, and non-empty API key (plain <code>http://</code> and empty keys are permitted only on loopback; reasoning effort is omitted). Requests time out after 10 minutes.</li>
+<li><strong>Credential storage &amp; env fallback:</strong> Saved in plaintext with owner-only permissions (<code>0600</code>) at <code>~/Library/Application Support/NeonDojo/assessment-provider.json</code> (excluded from database backups). <strong>Remove saved key</strong> reverts to environment fallback (from process env or <code>~/Library/Application Support/NeonDojo/.env</code>) in precedence order: <code>OMLX_BASE_URL</code> / <code>OMLX_API_KEY</code> → <code>ANTHROPIC_API_KEY</code> (<code>claude-sonnet-5-5</code>, effort <code>medium</code>) → <code>OPENAI_API_KEY</code> (with <code>NEONDOJO_ASSESSMENT_MODEL</code> / <code>NEONDOJO_ASSESSMENT_REASONING_EFFORT</code>) → zero-config local oMLX default.</li>
+<li><strong><a href="../settings/#ai-provider">Assessment prompt</a></strong> lets you select, write and edit coaching instructions for future requests and expand <strong>Show base prompt</strong> to inspect the immutable <code>BASE_SYSTEM_PROMPT</code> grounding layer. <strong>Apply</strong> sets the default across profiles and libraries on this Mac. Choosing a prompt in a report leaves that default unchanged.</li>
+<li><strong>Grounding &amp; privacy (<code>PROMPT_VERSION = 2</code>):</strong> Every request prepends <code>BASE_SYSTEM_PROMPT</code> and sends deterministic player-relative <code>canonical_facts</code> (omitting raw <code>absolute_board</code>, <code>pips_white_black</code>, player names, free-text notes, and raw SGF). With the default local oMLX provider, match data stays on this Mac; remote HTTPS providers receive your prompt and the anonymized decision data needed for the report. Diagnostic logs omit API keys, prompts, match data and response text. See <a href="../../development/ai-assessment-prompt-pipeline/">AI Assessment Prompt Pipeline</a>.</li>
 </ul>
 <hr />
 <h2 id="my-recurring-mistakes">My recurring mistakes</h2>

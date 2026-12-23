@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1519,6 +1535,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1697,6 +1740,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -2100,7 +2169,7 @@ an analysis.</p>
 <h2 id="starting-new-analyses">Starting new analyses</h2>
 <p>Can you already see ranked moves? An imported file may include an evaluation.
 You can <a href="#candidate-moves">read those moves now</a>. If the right side says
-<strong>No candidate moves recorded</strong>, the game is open and still needs an evaluation.</p>
+<strong>No candidate values recorded</strong>, the game is open and still needs an evaluation.</p>
 <p><a href="../images/analysis-empty.webp"><img alt="White’s roll is present but the right panel has no evaluation yet" src="../images/analysis-empty.webp" /></a></p>
 <ol>
 <li>Click the <strong>Analysis options</strong> gear beside <strong>Analyze</strong>. The gear at the far
@@ -2115,7 +2184,7 @@ You can <a href="#candidate-moves">read those moves now</a>. If the right side s
 <p><a href="../images/analysis-options.webp"><img alt="Analysis options with 2-ply and Entire match selected, the time estimate and Start" src="../images/analysis-options.webp" /></a></p>
 <p>For just one roll, use <strong>Checker → Candidate moves → Recalculate position</strong>.
 For a folder of games, use <a href="../library/#bulk-actions">bulk analysis</a>.
-<strong>Cancel analysis</strong> keeps completed games. The remaining coverage may be partial.</p>
+<strong>Cancel</strong> beside a running analysis keeps completed games. The remaining coverage may be partial.</p>
 <p><a href="../../reference/analysis/#analysis-time-estimates">How estimates work</a> · <a href="../../reference/analysis/#analysis-jobs">Jobs and retries</a> · <a href="../../reference/settings/#ply-convention">Depth by engine</a></p>
 <h2 id="displayed-analysis-and-new-calculations">Displayed analysis and new calculations</h2>
 <p>A match can hold several answers, including results imported from another app
@@ -2184,7 +2253,7 @@ to hit. Black can still choose a different legal move.</p>
 <strong>Expand</strong> shows up to fourteen rows, <strong>Probabilities</strong> separates the outcomes
 and <strong>Reset preview</strong> returns to the recording. Use <strong>⌥↑</strong> and <strong>⌥↓</strong> to
 step through the current sort order.</p>
-<p><a href="../reading-results/#one-move">Work through these two rows, including the 0.253 loss</a> · <a href="../../reference/analysis/#candidate-comparison-and-decision-review">Candidate details and grading</a> · <a href="../settings-and-extras/#error-grades">Error colors</a></p>
+<p><a href="../reading-results/#one-move">Work through these two rows, including the 0.255 loss</a> · <a href="../../reference/analysis/#candidate-comparison-and-decision-review">Candidate details and grading</a> · <a href="../settings-and-extras/#error-grades">Error colors</a></p>
 <h3 id="trying-two-lines">Trying two lines</h3>
 <p><strong>Pin A</strong> and <strong>Pin B</strong> each keep a temporary board. <strong>Explore</strong> opens those
 boards so you can choose dice and play on. One pin is enough. Use two when
@@ -2217,7 +2286,7 @@ and the 2 to move from 13 to 11. On B, the first reply is <strong><code>8/4 6/4<
 Black’s point 20 is White’s point 5 because each player counts in their own
 direction. On B, White owns that point and Black cannot land there.</p>
 <p><strong>Read the sign from Black’s side.</strong> In this example the top reply is worth
-about +0.182 on A and −0.168 on B. The larger value favors Black.
+about +0.203 on A and −0.183 on B. The larger value favors Black.
 White gave Black a stronger reply on A. The example uses NeonGammon at
 3-ply in Explore. This calculation can use a different depth from your saved
 2-ply analysis.</p>
@@ -2231,8 +2300,8 @@ side use that side’s own average. Clicking a cell chooses its dice for the
 next step. Changing a roll, move or score clears the old result.
 The picture shows the first four rows. Scroll to see the rest.</p>
 <p><a href="../images/analysis-replies.webp"><img alt="Two independently centered grids showing the highlighted 2–4 and 4–2 replies and Black’s average equity" src="../images/analysis-replies.webp" /></a></p>
-<p>Look at the averages in the example. Black gets <strong>+0.021</strong> on A and
-<strong>−0.220</strong> on B. The best move for White still looks better when we
+<p>Look at the averages in the example. Black gets <strong>+0.020</strong> on A and
+<strong>−0.238</strong> on B. The best move for White still looks better when we
 consider all rolls. <a href="#dice-equity">Why 21 rolls cover 36 possible results</a></p>
 <h4 id="change-only-the-match-score">Change only the match score</h4>
 <p>Go <strong>Back to analysis</strong> and pin the <strong>same Initial position</strong> to A and B.
@@ -2339,11 +2408,11 @@ cube rules. Rollouts stay separate from the match rating and card grades.
 <a href="../reading-results/#comparing-analyses-and-rollouts">Compare ranks and read a 95% interval</a> · <a href="../../reference/analysis/#position-rollouts">Trial limits, engines and saved results</a></p>
 <h2 id="reviewing-a-match">Reviewing a match</h2>
 <p>Look for a decision you could recognize next time. Use <strong>Loss timeline</strong> to
-see the mistakes in order. Select your side beside the timeline. A circle marks a
+see the mistakes in order. Select your side above the list. A circle marks a
 checker play and a diamond marks a cube decision. Click a row to inspect it.
 Bars stop growing at 0.200. Read the number for larger errors.</p>
 <p><a href="../images/analysis-timeline.webp"><img alt="Loss timeline separating White’s checker play, Black’s double and White’s pass in the example game" src="../images/analysis-timeline.webp" /></a></p>
-<p>Choose <strong>Mixed errors</strong> to step through both kinds of decision with <strong>E</strong>
+<p>Choose <strong>Review errors</strong> to step through both kinds of decision with <strong>E</strong>
 and <strong>Shift+E</strong>. These use the player and severity filters in move history.
 The timeline has its own player selector. If you get no matches, start with
 both players and a wider range of grades.</p>
@@ -2358,7 +2427,8 @@ review session. To schedule another attempt, <a href="#study-cards">make a card<
 A game row narrows the review to that game. <strong>Inaccuracies</strong> combines all four
 <a href="../settings-and-extras/#error-grades">error grades</a>.</p>
 <p><strong>PR</strong> means performance rating. Lower means less equity lost per rated decision.
-In the lesson you can see individual losses even though the PR field is blank.
+The lesson shows 397.0 for White and 175.6 for Black. Those figures come from
+two decisions and one, so they say nothing about how well anyone plays.
 For a PR, analyze the <strong>Entire match</strong> with any available engine.
 <strong>Partial coverage</strong> means some decisions are missing. Check coverage before
 comparing totals. <a href="../reference-and-help/#troubleshooting">Why a PR can be missing</a></p>
@@ -2383,7 +2453,7 @@ why both players can make a mistake even when one wins.</p>
    The cost of the pass belongs to White. Use <strong>Back to the checker move</strong>
    to revisit the board.</li>
 </ol>
-<p>For another match, turn off <strong>Inaccuracies only</strong> to include good decisions.
+<p>For another match, turn off <strong>Inaccuracies</strong> to include good decisions.
 Use the player, game and grade filters, <strong>E</strong> and <strong>Shift+E</strong>, <strong>Load more</strong>
 or <strong>Reset filters</strong> to work through the list.</p>
 <p>The <strong>take point</strong> is a break-even guide. In a simple money game with no
@@ -2392,7 +2462,7 @@ gammons and the chance to double again change the decision. Check the engine
 outcomes as well as the raw winning chances. <strong>Calculate winning chances</strong>
 fills in missing probabilities on demand. <strong>Too good to double</strong> means
 playing on is worth more than cashing in a pass.</p>
-<p><a href="../reading-results/#a-double-and-a-reply">Why Black’s double cost 0.398 despite winning</a> · <a href="../../reference/analysis/#cube-context-take-point-and-move-explanations">Score and cube calculations</a></p>
+<p><a href="../reading-results/#a-double-and-a-reply">Why Black’s double cost 0.351 despite winning</a> · <a href="../../reference/analysis/#cube-context-take-point-and-move-explanations">Score and cube calculations</a></p>
 <h2 id="notes">Notes</h2>
 <p><a href="../images/analysis-notes.webp"><img alt="A question saved on the position so it can be found during the next review" src="../images/analysis-notes.webp" /></a></p>
 <p>Select the decision first. Open <strong>Notes → Position</strong> and write a question

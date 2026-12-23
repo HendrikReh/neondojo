@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1419,6 +1435,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1597,6 +1640,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -1883,9 +1952,10 @@ explains why the same search can have different depth labels.</p>
 <p>Open <strong>Settings → Sounds</strong>, directly below <strong>Playing</strong>. <strong>Game sounds</strong> turns playback on or off for the current configuration. <strong>Preview</strong> plays one roll and two moves, even when game sounds are off. It leaves the selection unchanged. Another preview, switching categories or closing Settings stops the previous preview.</p>
 <p>Select <strong>Original</strong> or one of ten numbered pairs and click <strong>Apply</strong>. The pair is shared across profiles on this Mac and takes effect on the next roll or move, even in an open match. <strong>Discard draft</strong> keeps the saved pair. Bear-offs use the checker sound. Hits and cube offers keep their own sounds.</p>
 <h3 id="ai-provider">AI provider</h3>
-<p>Under <strong>Settings → AI provider → Connection</strong>, save your endpoint, model, reasoning effort and key. <strong>Assessment prompt</strong> manages your prompt library and the default shown first in <strong>Create AI assessment</strong>. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.</p>
+<p>Under <strong>Settings → AI provider → Connection</strong>, NeonDojo defaults to local <strong>oMLX + Splash + DFlash2 + Qwen4</strong> (<code>http://127.0.0.1:8000/v1</code>, model <code>Qwen4-35B-A3B-4bit</code>, free offline/experimental tier), and provides 1-click quick presets for <strong>OpenAI <code>gpt-6.2-sol</code> (Top Cloud · Medium)</strong> (<code>https://api.openai.com/v1</code>, <strong>Reasoning effort</strong> <code>medium</code>, ~6 s and ~$0.009/position for top-ranked Grandmaster coaching), <strong>Claude Sonnet 5.5 (Cloud · Medium)</strong> (<code>https://api.anthropic.com/v1</code>, <code>claude-sonnet-5-5</code>, <strong>Reasoning effort</strong> <code>medium</code>, ~6 s and ~$0.014/position), and <strong>Local oMLX</strong>, plus any HTTPS OpenAI-compatible provider. Plain <code>http://</code> and empty API keys are permitted exclusively on loopback hosts (<code>127.0.0.1</code>, <code>localhost</code>, <code>::1</code>). When no saved <code>assessment-provider.json</code> is present, environment fallback resolves in order: <code>OMLX_BASE_URL</code> / <code>OMLX_API_KEY</code> → <code>ANTHROPIC_API_KEY</code> (<code>claude-sonnet-5-5</code>, effort <code>medium</code>) → <code>OPENAI_API_KEY</code> → zero-config local oMLX default. <strong>Assessment prompt</strong> manages your prompt library and the default shown first in <strong>Create AI assessment</strong>. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.</p>
 <ol>
 <li>Choose <strong>Match coach</strong> for the original detailed assessment, <strong>Quick review</strong> for a short debrief, or <strong>Practice plan</strong> for drills. Type in the picker to search by name.</li>
+<li>Expand <strong>Show base prompt</strong> to inspect the immutable grounding system prompt (<code>BASE_SYSTEM_PROMPT</code>) that NeonDojo always prepends to every default and custom prompt alongside canonical player-perspective position, pip, move-delta, and match facts. See the <a href="../../development/ai-assessment-prompt-pipeline/">AI Assessment Prompt Pipeline</a> for all six assembly phases and the NeonJudge evaluation workflow.</li>
 <li>Edit the selected name and text directly, choose <strong>Duplicate</strong> to keep the original, or choose <strong>New</strong> to start with a blank prompt. Each name must be unique (up to 80 characters). The instructions can span multiple lines (up to 16,000 characters).</li>
 <li>Use <strong>Apply</strong> to save all edits and make the displayed prompt the default. Switching tabs keeps the draft. Closing Settings lets you discard it.</li>
 <li><strong>Delete…</strong> asks for confirmation. Deleting the last prompt disables new assessments after you apply the change. <strong>Restore missing examples</strong> adds missing starter texts and keeps your edited versions.</li>
@@ -2027,11 +2097,11 @@ explains why the same search can have different depth labels.</p>
 <li><strong>Thread budgets:</strong> GNUbg defaults to <strong>1</strong> thread (analysis and play); NeonGammon defaults to <strong>4</strong> threads (analysis/duels) and <strong>2</strong> threads (play), configurable from <code>2</code> up to detected logical CPUs. PureTD uses 4 threads for analysis/duels and 2 for play (PureTD rollouts use all physical cores).</li>
 <li><strong>Shared host CPU budget:</strong> All engines draw from a single CPU budget (performance-core count on Apple Silicon). Background work normally leaves two cores reserved for interactive playing, hints, Study practice, and installation checks (or one core for background work on smaller hosts). NeonGammon keeps separate locks for playing, interactive feedback/Study, and background analysis so foreground requests never wait for an entire game analysis.</li>
 <li><strong>Simultaneous jobs:</strong> Controls concurrent analysis jobs. NeonGammon analyses share one general worker and take turns between games/batches; duels and play sessions have dedicated workers and do not consume analysis job slots.</li>
-<li><strong>GNUbg executable resolution &amp; verification:</strong> Absolute paths resolve directly, paths with separators resolve from the working directory, and bare names resolve on <code>PATH</code> (the desktop app also probes <code>/opt/homebrew/bin</code> and <code>/usr/local/bin</code>). <strong>Check installation</strong> and path saves verify both version and a real position evaluation within a 10-second foreground limit using reserved foreground threads. Every job pins its executable SHA-256 and version; changing the binary mid-run fails the job rather than mixing results.</li>
+<li><strong>GNUbg executable resolution &amp; verification:</strong> Absolute paths resolve directly, paths with separators resolve from the working directory, and bare names resolve on <code>PATH</code> (the desktop app also probes <code>$HOME/.local/bin</code>, <code>/opt/homebrew/bin</code>, and <code>/usr/local/bin</code>). <strong>Check installation</strong> and path saves verify both version and a real position evaluation within a 10-second foreground limit using reserved foreground threads. Every job pins its executable SHA-256 and version; changing the binary mid-run fails the job rather than mixing results.</li>
 <li><strong>Revision-checked Apply:</strong> <strong>Apply</strong> saves configuration, engine installation settings, and <strong>My player profile</strong> sequentially with SQLite revision checks so self-saves never trigger spurious conflicts; if a later step fails, earlier saved steps stay committed and only the remaining draft stays unsaved.</li>
 </ul>
 <h3 id="puretd">PureTD</h3>
-<p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.6</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
+<p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.7</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
 <ul>
 <li><code>cubeful_money_768_768_512_256_256.bin</code> (BGNV v2 5L-Wide cubeful money network)</li>
 <li><code>cubeless_prob5_768_768_512_256_256.bin</code> (BGNV v2 5L-Wide 5-outcome cubeless network)</li>
@@ -2048,7 +2118,7 @@ explains why the same search can have different depth labels.</p>
 <li><strong>Capabilities.</strong> PureTD supports 1–4 ply analysis (native 0–3 ply), 1–3 ply bot play and engine duels (<code>play-2ply</code> at 3-ply), practice grading up to 3-ply, play feedback, benchmarks, and all-core stratified variance-reduced <a href="../analysis/#puretd-rollouts">PureTD rollouts</a>. At 4-ply, cube decisions use the thresholds in <code>Analysis3PlyCube</code> and checker analysis stops at 3-ply.</li>
 <li><strong>Checker depth in match play.</strong> PureTD narrows the list of moves as it searches. Each candidate shows the depth it reached. Before grading the played move, NeonDojo searches it to the same depth as the best move, up to 3-ply. Live match feedback does this for every legal choice. To update a rating from an older analysis, run a new whole-match analysis with PureTD.</li>
 <li><strong>Money vs match evaluation:</strong> Cubeful money games use <code>cubeful_money</code> for equity and <code>cubeless_prob5</code> for the six outcome probabilities. Match play (up to 25-away) and cubeless games use <code>cubeless_prob5</code> with the Kazaross-XG2 match equity table and recursive match Janowski conversion.</li>
-<li><strong>Integrity:</strong> Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. <strong>About NeonDojo</strong> lists PureTD and its version when assets are available. Profiles saved with 0.1.5, 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.</li>
+<li><strong>Integrity:</strong> Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. <strong>About NeonDojo</strong> lists PureTD and its version when assets are available. Profiles saved with 0.1.6, 0.1.5, 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.</li>
 </ul>
 <h3 id="ply-convention">Ply convention</h3>
 <p>NeonDojo stores, displays, and compares every search depth using <strong>XG / NeonGammon ply numbering</strong>: <strong>1-ply is the raw neural-network evaluation</strong>, and each higher ply looks one roll further ahead.</p>
@@ -2058,7 +2128,7 @@ explains why the same search can have different depth labels.</p>
 </ul>
 <hr />
 <h2 id="configuration-profiles">Configuration profiles</h2>
-<p>On every launch, NeonDojo opens <strong>Choose a profile</strong> before the workspace becomes usable. The picker lists all saved profiles with the last-used profile preselected (showing <strong>Standard</strong> alongside <strong>Create profile…</strong> on a fresh install) and requires confirming with <strong>Continue</strong> even when only one profile exists; <strong>Quit NeonDojo</strong> is available directly from the picker. Users can also create a new named profile from NeonDojo's built-in defaults within the startup flow. Continuing with a modified profile preserves its modified settings, while switching away from a modified profile — including to a newly created profile — prompts <strong>Save and switch</strong> or <strong>Discard and switch</strong>.</p>
+<p>On every launch, NeonDojo opens <strong>Choose a profile</strong> before the workspace becomes usable. The picker lists all saved profiles with the last-used profile preselected (showing <strong>Standard</strong> alongside <strong>Create profile…</strong> on a fresh install) and requires confirming with <strong>Continue</strong> even when only one profile exists; <strong>Quit NeonDojo</strong> is available directly from the picker, and <strong>NeonDojo → About NeonDojo</strong> opens over it. Users can also create a new named profile from NeonDojo's built-in defaults within the startup flow. Continuing with a modified profile preserves its modified settings, while switching away from a modified profile — including to a newly created profile — prompts <strong>Save and switch</strong> or <strong>Discard and switch</strong>.</p>
 <p>The header shows the active configuration profile and flags it <strong>modified</strong> whenever live settings diverge from its saved snapshot.</p>
 <ul>
 <li><strong>Switching &amp; reverting:</strong> Switching away from a modified profile prompts <strong>Save and switch</strong>, <strong>Manage profiles</strong>, or <strong>Discard and switch</strong>. <strong>Show changes</strong> lists each changed setting with its category, saved value, and current value, with a one-click revert arrow per field (paired fields like dice or numeric ranges revert together) and <strong>Reset all changes</strong>.</li>
@@ -2067,7 +2137,7 @@ explains why the same search can have different depth labels.</p>
 <li><strong>Local to this Mac (<code>ui-state.json</code>):</strong> The dice and checker sound pair, window size limits and position, database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (<code>~/Library/Application Support/NeonDojo/ui-state.json</code>).</li>
 <li><strong>Local to this Mac (engine installation):</strong> GNUbg executable path, thread overrides, and simultaneous job limit.</li>
 <li><strong>Shared across all profiles in the library:</strong> <strong>My player profile</strong>.</li>
-<li><strong>Managing profiles:</strong> In <strong>Settings → Profiles</strong>, compare any profile against current settings, update with <strong>Save in profile</strong>, create with <strong>Save as new profile</strong>, restore with <strong>Restore saved profile</strong>, or use <strong>Profile actions</strong> to <strong>Rename</strong> or <strong>Delete</strong> an inactive profile. Running analyses and live matches keep the settings snapshot captured when they started.</li>
+<li><strong>Managing profiles:</strong> In <strong>Settings → Profiles</strong>, compare any profile against current settings, update with <strong>Save in profile</strong>, create with <strong>Save as new profile</strong>, restore the active profile’s saved values with <strong>Reset all changes</strong>, <strong>Rename</strong> a profile with the pencil icon, or <strong>Delete</strong> an inactive one with the bin icon. Running analyses and live matches keep the settings snapshot captured when they started.</li>
 </ul>
 <hr />
 <h2 id="themes-and-language">Themes and language</h2>

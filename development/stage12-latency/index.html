@@ -208,7 +208,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -356,6 +356,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -407,7 +423,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1182,6 +1198,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -1378,6 +1421,32 @@
   
   
     <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-nav__link">
         
   
@@ -1479,6 +1548,9 @@
 
 
 <h1 id="stage-12-at-4-ply">Stage 12 at 4 ply</h1>
+<blockquote>
+<p><strong>Retired in NeonDojo 3.0.0.</strong> Stage 12 and its <code>tools/neongammon</code> scripts were removed. Run the commands on this page from a checkout of <a href="https://github.com/HendrikReh/neondojo/tree/v2.12.0"><code>v2.12.0</code></a>.</p>
+</blockquote>
 <p><strong>Keep the grouped checker evaluation for review.</strong> In 32 distinct ordinary games, 31 searches finished faster. Total checker time fell from 182.200 to 166.896 seconds, an 8.40% reduction. Every one of the 1,115 ranked plays across all 40 positions matched the reference at 4 ply, including the exact probability and equity bits. All cube outputs matched too. Stage 11R stays the default.</p>
 <table>
 <thead>
@@ -1530,7 +1602,7 @@
 <p>The original 24 positions also had to reproduce their archived move, double and take choices. Every candidate must be scored at 4 ply. Compare probabilities and equities for the mover, and cube results from the player on roll. Money equity is in units of the current cube. The comparison uses the original engine as an implementation reference. These games provide no new evidence of playing strength and remain outside training and policy selection.</p>
 <p>NeonDojo archived the plan, frozen inputs, per-run logs and report in <code>local-data/stage12-latency-02/</code>. The initial <code>stage12-latency-01</code> stopped after repeated competing jobs. A restart interrupted the next wait for idle. All 42 uninstrumented pairs ran after the restart. Process checks at the boundaries and about every five seconds excluded seven attempts in the final series and 16 in diagnostics. Brief activity between samples can go undetected. The last two diagnostic builds did not obtain clean double-threes times. Only the uninstrumented final pair series contributes to the table.</p>
 <h2 id="reproduce-the-comparison">Reproduce the comparison</h2>
-<p>Use the <a href="../../neongammon-native/#developer-setup">Stage 12 setup</a>, the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision">pinned PureTD revision</a> and verified assets in both builds. Set <code>DATA</code> to the <a href="../stage126/#reproduction">Stage 12.6 archive</a>. Keep all inputs, binaries and individual results in ignored storage. The <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac">suite register</a> requires an idle reservation. Build and verify before collecting timings.</p>
+<p>Use the <a href="https://github.com/HendrikReh/neondojo/blob/v2.12.0/docs/neongammon-native.md#developer-setup">Stage 12 setup</a>, the <a href="https://github.com/HendrikReh/neondojo/blob/v2.12.0/tools/puretd/revision">pinned PureTD revision</a> and verified assets in both builds. Set <code>DATA</code> to the <a href="../stage126/#reproduction">Stage 12.6 archive</a>. Keep all inputs, binaries and individual results in ignored storage. The <a href="https://github.com/HendrikReh/puretd/blob/main/experiments/suite/README.md#reserve-the-mac">suite register</a> requires an idle reservation. Build and verify before collecting timings.</p>
 <p>Build the <a href="https://github.com/HendrikReh/neondojo/blob/fbbb474b6c868d7d3ec06f2af4b0894e49c3b562/crates/neongammon-engine/examples/stage126_latency.rs">same probe</a> with each engine, including the extended output checks in the reference checkout at <code>b656891a</code>. Save the executables separately as <code>REF</code> and <code>OPT</code>. Use a separate target directory per checkout.</p>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neongammon-engine<span class="w"> </span>--example<span class="w"> </span>stage126_latency
 </code></pre></div>

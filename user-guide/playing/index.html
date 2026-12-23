@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1381,6 +1397,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1559,6 +1602,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -1836,9 +1905,9 @@ engine to play and get advice without GNUbg.</p>
    <strong>Pass</strong>. Once confirmed, find your move in the history.</li>
 </ol>
 <p><strong>Example from the picture.</strong> On 6–1, clicking point 8 uses the 6 to reach
-point 2. Clicking that checker again uses the 1 to hit on point 1. The
-asterisk in <code>8/1*</code> marks the hit. That sequence is legal. Tutor will show
-why another play is preferable here. Your own opening roll will vary.</p>
+point 2 and hits the lone checker there. Clicking your checker again uses the 1
+to hit on point 1. Each asterisk in <code>8/2*/1*</code> marks a hit. That sequence is
+legal. Tutor will show why another play is preferable here. Your own opening roll will vary.</p>
 <p><strong>Prefer the keyboard?</strong> Tab to <strong>Choose a checker move</strong>, press <strong>Return</strong>,
 choose a step with the arrow keys and press <strong>Return</strong> again. Repeat and
 confirm. VoiceOver can read the board, dice, cube, score and checker counts.</p>
@@ -1914,18 +1983,21 @@ overtime, play continues and the score stays the same.</p>
 </tr>
 </tbody>
 </table>
-<p><a href="../images/playing-tutor.webp"><img alt="Tutor shows the cost of 8/1* with Try again and Play anyway next to the solution" src="../images/playing-tutor.webp" /></a></p>
-<p>In the example, look at the two green arrows. The suggested <code>24/18* 6/5*</code>
-hits two opposing checkers. Compare that with the single hit you made.
+<p><a href="../images/playing-tutor.webp"><img alt="Tutor shows the cost of 8/2*/1* with Try again and Play anyway next to the solution" src="../images/playing-tutor.webp" /></a></p>
+<p>In the example, look at the two green arrows. The suggested <code>24/18 24/23*</code>
+hits one opposing checker and gets both of your back checkers moving. Your
+move hit two and still costs 0.147. More hits do not always make a better play.
 When you retry, the learning review keeps the first attempt so you can see
 what changed.</p>
 <p>The <strong>Error</strong> setting starts at 0.020 in normalized equity, a measure of
 how much value a decision gives up. Tutor starts with this warning level.
 Lower it to catch smaller differences or raise it for fewer interruptions.
 Coach also discusses explicit doubles, takes and passes by default.</p>
-<p>You can switch modes without losing your current steps. <strong>Leaving unassisted
-Competition affects rating eligibility.</strong> Switching back later cannot remove
-assistance already used. For a clean test, start a fresh Competition match.</p>
+<p>You can switch modes without losing your current steps. If you started in the
+wrong mode, switch to <strong>Competition</strong> before your first decision and the match
+still counts. <strong>After that, leaving unassisted Competition affects rating
+eligibility.</strong> Switching back later cannot remove assistance already used. For
+a clean test, start a fresh Competition match.</p>
 <h3 id="practise-and-review">Practise and review</h3>
 <ul>
 <li>In a learning mode, try <strong>⋯ → Explore</strong> while composing a move. Try another

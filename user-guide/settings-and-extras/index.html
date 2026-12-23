@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -362,6 +362,22 @@
   
   
     <li class="md-tabs__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-tabs__link">
+        
+  
+  NeonJudge
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
       <a href="https://hendrikreh.github.io/puretd/" class="md-tabs__link">
         
   
@@ -413,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.0.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
       </ul>
     
   </div>
@@ -1469,6 +1485,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../development/ai-assessment-prompt-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI Assessment Prompt Pipeline
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../development/api/" class="md-nav__link">
         
   
@@ -1647,6 +1690,32 @@
     
   
   NeonGammon
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/NeonJudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonJudge
 
     
   </span>
@@ -2050,7 +2119,7 @@ on the same sample every time. Try this before analyzing a large folder.</p>
    You can analyze at the quicker depth and revisit a close choice later.
    Matching runs also help NeonDojo <a href="../../reference/analysis/#analysis-time-estimates">estimate analysis time</a>.</li>
 </ol>
-<p><a href="../images/extras-benchmark.webp"><img alt="The 2-ply benchmark for WC2014 with total time and average time per move in History" src="../images/extras-benchmark.webp" /></a></p>
+<p><a href="../images/extras-benchmark.webp"><img alt="The 2-ply and 3-ply benchmarks for WC2014 with total time and average time per move in History" src="../images/extras-benchmark.webp" /></a></p>
 <p>For the delay between your move and the bot’s response, choose <strong>Play-turn
 latency</strong> and <strong>Measure play-turn latency</strong>. This times eleven sample turns.
 <strong>Comparison</strong> shows the median and range after three comparable runs.
@@ -2167,18 +2236,22 @@ Click an indicator to open <strong>Settings → Engines</strong>. If an engine i
 check <strong>NeonDojo → About NeonDojo</strong> and <a href="#engines-on-this-computer">its installation requirements</a>.</p>
 <h4 id="ai-provider">AI provider</h4>
 <p>You can read reports and practice locally without setting this up. For an
-optional assessment, read <a href="../../reference/study/#ai-assessment">what gets sent</a>
-first. Enter your <a href="../../reference/settings/#ai-provider">provider details</a>
-in <strong>Connection</strong>. Under <strong>Assessment prompt</strong>, edit the instructions and
-choose the default for all libraries on this Mac. Keep passwords and private
-notes out of your prompts. In a report, <a href="../study/#choosing-an-ai-assessment">choose a prompt</a>
+optional assessment, NeonDojo defaults to local <strong>oMLX</strong> on this Mac
+(<code>http://127.0.0.1:8000/v1</code>, <code>Qwen4-35B-A3B-4bit</code>), which needs no API key on
+loopback and keeps match data local. If you prefer a remote HTTPS provider
+(such as OpenAI), read <a href="../../reference/study/#ai-assessment">what gets sent</a>
+first and enter your <a href="../../reference/settings/#ai-provider">provider details</a>
+in <strong>Connection</strong>. Under <strong>Assessment prompt</strong>, expand <strong>Show base prompt</strong> to
+view the immutable grounding rules, edit coaching instructions, and choose the
+default for all libraries on this Mac. Keep passwords and private notes out of
+your prompts. In a report, <a href="../study/#choosing-an-ai-assessment">choose a prompt</a>
 each time you use <strong>Create AI assessment</strong>.</p>
 <h4 id="profiles">Profiles</h4>
 <p>Select a preset to compare its saved values with the current settings.
 In the picture, the board, display mode and interface theme have changed.
 Use <strong>Save in profile</strong> to update the selected preset or <strong>Save as new profile</strong>
-to keep both. <strong>Restore saved profile</strong> brings back its saved values.
-<strong>Profile actions</strong> includes rename and delete for inactive profiles.</p>
+to keep both. <strong>Reset all changes</strong> brings back the values saved in the
+active profile. The pencil renames a profile and the bin deletes an inactive one.</p>
 <p><a href="../images/settings-profiles.webp"><img alt="Standard compared with the current Pelagic board, Dark mode and Ocean interface" src="../images/settings-profiles.webp" /></a></p>
 <p><a href="../../reference/settings/#configuration-profiles">What stays on this Mac when you switch profiles</a></p>
 <h3 id="error-grades">Error grades</h3>
