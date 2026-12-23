@@ -133,6 +133,7 @@ impl TokioBridge {
 
     /// Registers an existing Tokio [`Handle`] without taking ownership of the
     /// underlying runtime (useful in tests).
+    #[cfg(test)]
     pub fn init_with_handle(cx: &mut App, handle: Handle) {
         cx.set_global(Self {
             inner: Arc::new(OwnedRuntime {

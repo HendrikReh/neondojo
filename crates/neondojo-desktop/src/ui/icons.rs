@@ -81,6 +81,7 @@ pub enum ActionIconName {
 
 impl ActionIconName {
     /// Complete catalogue of all 63 embedded action icons.
+    #[cfg(test)]
     pub const ALL: &'static [Self] = &[
         Self::Add,
         Self::Analysis,
@@ -146,75 +147,6 @@ impl ActionIconName {
         Self::View,
         Self::Warning,
     ];
-
-    /// Canonical kebab-case icon name matching `assets/icons/<name>.svg`.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Add => "add",
-            Self::Analysis => "analysis",
-            Self::Back => "back",
-            Self::Bookmark => "bookmark",
-            Self::Cancel => "cancel",
-            Self::Cards => "cards",
-            Self::Clear => "clear",
-            Self::Close => "close",
-            Self::Collapse => "collapse",
-            Self::Confirm => "confirm",
-            Self::Copy => "copy",
-            Self::Database => "database",
-            Self::Deck => "deck",
-            Self::Delete => "delete",
-            Self::Dice => "dice",
-            Self::Double => "double",
-            Self::Drop => "drop",
-            Self::Duplicates => "duplicates",
-            Self::Edit => "edit",
-            Self::Expand => "expand",
-            Self::Export => "export",
-            Self::Filter => "filter",
-            Self::First => "first",
-            Self::Grip => "grip",
-            Self::Help => "help",
-            Self::Hint => "hint",
-            Self::ImportFolder => "import-folder",
-            Self::Import => "import",
-            Self::Last => "last",
-            Self::Link => "link",
-            Self::Loading => "loading",
-            Self::Merge => "merge",
-            Self::More => "more",
-            Self::Move => "move",
-            Self::NewGame => "new-game",
-            Self::Next => "next",
-            Self::Notes => "notes",
-            Self::Open => "open",
-            Self::PanelClose => "panel-close",
-            Self::PanelOpen => "panel-open",
-            Self::Pass => "pass",
-            Self::Pause => "pause",
-            Self::Play => "play",
-            Self::Refresh => "refresh",
-            Self::Reset => "reset",
-            Self::Resign => "resign",
-            Self::Resume => "resume",
-            Self::Roll => "roll",
-            Self::Save => "save",
-            Self::Search => "search",
-            Self::SelectAll => "select-all",
-            Self::Settings => "settings",
-            Self::Similar => "similar",
-            Self::Solution => "solution",
-            Self::SortDown => "sort-down",
-            Self::SortUp => "sort-up",
-            Self::SystemDatabase => "system-database",
-            Self::Tags => "tags",
-            Self::Take => "take",
-            Self::Unbookmark => "unbookmark",
-            Self::Undo => "undo",
-            Self::View => "view",
-            Self::Warning => "warning",
-        }
-    }
 
     /// Embedded asset path served by [`crate::assets::NeonAssets`].
     pub const fn asset_path(self) -> &'static str {

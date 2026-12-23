@@ -532,7 +532,8 @@ fn checker_runs(record: &[u8], active: i32) -> Result<Vec<(usize, usize)>> {
 
 /// Convert real binary XG2 files, retaining played moves, score and cube state.
 /// Native analysis is retained independently through XGA/XGC SGF extensions.
-pub fn xg_to_sgf(input: &[u8]) -> Result<String> {
+#[cfg(test)]
+pub(crate) fn xg_to_sgf(input: &[u8]) -> Result<String> {
     Ok(convert_xg(input)?.sgf)
 }
 

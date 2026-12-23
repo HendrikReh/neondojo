@@ -1,9 +1,8 @@
 use super::actions_tests::timed;
 use crate::{
-    annotations::{AnnotationKind, AnnotationUpdate, SearchQuery, TagQuery},
+    annotations::{AnnotationKind, AnnotationUpdate, SearchQuery},
     facade::BackendFacade,
 };
-use uuid::Uuid;
 fn update(tags: &[&str], comment: &str, expected_version: i64) -> AnnotationUpdate {
     AnnotationUpdate {
         tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
@@ -12,7 +11,7 @@ fn update(tags: &[&str], comment: &str, expected_version: i64) -> AnnotationUpda
     }
 }
 
-async fn measure_reads(facade: &BackendFacade, game: (Uuid, i32)) {
+async fn measure_reads(facade: &BackendFacade) {
     let search = |q: Option<&str>, tag: Option<&str>| SearchQuery {
         q: q.map(str::to_owned),
         tag: tag.map(str::to_owned),
@@ -42,16 +41,10 @@ async fn measure_reads(facade: &BackendFacade, game: (Uuid, i32)) {
         let page = timed(name, facade.search_annotations(query)).await.unwrap();
         println!("    {} notes, total {:?}", page.items.len(), page.total);
     }
-    let tags = timed("all tags", facade.list_tags(TagQuery::default()))
+    let tags = timed("all tags", facade.annotation_tag_catalog())
         .await
         .unwrap();
     println!("    {} tags", tags.len());
-    timed(
-        "notes of the longest game",
-        facade.game_move_annotations(game.0, game.1),
-    )
-    .await
-    .unwrap();
     timed("saved filters", facade.list_saved_searches())
         .await
         .unwrap();
@@ -66,14 +59,9 @@ async fn measure_reads(facade: &BackendFacade, game: (Uuid, i32)) {
 async fn notes_timings_on_a_library_file() {
     use crate::sqlite_store::codec::Id;
     let (_folder, library, facade) = super::actions_tests::library_clone().await;
-    let (game, analysed, plain) = library
+    let (analysed, plain) = library
         .store()
         .read(|db| -> anyhow::Result<_> {
-            let game = db.query_row(
-                "SELECT match_uuid, game_no FROM match_games ORDER BY position_count DESC LIMIT 1",
-                [],
-                |row| Ok((row.get::<_, Id>(0)?.0, row.get::<_, i32>(1)?)),
-            )?;
             let analysed = db.query_row(
                 "SELECT a.position_uuid FROM imported_analyses a
                  WHERE a.kind = 'checker' AND a.position_uuid IS NOT NULL
@@ -101,12 +89,12 @@ async fn notes_timings_on_a_library_file() {
             {
                 println!("  plan: {}", line?);
             }
-            Ok((game, analysed.0, plain.0))
+            Ok((analysed.0, plain.0))
         })
         .await
         .unwrap();
     println!("SQLite library:");
-    measure_reads(&facade, game).await;
+    measure_reads(&facade).await;
     timed(
         "bookmark a position with an imported checker analysis",
         facade.bookmark_position(analysed),
@@ -159,6 +147,6 @@ async fn notes_timings_on_a_library_file() {
         .await
         .unwrap();
     println!("SQLite library with 5,000 more notes:");
-    measure_reads(&facade, game).await;
+    measure_reads(&facade).await;
     library.close().await.unwrap();
 }

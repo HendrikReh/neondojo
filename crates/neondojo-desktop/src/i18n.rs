@@ -159,11 +159,6 @@ pub fn t<'a>(cx: &App, group: &str, key: &'a str) -> &'a str {
     I18n::t(current_locale(cx), group, key)
 }
 
-/// Formats `(group, key)` with ICU parameters using the active [`Locale`].
-pub fn fmt(cx: &App, group: &str, key: &str, params: &[(&str, Param)]) -> String {
-    I18n::format(current_locale(cx), group, key, params)
-}
-
 /// Formats a structured [`AppError`] using the active [`Locale`].
 pub fn format_error(cx: &App, error: &AppError) -> String {
     I18n::format_error(current_locale(cx), error)

@@ -449,6 +449,7 @@ impl MoveExplanationView {
         self
     }
 
+    #[cfg(test)]
     pub fn show_glossary(mut self, show: bool) -> Self {
         self.show_glossary = show;
         self

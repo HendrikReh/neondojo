@@ -177,13 +177,6 @@ impl TextNavBar {
         self
     }
 
-    /// Optional guard returning `true` if switching to the target item ID is
-    /// permitted (e.g. `false` when a dirty draft refuses navigation).
-    pub fn dirty_guard(mut self, guard: impl Fn(&str) -> bool + 'static) -> Self {
-        self.dirty_guard = Some(Rc::new(guard));
-        self
-    }
-
     pub fn on_select(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self

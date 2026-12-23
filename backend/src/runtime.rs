@@ -352,7 +352,7 @@ mod tests {
         assert_eq!((run.completed_games, run.analyzed_moves), (10, 460));
         let total = run.total_elapsed_ms.unwrap();
         assert!((run.average_move_ms.unwrap() - total / 460.0).abs() < 1e-9);
-        assert!(!facade.benchmark_status().await.unwrap().active);
+        assert!(!facade.list_benchmarks().await.unwrap().active);
         runtime.shutdown().await.unwrap();
 
         // Queue another run of the same installation and a NeonGammon

@@ -17,10 +17,10 @@ pub const CTX_LIBRARY: &str = "NeonLibrary";
 pub const CTX_STUDY_EXERCISE: &str = "NeonStudyExercise";
 pub const CTX_BOARD_REVIEW: &str = "NeonBoardReview";
 pub const CTX_MODAL: &str = "NeonModal";
-pub const CTX_TABLE: &str = "NeonTable";
 pub const CTX_TEXT_NAV: &str = "NeonTextNav";
 pub const CTX_ACTION_BUTTON: &str = "NeonActionButton";
 pub const CTX_SPLITTER: &str = "NeonSplitter";
+#[cfg(test)]
 pub const CTX_TEXT_INPUT: &str = "Input";
 
 actions!(

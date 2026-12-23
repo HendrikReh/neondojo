@@ -64,13 +64,6 @@ pub enum StudyReportGroup<'a> {
     },
 }
 
-/// Groups money games (`match_length == 0`) by durable `session_id` (sorted by
-/// `game_no` ascending) while keeping point matches individual.
-pub fn group_study_reports<'a>(reports: &'a [StudyReportSummary]) -> Vec<StudyReportGroup<'a>> {
-    let refs: Vec<&'a StudyReportSummary> = reports.iter().collect();
-    group_study_report_refs(&refs)
-}
-
 pub fn group_study_report_refs<'a>(
     reports: &[&'a StudyReportSummary],
 ) -> Vec<StudyReportGroup<'a>> {

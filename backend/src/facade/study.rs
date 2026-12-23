@@ -8,15 +8,15 @@ use crate::{
     configuration::ConfigurationLocale,
     learning::{
         self, AddCards, AddCardsResult, AddDeckCards, AddDeckCardsResult, AnkiCardFaceParts,
-        AnkiConnectStatus, AnkiImportReport, AnkiMediaBlob, AnkiReimportPolicy,
-        AnkiSyncHistoryEntry, AttemptedCard, AutoSyncSettings, CardAnswer, CardAttemptRequest,
-        CardBrowseItem, CardPage, CardQuery, CardSuggestions, CardTags, CardTopic, CreateDeck,
-        Deck, DeleteCards, DuplicatePage, DuplicateQuery, EditCardTags, ExportQuery,
-        ImportedAnkiDeck, LearningPreferences, LearningSummary, LinkedAnkiDeck, MoveCards,
-        MoveCardsResult, NextCard, PipAnswer, PipResult, PracticeRound, RemoveCards, RenameDeck,
-        ResolveDuplicate, RevealedCard, ReviewCard, ReviewResult, RoundAdvance, RoundAnswer,
-        SaveCardTopic, SaveSuggestions, ScoreAnswer, ScorePractice, SuggestionQuery, SyncAction,
-        SyncActionRequest, SyncAttemptResult, SyncResult, TransferRequest, TransferSummary,
+        AnkiImportReport, AnkiMediaBlob, AnkiReimportPolicy, AnkiSyncHistoryEntry, AttemptedCard,
+        AutoSyncSettings, CardAnswer, CardAttemptRequest, CardPage, CardQuery, CardSuggestions,
+        CardTags, CardTopic, CreateDeck, Deck, DeleteCards, DuplicatePage, DuplicateQuery,
+        EditCardTags, ExportQuery, ImportedAnkiDeck, LearningPreferences, LearningSummary,
+        LinkedAnkiDeck, MoveCards, MoveCardsResult, NextCard, PipAnswer, PipResult, PracticeRound,
+        RemoveCards, RenameDeck, ResolveDuplicate, RevealedCard, ReviewCard, ReviewResult,
+        RoundAdvance, RoundAnswer, SaveCardTopic, SaveSuggestions, ScoreAnswer, ScorePractice,
+        SuggestionQuery, SyncAction, SyncActionRequest, SyncAttemptResult, SyncResult,
+        TransferRequest, TransferSummary,
     },
     match_assessment::{self, AssessmentState},
     model::MatchSummary,
@@ -28,11 +28,7 @@ use crate::{
     },
     study::{self, ReportQuery, StudyReportPage},
 };
-use std::{
-    future::Future,
-    path::{Path, PathBuf},
-    pin::Pin,
-};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 impl BackendFacade {
@@ -225,26 +221,6 @@ impl BackendFacade {
         })
     }
 
-    pub fn search_cards(
-        &self,
-        deck_id: Option<Uuid>,
-        query: CardQuery,
-    ) -> FacadeFuture<'_, CardPage> {
-        self.search_cards_sorted(deck_id, query, None)
-    }
-
-    pub fn search_cards_sorted(
-        &self,
-        deck_id: Option<Uuid>,
-        query: CardQuery,
-        sort: Option<(learning::CardTableSort, bool)>,
-    ) -> FacadeFuture<'_, CardPage> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            learning::search_cards_service(&self.state, deck_id, query, sort).await
-        })
-    }
-
     /// Fetch a numbered page without scanning the collection for a count.
     /// The total is the offset plus returned rows and one if another row exists.
     pub fn card_window(
@@ -273,13 +249,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             learning::decision_history(self.state.library(), position, kind).await
-        })
-    }
-
-    pub fn get_card(&self, card_id: Uuid) -> FacadeFuture<'_, CardBrowseItem> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            learning::get_card_service(&self.state, card_id).await
         })
     }
 
@@ -453,17 +422,6 @@ impl BackendFacade {
         })
     }
 
-    pub fn submit_fsrs_grade(
-        &self,
-        card_id: Uuid,
-        request: ReviewCard,
-    ) -> FacadeFuture<'_, ReviewResult> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            learning::review_card_service(&self.state, card_id, request).await
-        })
-    }
-
     pub fn practice_mixed(&self) -> FacadeFuture<'_, PracticeRound> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
@@ -617,25 +575,6 @@ impl BackendFacade {
         })
     }
 
-    pub fn export_deck_apkg_to_path<'a>(
-        &'a self,
-        deck_id: Uuid,
-        locale: Option<ConfigurationLocale>,
-        destination: &'a Path,
-    ) -> FacadeFuture<'a, PathBuf> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            learning::export_deck_apkg_to_path_service(
-                &self.state,
-                deck_id,
-                locale,
-                destination,
-                false,
-            )
-            .await
-        })
-    }
-
     pub fn export_anki_compatible_copy_to_path<'a>(
         &'a self,
         deck_id: Uuid,
@@ -644,14 +583,8 @@ impl BackendFacade {
     ) -> FacadeFuture<'a, PathBuf> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            learning::export_deck_apkg_to_path_service(
-                &self.state,
-                deck_id,
-                locale,
-                destination,
-                true,
-            )
-            .await
+            learning::export_deck_apkg_to_path_service(&self.state, deck_id, locale, destination)
+                .await
         })
     }
 
@@ -729,13 +662,6 @@ impl BackendFacade {
             let _guard = self.db_access_guard()?;
             learning::import_anki_package_from_path(&self.state, path, with_progress, policy).await
         })
-    }
-
-    /// Probes the local AnkiConnect instance without touching the database.
-    pub fn anki_connect_status(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = AnkiConnectStatus> + Send + '_>> {
-        Box::pin(async move { learning::probe_connect_status(&self.state).await })
     }
 
     pub fn send_deck_to_anki(
@@ -832,25 +758,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             learning::load_card_face_parts(&self.state, card_id, side).await
-        })
-    }
-
-    /// Returns the HTML document with HTTP media URLs for this card side.
-    pub fn get_anki_card_face_html<'a>(
-        &'a self,
-        card_id: Uuid,
-        side: &'a str,
-    ) -> FacadeFuture<'a, String> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            let side = learning::Side::parse(side).ok_or_else(|| {
-                crate::domain_error::DomainError::invalid(
-                    "Card face side must be 'front' or 'back'",
-                )
-            })?;
-            Ok(learning::load_card_face_parts(&self.state, card_id, side)
-                .await?
-                .http_document())
         })
     }
 

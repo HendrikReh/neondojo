@@ -60,37 +60,10 @@ pub struct VirtualPlayerList {
     pub items: Vec<VirtualPlayerProfile>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VirtualPlayerCreate {
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VirtualPlayerRename {
-    pub name: String,
-    pub version: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VirtualPlayerMemberWrite {
-    pub profile_id: Uuid,
-    pub version: i64,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct MyPlayerProfile {
     /// The virtual profile that counts as "me", if any.
     pub profile: Option<VirtualPlayerRef>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MyPlayerProfileWrite {
-    /// Null makes no virtual profile "me".
-    pub id: Option<Uuid>,
 }
 
 const MEMBER_COUNT: &str =

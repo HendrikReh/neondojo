@@ -380,7 +380,10 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
     let done_job = sample_job(pos_a, "completed", Some(dist_json), None);
     state.on_job_update(pos_a, gnubg, &done_job);
     assert!(matches!(state, DiceTabState::Ready { .. }));
-    assert_eq!(state.active_job_id(), Some(done_job.id));
+    assert!(matches!(
+        state,
+        DiceTabState::Ready { job_id: Some(id), .. } if id == done_job.id
+    ));
 
     // 4) Explicit delete transitions to DeletedAwaitingExplicitRequest and stays silent!
     state.on_deleted(pos_a, gnubg);
@@ -1417,7 +1420,6 @@ fn move_history_keeps_the_selected_checker_row_clear_of_its_neighbors(cx: &mut T
                 super::MoveAssessmentSnapshot {
                     severity: MoveSeverity::Bad,
                     equity_loss: 0.035,
-                    best_move: None,
                     imported: true,
                     engine: "XG".into(),
                     depth: None,
@@ -4005,6 +4007,147 @@ async fn notes_tab_opens_move_notes_at_the_selected_decision(cx: &mut TestAppCon
             window.close_dialog(cx);
             window.render_frame(cx);
         }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn position_notes_follow_the_selected_cube_decision(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(w, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let positions = [1, 2].map(|ply| sample_position(match_id, 1, ply));
+    // Checker play, double, take, checker play with a skipped double before it.
+    let moves: Vec<_> = [
+        (Some(&positions[0]), "8/5 6/5"),
+        (None, "double"),
+        (None, "take"),
+        (Some(&positions[1]), "24/13"),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((pos, notation), move_no)| StoredMove {
+        id: Uuid::new_v4(),
+        match_uuid: match_id,
+        game_no: 1,
+        move_no,
+        kind: if pos.is_some() { "checker" } else { "cube" }.into(),
+        player: 0,
+        notation: notation.into(),
+        position_uuid: pos.map(|pos| pos.id),
+        board: positions[0].board.clone(),
+        dice: vec![],
+        position_id: positions[0].position_id.clone(),
+        gnubg_match_id: positions[0].gnubg_match_id.clone(),
+    })
+    .collect();
+    let review = |ix: usize, played: &str| {
+        let mut position = positions[1].clone();
+        position.id = moves[ix].position_uuid.unwrap_or(Uuid::nil());
+        ReviewDecision {
+            imported_rollout_id: None,
+            id: format!("native:{ix}"),
+            position_uuid: None,
+            move_id: Some(moves[ix].id),
+            review_position: Some(position),
+            next_checker_no: None,
+            game_no: 1,
+            decision: Decision {
+                decision_no: moves[ix].move_no,
+                checker_no: None,
+                player: 0,
+                kind: "cube".into(),
+                played: played.into(),
+                best: "no double".into(),
+                played_equity: Some(0.10),
+                best_equity: Some(0.25),
+                equity_loss: 0.15,
+                severity: "blunder".into(),
+                dice: None,
+                evaluation_status: "evaluated".into(),
+                checker_candidates: vec![],
+                cube_evaluation: None,
+            },
+            source: AssessmentSource::Native,
+            engine: "GNUbg".into(),
+            depth: None,
+            depth_plies: None,
+            job_id: None,
+        }
+    };
+    let reviews = [
+        review(1, "double"),
+        review(2, "take"),
+        review(3, "no double"),
+    ];
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.open_match(match_id, Some(1), Some(positions[0].id), None, window, cx);
+            ws.current_game_id = Some(Uuid::new_v4());
+            *ws.positions = positions.to_vec();
+            *ws.source_moves = moves.clone();
+            *ws.cube_decisions = reviews.to_vec();
+        });
+        for (review, item, kind, target_id, caption) in [
+            (&reviews[0], 1, AnnotationKind::Move, moves[1].id, "Double"),
+            (&reviews[1], 2, AnnotationKind::Move, moves[2].id, "Take"),
+            // A skipped double shares the note of the checker play after it.
+            (
+                &reviews[2],
+                3,
+                AnnotationKind::Position,
+                positions[1].id,
+                "Ply 2",
+            ),
+        ] {
+            let played = &review.decision.played;
+            workspace.update(cx, |ws, cx| {
+                ws.select_cube_decision(
+                    review.id.clone(),
+                    review.decision.decision_no,
+                    Some(positions[0].id),
+                    window,
+                    cx,
+                );
+                ws.select_detail_tab(AnalysisDetailTab::Notes, window, cx);
+                let key = NoteTargetKey { kind, target_id };
+                assert_eq!(ws.current_note_target_key(), Some(key), "{played}");
+                let shown = ws.note_target_caption(cx).unwrap();
+                assert!(shown.starts_with("Game 1 · "), "{played}: {shown}");
+                assert!(shown.contains(caption), "{played}: {shown}");
+                assert!(ws.add_note_tag("cube", cx));
+                assert!(ws.notes_drafts.read(cx).has_dirty(key), "{played}");
+                // "Saved" belongs to one note and must not carry over to the next.
+                assert!(!ws.notes_saved_feedback, "{played}");
+                ws.notes_saved_feedback = true;
+            });
+            window.render_frame(cx);
+            assert!(window.find("notes-target-caption").visible());
+            window.click("open-move-notes-dialog-btn", cx);
+            window.render_frame(cx);
+            for ix in 0..moves.len() {
+                assert_eq!(
+                    window.find(format!("move-notes-item-{ix}")).selected(),
+                    Some(ix == item),
+                    "{played}, item {ix}"
+                );
+            }
+            window.close_dialog(cx);
+            window.render_frame(cx);
+        }
+        let position_a = NoteTargetKey {
+            kind: AnnotationKind::Position,
+            target_id: positions[0].id,
+        };
+        let drafts = workspace.read(cx).notes_drafts.clone();
+        assert!(!drafts.read(cx).has_dirty(position_a));
     })
     .unwrap();
 }

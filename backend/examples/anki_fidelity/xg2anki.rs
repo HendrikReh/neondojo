@@ -1,7 +1,8 @@
 //! Exercise the generated imported positions through the same review facade as GPUI.
 use anyhow::{Context, Result, ensure};
 use neondojo::{
-    learning::{CardAttemptRequest, Rating, ReviewCard},
+    facade::BackendFacade,
+    learning::{CardAttemptRequest, CardQuery, CardQuestion, Rating, ReviewCard},
     play::PlayStep,
     practice::evaluation::{
         CubeOfferAction, CubeResponseAction, PracticeAnswer, PracticeProvenanceKind,
@@ -9,6 +10,19 @@ use neondojo::{
     runtime::CoreRuntime,
 };
 use uuid::Uuid;
+
+async fn find_card(facade: &BackendFacade, id: Uuid) -> Result<CardQuestion> {
+    let query = CardQuery {
+        limit: Some(100),
+        ..Default::default()
+    };
+    let page = facade.card_window(query, None).await?;
+    page.items
+        .into_iter()
+        .map(|item| item.card)
+        .find(|card| card.id == id)
+        .context("card is not in the library")
+}
 
 pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
     let facade = runtime.facade();
@@ -96,8 +110,8 @@ pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
                 "{name}: missing local evaluation"
             );
         }
-        let result = facade
-            .submit_fsrs_grade(
+        let (result, _) = facade
+            .grade_with_undo(
                 card.id,
                 ReviewCard {
                     session_id: attempt.revealed.session_id,
@@ -119,13 +133,6 @@ pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
                 .is_err(),
             "native package accepted an Anki filename"
         );
-        ensure!(
-            facade
-                .export_deck_apkg_to_path(home.id, None, &copy)
-                .await
-                .is_err(),
-            "strict Anki export accepted an extended deck"
-        );
         facade
             .export_anki_compatible_copy_to_path(home.id, None, &copy)
             .await?;
@@ -136,10 +143,10 @@ pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
         let target = restored.facade();
         target.import_ndeck_from_path(&package, true).await?;
         target.import_ndeck_from_path(&package, true).await?;
-        let actual = target.get_card(card.id).await?;
-        let expected = facade.get_card(card.id).await?;
+        let actual = find_card(&target, card.id).await?;
+        let expected = find_card(&facade, card.id).await?;
         ensure!(
-            serde_json::to_value(actual.card)? == serde_json::to_value(expected.card)?,
+            serde_json::to_value(actual)? == serde_json::to_value(expected)?,
             "portable decision, schedule or provenance differs for {name}"
         );
         ensure!(

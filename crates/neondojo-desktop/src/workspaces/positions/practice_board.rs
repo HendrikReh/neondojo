@@ -30,6 +30,7 @@ pub struct CheckerPracticeDraft {
 
 impl CheckerPracticeDraft {
     /// Initializes a checker practice draft from a backend [`Position`] in the default locale.
+    #[cfg(test)]
     pub fn from_position(position: &Position) -> Self {
         Self::from_position_in_locale(position, neondojo_i18n::Locale::DEFAULT)
     }
@@ -98,6 +99,7 @@ impl CheckerPracticeDraft {
 
     /// Next legal points: when `source` is `None`, returns clickable source points;
     /// when `source` is `Some(from)`, returns destination points from `from`.
+    #[cfg(test)]
     pub fn next_points(&self, source: Option<i32>) -> Vec<i32> {
         match source {
             None => self.turn.sources(),
@@ -109,6 +111,7 @@ impl CheckerPracticeDraft {
         self.turn_error.is_none() && self.turn.is_forced_pass()
     }
 
+    #[cfg(test)]
     pub fn can_swap_dice(&self, busy: bool) -> bool {
         self.turn_error.is_none() && self.turn.can_swap(!busy)
     }
@@ -159,11 +162,6 @@ impl CheckerPracticeDraft {
     /// Pops the last played checker step.
     pub fn undo_step(&mut self) -> bool {
         self.turn.undo().is_some()
-    }
-
-    /// Resets the draft to the initial board.
-    pub fn reset(&mut self) {
-        self.turn.reset();
     }
 
     /// Projects the user's drafted steps into a [`MovePreview`] for the

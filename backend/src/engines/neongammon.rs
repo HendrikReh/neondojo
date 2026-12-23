@@ -782,7 +782,8 @@ impl NeonGammonEngine {
     /// The cube decision alone, plus the engine cost the worker measured for
     /// it. The equities equal [`Self::cube`]'s; this skips the second,
     /// cubeless search for probabilities, so use it whenever only the
-    /// equities are compared.
+    /// equities are compared. Only tests call this; those in `tests/native`
+    /// need it public.
     pub async fn cube_decision_costed(
         &self,
         position_id: &str,

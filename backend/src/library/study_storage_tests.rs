@@ -4,8 +4,8 @@ use crate::{
     domain_error::ErrorKind,
     facade::BackendFacade,
     learning::{
-        AddDeckCards, CardPage, CardQuery, CardTableSort, Deck, LearningPreferences, Rating,
-        RemoveCards, ReviewCard, ReviewResult,
+        AddDeckCards, CardPage, CardQuery, CardQuestion, CardTableSort, Deck, LearningPreferences,
+        Rating, RemoveCards, ReviewCard, ReviewResult,
     },
     sqlite_store::codec::{Id, Json, Micros},
 };
@@ -85,10 +85,22 @@ async fn listed_deck(facade: &BackendFacade, id: Uuid) -> Deck {
         .unwrap()
 }
 
+async fn card(facade: &BackendFacade, id: Uuid) -> CardQuestion {
+    let page = facade
+        .card_window(CardQuery::default(), None)
+        .await
+        .unwrap();
+    page.items
+        .into_iter()
+        .map(|item| item.card)
+        .find(|card| card.id == id)
+        .unwrap()
+}
+
 async fn grade(facade: &BackendFacade, card: Uuid, version: i64) -> ReviewResult {
     let reveal = facade.reveal_fsrs_card(card, version).await.unwrap();
     facade
-        .submit_fsrs_grade(
+        .grade_with_undo(
             card,
             ReviewCard {
                 session_id: reveal.session_id,
@@ -98,6 +110,7 @@ async fn grade(facade: &BackendFacade, card: Uuid, version: i64) -> ReviewResult
         )
         .await
         .unwrap()
+        .0
 }
 
 #[tokio::test]
@@ -112,7 +125,7 @@ async fn decision_history_uses_the_shared_schedule_and_exact_cube_rules() {
     deck_with(f, "One", &[FIRST]).await;
     deck_with(f, "Two", &[FIRST]).await;
     grade(f, FIRST, 0).await;
-    let mut pos = f.get_card(FIRST).await.unwrap().card.position.unwrap();
+    let mut pos = card(f, FIRST).await.position.unwrap();
     pos.id = Uuid::new_v4();
     let h = f
         .decision_history(pos.clone(), "checker".into())
@@ -245,8 +258,8 @@ async fn grade_retry_returns_the_original_result_and_stale_reviews_conflict() {
         request_id,
         rating,
     };
-    let original = facade
-        .submit_fsrs_grade(FIRST, review(first.session_id, request_id, Rating::Good))
+    let (original, _) = facade
+        .grade_with_undo(FIRST, review(first.session_id, request_id, Rating::Good))
         .await
         .unwrap();
     assert_eq!((original.version, original.review_count), (1, 1));
@@ -259,11 +272,11 @@ async fn grade_retry_returns_the_original_result_and_stale_reviews_conflict() {
         review(current.session_id, request_id, Rating::Good),
         review(also_open.session_id, Uuid::new_v4(), Rating::Good),
     ] {
-        let error = facade.submit_fsrs_grade(FIRST, request).await.unwrap_err();
+        let error = facade.grade_with_undo(FIRST, request).await.unwrap_err();
         assert_eq!(error.kind, ErrorKind::Conflict);
     }
-    let next = facade
-        .submit_fsrs_grade(
+    let (next, _) = facade
+        .grade_with_undo(
             FIRST,
             review(current.session_id, Uuid::new_v4(), Rating::Easy),
         )
@@ -271,15 +284,15 @@ async fn grade_retry_returns_the_original_result_and_stale_reviews_conflict() {
         .unwrap();
     assert_eq!((next.version, next.review_count), (2, 2));
 
-    let replayed = facade
-        .submit_fsrs_grade(FIRST, review(first.session_id, request_id, Rating::Good))
+    let (replayed, _) = facade
+        .grade_with_undo(FIRST, review(first.session_id, request_id, Rating::Good))
         .await
         .unwrap();
     assert_eq!(
         serde_json::to_value(replayed).unwrap(),
         serde_json::to_value(original).unwrap()
     );
-    let current = facade.get_card(FIRST).await.unwrap().card;
+    let current = card(facade, FIRST).await;
     assert_eq!(current.version, next.version);
     assert_eq!(current.review_count, next.review_count);
     assert_eq!(current.due_at, next.due_at);
@@ -321,12 +334,12 @@ async fn card_search_folds_umlauts_and_preserves_literal_wildcards_and_page_orde
     let shared = deck_with(facade, "Shared", &[FIRST]).await;
     for text in ["%", "_", r"\", r"50%_\ äRgEr"] {
         let page = facade
-            .search_cards(
-                None,
+            .card_window(
                 CardQuery {
                     q: Some(text.into()),
                     ..Default::default()
                 },
+                None,
             )
             .await
             .unwrap();
@@ -348,41 +361,22 @@ async fn card_search_folds_umlauts_and_preserves_literal_wildcards_and_page_orde
         limit: Some(2),
         ..Default::default()
     };
-    let first = facade.search_cards(None, query()).await.unwrap();
-    assert_eq!(first.total, 4);
+    let first = facade.card_window(query(), None).await.unwrap();
+    // A window counts one card past the page, which shows that another follows.
+    assert_eq!(first.total, 3);
+    assert_eq!(facade.count_cards(query()).await.unwrap(), 4);
     assert_eq!(ids(&first), [FIRST, SECOND]);
-    assert_eq!(first.next_cursor, Some(SECOND));
-    let after = facade
-        .search_cards(
-            None,
-            CardQuery {
-                after: first.next_cursor,
-                ..query()
-            },
-        )
-        .await
-        .unwrap();
-    let numbered = facade
-        .search_cards(
-            None,
-            CardQuery {
-                page: Some(2),
-                ..query()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(after.total, 4);
+    let second = CardQuery {
+        page: Some(2),
+        ..query()
+    };
+    let numbered = facade.card_window(second, None).await.unwrap();
     assert_eq!(numbered.total, 4);
-    assert_eq!(ids(&after), [THIRD, FIFTH]);
-    assert_eq!(ids(&numbered), ids(&after));
-    assert_eq!(after.next_cursor, None);
-    assert_eq!(numbered.next_cursor, None);
+    assert_eq!(ids(&numbered), [THIRD, FIFTH]);
 
-    for (number, expected) in [(1, [SECOND, FIRST]), (2, [THIRD, FIFTH])] {
+    for (number, total, expected) in [(1, 3, [SECOND, FIRST]), (2, 4, [THIRD, FIFTH])] {
         let sorted = facade
-            .search_cards_sorted(
-                None,
+            .card_window(
                 CardQuery {
                     page: Some(number),
                     ..query()
@@ -391,9 +385,8 @@ async fn card_search_folds_umlauts_and_preserves_literal_wildcards_and_page_orde
             )
             .await
             .unwrap();
-        assert_eq!(sorted.total, 4);
+        assert_eq!(sorted.total, total);
         assert_eq!(ids(&sorted), expected);
-        assert_eq!(sorted.next_cursor, None);
     }
     library.close().await;
 }
@@ -447,7 +440,13 @@ async fn deck_membership_revisions_preserve_the_shared_card_schedule() {
         secondary.version
     );
     let remaining = facade
-        .search_cards(Some(secondary.id), CardQuery::default())
+        .card_window(
+            CardQuery {
+                deck_id: Some(secondary.id),
+                ..Default::default()
+            },
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(ids(&remaining), [FIRST]);

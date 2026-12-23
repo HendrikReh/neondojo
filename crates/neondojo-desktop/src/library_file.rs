@@ -36,11 +36,6 @@ pub async fn create_library(path: PathBuf) -> anyhow::Result<()> {
     Library::create_new(path).await?.close().await
 }
 
-/// Inspect without creating a writer, taking ownership or running migrations.
-pub async fn check_library(path: PathBuf) -> anyhow::Result<()> {
-    Library::inspect(path).await.map(|_| ())
-}
-
 /// Explain a failed choice in the user's language. Errors the sheet does not
 /// know keep their English text.
 pub fn error_message(locale: Locale, error: &anyhow::Error) -> String {
@@ -874,6 +869,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(DEFAULT_FILE_NAME);
         create_library(path.clone()).await.unwrap();
-        check_library(path).await.unwrap();
+        Library::inspect(path).await.unwrap();
     }
 }

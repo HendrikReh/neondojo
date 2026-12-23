@@ -3459,8 +3459,6 @@ mod tests {
             engine: "NeonGammon".into(),
             plies: Some(3),
             depth: Some("3-ply".into()),
-            method: None,
-            source: None,
             game_plan: GamePlan::Attacking,
             mistake_kind: Some(MistakeKind::Checker),
             played: played.into(),

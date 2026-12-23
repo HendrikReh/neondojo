@@ -3,9 +3,7 @@ mod results;
 mod selection;
 pub(crate) mod sqlite;
 
-pub use results::{
-    NativeCheckerEquityKind, PositionJobsQuery, PositionResultQuery, SelectedPositionAnalysis,
-};
+pub use results::{NativeCheckerEquityKind, SelectedPositionAnalysis};
 pub(crate) use results::{list_position_jobs, load_position_result, remove_position_job};
 pub(crate) use selection::SelectedAnalysis;
 
@@ -14,20 +12,6 @@ use crate::{api::AppState, model::Job};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AnalysisSource {
-    Native,
-    Imported,
-}
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AnalysisScope {
-    Match,
-    Game,
-    Position,
-}
 
 #[derive(Debug, Serialize)]
 pub struct AnalysisCatalogEntry {

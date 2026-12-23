@@ -589,6 +589,7 @@ impl PositionsWorkspace {
         cx.notify();
     }
 
+    #[cfg(test)]
     pub fn active_sub_view(&self) -> PositionsSubView {
         self.active_sub_view
     }
@@ -703,14 +704,17 @@ impl PositionsWorkspace {
             .update(cx, |v, cx| v.reload_preview_width(cx));
     }
 
+    #[cfg(test)]
     pub fn saved_view(&self) -> &Entity<SavedPositionsView> {
         &self.saved_view
     }
 
+    #[cfg(test)]
     pub fn decisions_view(&self) -> &Entity<DecisionSearchView> {
         &self.decisions_view
     }
 
+    #[cfg(test)]
     pub fn similar_view(&self) -> &Entity<SimilarPositionsView> {
         &self.similar_view
     }
@@ -976,8 +980,6 @@ mod tests {
             engine: "gnubg".into(),
             plies: Some(3),
             depth: Some("3-ply".into()),
-            method: None,
-            source: Some("native".into()),
             game_plan: GamePlan::Opening,
             mistake_kind: Some(if checker {
                 MistakeKind::Checker
@@ -1058,7 +1060,6 @@ mod tests {
 
     #[test]
     fn saved_columns_13_prefs_persist_and_guard_last_column() {
-        assert_eq!(SavedPositionColumn::CONTENT_COLUMNS.len(), 13);
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join("ui-state.json");
 

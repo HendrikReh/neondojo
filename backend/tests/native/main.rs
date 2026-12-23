@@ -17,9 +17,10 @@ mod similar_practice;
 mod similar_sources;
 
 use neondojo::{
-    api::AppState, engine::Engine, facade::BackendFacade, library::Library,
-    match_assessment::AssessmentProvider,
+    api::AppState, databases::LibraryAction, engine::Engine, facade::BackendFacade,
+    library::Library, match_assessment::AssessmentProvider,
 };
+use uuid::Uuid;
 
 async fn open_library() -> (tempfile::TempDir, Library, BackendFacade) {
     let directory = tempfile::tempdir().unwrap();
@@ -35,4 +36,21 @@ async fn open_library() -> (tempfile::TempDir, Library, BackendFacade) {
     .await
     .unwrap();
     (directory, library, BackendFacade::new(state))
+}
+
+/// The library action that copies or moves `match_ids` to `target`.
+fn transfer(
+    action: &str,
+    match_ids: Vec<Uuid>,
+    database_id: Option<Uuid>,
+    target: Uuid,
+) -> LibraryAction {
+    LibraryAction {
+        action: action.into(),
+        match_ids,
+        database_id,
+        target_database_id: Some(target),
+        add_tags: Vec::new(),
+        remove_tags: Vec::new(),
+    }
 }

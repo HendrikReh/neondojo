@@ -2,8 +2,7 @@ use super::{AppState, MatchAnalysisEngine};
 use crate::domain_error::DomainError;
 use crate::{model::*, store};
 use futures_util::Stream;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use serde::Deserialize;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -100,47 +99,6 @@ pub(crate) async fn cancel_job_by_id(state: &AppState, id: Uuid) -> Result<Job, 
         Some((false, _)) => Err(DomainError::conflict("The job has already finished")),
         None => Err(DomainError::missing()),
     }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct JobStatusBatch {
-    pub jobs: Vec<Job>,
-    pub missing: Vec<Uuid>,
-    pub restricted: Vec<Uuid>,
-}
-
-pub(crate) async fn get_job_status_batch(
-    state: &AppState,
-    ids: Vec<Uuid>,
-) -> Result<JobStatusBatch, DomainError> {
-    if ids.len() > 100 {
-        return Err(DomainError::invalid(
-            "At most 100 job IDs can be read at once",
-        ));
-    }
-    let mut missing: BTreeSet<Uuid> = ids.iter().copied().collect();
-    let mut jobs = Vec::new();
-    let mut restricted = Vec::new();
-    let rows = {
-        let ids = ids.clone();
-        state
-            .library()
-            .read(move |db| crate::jobs::sqlite::jobs_with_review_status(db, &ids))
-            .await?
-    };
-    for row in rows {
-        missing.remove(&row.job.id);
-        if row.restricted {
-            restricted.push(row.job.id);
-        } else {
-            jobs.push(row.job);
-        }
-    }
-    Ok(JobStatusBatch {
-        jobs,
-        missing: missing.into_iter().collect(),
-        restricted,
-    })
 }
 
 impl AppState {

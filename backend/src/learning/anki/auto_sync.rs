@@ -27,29 +27,6 @@ enum ConnectionState {
     Open(String),
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct AnkiConnectStatus {
-    pub reachable: bool,
-    pub profile: Option<String>,
-    pub error: Option<String>,
-}
-
-pub(crate) async fn probe_connect_status(state: &AppState) -> AnkiConnectStatus {
-    let client = Client::from_state(state);
-    match Collection::open(&client).await {
-        Ok(collection) => AnkiConnectStatus {
-            reachable: true,
-            profile: Some(collection.profile),
-            error: None,
-        },
-        Err(error) => AnkiConnectStatus {
-            reachable: false,
-            profile: None,
-            error: Some(DomainError::from(error).body.error),
-        },
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncProblem {

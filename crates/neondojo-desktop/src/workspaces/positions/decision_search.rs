@@ -108,10 +108,6 @@ pub struct DecisionHitRow {
     pub plies: Option<i32>,
     #[serde(default)]
     pub depth: Option<String>,
-    #[serde(default)]
-    pub method: Option<String>,
-    #[serde(default)]
-    pub source: Option<String>,
     pub game_plan: GamePlan,
     pub mistake_kind: Option<MistakeKind>,
     pub played: String,
@@ -667,6 +663,7 @@ impl EventEmitter<WorkspaceEvent> for DecisionSearchView {}
 impl EventEmitter<DecisionSearchEvent> for DecisionSearchView {}
 
 impl DecisionSearchView {
+    #[cfg(test)]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::new_with_persist_path(None, window, cx)
     }
@@ -943,6 +940,7 @@ impl DecisionSearchView {
     }
 
     /// Test & inspection helpers.
+    #[cfg(test)]
     pub fn set_items_for_test(&mut self, items: Vec<DecisionHitRow>, cx: &mut Context<Self>) {
         self.total = items.len();
         self.selected_key = items.first().map(DecisionHitRow::ref_key);
@@ -952,12 +950,9 @@ impl DecisionSearchView {
         cx.notify();
     }
 
+    #[cfg(test)]
     pub fn draft(&self) -> &DecisionFilterDraft {
         &self.draft
-    }
-
-    pub fn applied_draft(&self) -> Option<&DecisionFilterDraft> {
-        self.applied_query.as_ref()
     }
 
     pub(super) fn error_thresholds(&self) -> ErrorThresholds {

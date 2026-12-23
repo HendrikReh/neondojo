@@ -26,6 +26,10 @@
 //! for an analysis. The values and the order of the checker plays match
 //! BGBlitz's analyser bit for bit too ([`Evaluator::best_plays`];
 //! `tests/analysis.rs`).
+//!
+//! The app calls only part of the public interface. The rest, such as
+//! [`cdf_table`], [`bgblitz_plays`] and [`Evaluator::set_search_filter`],
+//! lets those tests compare each stage with BGBlitz.
 
 mod activation;
 pub mod analysis;

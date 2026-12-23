@@ -81,29 +81,6 @@ pub(super) async fn saved(library: &Store, id: Uuid) -> Result<Saved, DomainErro
         .await
 }
 
-/// [`recent_sessions`](super::recent_sessions) on the library.
-pub(super) async fn recent_sessions(
-    library: &Store,
-) -> Result<Vec<(PlaySession, String)>, DomainError> {
-    library
-        .read(move |db| {
-            let rows = db
-                .prepare(
-                    "SELECT state, library_match_id, paused_from_database_id IS NOT NULL, sgf
-                     FROM play_sessions ORDER BY updated_at DESC, id DESC LIMIT 100",
-                )?
-                .query_map([], |row| {
-                    let (mut session, undo_stack) =
-                        stored_session(row.get(0)?, row.get(1)?, row.get::<_, Flag>(2)?.0);
-                    session.project_take_back(undo_stack.len());
-                    Ok((session, row.get(3)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok::<_, DomainError>(rows)
-        })
-        .await
-}
-
 /// The collection a new session's library match goes to: the default one
 /// for Human vs Human, Bot Matches otherwise.
 fn archive_database_id(db: &Connection, session: &PlaySession) -> Result<Uuid> {

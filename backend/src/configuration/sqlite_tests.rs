@@ -186,11 +186,6 @@ async fn configuration_scenario(facade: &BackendFacade, t: &mut Transcript) {
         )
         .unwrap_err();
     assert_eq!(code(&refused), Some("invalid_configuration"));
-    let availability = t
-        .step("availability", facade.configuration_availability().await)
-        .unwrap();
-    assert!(!availability.valid);
-    assert_eq!(availability.revision, saved.revision);
     let restore = |expected_state_revision| RestoreConfiguration {
         expected_state_revision,
         expected_profile_revision: saved.active_profile.revision,
@@ -879,10 +874,6 @@ async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
         .unwrap_err();
     assert_eq!(stale.kind, ErrorKind::Conflict);
     Box::pin(profiles_scenario(facade, t)).await;
-    let availability = t
-        .step("availability", facade.configuration_availability().await)
-        .unwrap();
-    assert!(availability.valid, "{:?}", availability.issues);
 }
 
 #[tokio::test]

@@ -12,8 +12,8 @@
 //!   per-position outcome breakdown
 
 use super::columns::{
-    POSITION_SELECTION_LIMIT, SavedDataColumn, SavedPositionColumn, SavedTableLayout,
-    effective_sort_direction, toggle_position_selection, toggled_sort_direction,
+    POSITION_SELECTION_LIMIT, SavedDataColumn, SavedTableLayout, effective_sort_direction,
+    toggle_position_selection, toggled_sort_direction,
 };
 use super::practice_board::position_to_board_position;
 use super::saved_dialogs::{PositionDeckTransferDialog, SaveSearchDialogView};
@@ -956,6 +956,7 @@ impl SavedPositionsView {
     }
 
     /// Public getters/mutators for headless tests and workspace coordination.
+    #[cfg(test)]
     pub fn table_layout(&self) -> &SavedTableLayout {
         &self.table_layout
     }
@@ -971,14 +972,12 @@ impl SavedPositionsView {
         &self.selected_ids
     }
 
-    pub fn saved_searches(&self) -> &SavedSearchesState {
-        &self.saved_searches
-    }
-
+    #[cfg(test)]
     pub fn saved_searches_mut(&mut self) -> &mut SavedSearchesState {
         &mut self.saved_searches
     }
 
+    #[cfg(test)]
     pub fn set_items_for_test(&mut self, items: Vec<PositionBrowserHit>, cx: &mut Context<Self>) {
         self.total = items.len() as i64;
         self.items = items;
@@ -1014,6 +1013,7 @@ impl SavedPositionsView {
         self.emit_open_position(match_id, game_no, position_id, cx);
     }
 
+    #[cfg(test)]
     pub fn set_filters_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         self.filters_expanded = expanded;
         cx.notify();
@@ -1040,18 +1040,6 @@ impl SavedPositionsView {
             self.sync_preview_board(cx);
             cx.notify();
         }
-    }
-
-    pub fn set_column_width(
-        &mut self,
-        col: SavedPositionColumn,
-        width: u32,
-        cx: &mut Context<Self>,
-    ) {
-        self.table_layout.set_width(col, width);
-        self.persist_table_prefs(cx);
-        self.sync_table(cx);
-        cx.notify();
     }
 
     pub fn reset_column_widths(&mut self, cx: &mut Context<Self>) {

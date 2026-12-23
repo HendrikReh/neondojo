@@ -205,7 +205,6 @@ pub struct DuelEngineOption {
     pub id: String,
     pub name: String,
     pub available: bool,
-    pub plies: Vec<i32>,
 }
 
 impl From<&EngineInfo> for DuelEngineOption {
@@ -214,12 +213,11 @@ impl From<&EngineInfo> for DuelEngineOption {
             id: info.id.clone(),
             name: info.name.clone(),
             available: info.available,
-            plies: info.plies.clone(),
         }
     }
 }
 
-pub fn duel_depths_for_engine(engine_id: &str, _engines: &[DuelEngineOption]) -> Vec<i32> {
+pub fn duel_depths_for_engine(engine_id: &str) -> Vec<i32> {
     engine_depths(engine_id, "duel")
 }
 
@@ -463,7 +461,7 @@ impl EngineSeriesSetupDialog {
 
     fn side_selectable(&self, side: &Competitor) -> bool {
         self.engine_available(&side.engine_id)
-            && duel_depths_for_engine(&side.engine_id, &self.engines).contains(&side.plies)
+            && duel_depths_for_engine(&side.engine_id).contains(&side.plies)
     }
 
     fn can_submit(&self, cx: &App) -> bool {
@@ -537,7 +535,7 @@ impl EngineSeriesSetupDialog {
             .disabled(self.busy.is_busy_cx(cx))
             .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
                 let next_id = dlg.engines[index].id.clone();
-                let allowed = duel_depths_for_engine(&next_id, &dlg.engines);
+                let allowed = duel_depths_for_engine(&next_id);
                 let side = if is_a {
                     &mut dlg.draft.a
                 } else {
@@ -553,7 +551,7 @@ impl EngineSeriesSetupDialog {
                 cx.notify();
             }));
 
-        let depths = duel_depths_for_engine(&side.engine_id, &self.engines);
+        let depths = duel_depths_for_engine(&side.engine_id);
         let selected = depths.iter().position(|&depth| depth == side.plies);
         let ent = cx.entity();
         let depth_bar = strength_radios(
@@ -2486,13 +2484,11 @@ mod tests {
                 id: "gnubg".into(),
                 name: "GNUbg".into(),
                 available: true,
-                plies: vec![1, 2, 3, 4, 5],
             },
             DuelEngineOption {
                 id: "neongammon".into(),
                 name: "NeonGammon".into(),
                 available: true,
-                plies: vec![1, 2, 3, 4],
             },
         ];
         let mut draft = SeriesDraft::default();

@@ -758,12 +758,9 @@ impl StudyWorkspace {
         cx.notify();
     }
 
+    #[cfg(test)]
     pub fn active_tab(&self) -> StudyTab {
         self.active_tab
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.visible
     }
 
     /// Search the current report or focus the flashcard catalog search.

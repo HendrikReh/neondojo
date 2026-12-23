@@ -31,16 +31,6 @@ impl Locale {
         }
     }
 
-    /// Strictly parses an exact supported locale code (`"en"` or `"de"`).
-    #[must_use]
-    pub fn try_parse(raw: &str) -> Option<Self> {
-        match raw {
-            "en" => Some(Self::En),
-            "de" => Some(Self::De),
-            _ => None,
-        }
-    }
-
     /// BCP-47 short language code (`"en"` or `"de"`).
     #[must_use]
     pub const fn code(self) -> &'static str {

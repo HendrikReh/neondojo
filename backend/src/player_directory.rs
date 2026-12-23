@@ -23,9 +23,8 @@ pub(crate) mod sqlite;
 pub use countries::{Country, countries, country_for_code};
 mod virtual_profiles;
 pub use virtual_profiles::{
-    MyPlayerProfile, MyPlayerProfileWrite, VirtualPlayerCreate, VirtualPlayerDetails,
-    VirtualPlayerList, VirtualPlayerMember, VirtualPlayerMemberWrite, VirtualPlayerProfile,
-    VirtualPlayerRef, VirtualPlayerRename,
+    MyPlayerProfile, VirtualPlayerDetails, VirtualPlayerList, VirtualPlayerMember,
+    VirtualPlayerProfile, VirtualPlayerRef,
 };
 pub(crate) use virtual_profiles::{
     add_virtual_member_service, create_virtual_service, delete_virtual_service,
@@ -146,13 +145,6 @@ pub struct PlayerProfileWrite {
     pub profile_pr: Option<f64>,
     pub comment: String,
     pub tags: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PlayerMerge {
-    pub source_id: Uuid,
-    pub source_version: i64,
-    pub version: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -454,15 +446,6 @@ impl RatingHistory {
     }
 }
 
-pub(crate) async fn update_player_service(
-    state: &AppState,
-    id: Uuid,
-    body: PlayerNameWrite,
-) -> Result<PlayerDetails, DomainError> {
-    let name = clean_profile_name(body)?;
-    sqlite::update(state.library(), id, name, None).await
-}
-
 pub(crate) async fn update_player_profile_service(
     state: &AppState,
     id: Uuid,
@@ -491,8 +474,8 @@ pub(crate) async fn update_player_profile_service(
     }
     crate::annotations::validate_comment(&body.comment)?;
     body.tags = crate::annotations::normalize_tag_list(body.tags)?;
-    let name = clean_profile_name(body.name.clone())?;
-    sqlite::update(state.library(), id, name, Some(body)).await
+    body.name = clean_profile_name(body.name)?;
+    sqlite::update(state.library(), id, body).await
 }
 
 fn clean_profile_name(mut name: PlayerNameWrite) -> DomainResult<PlayerNameWrite> {
@@ -515,17 +498,6 @@ fn clean_name(value: &str, max: usize) -> DomainResult<&str> {
         return Err(DomainError::invalid("Invalid player name"));
     }
     Ok(value)
-}
-
-pub(crate) async fn merge_players_service(
-    state: &AppState,
-    id: Uuid,
-    body: PlayerMerge,
-) -> Result<PlayerDetails, DomainError> {
-    if id == body.source_id {
-        return Err(DomainError::invalid("Choose a different player"));
-    }
-    sqlite::merge(state.library(), id, body, None).await
 }
 
 /// Source identifiers accepted when adding an alias. An empty identifier covers other sources.

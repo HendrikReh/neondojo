@@ -160,11 +160,6 @@ impl ModalConfig {
         self
     }
 
-    pub fn centered(mut self, centered: bool) -> Self {
-        self.centered = centered;
-        self
-    }
-
     pub fn show_close_button(mut self, show: bool) -> Self {
         self.show_close_button = show;
         self
@@ -195,11 +190,6 @@ impl ModalConfig {
     /// Without this callback, Enter does not dismiss the modal.
     pub fn on_confirm(mut self, callback: ModalConfirmCallback) -> Self {
         self.on_confirm = Some(callback);
-        self
-    }
-
-    pub fn palette(mut self, palette: NeonPalette) -> Self {
-        self.palette = Some(palette);
         self
     }
 }

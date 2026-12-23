@@ -740,6 +740,7 @@ impl PlayWorkspace {
         self.setup_open = true;
     }
 
+    #[cfg(test)]
     pub fn is_setup_open(&self) -> bool {
         self.visible && self.setup_open
     }
@@ -773,22 +774,27 @@ impl PlayWorkspace {
         })
     }
 
+    #[cfg(test)]
     pub fn session_entity(&self) -> &Entity<PlaySessionEntity> {
         &self.session_entity
     }
 
+    #[cfg(test)]
     pub fn turn_entity(&self) -> &Entity<PlayTurnEntity> {
         &self.turn_entity
     }
 
+    #[cfg(test)]
     pub fn animation_entity(&self) -> &Entity<PlayAnimationEntity> {
         &self.animation_entity
     }
 
+    #[cfg(test)]
     pub fn board_stage(&self) -> &Entity<PlayBoardStage> {
         &self.board_stage
     }
 
+    #[cfg(test)]
     pub fn render_count(&self) -> u64 {
         self.render_count
     }

@@ -100,8 +100,8 @@ pub(super) async fn lookup_bgdb(
     .context("Opening book reader task failed")
 }
 
-/// Canonical NeonDojo positions use the standard no-beaver contract. REST
-/// callers resolve the immutable source's rule and use lookup_with_rules.
+/// Canonical NeonDojo positions use the standard no-beaver contract.
+/// Only tests call this; those in the desktop crate need it public.
 pub async fn lookup(
     config: &BookConfig,
     position: &Position,
@@ -110,6 +110,7 @@ pub async fn lookup(
     lookup_with_rules(config, position, expected_engine_version, Some(false)).await
 }
 
+/// Only tests call this; those in the desktop crate need it public.
 pub async fn lookup_with_rules(
     config: &BookConfig,
     position: &Position,

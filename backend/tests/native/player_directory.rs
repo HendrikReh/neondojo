@@ -1,8 +1,8 @@
-use super::open_library;
+use super::{open_library, transfer};
 use neondojo::{
     databases::{DatabaseWrite, LibraryQuery},
     domain_error::ErrorKind,
-    player_directory::{PlayerMerge, PlayerNameWrite, PlayerQuery},
+    player_directory::{PlayerNameWrite, PlayerProfileWrite, PlayerQuery},
 };
 use uuid::Uuid;
 
@@ -52,7 +52,9 @@ async fn match_export_preserves_sort_and_side_across_pages() -> anyhow::Result<(
             })
             .await?
             .id;
-        let copy = facade.copy_matches(vec![original], None, target).await?;
+        let copy = facade
+            .apply_library_action(transfer("copy", vec![original], None, target))
+            .await?;
         ids.push(copy.results[0].created_id.unwrap());
     }
     let mut group = LibraryQuery {
@@ -134,25 +136,19 @@ async fn merge_preview_counts_a_shared_match_once_and_preserves_revision_checks(
     assert_eq!(preview.source.aliases.len(), 1);
     assert_eq!(preview.target.aliases.len(), 1);
     assert!(facade.preview_player_merge(a, a).await.is_err());
-    let merge = PlayerMerge {
-        source_id: b,
-        source_version: preview.source.profile.version,
-        version: preview.target.profile.version,
+    let renamed = PlayerProfileWrite {
+        name: PlayerNameWrite {
+            first_name: "Renamed".into(),
+            last_name: String::new(),
+            version: preview.source.profile.version,
+        },
+        country_code: None,
+        birth_year: None,
+        profile_pr: None,
+        comment: String::new(),
+        tags: Vec::new(),
     };
-    facade
-        .update_player(
-            b,
-            PlayerNameWrite {
-                first_name: "Renamed".into(),
-                last_name: String::new(),
-                version: merge.source_version,
-            },
-        )
-        .await?;
-    assert_eq!(
-        facade.merge_players(a, merge).await.unwrap_err().kind,
-        ErrorKind::Conflict
-    );
+    facade.update_player_profile(b, renamed).await?;
     assert_eq!(
         facade.confirm_player_merge(preview).await.unwrap_err().kind,
         ErrorKind::Conflict

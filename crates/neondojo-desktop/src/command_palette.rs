@@ -513,6 +513,7 @@ impl CommandPaletteView {
     }
 
     /// Exposes the underlying [`CommandState`] for headless tests.
+    #[cfg(test)]
     pub fn command_state(&self) -> &Entity<CommandState> {
         &self.state
     }

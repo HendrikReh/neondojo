@@ -448,15 +448,6 @@ pub(crate) async fn match_games(library: &Store, id: Uuid) -> Result<Vec<MatchGa
     Ok(super::apply_game_results(games, sgf).await?)
 }
 
-pub(crate) async fn match_sgf(library: &Store, id: Uuid) -> Result<String, DomainError> {
-    library
-        .read(move |db| {
-            crate::play::require_review_available_sqlite(db, id)?;
-            source_sgf(db, id)?.ok_or_else(DomainError::missing)
-        })
-        .await
-}
-
 pub(crate) async fn import_warnings(
     library: &Store,
     id: Uuid,

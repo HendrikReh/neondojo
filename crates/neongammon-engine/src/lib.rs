@@ -28,7 +28,7 @@ pub use analysis::{
     RolloutControl, ScoredMove,
 };
 pub use assets::Assets;
-pub use board::{Board, GameResult, STARTING_BOARD};
+pub use board::{Board, STARTING_BOARD};
 pub use cpu::{check_cpu_support, supports_stage13_simd};
 pub use cube::{CubeContext, CubeDecision, CubeOwner, MatchInfo};
 pub use difficulty::{Difficulty, DifficultyPolicy};

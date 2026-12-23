@@ -85,12 +85,6 @@ pub async fn lookup(
     Cache::default().lookup(path, position, beaver).await
 }
 
-pub async fn install_from_path(destination: &str, source: &str) -> Result<XgBookStatus> {
-    Cache::default()
-        .install_from_path(destination, source)
-        .await
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct Cache(Arc<Mutex<HashMap<String, Cached>>>);
 
@@ -155,43 +149,6 @@ impl Cache {
         })
         .await
         .context("XG opening book reader task failed")?
-    }
-
-    pub(crate) async fn install_from_path(
-        &self,
-        destination: &str,
-        source: &str,
-    ) -> Result<XgBookStatus> {
-        let destination = destination.to_owned();
-        let source = source.to_owned();
-        let cache = self.clone();
-        tokio::task::spawn_blocking(move || {
-            use std::{fs, path::Path};
-            let source = Path::new(&source);
-            let destination = Path::new(&destination);
-            cache.load(source.to_str().context("Invalid XG source path")?)?;
-            if fs::canonicalize(source).ok() == fs::canonicalize(destination).ok()
-                && destination.exists()
-            {
-                return Ok(cache
-                    .load(destination.to_str().context("Invalid XG destination")?)?
-                    .status
-                    .clone());
-            }
-            let parent = destination
-                .parent()
-                .context("Invalid XG destination directory")?;
-            super::install_validated_copy(source, destination, parent, |path| {
-                cache.load(path.to_str().context("Invalid temporary XG path")?)?;
-                Ok(())
-            })?;
-            Ok(cache
-                .load(destination.to_str().context("Invalid XG destination")?)?
-                .status
-                .clone())
-        })
-        .await
-        .context("XG book installer task failed")?
     }
 }
 
@@ -740,26 +697,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn local_install_validates_before_replacing_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source.ob");
-        let dest = dir.path().join("installed.ob");
-        std::fs::write(&source, fixture()).unwrap();
-        assert!(
-            install_from_path(dest.to_str().unwrap(), source.to_str().unwrap())
-                .await
-                .unwrap()
-                .available
-        );
-        std::fs::write(&source, b"not an XG book").unwrap();
-        assert!(
-            install_from_path(dest.to_str().unwrap(), source.to_str().unwrap())
-                .await
-                .is_err()
-        );
-        assert!(status(dest.to_str().unwrap()).await.available);
-    }
     #[tokio::test]
     #[ignore = "requires official installed XG opening book"]
     async fn official_book_matches_published_money_and_asymmetric_rollout_vectors() {

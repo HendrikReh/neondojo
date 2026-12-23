@@ -5,7 +5,7 @@
 //! `RenderImage` texture cache (`RGBA → BGRA` swap, `~340×235` gallery
 //! thumbnails, and LRU eviction via `cx.drop_image`).
 
-use crate::geometry::{BgBlitzMetrics, BoardGeometry, NumberOrientation};
+use crate::geometry::{BgBlitzMetrics, NumberOrientation};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use gpui_kit::{App, Hsla, RenderImage, Window, rgb};
 use image::{Frame, RgbaImage, imageops};
@@ -132,6 +132,7 @@ pub fn decode_builtin_gallery_assets(theme: BuiltInThemeId) -> BuiltInGalleryAss
 
 /// Returns cached gallery preview textures for a built-in board theme,
 /// decoding embedded WebP sprites and rasterizing any SVG surface once.
+#[cfg(test)]
 pub fn builtin_gallery_assets(theme: BuiltInThemeId) -> BuiltInGalleryAssets {
     if let Some(cached) = try_builtin_gallery_assets(theme) {
         return cached;
@@ -768,19 +769,6 @@ pub fn render_image_with_alpha(source: &RgbaImage, factor: f32) -> Arc<RenderIma
     render_image_from_rgba(img)
 }
 
-/// Flips an RGBA image horizontally and/or vertically and uploads as a BGRA
-/// `RenderImage`.
-pub fn render_image_flipped(source: &RgbaImage, flip_x: bool, flip_y: bool) -> Arc<RenderImage> {
-    let mut img = source.clone();
-    if flip_x {
-        imageops::flip_horizontal_in_place(&mut img);
-    }
-    if flip_y {
-        imageops::flip_vertical_in_place(&mut img);
-    }
-    render_image_from_rgba(img)
-}
-
 /// Flips an existing BGRA `RenderImage` horizontally and/or vertically without
 /// needing a duplicate CPU RGBA buffer pinned alongside the GPU image.
 pub fn flip_render_image(
@@ -1088,27 +1076,6 @@ impl BgBlitzGpuTheme {
             cubes,
             numbers,
         }
-    }
-
-    /// Returns the background `RenderImage` matching `(flip_x, flip_y)`,
-    /// creating and caching the flipped texture lazily on first request and
-    /// dropping any retained `background_raw` buffer.
-    pub fn background_for_flip(&mut self, flip_x: bool, flip_y: bool) -> Arc<RenderImage> {
-        if let Some(existing) = self.backgrounds.get(&(flip_x, flip_y)) {
-            return Arc::clone(existing);
-        }
-        let flipped = if let Some(raw) = self.background_raw.take() {
-            render_image_flipped(&raw, flip_x, flip_y)
-        } else {
-            let base = self
-                .backgrounds
-                .get(&(false, false))
-                .expect("base BGBlitz background missing");
-            flip_render_image(base, flip_x, flip_y).unwrap_or_else(|| Arc::clone(base))
-        };
-        self.backgrounds
-            .insert((flip_x, flip_y), Arc::clone(&flipped));
-        flipped
     }
 
     /// Selects the cube face sprite for the given cube value and ownership.
@@ -1937,6 +1904,7 @@ impl ThemeAtlasCache {
     }
 
     /// Scans `self.themes_dir` (if configured) and populates gallery thumbnails.
+    #[cfg(test)]
     pub fn scan_bgblitz_dir(&mut self) -> Result<usize> {
         let Some(dir) = self.themes_dir.clone() else {
             return Ok(0);
@@ -2139,12 +2107,14 @@ impl ThemeAtlasCache {
         self.bgblitz_catalog.get(id)
     }
 
+    #[cfg(test)]
     pub fn resident_bgblitz_count(&self) -> usize {
         self.bgblitz_gpu.len()
     }
 
     /// Ensures the requested BGBlitz theme is loaded in GPU memory (synchronously
     /// from its ZIP if cataloged), returning `None` if unavailable.
+    #[cfg(test)]
     pub fn get_or_load_bgblitz(&mut self, id: &str) -> Option<&mut BgBlitzGpuTheme> {
         if !id.starts_with("bgblitz:") {
             return None;
@@ -2164,16 +2134,6 @@ impl ThemeAtlasCache {
         }
         self.touch_bgblitz_lru(id);
         self.bgblitz_gpu.get_mut(id)
-    }
-
-    /// Returns the `BoardGeometry` for a theme ID (falling back to `BuiltIn` if
-    /// an archive theme is unavailable).
-    pub fn geometry_for(&mut self, board_theme_id: &str) -> BoardGeometry {
-        if let Some(gpu) = self.get_or_load_bgblitz(board_theme_id) {
-            BoardGeometry::BgBlitz(gpu.metrics.clone())
-        } else {
-            BoardGeometry::BuiltIn
-        }
     }
 
     /// Returns the 1360×940 3D WebP board texture for any built-in theme,
@@ -2378,6 +2338,7 @@ impl ThemeAtlasCache {
     }
 
     /// Number of evicted textures awaiting `flush_evictions`.
+    #[cfg(test)]
     pub fn pending_drop_count(&self) -> usize {
         self.pending_drops.len()
     }

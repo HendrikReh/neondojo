@@ -347,7 +347,7 @@ async fn player_profile_details_survive_reopening_and_can_be_cleared() -> anyhow
     }
     profile.name.first_name = "Anna".into();
     profile.name.last_name = "Beispiel".into();
-    let renamed = facade.update_player(id, profile.name.clone()).await?;
+    let renamed = facade.update_player_profile(id, profile.clone()).await?;
     assert_eq!(renamed.profile.first_name, "Anna");
     assert_eq!(renamed.profile.country_code.as_deref(), Some("DEU"));
     assert_eq!(renamed.tags, fresh.tags);
@@ -375,7 +375,7 @@ async fn player_profile_details_survive_reopening_and_can_be_cleared() -> anyhow
 
 #[tokio::test]
 async fn merging_players_carries_over_missing_fields_and_tags() -> anyhow::Result<()> {
-    use crate::{player_directory::PlayerMerge, sqlite_store::codec::Id};
+    use crate::sqlite_store::codec::Id;
     use rusqlite::params;
 
     let dir = tempfile::tempdir()?;
@@ -400,16 +400,8 @@ async fn merging_players_carries_over_missing_fields_and_tags() -> anyhow::Resul
         })
         .await?;
     let facade = player_facade(library).await?;
-    let merged = facade
-        .merge_players(
-            target,
-            PlayerMerge {
-                source_id: source,
-                source_version: 0,
-                version: 0,
-            },
-        )
-        .await?;
+    let preview = facade.preview_player_merge(target, source).await?;
+    let merged = facade.confirm_player_merge(preview).await?;
     assert_eq!(merged.profile.country_code.as_deref(), Some("DEU"));
     assert_eq!(merged.birth_year, Some(1985));
     assert_eq!(merged.profile_pr, Some(3.75));

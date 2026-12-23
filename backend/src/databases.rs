@@ -36,7 +36,7 @@ use repo::*;
 pub(crate) use routes::{
     apply_actions_service, clear_database_service, create_database_service,
     delete_database_service, export_to_path_service, get_metadata_service, list_databases_service,
-    update_database_service, update_metadata_service,
+    update_database_service,
 };
 pub(crate) use source_metadata::metadata_from_trees;
 pub use source_metadata::{SourceMetadata, source_metadata};
@@ -48,7 +48,7 @@ pub async fn browse_in(state: &AppState, query: LibraryQuery) -> DomainResult<Li
 }
 
 pub use crate::position_browser::{
-    CreateLibraryFilter, LibraryFilterDefinition, SavedLibraryFilter, UpdateLibraryFilter,
+    CreateLibraryFilter, LibraryFilterDefinition, SavedLibraryFilter,
 };
 
 pub(crate) async fn unrated_match_ids_in(
@@ -57,13 +57,6 @@ pub(crate) async fn unrated_match_ids_in(
     virtual_profile: bool,
 ) -> DomainResult<Vec<Uuid>> {
     unrated_match_ids_on_library(state.library(), player_id, virtual_profile).await
-}
-
-pub(crate) async fn unanalyzed_match_ids_in(
-    state: &AppState,
-    database_id: Option<Uuid>,
-) -> DomainResult<Vec<Uuid>> {
-    unanalyzed_match_ids_on_library(state.library(), database_id).await
 }
 
 pub(crate) async fn library_analysis_statuses_in(
@@ -155,16 +148,6 @@ pub struct DatabaseWrite {
     #[serde(default)]
     pub description: String,
     pub version: Option<i64>,
-}
-#[derive(Deserialize)]
-pub struct DatabaseDelete {
-    pub version: i64,
-    #[serde(default)]
-    pub delete_matches: bool,
-}
-#[derive(Deserialize)]
-pub struct DatabaseVersion {
-    pub version: i64,
 }
 /// Lightweight progress for a tracked whole-match job. A deleted or
 /// review-restricted job has status `missing` and no disclosed progress.
@@ -429,19 +412,6 @@ struct LibraryCursor {
 /// Match lifecycle states accepted by the metadata editor.
 pub const METADATA_RESULT_STATES: [&str; 3] = ["unknown", "ongoing", "completed"];
 
-#[derive(Deserialize)]
-pub struct MetadataWrite {
-    pub version: i64,
-    #[serde(default)]
-    pub display_name: String,
-    pub played_on: Option<MatchDate>,
-    pub tournament: Option<String>,
-    pub round: Option<String>,
-    pub place: Option<String>,
-    pub result_state: String,
-    pub white_score: Option<i32>,
-    pub black_score: Option<i32>,
-}
 #[derive(Deserialize)]
 pub struct LibraryAction {
     pub action: String,

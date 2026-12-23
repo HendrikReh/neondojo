@@ -943,7 +943,6 @@ fn database_rules_filter_chips_notes_validation_and_bulk_tracker_work() {
     let empty_bot = sample_database(BOT_DATABASE_ID, "Bot Matches", true, false, 0);
     let paused = sample_database(PAUSED_MATCHES_DATABASE_ID, "Paused Matches", true, false, 4);
     let duels = sample_database(ENGINE_DUELS_DATABASE_ID, "Engine Duels", true, false, 3);
-    let custom = sample_database(Uuid::new_v4(), "League 2026", false, false, 5);
 
     assert!(accepts_library_matches(unsorted.id));
     assert!(accepts_library_matches(empty_bot.id));
@@ -954,8 +953,6 @@ fn database_rules_filter_chips_notes_validation_and_bulk_tracker_work() {
     assert!(!can_empty_database(&empty_bot));
     assert!(!can_empty_database(&paused));
     assert!(can_empty_database(&duels));
-    assert!(!can_delete_database(&unsorted));
-    assert!(can_delete_database(&custom));
 
     // Filter state -> chips & LibraryQuery mapping + occurrence sort fallback.
     let mut filters = LibraryFilterState {
@@ -2275,7 +2272,6 @@ async fn import_report_rows_expand_to_fit_warnings_and_errors(cx: &mut gpui_kit:
         ),
     ] {
         run.record_row(ImportFileRow {
-            path: name.into(),
             display_name: name.into(),
             status,
         });
@@ -2341,7 +2337,6 @@ fn single_import_opens_success_or_duplicate_only_after_completion() {
         let mut run = ImportRunState::start(1, 0, 0, "Unsorted");
         run.open_single_match = true;
         run.record_row(ImportFileRow {
-            path: "game.xg".into(),
             display_name: "game.xg".into(),
             status,
         });
@@ -2364,7 +2359,6 @@ fn import_run_cooperative_cancel_and_warning_accounting() {
     assert!(!run.cancel_flag.load(std::sync::atomic::Ordering::SeqCst));
 
     run.record_row(ImportFileRow {
-        path: PathBuf::from("/tmp/a.sgf"),
         display_name: "a.sgf".to_string(),
         status: ImportFileStatus::Imported {
             match_id: Uuid::new_v4(),
@@ -2378,7 +2372,6 @@ fn import_run_cooperative_cancel_and_warning_accounting() {
     });
     assert_eq!(run.done, 1);
     assert_eq!(run.imported, 1);
-    assert_eq!(run.total_warning_count(), 1);
 
     run.request_stop();
     assert!(run.stopping);

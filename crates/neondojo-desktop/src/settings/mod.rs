@@ -43,7 +43,7 @@ use crate::settings::engines::{
 use crate::settings::general::render_general_section;
 use crate::settings::playing::{PlaySectionCallbacks, render_playing_section};
 use crate::settings::profiles::{ProfileSectionCallbacks, render_profiles_section};
-use crate::theme::{NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode};
+use crate::theme::{NeonTheme, NeonTypographyExt, ResolvedMode};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -85,7 +85,7 @@ use neondojo_board::{
     BgBlitzThemeEntry, BgBlitzThemeScanWarning, BoardThemeConfig, BoardView, ThemeAtlasCache,
     discover_bgblitz_themes,
 };
-use neondojo_i18n::{I18n, Locale};
+use neondojo_i18n::I18n;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -139,10 +139,6 @@ impl SavedPlayDefaults {
 /// Payload emitted to `AppShell` whenever Settings successfully applies changes.
 #[derive(Debug, Clone)]
 pub struct AppliedSettingsEvent {
-    pub locale: Locale,
-    pub palette_id: NeonPaletteId,
-    pub mode: ThemeMode,
-    pub board_theme: String,
     pub board_config: BoardThemeConfig,
     pub play_defaults: SavedPlayDefaults,
     pub active_profile_name: SharedString,
@@ -694,14 +690,17 @@ impl SettingsDialogView {
         view
     }
 
+    #[cfg(test)]
     pub fn category(&self) -> SettingsCategory {
         self.category
     }
 
+    #[cfg(test)]
     pub fn draft(&self) -> &SettingsDraft {
         &self.draft
     }
 
+    #[cfg(test)]
     pub fn is_dirty(&self) -> bool {
         self.draft.is_dirty()
     }
@@ -1198,7 +1197,7 @@ impl SettingsDialogView {
             state.locale = locale.code().to_string();
             state.appearance.theme = palette_id;
             state.appearance.mode = mode;
-            state.board_theme = board_theme.clone();
+            state.board_theme = board_theme;
             state.move_preview_arrow_color = self
                 .draft
                 .saved_config
@@ -1221,10 +1220,6 @@ impl SettingsDialogView {
             let board_config = appearance_to_board_config(&self.draft.saved_config.appearance);
             cb(
                 AppliedSettingsEvent {
-                    locale,
-                    palette_id,
-                    mode,
-                    board_theme,
                     board_config,
                     play_defaults: SavedPlayDefaults::from_profile(
                         &self.draft.saved_config.play,

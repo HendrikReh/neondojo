@@ -350,25 +350,6 @@ pub fn cube_context(match_id: &str, doubler: i32) -> Result<CubeContext, String>
     })
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CubeContextRequest {
-    /// GNUbg match ID of the decision; a pending offer keeps the previous cube value.
-    pub match_id: String,
-    /// Absolute color of the player who doubles: 0 White, 1 Black.
-    pub doubler: i32,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CubeChancesRequest {
-    /// The position of the cube decision, with its match context and the
-    /// deciding player on roll.
-    pub position: crate::model::Position,
-    /// True for take or pass, where the opponent doubled.
-    pub response: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

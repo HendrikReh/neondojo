@@ -36,15 +36,6 @@ impl GamePlan {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GamePlanRequest {
-    /// Absolute-color board: points 1–24 use positive White/negative Black;
-    /// Black's bar at 0 is nonpositive, White's bar at 25 is nonnegative.
-    /// Each side has at most 15 checkers; absent checkers are borne off.
-    pub board: [i32; 26],
-}
-
 #[derive(Debug, Serialize)]
 pub struct GamePlans {
     pub classifier: &'static str,

@@ -182,8 +182,8 @@ async fn run_trace(
             );
         }
         let before = Utc::now().timestamp();
-        let graded = facade
-            .submit_fsrs_grade(
+        let (graded, _) = facade
+            .grade_with_undo(
                 card.id,
                 ReviewCard {
                     session_id: reveal.session_id,

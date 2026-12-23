@@ -281,19 +281,6 @@ pub struct PositionBrowserPage {
     pub total: Option<i64>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PositionBrowserQuery {
-    /// URL-encoded JSON PositionFilterDefinition, applied only to explicitly saved positions.
-    /// Omitted: the saved collection in match order.
-    pub filters: Option<String>,
-    pub after: Option<String>,
-    /// One-based result page. Mutually exclusive with `after`.
-    pub page: Option<i64>,
-    /// Default 25, maximum 100.
-    pub limit: Option<i64>,
-}
-
 /// Table cursors identify an anchor in the same filtered query. Sort values are
 /// read from that row, keeping long comments and tag arrays out of the URL.
 #[derive(Debug, Serialize, Deserialize)]
@@ -341,6 +328,7 @@ pub type UpdateDecisionSearch = UpdateFilter<DecisionFilterDefinition>;
 
 pub type SavedLibraryFilter = SavedFilter<LibraryFilterDefinition>;
 pub type CreateLibraryFilter = CreateFilter<LibraryFilterDefinition>;
+#[cfg(test)]
 pub type UpdateLibraryFilter = UpdateFilter<LibraryFilterDefinition>;
 
 /// What a kind of saved filter adds to the rules they all share.
@@ -352,12 +340,6 @@ pub(crate) trait FilterDefinition: Serialize + DeserializeOwned + Send + 'static
     fn validate(self) -> DomainResult<Self>;
 
     fn database_id(&self) -> Option<Uuid>;
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeletePositionFilter {
-    pub expected_version: i64,
 }
 
 /// Stored definition for a named Saved Decision Search inside `position_filters`

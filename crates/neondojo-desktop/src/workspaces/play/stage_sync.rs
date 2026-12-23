@@ -176,7 +176,6 @@ impl PlayWorkspace {
             paused,
             busy,
             review: self.review.clone(),
-            interrupted: interruption.is_some(),
             show_board_actions,
             can_move,
             roll_ready,

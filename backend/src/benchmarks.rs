@@ -16,7 +16,8 @@ mod play_latency;
 mod runner;
 pub(crate) mod sqlite;
 use play_latency::PlayBenchmarkReference;
-pub use runner::run_one;
+#[cfg(test)]
+pub(crate) use runner::run_one;
 pub(crate) use runner::{release_in, run_with_token};
 pub const REFERENCE_SGF: &str = include_str!("benchmarks/reference.sgf");
 // Workload for the immutable wc2014-v1 protocol, verified against the bundled SGF.
@@ -180,10 +181,6 @@ pub struct BenchmarkRequest {
     pub plies: Vec<i32>,
 }
 #[derive(Serialize)]
-pub struct BenchmarkStatus {
-    pub active: bool,
-}
-#[derive(Serialize)]
 pub struct BenchmarkHistory {
     pub runs: Vec<BenchmarkRun>,
     pub active: bool,
@@ -191,11 +188,6 @@ pub struct BenchmarkHistory {
 
 pub(crate) async fn list_history(state: &AppState) -> Result<BenchmarkHistory, DomainError> {
     Ok(state.library().read(sqlite::history).await?)
-}
-
-pub(crate) async fn read_status(state: &AppState) -> Result<BenchmarkStatus, DomainError> {
-    let active = has_active_run_in(state).await?;
-    Ok(BenchmarkStatus { active })
 }
 
 /// Whether the worker has a run to start. A lone expired row also needs a

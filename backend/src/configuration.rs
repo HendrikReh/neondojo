@@ -456,16 +456,6 @@ pub struct RestoreConfiguration {
     pub expected_state_revision: i64,
     pub expected_profile_revision: i64,
 }
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ConfigurationAvailability {
-    pub revision: i64,
-    pub valid: bool,
-    pub issues: Vec<ConfigurationIssue>,
-}
-
-pub(crate) async fn availability(app: &AppState) -> Result<ConfigurationAvailability> {
-    sqlite::availability(app, app.library()).await
-}
 
 /// Canonical default configuration used to seed `'Standard'` and create new
 /// profiles from NeonDojo's built-in defaults.

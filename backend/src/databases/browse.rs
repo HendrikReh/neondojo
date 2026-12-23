@@ -4,7 +4,7 @@ mod sqlite;
 pub(crate) use sqlite::{
     ELIGIBLE, analysis_statuses as library_analysis_statuses_on_connection, browse_library,
     filtered_analysis_ids, library_analysis_statuses_on_library, library_insights, library_match,
-    library_matches, scoped_unrated, unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
+    library_matches, scoped_unrated, unrated_match_ids_on_library,
 };
 pub(crate) use sqlite::{rating_profile_clause, visit_player_matches};
 

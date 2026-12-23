@@ -6,8 +6,8 @@
 //! decoupled from interface palettes.
 
 use gpui_kit::{
-    App, Background, BoxShadow, FontFeatures, FontWeight, Global, Hsla, Pixels, SharedString,
-    Styled, WindowAppearance,
+    App, Background, BoxShadow, FontFeatures, FontWeight, Global, Hsla, SharedString, Styled,
+    WindowAppearance,
     component::theme::{Theme, ThemeMode as GpuiThemeMode},
     linear_color_stop, linear_gradient, point, px, rgb, rgba,
 };
@@ -76,26 +76,6 @@ impl NeonPaletteId {
             Self::Leonie => "leonie",
         }
     }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Graphite => "Graphite",
-            Self::Club => "Club",
-            Self::Paper => "Paper",
-            Self::Ocean => "Ocean",
-            Self::Leonie => "Leonie",
-        }
-    }
-
-    pub fn parse_lossy(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "club" => Self::Club,
-            "paper" => Self::Paper,
-            "ocean" => Self::Ocean,
-            "leonie" => Self::Leonie,
-            _ => Self::Graphite,
-        }
-    }
 }
 
 /// User display mode preference (`light`, `dark`, or `system`).
@@ -116,22 +96,6 @@ impl ThemeMode {
             Self::Light => "light",
             Self::Dark => "dark",
             Self::System => "system",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-            Self::System => "System",
-        }
-    }
-
-    pub fn parse_lossy(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "light" => Self::Light,
-            "dark" => Self::Dark,
-            _ => Self::System,
         }
     }
 
@@ -160,6 +124,7 @@ pub enum ResolvedMode {
 }
 
 impl ResolvedMode {
+    #[cfg(test)]
     pub const ALL: &'static [Self] = &[Self::Light, Self::Dark];
 
     pub const fn is_dark(self) -> bool {
@@ -172,17 +137,6 @@ impl ResolvedMode {
             WindowAppearance::Light | WindowAppearance::VibrantLight => Self::Light,
         }
     }
-}
-
-/// Move / cube error severity grades matching `base.css` and `desktop-analysis.css`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SeverityLevel {
-    None,
-    Best,
-    Doubtful,
-    Bad,
-    Blunder,
-    VeryBad,
 }
 
 /// Exact sRGB hex triplet used both for GPUI color construction and WCAG
@@ -270,6 +224,7 @@ impl RgbHex {
     }
 
     /// WCAG 2.1 relative luminance (`Y`).
+    #[cfg(test)]
     pub fn relative_luminance(self) -> f64 {
         let (r, g, b) = self.channels();
         let linear = |channel: u8| {
@@ -284,6 +239,7 @@ impl RgbHex {
     }
 
     /// WCAG 2.1 contrast ratio between two opaque colors (`1.0 ..= 21.0`).
+    #[cfg(test)]
     pub fn contrast_ratio(self, other: Self) -> f64 {
         let a = self.relative_luminance();
         let b = other.relative_luminance();
@@ -763,28 +719,6 @@ impl NeonPalette {
         }
     }
 
-    /// Returns the subtle translucent hairline border matching a semantic severity level.
-    pub fn severity_border(&self, severity: SeverityLevel) -> Hsla {
-        match severity {
-            SeverityLevel::None => self.border,
-            SeverityLevel::Best => self.success_border,
-            SeverityLevel::Doubtful => self.warning_border,
-            SeverityLevel::Bad => self.bad_border,
-            SeverityLevel::Blunder | SeverityLevel::VeryBad => self.danger_pill_border,
-        }
-    }
-
-    /// Returns `(foreground, background)` for an analysis severity grade.
-    pub fn severity_colors(&self, severity: SeverityLevel) -> (Hsla, Hsla) {
-        match severity {
-            SeverityLevel::None => (self.muted, self.surface),
-            SeverityLevel::Best => (self.success_text, self.success_bg),
-            SeverityLevel::Doubtful => (self.warning_text, self.warning_bg),
-            SeverityLevel::Bad => (self.bad_text, self.bad_bg),
-            SeverityLevel::Blunder | SeverityLevel::VeryBad => (self.danger_text, self.danger_bg),
-        }
-    }
-
     /// Resolves `(background, foreground)` sRGB hex colors on a diverging
     /// equity heatmap scale for normalized `intensity` in `-1.0..=1.0`.
     ///
@@ -1178,22 +1112,6 @@ pub trait NeonTypographyExt: Styled + Sized {
 
 impl<T: Styled + Sized> NeonTypographyExt for T {}
 
-/// Returns the logical pixel typography size for a named CSS role.
-pub const fn role_font_size(role: &str) -> Pixels {
-    match role.as_bytes() {
-        b"scoreboard" => px(FONT_SIZE_SCOREBOARD),
-        b"page" => px(FONT_SIZE_PAGE),
-        b"dialog" => px(FONT_SIZE_DIALOG),
-        b"question" => px(FONT_SIZE_QUESTION),
-        b"subject" => px(FONT_SIZE_SUBJECT),
-        b"panel" => px(FONT_SIZE_PANEL),
-        b"body" | b"control" => px(FONT_SIZE_BODY),
-        b"label" | b"table" => px(FONT_SIZE_TABLE),
-        b"table-heading" | b"meta" => px(FONT_SIZE_META),
-        _ => px(FONT_SIZE_MICRO),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1278,14 +1196,8 @@ mod tests {
             assert_eq!(p.bg_hex, RgbHex(bg), "{id:?} {mode:?} bg");
             assert_eq!(p.surface_hex, RgbHex(surface), "{id:?} {mode:?} surface");
             assert_eq!(p.accent_hex, RgbHex(accent), "{id:?} {mode:?} accent");
-            assert_ne!(
-                p.severity_colors(SeverityLevel::Doubtful),
-                p.severity_colors(SeverityLevel::Bad)
-            );
-            assert_ne!(
-                p.severity_colors(SeverityLevel::Bad),
-                p.severity_colors(SeverityLevel::Blunder)
-            );
+            assert_ne!((p.warning_text, p.warning_bg), (p.bad_text, p.bad_bg));
+            assert_ne!((p.bad_text, p.bad_bg), (p.danger_text, p.danger_bg));
         }
     }
 

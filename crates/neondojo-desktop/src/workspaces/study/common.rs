@@ -75,7 +75,7 @@ use neondojo::learning::{CardBrowseItem, CardKind, Rating, Xg2AnkiContext};
 use neondojo::match_analysis::{CubeEquityUnit as BackendCubeUnit, CubeEvaluation};
 use neondojo::match_assessment::TopicName;
 use neondojo::model::Position;
-use neondojo::play::{PlayMode, PlayStep};
+use neondojo::play::PlayStep;
 use neondojo::player_insights::ScoreSituation;
 use neondojo::practice::evaluation::{CubeOfferAction, CubeResponseAction, PracticeVerdict};
 use neondojo::recurring_mistakes::MistakeKind;
@@ -382,10 +382,6 @@ impl CardSelectionSet {
         self.cap_hit
     }
 
-    pub fn clear_cap_warning(&mut self) {
-        self.cap_hit = false;
-    }
-
     pub fn clear(&mut self) {
         self.items.clear();
         self.cap_hit = false;
@@ -428,16 +424,6 @@ impl CardSelectionSet {
             }
         }
         added
-    }
-
-    /// Deselects a list of card IDs (for example all rows on the current page).
-    pub fn deselect_ids(&mut self, ids: impl IntoIterator<Item = Uuid>) {
-        for id in ids {
-            self.items.remove(&id);
-        }
-        if self.items.len() < CARD_SELECTION_LIMIT {
-            self.cap_hit = false;
-        }
     }
 
     /// Updates retained versions/decks for cards visible on the freshly loaded page.
@@ -922,7 +908,6 @@ pub fn score_situation_label(locale: Locale, situation: ScoreSituation) -> &'sta
 pub struct CheckerExerciseController {
     pub board_before: [i32; 26],
     pub player: u8,
-    pub dice: [i32; 2],
     turn: InteractiveCheckerTurn,
 }
 
@@ -949,14 +934,8 @@ impl CheckerExerciseController {
         Self {
             board_before: bp.board,
             player: bp.player,
-            dice,
             turn: InteractiveCheckerTurn::new(bp.dice, legal_turns),
         }
-    }
-
-    /// Returns `true` if no legal checker moves exist (forced pass / dance).
-    pub fn is_forced_pass(&self) -> bool {
-        self.turn.is_forced_pass()
     }
 
     /// Returns `true` if the current prefix forms a complete legal turn.
@@ -987,11 +966,6 @@ impl CheckerExerciseController {
     /// Pops the last entered checker step (`Z` shortcut).
     pub fn undo_step(&mut self) -> bool {
         self.turn.undo().is_some()
-    }
-
-    /// Clears all entered steps.
-    pub fn reset(&mut self) {
-        self.turn.reset();
     }
 
     /// Swaps the priority order of two non-double dice before any step is played.
@@ -1160,15 +1134,6 @@ pub fn play_mode_str_label(locale: Locale, mode: &str) -> &'static str {
         "coach" => I18n::t(locale, "play-mode", "coach"),
         "tutor" => I18n::t(locale, "play-mode", "tutor"),
         _ => I18n::t(locale, "play-mode", "competition"),
-    }
-}
-
-pub fn play_mode_label(locale: Locale, mode: PlayMode) -> &'static str {
-    match mode {
-        PlayMode::Competition => I18n::t(locale, "play-mode", "competition"),
-        PlayMode::Training => I18n::t(locale, "play-mode", "training"),
-        PlayMode::Coach => I18n::t(locale, "play-mode", "coach"),
-        PlayMode::Tutor => I18n::t(locale, "play-mode", "tutor"),
     }
 }
 

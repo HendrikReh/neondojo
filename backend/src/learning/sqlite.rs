@@ -779,7 +779,7 @@ pub(super) async fn delete_topic(library: &Store, id: Uuid) -> DomainResult<()> 
 mod deck_tests;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::backgammon::initial_board;
     use crate::game_plan::GamePlan;
@@ -787,7 +787,7 @@ mod tests {
     use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
     use chrono::Duration;
 
-    fn sample_checker_payload(sig: &str) -> String {
+    pub(in crate::learning) fn sample_checker_payload(sig: &str) -> String {
         serde_json::json!({
             "kind": "checker",
             "position": {
@@ -1180,9 +1180,11 @@ mod tests {
 
         let by_due = library
             .facade
-            .search_cards_sorted(
-                Some(deck.id),
-                CardQuery::default(),
+            .card_window(
+                CardQuery {
+                    deck_id: Some(deck.id),
+                    ..Default::default()
+                },
                 Some((CardTableSort::DueAt, false)),
             )
             .await
@@ -1199,9 +1201,11 @@ mod tests {
 
         let by_reviews = library
             .facade
-            .search_cards_sorted(
-                Some(deck.id),
-                CardQuery::default(),
+            .card_window(
+                CardQuery {
+                    deck_id: Some(deck.id),
+                    ..Default::default()
+                },
                 Some((CardTableSort::ReviewCount, true)),
             )
             .await
@@ -1211,9 +1215,11 @@ mod tests {
 
         let by_created = library
             .facade
-            .search_cards_sorted(
-                Some(deck.id),
-                CardQuery::default(),
+            .card_window(
+                CardQuery {
+                    deck_id: Some(deck.id),
+                    ..Default::default()
+                },
                 Some((CardTableSort::CreatedAt, true)),
             )
             .await

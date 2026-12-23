@@ -260,10 +260,6 @@ impl Met {
         self.size
     }
 
-    pub fn gammon_rate(&self) -> f64 {
-        self.rate
-    }
-
     fn build(kind: Kind, rate: f64, size: usize) -> Self {
         let mut met = Self {
             kind,

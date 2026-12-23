@@ -16,12 +16,6 @@ use uuid::Uuid;
 /// matching the binary XG/MAT parser limits.
 const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Deserialize)]
-pub struct ImportQuery {
-    /// Target logical database. Omitted: default database.
-    pub database_id: Option<Uuid>,
-}
-
 fn clean_import_filename(raw: &str) -> Result<String, DomainError> {
     let filename = raw.rsplit(['/', '\\']).next().unwrap_or("").to_owned();
     if filename.len() > 255 || filename.is_empty() || filename.chars().any(char::is_control) {
@@ -162,12 +156,6 @@ pub(crate) async fn get_position_by_id(
         .ok_or_else(DomainError::missing)
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct GameScope {
-    /// One-based source game number; omitted means the whole match.
-    pub game_no: Option<i32>,
-}
-
 pub(super) async fn validate_game(
     state: &AppState,
     match_id: Uuid,
@@ -181,13 +169,6 @@ pub(super) async fn validate_game(
         return Err(DomainError::invalid("game_no is outside this match"));
     }
     Ok(games)
-}
-
-pub(crate) async fn get_match_source_sgf(
-    state: &AppState,
-    id: Uuid,
-) -> Result<String, DomainError> {
-    store::matches_sqlite::match_sgf(state.library(), id).await
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -4,7 +4,7 @@
 //!
 //! Enforces NeonDojo's core learning invariants:
 //! - Checking an answer (`submit_fsrs_attempt`) is strictly distinct from
-//!   submitting an FSRS rating (`submit_fsrs_grade`, `1`–`4`).
+//!   submitting an FSRS rating (`grade_with_undo`, `1`–`4`).
 //! - Idempotent UUID `request_id` per FSRS rating/attempt submission: retries
 //!   for the same `(session_id, rating)` reuse the same UUID, while changing
 //!   rating or advancing to a new card mints a fresh UUID.
@@ -1396,7 +1396,6 @@ pub struct PracticeRoundState {
     pub transfer_kind: CardKind,
     pub transfer_follow_up: bool,
     pub transfer_history: Vec<TransferSummary>,
-    pub transfer_loading: bool,
 }
 
 impl PracticeRoundState {
@@ -1425,7 +1424,6 @@ impl PracticeRoundState {
             transfer_kind: CardKind::Checker,
             transfer_follow_up: false,
             transfer_history: Vec::new(),
-            transfer_loading: false,
         }
     }
 

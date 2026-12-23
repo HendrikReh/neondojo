@@ -12,7 +12,7 @@
 //!   dirty tracking and `SettingsDraftGuardDialog`.
 //! - Lazy `Option<Entity<...Workspace>>` workspace instances preserving state
 //!   across tab switches, full [`crate::events::WorkspaceEvent`] cross-workspace
-//!   routing, plus an `AppResetEvent` hook for backup restores.
+//!   routing.
 
 use crate::app_context::{
     BackendConnectionState, DesktopAppContext, library_error_message, shutdown_core_runtime,
@@ -268,11 +268,6 @@ impl WorkspaceId {
         I18n::t(locale, "workspace", self.i18n_key())
     }
 
-    /// English default label.
-    pub fn label(self) -> &'static str {
-        self.localized_label(Locale::En)
-    }
-
     pub const fn shortcut_label(self) -> &'static str {
         match self {
             Self::Play => "Cmd+1",
@@ -314,18 +309,6 @@ impl WorkspaceId {
         }
     }
 
-    pub const fn icon(self) -> ActionIconName {
-        match self {
-            Self::Play => ActionIconName::Play,
-            Self::Analysis => ActionIconName::Analysis,
-            Self::Study => ActionIconName::Cards,
-            Self::Positions => ActionIconName::Bookmark,
-            Self::Library => ActionIconName::Database,
-            Self::Players => ActionIconName::View,
-            Self::Extras => ActionIconName::Dice,
-        }
-    }
-
     pub const fn key_context(self) -> Option<&'static str> {
         match self {
             Self::Play => Some(crate::keybindings::CTX_PLAY),
@@ -363,12 +346,6 @@ enum NotesReview {
     Proceed,
     Cancel,
     KeepEditing,
-}
-
-#[derive(Debug, Clone)]
-pub struct AppResetEvent {
-    pub generation: u64,
-    pub reason: SharedString,
 }
 
 pub use crate::i18n::UiText as AppNoticeText;
@@ -465,6 +442,7 @@ struct WorkspaceEntities {
 }
 
 impl WorkspaceEntities {
+    #[cfg(test)]
     fn meta(&self, id: WorkspaceId) -> Option<WorkspaceMountMeta> {
         self.meta[id.index()]
     }
@@ -473,6 +451,7 @@ impl WorkspaceEntities {
         self.meta[id.index()].is_some()
     }
 
+    #[cfg(test)]
     fn mounted_count(&self) -> usize {
         self.meta.iter().filter(|m| m.is_some()).count()
     }
@@ -614,8 +593,6 @@ pub struct AppShell {
     _config_load_task: Option<Task<()>>,
     _restore_watch_task: Option<Task<()>>,
 }
-
-impl EventEmitter<AppResetEvent> for AppShell {}
 
 impl AppShell {
     /// Creates a new `AppShell`, focusing its root handle so global keyboard
@@ -978,11 +955,13 @@ impl AppShell {
     }
 
     /// Returns the active startup profile picker entity, when open.
+    #[cfg(test)]
     pub fn active_startup_profile_picker(&self) -> Option<&Entity<StartupProfilePickerView>> {
         self.active_startup_profile_picker.as_ref()
     }
 
     /// Returns the current active profile summary shown in the header.
+    #[cfg(test)]
     pub fn profile_summary(&self) -> &ProfileHeaderSummary {
         &self.profile
     }
@@ -1522,22 +1501,27 @@ impl AppShell {
         cx.notify();
     }
 
+    #[cfg(test)]
     pub fn active_view(&self) -> AppView {
         self.view
     }
 
+    #[cfg(test)]
     pub fn mounted_workspace_count(&self) -> usize {
         self.workspaces.mounted_count()
     }
 
+    #[cfg(test)]
     pub fn workspace_mount_meta(&self, id: WorkspaceId) -> Option<WorkspaceMountMeta> {
         self.workspaces.meta(id)
     }
 
+    #[cfg(test)]
     pub fn play_workspace(&self) -> Option<Entity<PlayWorkspace>> {
         self.workspaces.play.clone()
     }
 
+    #[cfg(test)]
     pub fn analysis_workspace(&self) -> Option<Entity<AnalysisWorkspace>> {
         self.workspaces.analysis.clone()
     }
@@ -1546,54 +1530,57 @@ impl AppShell {
         self.workspaces.study.clone()
     }
 
+    #[cfg(test)]
     pub fn positions_workspace(&self) -> Option<Entity<PositionsWorkspace>> {
         self.workspaces.positions.clone()
     }
 
+    #[cfg(test)]
     pub fn library_workspace(&self) -> Option<Entity<LibraryWorkspace>> {
         self.workspaces.library.clone()
     }
 
-    pub fn players_workspace(&self) -> Option<Entity<PlayersWorkspace>> {
-        self.workspaces.players.clone()
-    }
-
+    #[cfg(test)]
     pub fn extras_workspace(&self) -> Option<Entity<ExtrasWorkspace>> {
         self.workspaces.extras.clone()
     }
 
+    #[cfg(test)]
     pub fn is_benchmark_busy(&self) -> bool {
         self.benchmark_busy
     }
 
+    #[cfg(test)]
     pub fn has_open_match(&self) -> bool {
         self.has_open_match
     }
 
+    #[cfg(test)]
     pub fn reset_generation(&self) -> u64 {
         self.reset_generation
     }
 
+    #[cfg(test)]
     pub fn config_load_generation(&self) -> u64 {
         self.config_load_generation
     }
 
+    #[cfg(test)]
     pub fn last_window_title(&self) -> &str {
         self.last_window_title.as_ref()
     }
 
+    #[cfg(test)]
     pub fn notices(&self) -> &[AppNotice] {
         &self.notices
     }
 
-    pub fn last_dropped_files(&self) -> &[PathBuf] {
-        &self.last_dropped_files
-    }
-
+    #[cfg(test)]
     pub fn settings_modal_busy_lock(&self) -> ModalBusyLock {
         self.settings_modal_busy.clone()
     }
 
+    #[cfg(test)]
     pub fn active_settings_view(&self) -> Option<Entity<SettingsDialogView>> {
         self.active_settings_view.clone()
     }
@@ -1603,6 +1590,7 @@ impl AppShell {
         cx.notify();
     }
 
+    #[cfg(test)]
     pub fn set_profile_summary(&mut self, profile: ProfileHeaderSummary, cx: &mut Context<Self>) {
         self.profile = profile;
         self.sync_header_chrome(cx);
@@ -1884,7 +1872,7 @@ impl AppShell {
                 self.sync_menus(cx);
                 cx.notify();
             }
-            WorkspaceEvent::AnalysisJobChanged { active_jobs, .. } => {
+            WorkspaceEvent::AnalysisJobChanged { active_jobs } => {
                 if self.active_jobs != active_jobs {
                     self.active_jobs = active_jobs;
                     self.sync_footer_chrome(cx);
@@ -1921,7 +1909,7 @@ impl AppShell {
                     positions.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
             }
-            WorkspaceEvent::AnnotationSaved { .. } => {
+            WorkspaceEvent::AnnotationSaved => {
                 if let Some(library) = self.workspaces.library.clone() {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                 }
@@ -1943,7 +1931,7 @@ impl AppShell {
                 }
             }
             WorkspaceEvent::TriggerAppReset { reason } => {
-                self.trigger_app_reset(reason, window, cx);
+                self.trigger_app_reset(reason.as_ref(), window, cx);
             }
             WorkspaceEvent::ShowNotice(notice) => {
                 self.push_notice(notice, cx);
@@ -2105,22 +2093,16 @@ impl AppShell {
 
     /// Resets all mounted workspace entities (e.g. after database backup restore),
     /// clears stale local selection state, surfaces localized confirmation for
-    /// backup restores, reloads configuration from the live database, syncs the
-    /// window title, and emits [`AppResetEvent`].
-    pub fn trigger_app_reset(
-        &mut self,
-        reason: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let reason = reason.into();
+    /// backup restores, reloads configuration from the live database, and syncs
+    /// the window title.
+    pub fn trigger_app_reset(&mut self, reason: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_generation += 1;
         self.workspaces.clear_all();
         self.play_defaults = None;
         self.has_open_match = false;
         self.active_jobs = 0;
         self.notices.clear();
-        let backup_notice = match reason.as_ref() {
+        let backup_notice = match reason {
             "backup_restore" => Some(("backup-restored", "done")),
             "library_previous" => Some(("library-previous", "previousDone")),
             _ => None,
@@ -2155,10 +2137,6 @@ impl AppShell {
         self.sync_window_title(window, cx);
         self.sync_menus(cx);
         self.load_initial_configuration(window, cx);
-        cx.emit(AppResetEvent {
-            generation: self.reset_generation,
-            reason,
-        });
         cx.notify();
     }
 
@@ -2603,6 +2581,7 @@ impl AppShell {
     }
 
     /// Returns the most recently opened `⌘K` Command Palette entity (for headless tests).
+    #[cfg(test)]
     pub fn active_command_palette(&self) -> Option<&Entity<CommandPaletteView>> {
         self.active_command_palette.as_ref()
     }

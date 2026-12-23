@@ -181,6 +181,7 @@ impl DecodedClip {
     }
 
     /// Root-mean-square amplitude across all decoded samples.
+    #[cfg(test)]
     pub fn rms(&self) -> f64 {
         if self.samples.is_empty() {
             return 0.0;
@@ -442,11 +443,6 @@ impl PlayAudioEngine {
                 playback,
             });
         }
-    }
-
-    /// Convenience helper for playing a single sound cue.
-    pub fn play_one(&self, sound: PlaySoundKind) {
-        self.play(&[sound]);
     }
 
     /// Immediately stops playback and discards any queued sounds.

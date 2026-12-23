@@ -7,7 +7,7 @@ use crate::engine::Candidate;
 use crate::model::Position;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::Path as FsPath};
+use std::path::Path as FsPath;
 use uuid::Uuid;
 
 mod keys;
@@ -21,8 +21,7 @@ use keys::canonical_keys;
 pub(crate) use lookup::LookupCache;
 pub use lookup::{lookup, lookup_with_rules};
 pub(crate) use routes::{
-    check_book_path, check_xg_book_path, install_book_path, install_xg_book_path,
-    lookup_position_book, read_settings, write_settings,
+    check_book_path, check_xg_book_path, lookup_position_book, read_settings, write_settings,
 };
 use sqlite_book::*;
 
@@ -132,11 +131,6 @@ pub struct BookLookup {
     unavailable: bool,
 }
 
-#[derive(Deserialize)]
-pub struct BookPathRequest {
-    pub path: String,
-}
-
 pub(crate) async fn load(state: &AppState) -> Result<BookConfig> {
     // A library gets its row and default paths at startup.
 
@@ -223,59 +217,6 @@ impl BookLookup {
             unavailable: false,
         }
     }
-}
-
-/// Validate a local serving database before replacing the installed file. The
-/// temporary file is on the destination filesystem, so the rename is atomic.
-pub async fn install_from_path(config: &BookConfig, source_path: &str) -> Result<BookStatus> {
-    let source = source_path.to_owned();
-    let destination = if config.path.is_empty() {
-        default_path()
-    } else {
-        config.path.clone()
-    };
-    tokio::task::spawn_blocking(move || {
-        let source = FsPath::new(&source);
-        let destination = FsPath::new(&destination);
-        Book::open(source.to_str().context("Invalid book path")?)?;
-        if fs::canonicalize(source).ok() == fs::canonicalize(destination).ok()
-            && destination.exists()
-        {
-            return Ok(
-                Book::open(destination.to_str().context("Invalid destination path")?)?.status,
-            );
-        }
-        let parent = destination
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .context("Opening book needs an absolute destination path")?;
-        install_validated_copy(source, destination, parent, |path| {
-            Book::open(path.to_str().context("Invalid temporary book path")?)?;
-            Ok(())
-        })?;
-        Ok(Book::open(destination.to_str().context("Invalid destination path")?)?.status)
-    })
-    .await
-    .context("Opening book installer task failed")?
-}
-
-/// Validate the copied bytes in the destination directory before replacing the book.
-pub(crate) fn install_validated_copy(
-    source: &FsPath,
-    destination: &FsPath,
-    parent: &FsPath,
-    validate: impl FnOnce(&FsPath) -> Result<()>,
-) -> Result<()> {
-    fs::create_dir_all(parent)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::copy(&mut fs::File::open(source)?, temporary.as_file_mut())?;
-    temporary.flush()?;
-    temporary.as_file().sync_all()?;
-    validate(temporary.path())?;
-    temporary
-        .persist(destination)
-        .map_err(|error| error.error)?;
-    Ok(())
 }
 
 #[cfg(test)]

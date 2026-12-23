@@ -383,20 +383,6 @@ pub(crate) const ELIGIBLE: &str = concat!(
       AND a.kind IN ('checker','cube') AND nd_analysis_has_values(a.data))"
 );
 
-pub(crate) async fn unanalyzed_match_ids_on_library(
-    library: &Store,
-    database_id: Option<Uuid>,
-) -> DomainResult<Vec<Uuid>> {
-    filtered_analysis_ids(
-        library,
-        LibraryQuery {
-            database_id,
-            ..Default::default()
-        },
-    )
-    .await
-}
-
 pub(crate) async fn filtered_analysis_ids(
     library: &Store,
     mut p: LibraryQuery,

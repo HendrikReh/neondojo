@@ -144,7 +144,12 @@ fn metrics(db: &Connection) -> Result<()> {
     };
     let card_page =
         |name: &str, selected: Option<Uuid>, q: CardQuery, expected: Vec<u128>| -> Result<()> {
-            let (count, page) = page_queries(&q, selected, now, PAGE, None, None);
+            let q = CardQuery {
+                deck_id: selected,
+                ..q
+            };
+            let count = count_query(&q, now);
+            let page = page_query(&q, now, PAGE, None, None);
             ensure!(
                 measure(db, &format!("{name} count"), &count.text, &count.params)?[0][0]
                     == Value::Integer(expected.len() as i64),
@@ -230,9 +235,11 @@ fn metrics(db: &Connection) -> Result<()> {
         },
         deck_cards.iter().copied().filter(|i| i % 7 == 0).collect(),
     )?;
-    let (_, sorted) = page_queries(
-        &CardQuery::default(),
-        Some(deck),
+    let sorted = page_query(
+        &CardQuery {
+            deck_id: Some(deck),
+            ..Default::default()
+        },
         now,
         PAGE,
         Some(450),

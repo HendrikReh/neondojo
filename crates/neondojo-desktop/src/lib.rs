@@ -1,32 +1,35 @@
 //! NeonDojo native macOS desktop shell built on GPUI (`gpui-kit`).
 
-pub mod anki_webview;
-pub mod app_context;
-pub mod assets;
-pub mod command_palette;
+mod anki_webview;
+mod app_context;
+mod assets;
+mod command_palette;
 mod deck_documents;
-pub mod diagnostics;
-pub mod events;
+mod diagnostics;
+mod events;
 mod exit_guard;
-pub mod i18n;
-pub mod keybindings;
-pub mod library_file;
-pub mod local_state;
-pub mod review;
-pub mod settings;
-pub mod shell;
-pub mod startup_profile;
-pub mod theme;
-pub mod tokio_bridge;
-pub mod ui;
+mod i18n;
+mod keybindings;
+mod library_file;
+mod local_state;
+mod review;
+mod settings;
+mod shell;
+mod startup_profile;
+mod theme;
+mod tokio_bridge;
+mod ui;
 mod window_size;
-pub mod workspaces;
+mod workspaces;
+
+// The binary's whole interface. Everything else stays private, so rustc reports unused code.
+pub use app_context::open_main_library;
+pub use diagnostics::init_desktop_logging;
 
 use app_context::{DesktopAppContext, resolve_bootstrap_config, shutdown_core_runtime};
 use assets::NeonAssets;
 use gpui_kit::{
-    App, AppContext, BorrowAppContext, Bounds, Pixels, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext, BorrowAppContext, Bounds, Pixels, TitlebarOptions, WindowOptions, px, size,
 };
 use i18n::init_locale;
 use keybindings::{
@@ -41,7 +44,7 @@ use tokio_bridge::TokioBridge;
 
 /// Initializes NeonDojo's global state, live `neondojo-i18n` locale, Finder-safe
 /// bootstrap context, theme projection, keyboard actions, and native macOS menu bar.
-pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
+pub(crate) fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     let locale = Locale::parse(&state.locale);
     let palette_id = state.appearance.theme;
     let mode = state.appearance.mode;
@@ -137,11 +140,6 @@ fn initial_window_bounds(usable: Bounds<Pixels>) -> Bounds<Pixels> {
         .map(|length| (length * 0.85).round())
         .max(&size(px(1440.), px(900.)));
     Bounds::centered_at(usable.center(), preferred.min(&usable.size))
-}
-
-/// Compute the content bounds needed to open the saved outer window frame.
-pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBounds {
-    window_size::opening(state, cx).0
 }
 
 /// Opens the primary NeonDojo desktop window, reusing the active [`LocalUiState`]
@@ -280,9 +278,10 @@ mod tests {
     use crate::review::move_history_row::{AssessmentSource, MoveAssessmentBadge, MoveHistoryRow};
     use crate::review::preview_controls::PreviewBoardControls;
     use crate::settings::draft_guard::SettingsCategory;
-    use crate::shell::{AppNotice, AppResetEvent, AppView, WorkspaceId};
+    use crate::shell::{AppNotice, AppView, WorkspaceId};
     use crate::theme::{NeonPalette, NeonPaletteId, ThemeMode};
     use crate::ui::banners::BannerKind;
+    use gpui_kit::WindowBounds;
     use gpui_kit::{
         IntoElement, ParentElement, Render, Styled,
         base::StyledExt,
@@ -296,7 +295,7 @@ mod tests {
     use neondojo_rules::backgammon::initial_board;
     use std::sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     };
     use std::time::Duration;
     use tempfile::tempdir;
@@ -409,18 +408,10 @@ mod tests {
             configure_app(LocalUiState::default(), false, cx);
         });
 
-        let reset_gen_seen = Arc::new(AtomicU64::new(0));
-        let reset_seen_clone = Arc::clone(&reset_gen_seen);
-
         let (window, shell) = cx
             .update(|cx| {
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    let entity = cx.new(|cx| AppShell::new(None, window, cx));
-                    cx.subscribe(&entity, move |_, event: &AppResetEvent, _| {
-                        reset_seen_clone.store(event.generation, Ordering::SeqCst);
-                    })
-                    .detach();
-                    entity
+                    cx.new(|cx| AppShell::new(None, window, cx))
                 })
             })
             .expect("open test window");
@@ -497,8 +488,6 @@ mod tests {
             assert_eq!(remounted.visit_count, 1);
         })
         .expect("update window for reset");
-
-        assert_eq!(reset_gen_seen.load(Ordering::SeqCst), 1);
     }
 
     #[gpui_kit::test]

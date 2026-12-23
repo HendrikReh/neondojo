@@ -197,7 +197,7 @@ pub(super) async fn start(
             }
             let mut sql = Sql::default();
             sql.push("SELECT c.id FROM learning_cards c");
-            filters(&mut sql, &query, query.deck_id, tx.now());
+            filters(&mut sql, &query, tx.now());
             let limit = sql.bind(limit);
             sql.push(&format!(" ORDER BY random() LIMIT {limit}"));
             let cards = tx

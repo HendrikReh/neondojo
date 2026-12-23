@@ -135,14 +135,6 @@ impl InteractiveCheckerTurn {
             .collect()
     }
 
-    pub fn hovered(&self) -> Option<i32> {
-        self.hovered
-    }
-
-    pub fn is_swapped(&self) -> bool {
-        self.swapped
-    }
-
     pub fn set_hover(&mut self, point: Option<i32>) -> bool {
         if self.hovered != point {
             self.hovered = point;
@@ -212,22 +204,17 @@ impl InteractiveCheckerTurn {
     }
 
     /// Points holding checkers that can legally perform the next step.
+    #[cfg(test)]
     pub fn sources(&self) -> Vec<i32> {
         self.choices().keys().copied().collect()
     }
 
     /// Destination point(s) for `source` under the current preferred die.
+    #[cfg(test)]
     pub fn destinations_for(&self, source: i32) -> Vec<i32> {
         self.choices()
             .get(&source)
             .map(|step| vec![step.to])
-            .unwrap_or_default()
-    }
-
-    /// Destination point(s) for the currently hovered source.
-    pub fn destinations(&self) -> Vec<i32> {
-        self.hovered
-            .map(|src| self.destinations_for(src))
             .unwrap_or_default()
     }
 
@@ -287,6 +274,7 @@ impl InteractiveCheckerTurn {
     /// Computes the chained `(from, to)` preview steps for hovering `source`
     /// along the active die order (showing e.g. both dice combined as two
     /// separate arrows, or up to 4 chained steps for doubles).
+    #[cfg(test)]
     pub fn preview_chain_for(&self, source: i32) -> Vec<(i32, i32)> {
         let choices = self.choices();
         let Some(&first) = choices.get(&source) else {

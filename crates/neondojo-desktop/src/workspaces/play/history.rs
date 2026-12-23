@@ -139,10 +139,6 @@ impl PlayHistoryReviewState {
         }
     }
 
-    pub fn view_mode(&self) -> BoardViewMode {
-        self.view
-    }
-
     /// Only checker turns support arrow overlays; cube/resign turns fall back to `After`.
     pub fn effective_view_mode(&self, session: Option<&PlaySession>) -> BoardViewMode {
         let is_checker = self
@@ -173,6 +169,7 @@ impl PlayHistoryReviewState {
         self.selected.take().is_some()
     }
 
+    #[cfg(test)]
     pub fn has_cached_for(&self, session: &PlaySession) -> bool {
         self.cache.as_ref().is_some_and(|c| {
             c.session_id == session.id

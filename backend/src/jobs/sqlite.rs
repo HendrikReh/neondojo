@@ -90,29 +90,6 @@ pub(crate) fn get_job(db: &Connection, id: Uuid) -> Result<Option<Job>> {
         .optional()?)
 }
 
-pub(crate) fn jobs_with_review_status(
-    db: &Connection,
-    ids: &[Uuid],
-) -> Result<Vec<crate::store::JobReviewStatus>> {
-    let sql = format!(
-        "SELECT {JOB}, EXISTS (SELECT 1 FROM play_sessions live
-             WHERE live.library_match_id = coalesce(j.match_uuid,
-                 (SELECT p.match_uuid FROM positions p WHERE p.id = j.position_uuid))
-                 AND {})
-         FROM jobs j WHERE j.id IN (SELECT unhex(value) FROM json_each(?1)) ORDER BY j.id",
-        crate::play::ACTIVE_COMPETITION_SQLITE
-    );
-    Ok(db
-        .prepare(&sql)?
-        .query_map([Ids(ids)], |row| {
-            Ok(crate::store::JobReviewStatus {
-                job: job(row)?,
-                restricted: row.get(16)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 /// Read up to 100 events after the supplied event ID.
 pub(crate) fn events(db: &Connection, job_id: Uuid, after: i64) -> Result<Vec<JobEvent>> {
     Ok(db

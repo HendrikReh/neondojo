@@ -4,7 +4,7 @@ use super::{BackendFacade, FacadeFuture};
 use crate::{
     benchmarks::{
         self, BenchmarkHistory, BenchmarkReference, BenchmarkRequest, BenchmarkRun,
-        BenchmarkStatus, PlayBenchmarkRequest,
+        PlayBenchmarkRequest,
     },
     database_backup::{self, BackupCheck, BackupTargetCounts},
     engine_matches::{self, CreateSeries, Series, SeriesDetails, SeriesPage},
@@ -56,13 +56,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             benchmarks::remove_benchmark(&self.state, id).await
-        })
-    }
-
-    pub fn benchmark_status(&self) -> FacadeFuture<'_, BenchmarkStatus> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            benchmarks::read_status(&self.state).await
         })
     }
 

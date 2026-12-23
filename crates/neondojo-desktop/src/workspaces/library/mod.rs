@@ -1908,7 +1908,6 @@ impl LibraryWorkspace {
                 if tx
                     .send((
                         Some(ImportFileRow {
-                            path: file.path,
                             display_name: file.display_name,
                             status,
                         }),

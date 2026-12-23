@@ -67,30 +67,6 @@ pub(crate) async fn get_metadata_service(
     match_row(state, id).await
 }
 
-pub(crate) async fn update_metadata_service(
-    state: &AppState,
-    id: Uuid,
-    w: MetadataWrite,
-) -> Result<DatabaseMatch, DomainError> {
-    if w.version < 0
-        || w.display_name.chars().count() > 240
-        || w.tournament
-            .as_ref()
-            .is_some_and(|v| v.chars().count() > 240)
-        || w.round.as_ref().is_some_and(|v| v.chars().count() > 120)
-        || w.place.as_ref().is_some_and(|v| v.chars().count() > 240)
-        || !METADATA_RESULT_STATES.contains(&w.result_state.as_str())
-        || w.white_score.is_some_and(|v| v < 0)
-        || w.black_score.is_some_and(|v| v < 0)
-    {
-        return Err(DomainError::invalid("Invalid match metadata"));
-    }
-    {
-        sqlite::write_match_metadata(state.library(), id, w).await?
-    }
-    match_row(state, id).await
-}
-
 pub(crate) async fn apply_actions_service(
     state: &AppState,
     mut a: LibraryAction,

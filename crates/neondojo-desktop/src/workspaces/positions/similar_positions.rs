@@ -587,18 +587,22 @@ impl SimilarPositionsView {
     }
 
     /// Test & inspection accessors.
+    #[cfg(test)]
     pub fn filters(&self) -> SimilarSearchFilters {
         self.filters
     }
 
+    #[cfg(test)]
     pub fn pending_queue(&self) -> &PendingSimilarPracticeQueue {
         &self.pending_queue
     }
 
+    #[cfg(test)]
     pub fn chart(&self) -> &Entity<SimilarPracticeChartView> {
         &self.chart
     }
 
+    #[cfg(test)]
     pub fn set_hits_for_test(&mut self, hits: Vec<SimilarHit>, cx: &mut Context<Self>) {
         self.selected_id = hits.first().map(|h| h.position.id);
         self.hits = hits;
@@ -606,6 +610,7 @@ impl SimilarPositionsView {
         cx.notify();
     }
 
+    #[cfg(test)]
     pub fn set_history_for_test(
         &mut self,
         items: Vec<SimilarPracticeSummary>,

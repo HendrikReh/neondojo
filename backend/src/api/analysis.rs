@@ -118,39 +118,6 @@ async fn submit_match_analysis_checked(
     Ok(job)
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct MatchAnalysisQuery {
-    /// One-based source game number; omitted means the whole match.
-    pub game_no: Option<i32>,
-    /// Provider whose status to show; omitted uses the saved analysis engine.
-    pub engine_id: Option<MatchAnalysisEngine>,
-}
-
-pub(crate) async fn get_latest_match_analysis(
-    state: &AppState,
-    id: Uuid,
-    query: MatchAnalysisQuery,
-) -> Result<Option<Job>, DomainError> {
-    crate::play::require_review_available_in(state, id).await?;
-    get_latest_match_analysis_checked(state, id, query).await
-}
-
-async fn get_latest_match_analysis_checked(
-    state: &AppState,
-    id: Uuid,
-    query: MatchAnalysisQuery,
-) -> Result<Option<Job>, DomainError> {
-    let game_no = query.game_no;
-    validate_game(state, id, game_no).await?;
-    let engine_id = query.engine_id.as_ref().map(MatchAnalysisEngine::id);
-    Ok({
-        state
-            .library()
-            .read(move |db| crate::match_jobs::sqlite::latest_match_job(db, id, game_no, engine_id))
-            .await?
-    })
-}
-
 pub(crate) async fn get_match_analysis_jobs(
     state: &AppState,
     id: Uuid,

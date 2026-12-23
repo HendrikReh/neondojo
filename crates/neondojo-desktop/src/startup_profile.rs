@@ -256,29 +256,19 @@ impl StartupProfilePickerView {
         view
     }
 
-    pub fn mode(&self) -> &PickerMode {
-        &self.mode
-    }
-
+    #[cfg(test)]
     pub fn selected_profile_id(&self) -> Option<Uuid> {
         self.selected_profile_id
-    }
-
-    pub fn is_working(&self) -> bool {
-        self.working || matches!(self.mode, PickerMode::Loading)
     }
 
     /// Whether another dialog may open over the picker. Finishing a load or a
     /// profile change moves focus or closes the topmost dialog, which has to be
     /// the picker then.
     fn can_open_about(&self) -> bool {
-        !self.is_working() && !self.confirming_switch
+        !self.working && self.mode != PickerMode::Loading && !self.confirming_switch
     }
 
-    pub fn action_error(&self) -> Option<&str> {
-        self.action_error.as_deref()
-    }
-
+    #[cfg(test)]
     pub fn name_input(&self) -> &Entity<InputState> {
         &self.name_input
     }
@@ -1882,7 +1872,7 @@ mod tests {
         .unwrap();
         about_and_back(cx);
         assert_eq!(
-            cx.read(|cx| picker.read(cx).mode().clone()),
+            cx.read(|cx| picker.read(cx).mode.clone()),
             PickerMode::Create
         );
 
@@ -1899,7 +1889,7 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert!(matches!(
-            cx.read(|cx| picker.read(cx).mode().clone()),
+            cx.read(|cx| picker.read(cx).mode.clone()),
             PickerMode::LoadFailed(_)
         ));
         about_and_back(cx);

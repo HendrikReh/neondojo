@@ -5,8 +5,8 @@ use super::{BackendFacade, FacadeFuture};
 use crate::{
     domain_error::DomainError,
     play::{
-        self, CheckerTurn, CreatePlaySession, FeedbackOperation, PlayAction, PlayActionRequest,
-        PlayFeedbackRequest, PlayHistorySnapshots, PlayModeRequest, PlayReviewRequest, PlaySession,
+        self, CheckerTurn, CreatePlaySession, PlayAction, PlayActionRequest, PlayFeedbackRequest,
+        PlayHistorySnapshots, PlayModeRequest, PlayReviewRequest, PlaySession,
     },
 };
 use uuid::Uuid;
@@ -20,13 +20,6 @@ impl BackendFacade {
         dice: [i32; 2],
     ) -> Result<Vec<CheckerTurn>, DomainError> {
         play::compute_checker_turns(board, player, dice)
-    }
-
-    pub fn list_play_sessions(&self) -> FacadeFuture<'_, Vec<PlaySession>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            play::list_sessions_service(&self.state).await
-        })
     }
 
     pub fn get_play_session(&self, id: Uuid) -> FacadeFuture<'_, PlaySession> {
@@ -53,25 +46,6 @@ impl BackendFacade {
                     decision_id: None,
                     version,
                     action: PlayAction::Resume,
-                    move_index: None,
-                    resign_level: None,
-                    dice: None,
-                },
-            )
-            .await
-        })
-    }
-
-    pub fn pause_play_session(&self, id: Uuid, version: i64) -> FacadeFuture<'_, PlaySession> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            play::act_in_session_service(
-                &self.state,
-                id,
-                PlayActionRequest {
-                    decision_id: None,
-                    version,
-                    action: PlayAction::Pause,
                     move_index: None,
                     resign_level: None,
                     dice: None,
@@ -111,27 +85,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             play::update_feedback_service(&self.state, id, request).await
-        })
-    }
-
-    pub fn play_hint(
-        &self,
-        id: Uuid,
-        version: i64,
-        decision_id: Option<Uuid>,
-    ) -> FacadeFuture<'_, PlaySession> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            play::update_feedback_service(
-                &self.state,
-                id,
-                PlayFeedbackRequest {
-                    version,
-                    operation: FeedbackOperation::Hint,
-                    decision_id,
-                },
-            )
-            .await
         })
     }
 

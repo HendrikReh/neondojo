@@ -1,6 +1,6 @@
 //! Reads of imported analyses on the SQLite library.
 
-use super::{ImportedAnalysisRecord, ImportedAnalysisSummary};
+use super::ImportedAnalysisRecord;
 use crate::{
     api::AppState,
     domain_error::DomainError,
@@ -65,76 +65,6 @@ pub(crate) fn records(
             },
         )
         .collect()
-}
-
-/// [`load_match_summary`](super::load_match_summary) on a library.
-pub(crate) async fn match_summary(
-    state: &AppState,
-    id: Uuid,
-) -> Result<ImportedAnalysisSummary, DomainError> {
-    let library = state.library();
-    library
-        .read(move |db| {
-            review_blocked(db, id)?;
-            let format: String = db
-                .query_row(
-                    "SELECT format FROM matches WHERE id = ?1",
-                    [Id(id)],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or_else(DomainError::missing)?;
-            let (count, checker, cube) = db.query_row(
-                "SELECT count(*), count(*) FILTER (WHERE kind = 'checker'),
-                     count(*) FILTER (WHERE kind = 'cube')
-                 FROM imported_analyses WHERE match_uuid = ?1",
-                [Id(id)],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            // PostgreSQL's `array_agg(DISTINCT …)` sorts by the database's
-            // collation; the servers NeonDojo runs on compare bytes.
-            let distinct = |field: &str| -> rusqlite::Result<Vec<String>> {
-                db.prepare(&format!(
-                    "SELECT DISTINCT CAST(data ->> '{field}' AS TEXT) AS value
-                     FROM imported_analyses
-                     WHERE match_uuid = ?1 AND value IS NOT NULL ORDER BY value"
-                ))?
-                .query_map([Id(id)], |row| row.get(0))?
-                .collect()
-            };
-            Ok(ImportedAnalysisSummary::of(
-                format,
-                count,
-                checker,
-                cube,
-                distinct("engine")?,
-                distinct("depth")?,
-            ))
-        })
-        .await
-}
-
-/// [`load_position_records`](super::load_position_records) on a library.
-pub(crate) async fn position_records(
-    state: &AppState,
-    id: Uuid,
-) -> Result<Vec<ImportedAnalysisRecord>, DomainError> {
-    let library = state.library();
-    library
-        .read(move |db| {
-            let match_id = db
-                .query_row(
-                    "SELECT match_uuid FROM positions WHERE id = ?1",
-                    [Id(id)],
-                    |row| row.get::<_, Id>(0),
-                )
-                .optional()?
-                .ok_or_else(DomainError::missing)?
-                .0;
-            review_blocked(db, match_id)?;
-            Ok(records(db, match_id, Some(id), None, false)?)
-        })
-        .await
 }
 
 /// [`load_move_records`](super::load_move_records) on a library.
