@@ -992,7 +992,7 @@ pub(crate) fn closed_test_facade(cx: &gpui_kit::App) -> BackendFacade {
 }
 
 /// Connects a backend whose Tokio runtime has already shut down, so every task a view starts
-/// ends with a `JoinError`. Call it after `configure_app`.
+/// ends with `TaskInterrupted`. Call it after `configure_app`.
 #[cfg(test)]
 pub(crate) fn connect_interrupted_test_backend(cx: &mut gpui_kit::App) -> BackendFacade {
     use crate::tokio_bridge::TokioBridge;

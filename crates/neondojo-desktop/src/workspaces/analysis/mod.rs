@@ -1204,6 +1204,14 @@ impl AnalysisWorkspace {
         self.positions.iter().find(|p| p.id == pid)
     }
 
+    /// The loaded result, unless it still belongs to the position shown before.
+    fn active_position_result(&self) -> Option<&SelectedPositionAnalysis> {
+        let position_id = self.active_checker_position_id()?;
+        self.position_result
+            .as_ref()
+            .filter(|result| result.position_id == position_id)
+    }
+
     fn active_recorded_move(&self) -> Option<&StoredMove> {
         let Some(ActiveBoardTarget::RecordedCube { move_id, .. }) = &self.active_target else {
             return None;
@@ -1910,6 +1918,16 @@ impl AnalysisWorkspace {
             if let Some(match_id) = self.match_id {
                 self.refresh_catalog(match_id, None, window, cx);
             }
+            // Selecting a play loads its details itself. A cube decision shows the play it
+            // returns to, so the details have to follow here.
+            if self.selected_checker_decision().is_none()
+                && let Some(position_id) = self.active_checker_position_id()
+            {
+                self.selected_dice_cell = None;
+                let engine = self.calculation_engine(cx);
+                self.dice_state.reset_for_position(position_id, engine);
+                self.load_position_details(position_id, window, cx);
+            }
         }
     }
 
@@ -2013,15 +2031,9 @@ impl AnalysisWorkspace {
                     return false;
                 }
                 let locale = crate::i18n::current_locale(cx);
-                match result {
-                    Ok(Ok(value)) => ws.position_result = value,
-                    Ok(Err(err)) => {
-                        ws.position_error = Some(crate::i18n::format_domain_error(locale, &err))
-                    }
-                    Err(_) => {
-                        ws.position_error =
-                            Some(neondojo_i18n::I18n::t(locale, "candidate", "loadFailed").into())
-                    }
+                match format_facade_task_result(locale, result) {
+                    Ok(value) => ws.position_result = value,
+                    Err(message) => ws.position_error = Some(message),
                 }
                 ws.position_result_loading = false;
                 ws.load_visible_comparison(window, cx);
@@ -2346,7 +2358,7 @@ impl AnalysisWorkspace {
         &mut self,
         match_id: Uuid,
         notice_id: &'static str,
-        failure: Result<neondojo::domain_error::DomainError, tokio::task::JoinError>,
+        failure: Result<neondojo::domain_error::DomainError, crate::tokio_bridge::TaskInterrupted>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2642,19 +2654,13 @@ impl AnalysisWorkspace {
                     return;
                 }
                 ws.match_luck_calculating = false;
-                match res {
-                    Ok(Ok(luck)) => {
+                match format_facade_task_result(crate::i18n::current_locale(cx), res) {
+                    Ok(luck) => {
                         ws.match_luck = Some(luck);
                         ws.match_luck_error = None;
                     }
-                    Ok(Err(err)) => {
-                        ws.match_luck_error = Some(crate::i18n::format_domain_error(
-                            crate::i18n::current_locale(cx),
-                            &err,
-                        ));
-                    }
-                    Err(err) => {
-                        ws.match_luck_error = Some(err.to_string());
+                    Err(message) => {
+                        ws.match_luck_error = Some(message);
                     }
                 }
                 cx.notify();
@@ -3031,10 +3037,7 @@ impl AnalysisWorkspace {
                 .await
         });
         self.compare_stats[slot_idx].task = Some(cx.spawn(async move |this, cx| {
-            let stats = read
-                .await
-                .map_err(|err| err.to_string())
-                .and_then(|res| res.map_err(|err| crate::i18n::format_domain_error(locale, &err)));
+            let stats = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.apply_compare_statistics(match_id, slot_a, &analysis_id_check, stats);
                 cx.notify();
@@ -3079,17 +3082,12 @@ impl AnalysisWorkspace {
                 if ws.match_id != Some(match_id) || ws.observed_rolls_game_no() != game_no {
                     return;
                 }
-                match res {
-                    Ok(Ok(stats)) => {
+                match format_facade_task_result(current_locale(cx), res) {
+                    Ok(stats) => {
                         ws.observed_rolls = Some(stats);
                         ws.observed_rolls_error = None;
                     }
-                    Ok(Err(err)) => {
-                        ws.observed_rolls_error = Some(err.to_string());
-                    }
-                    Err(err) => {
-                        ws.observed_rolls_error = Some(err.to_string());
-                    }
+                    Err(message) => ws.observed_rolls_error = Some(message),
                 }
                 cx.notify();
             });
@@ -3208,10 +3206,10 @@ impl AnalysisWorkspace {
                         }
                     }
                     Err(err) => {
+                        tracing::warn!(?err, "Saving a note was interrupted");
                         if ws.current_note_target_key() == Some(key) {
                             ws.notes_validation_error = Some(
                                 neondojo_i18n::AppError::new("annotation", "saveInterrupted")
-                                    .with_diagnostic(err.to_string())
                                     .into(),
                             );
                         }
@@ -3511,9 +3509,7 @@ impl AnalysisWorkspace {
         let position_id = self.selected_checker_decision()?;
         Some(AddCards {
             analysis_id: self
-                .position_result
-                .as_ref()
-                .filter(|result| result.position_id == position_id)
+                .active_position_result()
                 .map(|result| result.analysis_id.clone())
                 .or_else(|| self.catalog_selected_id.clone()),
             match_id: self.match_id,
@@ -3661,7 +3657,7 @@ impl AnalysisWorkspace {
                         }
                     }
                     Ok(Err(err)) => err.into(),
-                    Err(err) => err.to_string().into(),
+                    Err(err) => UiText::from(format_task_interruption(current_locale(cx), &err)),
                 };
                 if let Some(position_id) = checker_id {
                     ws.checker_card_feedback = Some((position_id, message));
@@ -3816,10 +3812,10 @@ impl AnalysisWorkspace {
     ) {
         match target {
             ActiveBoardTarget::Checker { position_id } => {
+                self.select_checker_position(position_id, window, cx);
                 if self.active_tab == AnalysisDetailTab::Cube {
                     self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
                 }
-                self.select_checker_position(position_id, window, cx);
             }
             ActiveBoardTarget::Cube {
                 review_id,
@@ -3837,9 +3833,6 @@ impl AnalysisWorkspace {
                 return_position_id,
                 ..
             } => {
-                if self.active_tab == AnalysisDetailTab::Cube {
-                    self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
-                }
                 // Anchor navigation immediately, including while the saved review is loading.
                 let return_position_id =
                     return_position_id.or_else(|| self.active_checker_position_id());
@@ -3853,6 +3846,10 @@ impl AnalysisWorkspace {
                     window,
                     cx,
                 );
+                // The review below opens the Cube tab again unless the tab changes meanwhile.
+                if self.active_tab == AnalysisDetailTab::Cube {
+                    self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+                }
                 self.refresh_recorded_review(true, window, cx);
                 self.sync_board(cx);
                 if self.active_tab == AnalysisDetailTab::Notes {
@@ -4076,7 +4073,7 @@ impl AnalysisWorkspace {
     }
 
     fn step_candidate_preview(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(res) = self.position_result.as_ref() else {
+        let Some(res) = self.active_position_result() else {
             return;
         };
         let Some(pos) = self.active_position() else {
@@ -4106,7 +4103,7 @@ impl AnalysisWorkspace {
     }
 
     fn toggle_played_best(&mut self, cx: &mut Context<Self>) {
-        let (Some(pos), Some(res)) = (self.active_position(), self.position_result.as_ref()) else {
+        let (Some(pos), Some(res)) = (self.active_position(), self.active_position_result()) else {
             return;
         };
         let candidates = extract_candidates(res, pos.player, None);
@@ -4407,7 +4404,15 @@ impl AnalysisWorkspace {
                     self.refresh_card_suggestions(cx);
                 }
             }
-            AnalysisDetailTab::Overview => self.load_visible_comparison(window, cx),
+            AnalysisDetailTab::Overview => {
+                self.load_visible_comparison(window, cx);
+                // Dice loaded behind another tab wait for the tab before they calculate.
+                if self.checker_subtab == CheckerSubTab::Dice
+                    && matches!(self.dice_state, DiceTabState::Idle)
+                {
+                    self.handle_dice_tab_selected(cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -4557,12 +4562,12 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
         self.checker_subtab = if self.checker_subtab == CheckerSubTab::Dice {
             CheckerSubTab::Candidates
         } else {
             CheckerSubTab::Dice
         };
+        self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
         if self.checker_subtab == CheckerSubTab::Dice {
             self.handle_dice_tab_selected(cx);
         }

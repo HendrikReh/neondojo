@@ -1,7 +1,7 @@
 //! Create or open a SQLite library.
 
 use crate::app_context::{DesktopAppContext, library_error_message};
-use crate::i18n::{UiText, current_locale};
+use crate::i18n::{UiText, current_locale, flatten_task};
 use crate::local_state::LocalUiState;
 use crate::shell::{AppShell, LibraryChange};
 use crate::theme::{NeonTheme, NeonTypographyExt};
@@ -223,8 +223,9 @@ impl LibraryFileSheet {
             let path = row.path.clone();
             let development = row.name == "development";
             let task = TokioBridge::spawn_read(cx, Library::inspect(path.clone()));
+            let locale = current_locale(cx);
             cx.spawn(async move |this, cx| {
-                let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
+                let result = flatten_task(locale, task.await);
                 let _ = this.update(cx, |sheet, cx| {
                     if sheet.refresh_id != request {
                         return;
@@ -642,7 +643,7 @@ impl AppShell {
             }) else {
                 return;
             };
-            let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
+            let result = flatten_task(locale, task.await);
             let _ = this.update_in(cx, |shell, window, cx| {
                 let switched = result.and_then(|()| {
                     cx.update_global::<DesktopAppContext, _>(|ctx, _| {

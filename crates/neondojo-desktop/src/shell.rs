@@ -23,7 +23,7 @@ use crate::diagnostics::{
 };
 use crate::events::{PlayersTab, WorkspaceEvent};
 use crate::exit_guard::{self, ExitIntent, RecoveredNotesChoice, UnsavedNotesChoice};
-use crate::i18n::{LocaleGlobal, current_locale};
+use crate::i18n::{LocaleGlobal, current_locale, flatten_task};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
     FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, LibraryDismiss,
@@ -1211,11 +1211,9 @@ impl AppShell {
             Ok::<_, anyhow::Error>((runtime, facade))
         });
 
+        let locale = current_locale(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let result = task
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|result| result);
+            let result = flatten_task(locale, task.await);
             let _ = this.update_in(cx, |shell, window, cx| {
                 if shell.boot_generation != generation {
                     if let Ok((stale_runtime, _)) = result {
@@ -1454,7 +1452,7 @@ impl AppShell {
                         );
                     }
                     Err(err) => {
-                        tracing::warn!("configuration reload task failed: {err}");
+                        tracing::warn!(?err, "configuration reload task failed");
                     }
                 }
             });

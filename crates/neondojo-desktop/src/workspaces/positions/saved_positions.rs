@@ -428,16 +428,21 @@ impl SavedSearchesState {
     pub fn record_error(&mut self, locale: Locale, err: &DomainError) {
         let msg = SharedString::from(format_domain_error(locale, err));
         if err.kind == ErrorKind::Conflict {
-            self.conflict_error = Some(msg);
-            self.error = None;
+            self.record_conflict(msg);
         } else {
             self.error = Some(msg);
             self.conflict_error = None;
         }
     }
 
+    /// Shows that someone else changed the saved filter, with a Reload action.
+    pub(crate) fn record_conflict(&mut self, message: SharedString) {
+        self.conflict_error = Some(message);
+        self.error = None;
+    }
+
     /// Reports a save or delete whose backend task never returned a result.
-    fn record_interruption(&mut self, locale: Locale, err: &tokio::task::JoinError) {
+    fn record_interruption(&mut self, locale: Locale, err: &crate::tokio_bridge::TaskInterrupted) {
         self.error = Some(format_task_interruption(locale, err).into());
         self.conflict_error = None;
     }
@@ -1319,15 +1324,7 @@ impl SavedPositionsView {
             let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.loading = false;
-                let result = match res {
-                    Ok(result) => {
-                        result.map_err(|err| format_domain_error(current_locale(cx), &err))
-                    }
-                    Err(_) => {
-                        Err(I18n::t(current_locale(cx), "app", "error.invalidResponse").to_string())
-                    }
-                };
-                match result {
+                match format_facade_task_result(current_locale(cx), res) {
                     Ok(page_data) => {
                         view.total = page_data.total.unwrap_or(page_data.items.len() as i64);
                         view.items = page_data.items;

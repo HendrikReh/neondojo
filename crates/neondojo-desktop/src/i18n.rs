@@ -227,8 +227,11 @@ pub(crate) fn format_job_error_text(locale: Locale, error: &str) -> String {
     error.to_string()
 }
 
-pub(crate) fn format_task_interruption(locale: Locale, error: &tokio::task::JoinError) -> String {
-    tracing::warn!(%error, "Backend task did not complete");
+pub(crate) fn format_task_interruption(
+    locale: Locale,
+    error: &crate::tokio_bridge::TaskInterrupted,
+) -> String {
+    tracing::warn!(?error, "Backend task did not complete");
     task_interrupted_message(locale)
 }
 
@@ -238,12 +241,20 @@ pub(crate) fn task_interrupted_message(locale: Locale) -> String {
 
 pub(crate) fn format_facade_task_result<T>(
     locale: Locale,
-    result: Result<Result<T, DomainError>, tokio::task::JoinError>,
+    result: Result<Result<T, DomainError>, crate::tokio_bridge::TaskInterrupted>,
 ) -> Result<T, String> {
     match result {
         Ok(result) => result.map_err(|error| format_domain_error(locale, &error)),
         Err(error) => Err(format_task_interruption(locale, &error)),
     }
+}
+
+/// Like [`format_facade_task_result`], for a task whose own errors are explained later.
+pub(crate) fn flatten_task<T>(
+    locale: Locale,
+    result: Result<anyhow::Result<T>, crate::tokio_bridge::TaskInterrupted>,
+) -> anyhow::Result<T> {
+    result.map_err(|error| anyhow::Error::msg(format_task_interruption(locale, &error)))?
 }
 
 /// Like [`format_facade_task_result`], for a read that answers through a oneshot channel. A

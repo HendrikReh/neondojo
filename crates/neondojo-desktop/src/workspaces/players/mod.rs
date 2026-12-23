@@ -1056,46 +1056,44 @@ impl PlayersWorkspace {
         };
         self._luck_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |ws, cx| match result {
-                Ok(Ok((
-                    LuckProgress {
-                        calculated,
-                        pending,
-                    },
-                    luck,
-                ))) => {
-                    let done = luck.points.len();
-                    let average = (done > 0)
-                        .then(|| luck.points.iter().map(|pt| pt.net()).sum::<f64>() / done as f64);
-                    let keep_going = calculated > 0
-                        && pending > 0
-                        && ws.visible
-                        && ws.detail_tab == DetailTab::Insights;
-                    if let Some((view, _)) = &ws.insights_view {
-                        view.update(cx, |v, cx| {
-                            v.update_luck(ws.insight_filter, average, done, luck.pending, cx);
-                            v.set_luck_calculating(keep_going, cx);
+            let _ = this.update(cx, |ws, cx| {
+                match format_facade_task_result(locale, result) {
+                    Ok((
+                        LuckProgress {
+                            calculated,
+                            pending,
+                        },
+                        luck,
+                    )) => {
+                        let done = luck.points.len();
+                        let average = (done > 0).then(|| {
+                            luck.points.iter().map(|pt| pt.net()).sum::<f64>() / done as f64
                         });
+                        let keep_going = calculated > 0
+                            && pending > 0
+                            && ws.visible
+                            && ws.detail_tab == DetailTab::Insights;
+                        if let Some((view, _)) = &ws.insights_view {
+                            view.update(cx, |v, cx| {
+                                v.update_luck(ws.insight_filter, average, done, luck.pending, cx);
+                                v.set_luck_calculating(keep_going, cx);
+                            });
+                        }
+                        if let Some((view, _)) = &ws.stats_view {
+                            view.update(cx, |v, cx| v.apply_luck(ws.insight_filter, luck, cx));
+                        }
+                        if keep_going {
+                            ws.run_luck_batch(query, locale, cx);
+                        } else {
+                            ws._luck_task = None;
+                        }
+                        cx.notify();
                     }
-                    if let Some((view, _)) = &ws.stats_view {
-                        view.update(cx, |v, cx| v.apply_luck(ws.insight_filter, luck, cx));
+                    Err(message) => {
+                        ws.cancel_luck_task(cx);
+                        ws.error_message = Some(message.into());
+                        cx.notify();
                     }
-                    if keep_going {
-                        ws.run_luck_batch(query, locale, cx);
-                    } else {
-                        ws._luck_task = None;
-                    }
-                    cx.notify();
-                }
-                Ok(Err(err)) => {
-                    ws.cancel_luck_task(cx);
-                    ws.error_message = Some(format_domain_error(locale, &err).into());
-                    cx.notify();
-                }
-                Err(err) => {
-                    ws.cancel_luck_task(cx);
-                    ws.error_message = Some(err.to_string().into());
-                    cx.notify();
                 }
             });
         }));
@@ -1484,8 +1482,8 @@ impl PlayersWorkspace {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.setting_my_profile = false;
-                match res {
-                    Ok(Ok(_)) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(_) => {
                         for vp in &mut ws.virtuals {
                             vp.is_me = vp.id == vp_id;
                         }
@@ -1500,11 +1498,8 @@ impl PlayersWorkspace {
                         ws.load_virtuals_and_databases(cx);
                         ws.load_selected_details(cx);
                     }
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();

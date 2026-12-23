@@ -1,10 +1,10 @@
 use super::super::{
     candidate_data::candidate_notation, jobs::apply_job_event_progress, state::ActionCb,
 };
-use super::{facade, field, label, read_result, results, show_dialog_with_busy};
+use super::{facade, field, label, results, show_dialog_with_busy};
 use crate::{
     app_context::DesktopAppContext,
-    i18n::current_locale,
+    i18n::{current_locale, format_facade_task_result},
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
     ui::{
@@ -210,7 +210,7 @@ impl LocalDialog {
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
-                match read_result(result, current_locale(cx)) {
+                match format_facade_task_result(current_locale(cx), result) {
                     Err(e) => {
                         s.error = Some(e);
                         s.loaded = false;
@@ -352,7 +352,7 @@ impl LocalDialog {
             let _ = this.update(cx, |s, cx| {
                 // A stream can close before its terminal snapshot (e.g. after reconnect).
                 if s.jobs.iter().any(|job| job.id == id && active(job)) {
-                    if let Err(err) = read_result(result, current_locale(cx)) {
+                    if let Err(err) = format_facade_task_result(current_locale(cx), result) {
                         s.error = Some(err);
                     }
                     s.load_task = Some(cx.spawn(async move |this, cx| {
@@ -447,7 +447,7 @@ impl LocalDialog {
         })
     }
 
-    fn mutate(&mut self, cancel: Option<Uuid>, cx: &mut Context<Self>) {
+    fn mutate(&mut self, cancel: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -476,7 +476,6 @@ impl LocalDialog {
         self.load_task = None;
         self.watchers.clear();
         self.busy = true;
-        self.busy_lock.set_busy_cx(true, cx);
         self.error = None;
         self.validation_error = None;
         let task = TokioBridge::write(cx, move || async move {
@@ -489,21 +488,16 @@ impl LocalDialog {
                 }
             }
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
+        self.busy_lock
+            .run_task(task, window, cx, |s: &mut Self, result, _, cx| {
                 s.busy = false;
-                s.busy_lock.set_busy_cx(false, cx);
-                match read_result(result, current_locale(cx)) {
+                match result {
                     Ok(job) => s.selected_job = Some(job.id),
-                    Err(e) => s.error = Some(e),
+                    Err(failure) => s.error = Some(failure.message.to_string()),
                 }
                 s.load(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 
     fn choices_view(
@@ -870,7 +864,7 @@ impl Render for LocalDialog {
                             .palette(p)
                             .tab_stop()
                             .disabled(!can_start)
-                            .on_click(cx.listener(|s, _, _, cx| s.mutate(None, cx))),
+                            .on_click(cx.listener(|s, _, window, cx| s.mutate(None, window, cx))),
                     ),
             );
 
@@ -913,7 +907,9 @@ impl Render for LocalDialog {
                                 .palette(p)
                                 .disabled(self.busy)
                                 .tab_stop()
-                                .on_click(cx.listener(move |s, _, _, cx| s.mutate(Some(id), cx))),
+                                .on_click(cx.listener(move |s, _, window, cx| {
+                                    s.mutate(Some(id), window, cx)
+                                })),
                         ),
                     );
                 }

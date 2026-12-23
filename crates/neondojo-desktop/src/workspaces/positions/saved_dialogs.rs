@@ -5,9 +5,7 @@
 
 use super::saved_positions::{SavedPositionsView, clone_saved_filter};
 use super::{spawn_facade_read, spawn_facade_write};
-use crate::i18n::{
-    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
-};
+use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -95,7 +93,6 @@ impl SaveSearchDialogView {
             return;
         };
         self.saving = true;
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         let def = self.definition.clone();
         let active = self.active.as_ref().map(clone_saved_filter);
@@ -122,41 +119,33 @@ impl SaveSearchDialogView {
             }
         }) else {
             self.saving = false;
-            self.busy.set_busy_cx(false, cx);
             return;
         };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
+        self.busy
+            .run_task(task, window, cx, |view: &mut Self, result, window, cx| {
                 view.saving = false;
-                view.busy.set_busy_cx(false, cx);
-                let locale = current_locale(cx);
-                match res {
-                    Ok(Ok(saved)) => {
+                match result {
+                    Ok(saved) => {
                         view.parent.update(cx, |parent, cx| {
                             parent.saved_searches.upsert_saved(saved);
                             cx.notify();
                         });
                         window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => {
-                        if err.kind == ErrorKind::Conflict {
+                    Err(failure) => {
+                        if failure.kind == Some(ErrorKind::Conflict) {
                             view.parent.update(cx, |parent, cx| {
-                                parent.saved_searches.record_error(locale, &err);
+                                parent
+                                    .saved_searches
+                                    .record_conflict(failure.message.clone());
                                 cx.notify();
                             });
                         }
-                        view.error = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        view.error = Some(format_task_interruption(locale, &err).into());
+                        view.error = Some(failure.message);
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 }
 
@@ -348,36 +337,27 @@ impl PositionDeckTransferDialog {
             return;
         };
         self.creating_deck = true;
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         let Some(task) =
             spawn_facade_write(cx, move || async move { facade.create_deck(name).await })
         else {
             self.creating_deck = false;
-            self.busy.set_busy_cx(false, cx);
             return;
         };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
+        self.busy
+            .run_task(task, window, cx, |view: &mut Self, result, window, cx| {
                 view.creating_deck = false;
-                view.busy.set_busy_cx(false, cx);
-                match format_facade_task_result(current_locale(cx), res) {
+                match result {
                     Ok(deck) => {
                         view.selected_deck_id = Some(deck.id);
                         view.decks.push(deck);
                         view.new_deck_input
                             .update(cx, |s, cx| s.set_value(String::new(), window, cx));
                     }
-                    Err(err) => {
-                        view.error = Some(err.into());
-                    }
+                    Err(failure) => view.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 
     fn transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -392,22 +372,18 @@ impl PositionDeckTransferDialog {
             return;
         };
         self.transferring = true;
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         let ids = self.position_ids.clone();
         let Some(task) = spawn_facade_write(cx, move || async move {
             facade.add_positions_to_deck(deck_id, ids).await
         }) else {
             self.transferring = false;
-            self.busy.set_busy_cx(false, cx);
             return;
         };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
+        self.busy
+            .run_task(task, window, cx, |view: &mut Self, result, window, cx| {
                 view.transferring = false;
-                view.busy.set_busy_cx(false, cx);
-                match format_facade_task_result(current_locale(cx), res) {
+                match result {
                     Ok(outcome) => {
                         let names = view.names.clone();
                         if let Some(parent) = &view.parent {
@@ -419,15 +395,10 @@ impl PositionDeckTransferDialog {
                         }
                         window.close_dialog(cx);
                     }
-                    Err(err) => {
-                        view.error = Some(err.into());
-                    }
+                    Err(failure) => view.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 }
 

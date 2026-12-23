@@ -1485,6 +1485,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         cx.background_executor().allow_parking();
         TokioBridge::init(cx).unwrap();
     });
+    let interrupted = I18n::t(Locale::En, "app", "error.taskInterrupted");
 
     // 1. run_profile_mutation clears `saving` and `busy` when its Tokio task panics.
     cx.update_window(window, |_, window, cx| {
@@ -1502,20 +1503,16 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
     while settings.read_with(cx, |view, cx| view.saving || view.busy.is_busy_cx(cx)) {
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for profile mutation busy lock to clear after JoinError"
+            "timed out waiting for profile mutation busy lock to clear after an interruption"
         );
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
     }
     settings.read_with(cx, |view, _| {
-        assert!(
-            view.profile_error
-                .as_ref()
-                .is_some_and(|e| e.contains("panic"))
-        );
+        assert_eq!(view.profile_error.as_deref(), Some(interrupted));
     });
 
-    // 2. check_gnubg clears `checking_gnubg` on JoinError.
+    // 2. check_gnubg clears `checking_gnubg` on an interruption.
     let gnubg_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1542,7 +1539,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.checking_gnubg);
     });
 
-    // 3. load_from_backend clears `loading` on JoinError.
+    // 3. load_from_backend clears `loading` on an interruption.
     let load_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1562,7 +1559,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.loading);
     });
 
-    // 4. apply_draft clears `saving` and `busy` and reports the failure on JoinError.
+    // 4. apply_draft clears `saving` and `busy` and reports the failure on an interruption.
     let apply_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1581,13 +1578,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.saving);
         assert!(!view.busy.is_busy_cx(cx));
         assert!(!view.conflict);
-        assert!(
-            view.save_error
-                .as_ref()
-                .is_some_and(|e| e.contains("panic")),
-            "Apply should report the failed task, got {:?}",
-            view.save_error
-        );
+        assert_eq!(view.save_error.as_deref(), Some(interrupted));
     });
 }
 
@@ -2160,5 +2151,74 @@ fn enhanced_can_be_saved_independently_for_analysis_and_play(cx: &mut TestAppCon
             assert_eq!((engine, depth), (&ConfigurationEngine::TachiAiEnhanced, 3));
         })
         .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn an_interrupted_opening_book_call_unlocks_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+    use super::analysis::OpeningBookDialogView;
+
+    let (window, facade) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::configure_app(Default::default(), false, cx);
+        crate::i18n::set_locale(Locale::De, cx);
+        let (window, _) =
+            gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| gpui_kit::Empty))
+                .unwrap();
+        (
+            window,
+            crate::app_context::connect_interrupted_test_backend(cx),
+        )
+    });
+    let message = I18n::t(Locale::De, "app", "error.taskInterrupted");
+    let (view, busy) = cx
+        .update_window(window, |_, window, cx| {
+            let busy = ModalBusyLock::new_entity(false, cx);
+            let lock = busy.clone();
+            let view = cx.new(|cx| {
+                let empty = String::new;
+                OpeningBookDialogView::new(
+                    Some(facade),
+                    empty(),
+                    empty(),
+                    empty(),
+                    lock,
+                    window,
+                    cx,
+                )
+            });
+            (view, busy)
+        })
+        .unwrap();
+    type Action = fn(&mut OpeningBookDialogView, &mut Window, &mut Context<OpeningBookDialogView>);
+    let actions: [(&str, Action); 4] = [
+        ("load", |_, _, _| {}),
+        ("check GNUbg book", |view, window, cx| {
+            view.check_bgdb(window, cx)
+        }),
+        ("check XG book", |view, window, cx| {
+            view.check_xg(window, cx)
+        }),
+        ("save", |view, window, cx| view.save(window, cx)),
+    ];
+    for (name, action) in actions {
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.error_message = None;
+                action(view, window, cx);
+            });
+            assert!(busy.is_busy_cx(cx), "{name}");
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!busy.is_busy_cx(cx), "{name}");
+            assert_eq!(
+                view.read(cx).error_message.as_deref(),
+                Some(message),
+                "{name}"
+            );
+            assert!(!view.read(cx).conflict, "{name}");
+        });
     }
 }

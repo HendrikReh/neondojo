@@ -21,7 +21,7 @@ mod tests;
 mod window_size;
 
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error, set_locale};
+use crate::i18n::{current_locale, format_domain_error, format_task_interruption, set_locale};
 use crate::local_state::{LocalUiState, SavedBoardTheme};
 use crate::settings::analysis::{
     ThresholdInputEntities, open_opening_book_dialog, render_analysis_section,
@@ -1052,7 +1052,7 @@ impl SettingsDialogView {
     /// clears the busy flag so the modal and ⌘Q are released.
     fn observe_apply_draft(
         &mut self,
-        task: Task<Result<ApplyDraftOutcome, tokio::task::JoinError>>,
+        task: Task<Result<ApplyDraftOutcome, crate::tokio_bridge::TaskInterrupted>>,
         continue_after: Option<GuardedDestination>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1067,7 +1067,8 @@ impl SettingsDialogView {
                     view.saving = false;
                     view.busy.set_busy_cx(false, cx);
                     view.conflict = false;
-                    view.save_error = Some(SharedString::from(join_err.to_string()));
+                    view.save_error =
+                        Some(format_task_interruption(current_locale(cx), &join_err).into());
                     cx.notify();
                 }
             });
@@ -1565,10 +1566,8 @@ impl SettingsDialogView {
             + 'static,
     {
         self.saving = true;
-        self.busy.set_busy_cx(true, cx);
         self.profile_error = None;
         self.profile_conflict = false;
-        cx.notify();
 
         let facade = self.facade.clone();
         let task = TokioBridge::spawn_write(cx, async move {
@@ -1584,20 +1583,10 @@ impl SettingsDialogView {
             Ok::<_, neondojo::domain_error::DomainError>((state, list, host))
         });
 
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
+        self.busy
+            .run_task(task, window, cx, |view: &mut Self, result, window, cx| {
                 view.saving = false;
-                view.busy.set_busy_cx(false, cx);
-                let res = match result {
-                    Ok(res) => res,
-                    Err(join_err) => {
-                        view.profile_error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                        return;
-                    }
-                };
-                match res {
+                match result {
                     Ok((cfg_state, maybe_list, maybe_host)) => {
                         view.active_profile_id = Some(cfg_state.active_profile.id);
                         view.active_profile_name =
@@ -1615,16 +1604,13 @@ impl SettingsDialogView {
                         view.sync_inputs_from_draft(window, cx);
                         view.commit_live_ui_effects(window, cx);
                     }
-                    Err(err) => {
-                        let locale = current_locale(cx);
-                        view.profile_conflict = err.kind == ErrorKind::Conflict;
-                        view.profile_error = Some(format_domain_error(locale, &err).into());
+                    Err(failure) => {
+                        view.profile_conflict = failure.kind == Some(ErrorKind::Conflict);
+                        view.profile_error = Some(failure.message);
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            })
+            .detach();
     }
 }
 

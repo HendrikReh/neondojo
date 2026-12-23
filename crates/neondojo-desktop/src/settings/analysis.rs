@@ -1,6 +1,6 @@
 //! Settings → Analysis section & nested opening-book dialog.
 
-use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
+use crate::i18n::current_locale;
 use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
@@ -305,8 +305,8 @@ pub struct OpeningBookDialogView {
     bgdb_status: Option<BookStatus>,
     xg_status: Option<XgBookStatus>,
     busy: ModalBusyLock,
-    error_message: Option<SharedString>,
-    conflict: bool,
+    pub(super) error_message: Option<SharedString>,
+    pub(super) conflict: bool,
 }
 
 impl OpeningBookDialogView {
@@ -342,16 +342,16 @@ impl OpeningBookDialogView {
         let Some(facade) = self.facade.clone() else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
         self.error_message = None;
         self.conflict = false;
         let task = TokioBridge::spawn_read(cx, async move { facade.get_opening_book().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(settings)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                |view: &mut Self, result, window, cx| match result {
+                    Ok(settings) => {
                         view.version = settings.config.version;
                         view.provider = settings.config.provider;
                         view.path_input.update(cx, |inp, cx| {
@@ -363,80 +363,53 @@ impl OpeningBookDialogView {
                         view.bgdb_status = Some(settings.status);
                         view.xg_status = Some(settings.xg_status);
                     }
-                    Ok(Err(err)) => {
-                        let locale = current_locale(cx);
-                        view.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        view.error_message =
-                            Some(format_task_interruption(current_locale(cx), &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                    Err(failure) => view.error_message = Some(failure.message),
+                },
+            )
+            .detach();
     }
 
-    fn check_bgdb(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn check_bgdb(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
         let path = self.path_input.read(cx).value().to_string();
-        self.busy.set_busy_cx(true, cx);
         let task =
             TokioBridge::spawn_read(cx, async move { facade.check_opening_book(path).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, _, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(status)) => view.bgdb_status = Some(status),
-                    Ok(Err(err)) => {
-                        let locale = current_locale(cx);
-                        view.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        view.error_message =
-                            Some(format_task_interruption(current_locale(cx), &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                |view: &mut Self, result, _, _| match result {
+                    Ok(status) => view.bgdb_status = Some(status),
+                    Err(failure) => view.error_message = Some(failure.message),
+                },
+            )
+            .detach();
     }
 
-    fn check_xg(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn check_xg(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
         let path = self.xg_path_input.read(cx).value().to_string();
-        self.busy.set_busy_cx(true, cx);
         let task =
             TokioBridge::spawn_read(cx, async move { facade.check_xg_opening_book(path).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, _, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(status)) => view.xg_status = Some(status),
-                    Ok(Err(err)) => {
-                        let locale = current_locale(cx);
-                        view.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        view.error_message =
-                            Some(format_task_interruption(current_locale(cx), &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                |view: &mut Self, result, _, _| match result {
+                    Ok(status) => view.xg_status = Some(status),
+                    Err(failure) => view.error_message = Some(failure.message),
+                },
+            )
+            .detach();
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             window.close_dialog(cx);
             return;
@@ -447,41 +420,34 @@ impl OpeningBookDialogView {
             path: self.path_input.read(cx).value().to_string(),
             xg_path: Some(self.xg_path_input.read(cx).value().to_string()),
         };
-        self.busy.set_busy_cx(true, cx);
         self.error_message = None;
         self.conflict = false;
         let task =
             TokioBridge::spawn_write(cx, async move { facade.save_opening_book(write).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(saved)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                |view: &mut Self, result, window, cx| match result {
+                    Ok(saved) => {
                         view.version = saved.config.version;
                         view.bgdb_status = Some(saved.status);
                         view.xg_status = Some(saved.xg_status);
                         window.close_dialog(cx);
                         cx.set_global(OpeningBookSettingsRevision(saved.config.version));
                     }
-                    Ok(Err(err)) => {
-                        let locale = current_locale(cx);
-                        view.conflict = err.kind == ErrorKind::Conflict;
+                    Err(failure) => {
+                        view.conflict = failure.kind == Some(ErrorKind::Conflict);
                         view.error_message = Some(if view.conflict {
-                            I18n::t(locale, "analysis-source", "conflict").into()
+                            I18n::t(current_locale(cx), "analysis-source", "conflict").into()
                         } else {
-                            format_domain_error(locale, &err).into()
+                            failure.message
                         });
                     }
-                    Err(err) => {
-                        view.error_message =
-                            Some(format_task_interruption(current_locale(cx), &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                },
+            )
+            .detach();
     }
 }
 

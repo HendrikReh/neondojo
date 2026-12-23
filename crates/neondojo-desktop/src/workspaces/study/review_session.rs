@@ -1,18 +1,13 @@
 //! Deck review actions, from fetching the next due card to grading its shared FSRS schedule.
 use super::StudyWorkspace;
 use super::common::StudyTab;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::current_locale;
 use crate::tokio_bridge::TokioBridge;
+use crate::ui::modal_task::CallFailure;
 use gpui_kit::Context;
-use neondojo::domain_error::{DomainError, ErrorKind};
+use neondojo::domain_error::ErrorKind;
 use neondojo::learning::{CardAttemptRequest, Rating, ReviewCard};
 use uuid::Uuid;
-
-fn review_result<T>(
-    result: Result<Result<T, DomainError>, tokio::task::JoinError>,
-) -> Result<T, DomainError> {
-    result.map_err(|err| DomainError::new(ErrorKind::Internal, err.to_string()))?
-}
 
 impl StudyWorkspace {
     pub(super) fn start_fsrs_study(
@@ -74,7 +69,7 @@ impl StudyWorkspace {
             move || async move { facade.next_fsrs_card(deck_id).await },
         );
         self.fsrs_next_task = Some(cx.spawn(async move |this, cx| {
-            let res = review_result(read.await);
+            let res = CallFailure::check(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.fsrs_next_gen != seq
                     || !ws.fsrs.read(cx).active
@@ -92,7 +87,7 @@ impl StudyWorkspace {
                     Err(err) => {
                         let mut fsrs = ws.fsrs.as_mut(cx);
                         fsrs.loading = false;
-                        fsrs.error = Some(format_domain_error(locale, &err));
+                        fsrs.error = Some(err.message.to_string());
                     }
                 }
                 cx.notify();
@@ -141,7 +136,7 @@ impl StudyWorkspace {
             facade.reveal_fsrs_card(card.id, card.version).await
         });
         self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
-            let res = review_result(task.await);
+            let res = CallFailure::check(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.fsrs_action_gen != seq
                     || !ws.fsrs.read(cx).active
@@ -156,16 +151,16 @@ impl StudyWorkspace {
                             .update(cx, |state, cx| state.apply_revealed(rev, cx));
                         ws.sync_anki_webview_visibility(cx);
                     }
-                    Err(err) if err.kind == ErrorKind::Conflict => {
+                    Err(err) if err.kind == Some(ErrorKind::Conflict) => {
                         ws.fsrs.update(cx, |state, cx| {
-                            state.handle_conflict_reload(format_domain_error(locale, &err), cx)
+                            state.handle_conflict_reload(err.message.to_string(), cx)
                         });
                         ws.load_next_fsrs_card(cx);
                     }
                     Err(err) => {
                         let mut fsrs = ws.fsrs.as_mut(cx);
                         fsrs.busy = false;
-                        fsrs.error = Some(format_domain_error(locale, &err));
+                        fsrs.error = Some(err.message.to_string());
                     }
                 }
                 cx.notify();
@@ -216,7 +211,7 @@ impl StudyWorkspace {
         });
 
         self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
-            let res = review_result(task.await);
+            let res = CallFailure::check(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.fsrs_action_gen != seq
                     || !ws.fsrs.read(cx).active
@@ -231,16 +226,16 @@ impl StudyWorkspace {
                             .update(cx, |state, cx| state.apply_attempt(attempted, cx));
                         ws.sync_anki_webview_visibility(cx);
                     }
-                    Err(err) if err.kind == ErrorKind::Conflict => {
+                    Err(err) if err.kind == Some(ErrorKind::Conflict) => {
                         ws.fsrs.update(cx, |state, cx| {
-                            state.handle_conflict_reload(format_domain_error(locale, &err), cx)
+                            state.handle_conflict_reload(err.message.to_string(), cx)
                         });
                         ws.load_next_fsrs_card(cx);
                     }
                     Err(err) => {
                         let mut fsrs = ws.fsrs.as_mut(cx);
                         fsrs.busy = false;
-                        fsrs.error = Some(format_domain_error(locale, &err));
+                        fsrs.error = Some(err.message.to_string());
                     }
                 }
                 cx.notify();
@@ -266,7 +261,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let task = TokioBridge::write(cx, move || async move { facade.undo_rating(receipt).await });
         self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
-            let result = review_result(task.await);
+            let result = CallFailure::check(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 if seq != ws.fsrs_action_gen || !ws.fsrs.read(cx).active {
                     return;
@@ -285,10 +280,10 @@ impl StudyWorkspace {
                         ws.load_next_fsrs_card(cx);
                     }
                     Err(error) => {
-                        if error.kind == ErrorKind::Conflict {
+                        if error.kind == Some(ErrorKind::Conflict) {
                             fsrs.session.undo = None;
                         }
-                        fsrs.conflict_notice = Some(format_domain_error(locale, &error));
+                        fsrs.conflict_notice = Some(error.message.to_string());
                         drop(fsrs);
                     }
                 }
@@ -342,7 +337,7 @@ impl StudyWorkspace {
         });
 
         self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
-            let res = review_result(task.await);
+            let res = CallFailure::check(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.fsrs_action_gen != seq
                     || !ws.fsrs.read(cx).active
@@ -376,14 +371,14 @@ impl StudyWorkspace {
                         // counts and browser results on return, without reloading analytics.
                         ws.overview.as_mut(cx).summary = None;
                     }
-                    Err(err) if err.kind == ErrorKind::Conflict => {
+                    Err(err) if err.kind == Some(ErrorKind::Conflict) => {
                         ws.fsrs.update(cx, |state, cx| {
-                            state.handle_conflict_reload(format_domain_error(locale, &err), cx)
+                            state.handle_conflict_reload(err.message.to_string(), cx)
                         });
                         ws.load_next_fsrs_card(cx);
                     }
                     Err(err) => {
-                        ws.fsrs.as_mut(cx).error = Some(format_domain_error(locale, &err));
+                        ws.fsrs.as_mut(cx).error = Some(err.message.to_string());
                     }
                 }
                 cx.notify();

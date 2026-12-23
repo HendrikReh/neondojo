@@ -2,7 +2,7 @@ use super::{LibraryWorkspace, state::can_show_match_pr};
 use crate::ui::choice::ChoiceGroup;
 use crate::{
     events::ChangedMatches,
-    i18n::{current_locale, format_domain_error},
+    i18n::current_locale,
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
     ui::{
@@ -369,30 +369,26 @@ impl MatchEditorView {
         };
         let targets = draft.targets.clone();
         let facade = self.facade.clone();
-        let window_handle = window.window_handle();
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         let task = TokioBridge::write(cx, move || async move {
             facade.edit_matches(targets, edit).await
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(ids)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                |view: &mut Self, result, window, cx| match result {
+                    Ok(ids) => {
                         view.workspace.update(cx, |workspace, cx| {
                             workspace.on_library_mutation_completed(ChangedMatches::Some(ids), cx);
                         });
-                        let _ = window_handle.update(cx, |_, window, cx| window.close_dialog(cx));
+                        window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => view.error = Some(format_domain_error(locale, &err).into()),
-                    Err(err) => view.error = Some(err.to_string().into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                    Err(failure) => view.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 
     fn render_field(&self, key: Field, field: &FieldDraft, cx: &mut Context<Self>) -> AnyElement {
@@ -706,19 +702,20 @@ impl LibraryWorkspace {
         );
 
         let task = TokioBridge::read(cx, move || async move {
-            tokio::join!(
+            let (rows, styles) = tokio::join!(
                 facade.get_match_edit_rows(ids),
                 facade.annotation_tag_styles()
-            )
+            );
+            rows.map(|rows| (rows, styles.unwrap_or_default()))
         });
-        let window_handle = window.window_handle();
-        cx.spawn(async move |_, cx| {
-            let result = task.await;
-            let _ = window_handle.update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| {
-                    view.busy.set_busy_cx(false, cx);
-                    match result {
-                        Ok((Ok(rows), tags)) => {
+        view.update(cx, |view, cx| {
+            view.busy
+                .run_task(
+                    task,
+                    window,
+                    cx,
+                    |view: &mut MatchEditorView, result, window, cx| match result {
+                        Ok((rows, tag_styles)) => {
                             let draft = MatchDraft::new(rows, window, cx);
                             for key in [Tags, AddTags, RemoveTags] {
                                 if let Some(FieldDraft {
@@ -730,17 +727,66 @@ impl LibraryWorkspace {
                                 }
                             }
                             view.draft = Some(draft);
-                            view.tag_styles = tags.unwrap_or_default();
+                            view.tag_styles = tag_styles;
                         }
-                        Ok((Err(err), _)) => {
-                            view.error = Some(format_domain_error(locale, &err).into())
-                        }
-                        Err(err) => view.error = Some(err.to_string().into()),
-                    }
-                    cx.notify();
+                        Err(failure) => view.error = Some(failure.message),
+                    },
+                )
+                .detach();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn an_interrupted_save_unlocks_the_match_editor(cx: &mut gpui_kit::TestAppContext) {
+        let (window, workspace, facade) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            crate::i18n::set_locale(Locale::De, cx);
+            let (window, workspace) =
+                gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                    cx.new(|cx| LibraryWorkspace::new(window, cx))
+                })
+                .unwrap();
+            let facade = crate::app_context::connect_interrupted_test_backend(cx);
+            (window, workspace, facade)
+        });
+        let view = cx
+            .update_window(window, |_, window, cx| {
+                let id = uuid::Uuid::new_v4();
+                let row = super::super::tests::sample_match(id, 1, uuid::Uuid::new_v4());
+                let draft = MatchDraft::new(vec![row], window, cx);
+                let Editor::Text(name) = &draft.fields[&Name].editor else {
+                    panic!("the match name is a text field");
+                };
+                name.update(cx, |input, cx| input.set_value("Renamed", window, cx));
+                let busy = ModalBusyLock::new_entity(false, cx);
+                let view = cx.new(|_| MatchEditorView {
+                    workspace,
+                    facade,
+                    draft: Some(draft),
+                    tag_styles: Vec::new(),
+                    busy,
+                    error: None,
                 });
-            });
-        })
-        .detach();
+                view.update(cx, |view, cx| view.submit(window, cx));
+                assert!(view.read(cx).busy.is_busy_cx(cx));
+                view
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let view = view.read(cx);
+            assert!(!view.busy.is_busy_cx(cx));
+            assert!(view.draft.is_some());
+            assert_eq!(
+                view.error.as_deref(),
+                Some(I18n::t(Locale::De, "app", "error.taskInterrupted"))
+            );
+        });
     }
 }

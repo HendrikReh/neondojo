@@ -111,7 +111,7 @@ impl PlayersWorkspace {
                         match task {
                             Some(task) => match task.await {
                                 Ok(result) => result.map(|_| true),
-                                Err(err) => Err(err.to_string()),
+                                Err(err) => Err(format_task_interruption(locale, &err)),
                             },
                             None => Err(I18n::t(locale, "player-directory", "reload").to_string()),
                         }
@@ -271,7 +271,7 @@ async fn write_snapshot(
 ) -> Result<(), String> {
     let path = path.to_owned();
     let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
-    let temp = blocking(move || NamedTempFile::new_in(dir)).await?;
+    let temp = blocking(locale, move || NamedTempFile::new_in(dir)).await?;
     let (temp, report) = match snapshot {
         Export::Matches(query) => {
             const HEADER: &str = concat!(
@@ -279,7 +279,7 @@ async fn write_snapshot(
                 "white_score,black_score,player_pr,opponent_pr,pr_delta,pr_profile,pr_method,",
                 "white_override,black_override,event,analysis_status,assisted\r\n"
             );
-            let (temp, mut file) = blocking(move || {
+            let (temp, mut file) = blocking(locale, move || {
                 let mut file = temp.reopen()?;
                 file.write_all(HEADER.as_bytes())?;
                 Ok((temp, file))
@@ -296,7 +296,7 @@ async fn write_snapshot(
         }
         report => (temp, Some(report)),
     };
-    blocking(move || {
+    blocking(locale, move || {
         let mut temp = temp;
         if let Some(report) = report {
             let mut writer = std::io::BufWriter::new(temp.as_file_mut());
@@ -321,11 +321,12 @@ async fn write_snapshot(
 }
 
 async fn blocking<T: Send + 'static>(
+    locale: Locale,
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|err| err.to_string())?
+        .map_err(|err| format_task_interruption(locale, &err.into()))?
         .map_err(|err| err.to_string())
 }
 

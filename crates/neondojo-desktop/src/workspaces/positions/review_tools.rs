@@ -3,7 +3,7 @@ use super::decision_search::DecisionFilterDraft;
 use super::*;
 use crate::{
     app_context::DesktopAppContext,
-    i18n::format_domain_error,
+    i18n::format_facade_task_result,
     ui::modal::{ModalConfig, ModalSize, open_modal_dialog},
 };
 use gpui_kit::{
@@ -276,10 +276,7 @@ fn inspect<
         result: None,
         body,
         task: Some(cx.spawn(async move |this, cx| {
-            let result = match task.await {
-                Ok(r) => r.map_err(|e| format_domain_error(locale, &e)),
-                Err(_) => Err(I18n::t(locale, "app", "error.invalidResponse").to_owned()),
-            };
+            let result = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |view: &mut Inspector<T, _>, cx| {
                 view.result = Some(result);
                 view.task = None;

@@ -7,7 +7,7 @@
 
 use super::state::{MonotonicRemainingTimer, TimerPhase};
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_id, engine_radios};
 use futures_util::StreamExt;
@@ -493,10 +493,7 @@ impl MatchAnalysisJobEntity {
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
                     Err(err) => {
-                        let msg = format!(
-                            "{} ({err})",
-                            I18n::t(current_locale(cx), "app", "error.generic")
-                        );
+                        let msg = format_task_interruption(current_locale(cx), &err);
                         state.last_error = Some(msg.clone());
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
@@ -573,10 +570,7 @@ impl MatchAnalysisJobEntity {
                         cx.emit(submission_error(msg));
                     }
                     Err(err) => {
-                        let msg = format!(
-                            "{} ({err})",
-                            I18n::t(current_locale(cx), "app", "error.generic")
-                        );
+                        let msg = format_task_interruption(current_locale(cx), &err);
                         state.last_error = Some(msg.clone());
                         cx.emit(submission_error(msg));
                     }
@@ -614,10 +608,7 @@ impl MatchAnalysisJobEntity {
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
                     Err(err) => {
-                        let msg = format!(
-                            "{} ({err})",
-                            I18n::t(current_locale(cx), "app", "error.generic")
-                        );
+                        let msg = format_task_interruption(current_locale(cx), &err);
                         state.last_error = Some(msg.clone());
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }

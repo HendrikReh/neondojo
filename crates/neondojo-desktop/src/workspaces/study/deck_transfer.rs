@@ -291,7 +291,10 @@ impl StudyWorkspace {
                             continue;
                         }
                         Err(err) => {
-                            errors.push(format!("{file_name}: {err}"));
+                            errors.push(format!(
+                                "{file_name}: {}",
+                                format_task_interruption(locale, &err)
+                            ));
                             continue;
                         }
                     };
@@ -381,7 +384,10 @@ impl StudyWorkspace {
                             ],
                         ));
                     }
-                    Err(err) => errors.push(format!("{file_name}: {err}")),
+                    Err(err) => errors.push(format!(
+                        "{file_name}: {}",
+                        format_task_interruption(locale, &err)
+                    )),
                 }
             }
 

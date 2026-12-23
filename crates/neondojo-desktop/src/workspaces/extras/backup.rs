@@ -9,7 +9,9 @@
 //!   `ExtrasWorkspace` emits `WorkspaceEvent::TriggerAppReset { reason: "backup_restore" }`
 
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+};
 use crate::shell::{AppShell, LibraryChange};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
@@ -301,7 +303,9 @@ impl RestoreReviewDialog {
                             parent.update(cx, |ws, cx| ws.notify_restored(cx));
                             window.close_dialog(cx);
                         } else {
-                            dlg.restore_error = Some(RestoreFailureKind::Other(err.to_string()));
+                            dlg.restore_error = Some(RestoreFailureKind::Other(
+                                format_task_interruption(locale, &err),
+                            ));
                             cx.notify();
                         }
                     }
@@ -653,7 +657,10 @@ impl DatabaseBackupWorkspace {
                             Some(format_domain_error(current_locale(cx), &error).into());
                         workspace.load_previous_generation(cx);
                     }
-                    Err(error) => workspace.previous_error = Some(error.to_string().into()),
+                    Err(error) => {
+                        workspace.previous_error =
+                            Some(format_task_interruption(current_locale(cx), &error).into())
+                    }
                 }
                 cx.notify();
             });
@@ -702,14 +709,10 @@ impl DatabaseBackupWorkspace {
             };
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
-                match res {
-                    Ok(Ok(saved_path)) => ws.export_phase = ExportPhase::Done(saved_path),
-                    Ok(Err(err)) => {
-                        ws.export_phase =
-                            ExportPhase::Error(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.export_phase = ExportPhase::Error(err.to_string().into());
+                match format_facade_task_result(locale, res) {
+                    Ok(saved_path) => ws.export_phase = ExportPhase::Done(saved_path),
+                    Err(message) => {
+                        ws.export_phase = ExportPhase::Error(message.into());
                     }
                 }
                 cx.notify();

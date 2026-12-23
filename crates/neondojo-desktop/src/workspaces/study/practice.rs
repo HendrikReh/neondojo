@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::i18n::format_task_interruption;
+use crate::tokio_bridge::TaskInterrupted;
 use neondojo::learning::PracticeRound;
-use tokio::task::JoinError;
 
 impl StudyWorkspace {
     fn show_practice_round(
@@ -244,7 +244,7 @@ impl StudyWorkspace {
     /// temporary failure can be retried with **Resume**.
     pub(super) fn resume_failed(
         &mut self,
-        failure: Result<DomainError, JoinError>,
+        failure: Result<DomainError, TaskInterrupted>,
         locale: Locale,
         cx: &mut Context<Self>,
     ) {
@@ -289,7 +289,7 @@ impl StudyWorkspace {
     /// Blocks the round's controls until `task` ends, then shows the updated round or the error.
     fn finish_round_action(
         &mut self,
-        task: Task<Result<Result<PracticeRound, DomainError>, JoinError>>,
+        task: Task<Result<Result<PracticeRound, DomainError>, TaskInterrupted>>,
         turns: BackendFacade,
         window: &mut Window,
         cx: &mut Context<Self>,

@@ -1,10 +1,10 @@
 use super::{
-    facade, field, label, read_result,
+    facade, field, label,
     results::{outcome_text, source_line},
     rows, show_dialog,
 };
 use crate::{
-    i18n::current_locale,
+    i18n::{current_locale, format_facade_task_result},
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
     ui::{
@@ -76,7 +76,7 @@ impl ImportedDialog {
         cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |s, cx| {
-                match read_result(result, current_locale(cx)) {
+                match format_facade_task_result(current_locale(cx), result) {
                     Ok(detail) => s.detail = Some(detail),
                     Err(err) => s.error = Some(err),
                 }

@@ -627,7 +627,9 @@ impl PlaySessionEntity {
         action: Option<PlayActionKind>,
         preserve_steps: bool,
         emit_competition_switch: bool,
-        write_task: Task<Result<Result<PlaySession, DomainError>, tokio::task::JoinError>>,
+        write_task: Task<
+            Result<Result<PlaySession, DomainError>, crate::tokio_bridge::TaskInterrupted>,
+        >,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

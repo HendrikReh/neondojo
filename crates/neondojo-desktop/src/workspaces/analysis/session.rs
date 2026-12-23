@@ -844,7 +844,7 @@ impl AnalysisWorkspace {
                 )
             } else {
                 let grade = self.active_position().and_then(|pos| {
-                    let result = self.position_result.as_ref()?;
+                    let result = self.active_position_result()?;
                     let key = candidate_data::board_key(pos, route);
                     let candidates = extract_candidates(result, pos.player, None);
                     let cand = candidates
