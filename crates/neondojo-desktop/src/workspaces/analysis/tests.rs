@@ -6973,6 +6973,62 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
         settle(cx, &workspace, |ws| ws.position_result.is_some());
         assert_eq!(shown(cx), *routes, "after selecting the play itself");
     }
+
+    // Continue analysis and the error review open a decision by its number, with no
+    // play selected before it. A double returns to the play before it, a skipped
+    // double to its own play.
+    let (double, skipped) = workspace.read_with(cx, |ws, _| {
+        let find = |played: &str| {
+            ws.cube_decisions
+                .iter()
+                .rfind(|cube| cube.game_no == 1 && cube.decision.played == played)
+                .cloned()
+                .unwrap_or_else(|| panic!("no {played} in game 1"))
+        };
+        (find("double"), find("no double"))
+    });
+    let before_double = workspace.read_with(cx, |ws, _| {
+        let index = ws
+            .source_moves
+            .iter()
+            .position(|mv| Some(mv.id) == double.move_id)
+            .unwrap();
+        ws.source_moves[index - 1].position_uuid.unwrap()
+    });
+    let after_skipped = skipped.review_position.as_ref().unwrap().id;
+    for (cube, position_id) in [(&double, before_double), (&skipped, after_skipped)] {
+        let played = &cube.decision.played;
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                let decision_no = Some(cube.decision.decision_no);
+                ws.open_match(match_id, Some(1), None, decision_no, window, cx);
+                assert_eq!(ws.active_checker_position_id(), None, "{played}");
+            });
+        })
+        .unwrap();
+        settle(cx, &workspace, |ws| {
+            ws.active_cube_decision()
+                .is_some_and(|row| row.id == cube.id)
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                workspace.read(cx).active_checker_position_id(),
+                Some(position_id),
+                "{played}"
+            );
+            window.click("cube-banner-back", cx);
+            window.render_frame(cx);
+            let ws = workspace.read(cx);
+            assert_eq!(ws.active_tab, AnalysisDetailTab::Overview, "{played}");
+            assert!(
+                matches!(ws.active_target, Some(ActiveBoardTarget::Checker { position_id: id }) if id == position_id),
+                "{played}"
+            );
+        })
+        .unwrap();
+        settle(cx, &workspace, |ws| ws.position_result.is_some());
+    }
     cx.update(|cx| {
         cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
     });

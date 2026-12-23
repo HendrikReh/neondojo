@@ -1841,10 +1841,13 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let return_position_id = return_position_id
+            .or_else(|| self.active_checker_position_id())
+            .or_else(|| self.linked_checker_position(&review_id));
         let target = ActiveBoardTarget::Cube {
             review_id,
             decision_no,
-            return_position_id: return_position_id.or_else(|| self.active_checker_position_id()),
+            return_position_id,
         };
         self.set_board_target(Some(target), window, cx);
         self.persist_workspace_selection(cx);
@@ -1861,6 +1864,22 @@ impl AnalysisWorkspace {
             self.load_current_note(window, cx);
         }
         cx.notify();
+    }
+
+    /// The play a cube decision belongs to in the loaded game: the one before a double,
+    /// take or pass. A skipped double is recorded on its own play.
+    fn linked_checker_position(&self, review_id: &str) -> Option<Uuid> {
+        let move_id = self
+            .history_cube_review
+            .iter()
+            .chain(self.cube_decisions.iter())
+            .find(|row| row.id == review_id)?
+            .move_id?;
+        let index = self.source_moves.iter().position(|mv| mv.id == move_id)?;
+        self.source_moves[..=index]
+            .iter()
+            .rev()
+            .find_map(|mv| mv.position_uuid)
     }
 
     fn select_cube_by_decision_no(
