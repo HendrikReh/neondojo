@@ -51,7 +51,6 @@ pub struct ThresholdInputEntities {
 
 /// Renders Settings → Analysis (engine, ply depth, scope, 4 strictly-increasing
 /// `DecimalInput` thresholds, and Opening Books trigger).
-#[allow(clippy::too_many_arguments)]
 pub fn render_analysis_section(
     draft: &SettingsDraft,
     engines: &[EngineInfo],
@@ -580,7 +579,7 @@ impl Render for OpeningBookDialogView {
                                 .disabled(is_busy)
                                 .palette(p)
                                 .on_click({
-                                    let ent = entity.clone();
+                                    let ent = entity;
                                     move |_, window, cx| {
                                         ent.update(cx, |v, cx| v.check_xg(window, cx));
                                     }

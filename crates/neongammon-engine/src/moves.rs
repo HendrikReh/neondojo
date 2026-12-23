@@ -215,7 +215,6 @@ impl RollState {
         hash
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn mixed(
         &mut self,
         die1: i32,

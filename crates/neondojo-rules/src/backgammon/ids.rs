@@ -201,7 +201,6 @@ pub fn decode_board(position_id: &str, match_id: &str) -> anyhow::Result<Vec<i32
 }
 
 // These are the eight independently encoded fields in GNUbg's binary Match ID.
-#[allow(clippy::too_many_arguments)]
 pub fn match_id(
     length: i32,
     scores: [i32; 2],
@@ -216,7 +215,6 @@ pub fn match_id(
 }
 
 impl MatchId {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         length: i32,
         scores: [i32; 2],

@@ -26,8 +26,6 @@ pub enum PlayInterruption {
     MatchOver,
 }
 
-impl PlayInterruption {}
-
 /// Summary of the current pending feedback decision on a [`PlaySession`].
 #[derive(Debug, Clone)]
 pub struct PlayFeedbackState<'a> {

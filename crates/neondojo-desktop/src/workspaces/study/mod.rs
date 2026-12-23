@@ -946,7 +946,7 @@ impl Render for StudyWorkspace {
             })
             .collect();
 
-        let ws_tab = ws_entity.clone();
+        let ws_tab = ws_entity;
         let tab_bar = div()
             .id("study-sub-tabs-container")
             .test_support()

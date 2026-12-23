@@ -153,7 +153,7 @@ fn native_package_has_stable_notes_safe_html_and_self_contained_boards() {
         tags: vec!["test".into()],
         played: content.played.clone(),
     };
-    let cards = vec![(id, content.clone(), answer.clone())];
+    let cards = vec![(id, content.clone(), answer)];
     let bytes = sample_build(deck, "Practice", &cards, ConfigurationLocale::De).unwrap();
     let imported = super::super::import::read_package(&bytes).unwrap();
     assert_eq!(imported.len(), 1);

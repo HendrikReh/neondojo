@@ -12,6 +12,11 @@
 //! comparison is between the sets of resulting positions. Without oracle
 //! files the test passes with a note on stderr.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "clippy.toml exempts only test functions, not their helpers"
+)]
+
 mod common;
 
 use std::collections::BTreeSet;

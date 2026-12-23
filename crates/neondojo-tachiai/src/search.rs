@@ -319,7 +319,6 @@ impl Evaluator {
     /// # Panics
     ///
     /// If `ply` is above 5: BGBlitz's filters have levels up to ply 5.
-    #[allow(clippy::too_many_arguments)]
     pub fn choose_move(
         &self,
         board: &Board,
@@ -523,7 +522,6 @@ impl Evaluator {
 
     /// `chooseMove(board, x, y, d1, d2, eq, ply, nResults, ctx)`, returning
     /// at most `output` of the plays left at the end.
-    #[allow(clippy::too_many_arguments)]
     fn choose(
         &self,
         board: &Board,

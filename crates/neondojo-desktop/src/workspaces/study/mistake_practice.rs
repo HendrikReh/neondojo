@@ -308,17 +308,17 @@ impl StudyWorkspace {
         let refs_rc = Rc::new(references);
         let ws_weak = cx.weak_entity();
 
-        let decks_body = decks.clone();
+        let decks_body = decks;
         let chosen_body = chosen_deck.clone();
         let new_inp_body = new_deck_input.clone();
         let status_body = status.clone();
         let count = refs_rc.len() as i64;
 
-        let chosen_footer = chosen_deck.clone();
-        let new_inp_footer = new_deck_input.clone();
-        let status_footer = status.clone();
-        let busy_footer = busy.clone();
-        let refs_footer = refs_rc.clone();
+        let chosen_footer = chosen_deck;
+        let new_inp_footer = new_deck_input;
+        let status_footer = status;
+        let busy_footer = busy;
+        let refs_footer = refs_rc;
 
         open_modal_dialog(
             window,
@@ -536,7 +536,7 @@ impl StudyWorkspace {
         }));
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn launch_mistake_practice(
         &mut self,
         game_plan: GamePlan,

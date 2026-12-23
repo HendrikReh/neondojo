@@ -356,144 +356,145 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                 (None, _) => "—".to_string(),
             });
 
-    let nav_row = div()
-        .id("analysis-board-nav-bar")
-        .test_support()
-        .h_flex()
-        .items_center()
-        .justify_between()
-        .flex_wrap()
-        .gap(px(6.0))
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(
-                    ActionButton::new("board-prev-move")
-                        .icon(ActionIconName::Back)
-                        .dense_nav()
-                        .tooltip(I18n::t(locale, "board-review", "previousDecision"))
-                        .shortcut("Left")
-                        .disabled(!props.can_prev_move)
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_prev(ev, w, cx)),
-                )
-                .child(
-                    ActionButton::new("board-next-move")
-                        .icon(ActionIconName::Next)
-                        .dense_nav()
-                        .tooltip(I18n::t(locale, "board-review", "nextDecision"))
-                        .shortcut("Right")
-                        .disabled(!props.can_next_move)
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_next(ev, w, cx)),
-                )
-                .child(div().w(px(6.0)))
-                .child(
-                    ActionButton::new("board-prev-error")
-                        .icon(ActionIconName::First)
-                        .dense_nav()
-                        .tooltip(I18n::t(locale, "board-review", "previousError"))
-                        .shortcut("Shift+E")
-                        .disabled(props.error_total.unwrap_or_default() == 0)
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_prev_err(ev, w, cx)),
-                )
-                .child(
-                    div()
-                        .id("analysis-error-nav-counter")
-                        .test_support()
-                        .text_micro()
-                        .tabular_nums()
-                        .text_color(p.muted)
-                        .px(px(4.0))
-                        .child(error_caption),
-                )
-                .child(
-                    ActionButton::new("board-next-error")
-                        .icon(ActionIconName::Last)
-                        .dense_nav()
-                        .tooltip(I18n::t(locale, "workspace", "nextError"))
-                        .shortcut("E")
-                        .disabled(props.error_total.unwrap_or_default() == 0)
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_next_err(ev, w, cx)),
-                ),
-        )
-        .child(div().h_flex().items_center().gap(px(4.0)).when_some(
-            pos_id_text.clone(),
-            |el, pid_str| {
-                let search_id = pid_str.clone();
-                let copy_id = pid_str.clone();
-                let s_cb = on_search.clone();
-                let c_cb = on_copy.clone();
-                let b_cb = on_bookmark.clone();
-                el.child(
-                    Toggle::new("board-bookmark-btn")
-                        .icon(if props.bookmarked {
-                            ActionIconName::Unbookmark
-                        } else {
-                            ActionIconName::Bookmark
-                        })
-                        .checked(props.bookmarked)
-                        .disabled(props.bookmark_busy || props.position.is_none())
-                        .tooltip(format!(
-                            "{} (B)",
-                            if props.bookmarked {
-                                I18n::t(locale, "position-bookmark", "remove")
+    let nav_row =
+        div()
+            .id("analysis-board-nav-bar")
+            .test_support()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        ActionButton::new("board-prev-move")
+                            .icon(ActionIconName::Back)
+                            .dense_nav()
+                            .tooltip(I18n::t(locale, "board-review", "previousDecision"))
+                            .shortcut("Left")
+                            .disabled(!props.can_prev_move)
+                            .palette(p)
+                            .on_click(move |ev, w, cx| on_prev(ev, w, cx)),
+                    )
+                    .child(
+                        ActionButton::new("board-next-move")
+                            .icon(ActionIconName::Next)
+                            .dense_nav()
+                            .tooltip(I18n::t(locale, "board-review", "nextDecision"))
+                            .shortcut("Right")
+                            .disabled(!props.can_next_move)
+                            .palette(p)
+                            .on_click(move |ev, w, cx| on_next(ev, w, cx)),
+                    )
+                    .child(div().w(px(6.0)))
+                    .child(
+                        ActionButton::new("board-prev-error")
+                            .icon(ActionIconName::First)
+                            .dense_nav()
+                            .tooltip(I18n::t(locale, "board-review", "previousError"))
+                            .shortcut("Shift+E")
+                            .disabled(props.error_total.unwrap_or_default() == 0)
+                            .palette(p)
+                            .on_click(move |ev, w, cx| on_prev_err(ev, w, cx)),
+                    )
+                    .child(
+                        div()
+                            .id("analysis-error-nav-counter")
+                            .test_support()
+                            .text_micro()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .px(px(4.0))
+                            .child(error_caption),
+                    )
+                    .child(
+                        ActionButton::new("board-next-error")
+                            .icon(ActionIconName::Last)
+                            .dense_nav()
+                            .tooltip(I18n::t(locale, "workspace", "nextError"))
+                            .shortcut("E")
+                            .disabled(props.error_total.unwrap_or_default() == 0)
+                            .palette(p)
+                            .on_click(move |ev, w, cx| on_next_err(ev, w, cx)),
+                    ),
+            )
+            .child(div().h_flex().items_center().gap(px(4.0)).when_some(
+                pos_id_text,
+                |el, pid_str| {
+                    let search_id = pid_str.clone();
+                    let copy_id = pid_str;
+                    let s_cb = on_search.clone();
+                    let c_cb = on_copy.clone();
+                    let b_cb = on_bookmark.clone();
+                    el.child(
+                        Toggle::new("board-bookmark-btn")
+                            .icon(if props.bookmarked {
+                                ActionIconName::Unbookmark
                             } else {
-                                I18n::t(locale, "position-bookmark", "save")
-                            }
-                        ))
-                        .on_click(move |&checked, w, cx| b_cb(checked, w, cx)),
-                )
-                .when(
-                    props.position.is_some() && props.cube_decision.is_none(),
-                    |el| {
-                        let edit = props.callbacks.on_edit_position.clone();
-                        el.child(
-                            ActionButton::new("board-edit-position-btn")
-                                .icon(ActionIconName::Edit)
-                                .dense_nav()
-                                .tooltip(I18n::t(locale, "position-editor", "edit"))
-                                .palette(p)
-                                .on_click(move |ev, window, cx| edit(ev, window, cx)),
-                        )
-                    },
-                )
-                .child(
-                    ActionButton::new("board-search-pos-btn")
-                        .icon(ActionIconName::Search)
-                        .dense_nav()
-                        .tooltip(I18n::t(locale, "workspace", "findPosition"))
-                        .palette(p)
-                        .on_click(move |_, w, cx| s_cb(search_id.clone(), w, cx)),
-                )
-                .child(
-                    ActionButton::new("board-copy-pos-id-btn")
-                        .icon(ActionIconName::Copy)
-                        .dense_nav()
-                        .tooltip(if props.copied_feedback {
-                            I18n::t(locale, "library", "copied").to_string()
-                        } else {
-                            format!(
-                                "{}: {}",
-                                I18n::t(locale, "library", "copy"),
-                                I18n::t(locale, "app", "app.positionId")
+                                ActionIconName::Bookmark
+                            })
+                            .checked(props.bookmarked)
+                            .disabled(props.bookmark_busy || props.position.is_none())
+                            .tooltip(format!(
+                                "{} (B)",
+                                if props.bookmarked {
+                                    I18n::t(locale, "position-bookmark", "remove")
+                                } else {
+                                    I18n::t(locale, "position-bookmark", "save")
+                                }
+                            ))
+                            .on_click(move |&checked, w, cx| b_cb(checked, w, cx)),
+                    )
+                    .when(
+                        props.position.is_some() && props.cube_decision.is_none(),
+                        |el| {
+                            let edit = props.callbacks.on_edit_position.clone();
+                            el.child(
+                                ActionButton::new("board-edit-position-btn")
+                                    .icon(ActionIconName::Edit)
+                                    .dense_nav()
+                                    .tooltip(I18n::t(locale, "position-editor", "edit"))
+                                    .palette(p)
+                                    .on_click(move |ev, window, cx| edit(ev, window, cx)),
                             )
-                        })
-                        .shortcut("Cmd+Shift+C")
-                        .variant(if props.copied_feedback {
-                            ActionButtonVariant::Primary
-                        } else {
-                            ActionButtonVariant::Default
-                        })
-                        .palette(p)
-                        .on_click(move |_, w, cx| c_cb(copy_id.clone(), w, cx)),
-                )
-            },
-        ));
+                        },
+                    )
+                    .child(
+                        ActionButton::new("board-search-pos-btn")
+                            .icon(ActionIconName::Search)
+                            .dense_nav()
+                            .tooltip(I18n::t(locale, "workspace", "findPosition"))
+                            .palette(p)
+                            .on_click(move |_, w, cx| s_cb(search_id.clone(), w, cx)),
+                    )
+                    .child(
+                        ActionButton::new("board-copy-pos-id-btn")
+                            .icon(ActionIconName::Copy)
+                            .dense_nav()
+                            .tooltip(if props.copied_feedback {
+                                I18n::t(locale, "library", "copied").to_string()
+                            } else {
+                                format!(
+                                    "{}: {}",
+                                    I18n::t(locale, "library", "copy"),
+                                    I18n::t(locale, "app", "app.positionId")
+                                )
+                            })
+                            .shortcut("Cmd+Shift+C")
+                            .variant(if props.copied_feedback {
+                                ActionButtonVariant::Primary
+                            } else {
+                                ActionButtonVariant::Default
+                            })
+                            .palette(p)
+                            .on_click(move |_, w, cx| c_cb(copy_id.clone(), w, cx)),
+                    )
+                },
+            ));
 
     root = root.child(nav_row);
 

@@ -102,7 +102,7 @@ impl StudyWorkspace {
                 };
                 ws.overview.as_mut(cx).transfers = transfers.unwrap_or_default();
                 if !cfg_player.is_empty() {
-                    ws.configured_player = cfg_player.clone();
+                    ws.configured_player = cfg_player;
                 }
                 let mut synced_limit = None;
                 match summary {

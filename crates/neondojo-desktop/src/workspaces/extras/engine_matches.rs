@@ -606,7 +606,7 @@ impl Render for EngineSeriesSetupDialog {
         let locale = current_locale(cx);
         let is_money = self.draft.format == DuelFormat::MoneyCubeless;
         let is_paired = self.draft.mode == DiceMode::Paired;
-        let ent = cx.entity().clone();
+        let ent = cx.entity();
 
         let formats = [
             (DuelFormat::Match, "formatMatch"),
@@ -712,7 +712,7 @@ impl Render for EngineSeriesSetupDialog {
             ));
         }
 
-        let adv_ent = ent.clone();
+        let adv_ent = ent;
 
         div()
             .v_flex()
@@ -1183,7 +1183,7 @@ impl EngineMatchWorkspace {
             None => (self.draft.clone(), false),
         };
         let busy = ModalBusyLock::new_entity(false, cx);
-        let parent = cx.entity().clone();
+        let parent = cx.entity();
         let engines: Vec<DuelEngineOption> =
             self.engines.iter().map(DuelEngineOption::from).collect();
         let dialog_view = cx.new(|cx| {
@@ -1534,7 +1534,7 @@ impl EngineMatchWorkspace {
         let stopped_empty = !playing && counted == 0 && det.matches.is_empty();
         let rate_a = stats.win_rate_a;
         let rate_b = rate_a.map(|r| 1.0 - r);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let series_id = series.id;
 
         let block_progress = det
@@ -2162,7 +2162,7 @@ impl EngineMatchWorkspace {
                 let prev = det.previous_offset;
                 let next = det.next_offset;
                 let ent_prev = entity.clone();
-                let ent_next = entity.clone();
+                let ent_next = entity;
                 out = out.child(
                     div()
                         .h_flex()
@@ -2211,7 +2211,7 @@ impl Render for EngineMatchWorkspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let rows = self.all_visible_runs();
         let active_id = self.effective_selected_id();
         let has_older = self
@@ -2385,7 +2385,7 @@ impl Render for EngineMatchWorkspace {
                 .child(results)
         });
 
-        let retry_ent = entity.clone();
+        let retry_ent = entity;
 
         div()
             .id("engine-match-workspace")

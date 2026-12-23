@@ -158,7 +158,7 @@ fn standalone_rating_profiles_keep_native_results_separate_from_gnubg() {
     assert_eq!(rating.method, "neondojo_emg_500_v1");
     assert_eq!(rating.players[0].value, Some(10.0));
     assert!(rating.profile.contains("3-ply checker"));
-    let mut wrong = result.clone();
+    let mut wrong = result;
     wrong["performance_rating"]["method"] = json!("gnubg_emg_500_v1");
     assert!(crate::match_analysis::match_performance_rating(&wrong).is_none());
 }

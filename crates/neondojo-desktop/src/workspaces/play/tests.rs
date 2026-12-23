@@ -1699,7 +1699,7 @@ async fn move_history_panel_clears_on_new_game_for_money_and_point_matches(
             notation: "resign".into(),
         },
     ];
-    money.game_results = Some(vec![game1_result.clone()]);
+    money.game_results = Some(vec![game1_result]);
 
     cx.update(|cx| {
         let session_ent = play.read(cx).session_entity().clone();
@@ -1730,7 +1730,7 @@ async fn move_history_panel_clears_on_new_game_for_money_and_point_matches(
     .expect("verify Game 1 money history");
 
     // 2. Game 2 starts (OpeningRoll): Game 1's rows and result are cleared, count is 0.
-    let mut game2_opening = money.clone();
+    let mut game2_opening = money;
     game2_opening.version += 1;
     game2_opening.game_no = 2;
     game2_opening.position.game_no = 2;

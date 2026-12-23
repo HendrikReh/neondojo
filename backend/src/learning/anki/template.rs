@@ -130,7 +130,7 @@ pub(super) fn append(out: &mut String, text: &str) -> Result<()> {
 }
 
 static EMPTY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:\s|</?(?:br|div)\s*/?>)*$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)^(?:\s|</?(?:br|div)\s*/?>)*$").expect("valid pattern"));
 
 fn expand(
     mut input: &str,
@@ -227,7 +227,8 @@ fn apply_filters<'a>(
     Ok(value)
 }
 
-static READING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" ?([^> ]+?)\[(.+?)\]").unwrap());
+static READING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r" ?([^> ]+?)\[(.+?)\]").expect("valid pattern"));
 
 fn japanese_reading(text: &str, filter: &str) -> String {
     let text = text.replace("&nbsp;", " ");
@@ -267,10 +268,11 @@ return false;" draggable=false>
 
 static HTML: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<!--.*?-->|<style\b[^>]*>.*?</style>|<script\b[^>]*>.*?</script>|<[^>]*>")
-        .unwrap()
+        .expect("valid pattern")
 });
-static ENTITY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"&(#x[\da-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]+);").unwrap());
+static ENTITY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"&(#x[\da-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]+);").expect("valid pattern")
+});
 fn plain_text(html: &str) -> String {
     decode_entities(&HTML.replace_all(html, ""))
 }
@@ -307,7 +309,8 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#x27;")
 }
 
-static TYPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[type:([^\]\n]+)\]\]").unwrap());
+static TYPED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[\[type:([^\]\n]+)\]\]").expect("valid pattern"));
 pub(super) fn reviewer(
     html: &str,
     fields: &HashMap<&str, &str>,
@@ -317,7 +320,7 @@ pub(super) fn reviewer(
     let mut out = String::new();
     let mut end = 0;
     for c in TYPED.captures_iter(html) {
-        let m = c.get(0).unwrap();
+        let m = c.get_match();
         append(&mut out, &html[end..m.start()])?;
         let filter = &c[1];
         let name = filter

@@ -3,6 +3,9 @@ name = "neondojo-desktop"
 version = "3.0.0"
 edition = "2024"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }

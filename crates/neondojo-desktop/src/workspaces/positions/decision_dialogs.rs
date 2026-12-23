@@ -267,7 +267,7 @@ impl Render for DecisionDeckDialogView {
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child({
-                        let ent_s = ent.clone();
+                        let ent_s = ent;
                         ActionButton::new("ds-deck-submit")
                             .icon(ActionIconName::Add)
                             .label(add_lbl)
@@ -934,7 +934,6 @@ impl Render for DecisionPracticeDialogView {
                 }
             }),
             on_reset_width: Rc::new({
-                let ent = ent.clone();
                 move |window, cx| {
                     ent.update(cx, |v, cx| {
                         v.commit_board_width(DEFAULT_STUDY_BOARD_WIDTH, window, cx);

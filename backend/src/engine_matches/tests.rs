@@ -531,7 +531,7 @@ fn saved_configuration_selects_a_validated_duel_unit() {
     .unwrap();
     assert_eq!(match_config.format, DuelFormat::Match);
     assert_eq!(match_config.unit().unwrap(), DuelUnit::Match { length: 7 });
-    let mut money = match_config.clone();
+    let mut money = match_config;
     money.format = DuelFormat::MoneyCubeless;
     money.match_length = 0;
     money.block_games = Some(1000);

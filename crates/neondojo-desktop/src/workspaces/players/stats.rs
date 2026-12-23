@@ -328,7 +328,6 @@ impl PlayerStatsView {
     }
 
     /// Reloads player stats in place for the current filter.
-    #[allow(dead_code)]
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.cancel_luck_work();
         self.load(false, cx);

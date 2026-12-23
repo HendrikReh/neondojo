@@ -171,7 +171,6 @@ pub(crate) struct ApplyDraftOutcome {
     pub error: Option<neondojo::domain_error::DomainError>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_apply_draft_steps<F1, Fut1, F5, Fut5, F2, Fut2, F4, Fut4>(
     update_cfg: Option<UpdateConfiguration>,
     host_payload: Option<neondojo::settings::AppSettings>,
@@ -324,7 +323,6 @@ pub(crate) struct EngineSettingsUpdated {
 impl EventEmitter<EngineSettingsUpdated> for SettingsDialogView {}
 
 impl SettingsDialogView {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         initial_category: SettingsCategory,
         facade: Option<BackendFacade>,
@@ -353,7 +351,7 @@ impl SettingsDialogView {
 
         let base_config = default_profile_configuration(locale, palette_id, mode, &local_state);
         let base_host = default_host_settings(&gnubg_bin);
-        let mut draft = SettingsDraft::new(base_config.clone(), 1, base_host.clone(), None);
+        let mut draft = SettingsDraft::new(base_config, 1, base_host, None);
         draft.window_size = window_size::WindowDraft::new(local_state.window_size);
 
         let player_name_input = cx.new(|cx| {
@@ -629,7 +627,7 @@ impl SettingsDialogView {
             },
         ));
 
-        let mut saved_board_themes = local_state.saved_board_themes.clone();
+        let mut saved_board_themes = local_state.saved_board_themes;
         saved_board_themes.sort_by(|a, b| {
             SavedBoardTheme::name_key(&a.name)
                 .cmp(&SavedBoardTheme::name_key(&b.name))
@@ -782,7 +780,10 @@ impl SettingsDialogView {
         self.observe_load_from_backend(generation, task, window, cx);
     }
 
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "one result per backend read, unpacked right here"
+    )]
     fn observe_load_from_backend(
         &mut self,
         generation: u64,
@@ -2229,7 +2230,6 @@ impl Render for SettingsDialogView {
 
 /// Opens the full Settings & Profiles dialog inside `WindowExt::open_dialog`,
 /// returning the persistent [`Entity<SettingsDialogView>`] handle.
-#[allow(clippy::too_many_arguments)]
 pub fn open_settings_dialog(
     window: &mut Window,
     cx: &mut App,

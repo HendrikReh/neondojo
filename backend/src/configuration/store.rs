@@ -108,7 +108,6 @@ impl From<&crate::opening_book::BookConfig> for ConfigurationBook {
         }
     }
 }
-impl ConfigurationBook {}
 
 pub(crate) async fn update(
     state_ref: &AppState,

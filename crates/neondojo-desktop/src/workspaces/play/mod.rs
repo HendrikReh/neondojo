@@ -1602,7 +1602,6 @@ impl Render for PlayWorkspace {
                             })
                         },
                         on_toggle_collapsed: {
-                            let w = w;
                             Rc::new(move |_win, cx| {
                                 let _ = w.update(cx, |ws, cx| {
                                     ws.set_history_collapsed(!ws.history_collapsed, cx);

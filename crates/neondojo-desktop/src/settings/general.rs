@@ -25,7 +25,6 @@ pub type SelectLocaleHandler = Rc<dyn Fn(Locale, &mut Window, &mut App) + 'stati
 pub type SelectMyProfileHandler = Rc<dyn Fn(Option<Uuid>, &mut Window, &mut App) + 'static>;
 
 /// Renders Settings → General: Language, Player name, and Library "My player profile".
-#[allow(clippy::too_many_arguments)]
 pub fn render_general_section(
     draft: &SettingsDraft,
     apply_label: &str,

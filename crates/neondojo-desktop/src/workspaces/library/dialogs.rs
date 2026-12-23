@@ -227,7 +227,6 @@ impl Render for DatabaseFormView {
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child({
-                        let ent = ent.clone();
                         ActionButton::new("library-db-form-save")
                             .icon(ActionIconName::Save)
                             .label(I18n::t(locale, "library", "save"))

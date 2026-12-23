@@ -149,11 +149,11 @@ mod tests {
         };
         let bad = MistakeReference {
             imported_analysis_id: Some(bad_id),
-            ..good.clone()
+            ..good
         };
         let absent = MistakeReference {
             imported_analysis_id: Some(Uuid::new_v4()),
-            ..good.clone()
+            ..good
         };
         let wanted = HashMap::from([
             (good_id, vec![&good]),

@@ -199,7 +199,7 @@ impl Render for ExtrasWorkspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let nav_items = vec![
             TextNavItem::new("benchmark", I18n::t(locale, "benchmark", "benchmark"))

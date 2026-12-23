@@ -597,7 +597,7 @@ impl StartupProfilePickerView {
                     .palette(p),
             ),
             PickerMode::LoadFailed(_) => {
-                let ent = entity.clone();
+                let ent = entity;
                 div().h_flex().items_center().gap(px(8.0)).child(
                     ActionButton::new("startup-profile-retry")
                         .icon(ActionIconName::Refresh)
@@ -612,7 +612,7 @@ impl StartupProfilePickerView {
             }
             PickerMode::Pick => {
                 let ent_create = entity.clone();
-                let ent_continue = entity.clone();
+                let ent_continue = entity;
                 let can_continue = !disabled && self.selected_profile_id.is_some();
                 div()
                     .h_flex()
@@ -1299,7 +1299,7 @@ mod tests {
                                 .iter_mut()
                                 .find(|p| p.id == current_state.active_profile.id)
                         {
-                            src.configuration = input.current_configuration.clone();
+                            src.configuration = input.current_configuration;
                             src.revision += 1;
                         }
                         let target = guard
@@ -1543,7 +1543,7 @@ mod tests {
             standard_id,
             modified.clone(),
         );
-        let (window, shell) = open_shell_with_mock(cx, Locale::En, keep_service.clone());
+        let (window, shell) = open_shell_with_mock(cx, Locale::En, keep_service);
         cx.update_window(window, |_, window, cx| {
             window.click("startup-profile-continue", cx);
         })

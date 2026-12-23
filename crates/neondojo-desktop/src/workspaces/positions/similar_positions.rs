@@ -940,7 +940,7 @@ impl SimilarPositionsView {
                 cx,
             )
         });
-        let body = dialog.clone();
+        let body = dialog;
         open_library_dialog(
             window,
             cx,
@@ -1076,7 +1076,7 @@ impl SimilarPositionsView {
         let dialog = cx.new(|cx| {
             SimilarPracticeSessionView::new(facade, hits, parent, busy.clone(), window, cx)
         });
-        let body = dialog.clone();
+        let body = dialog;
         let cfg = ModalConfig::new(I18n::t(locale, "position-browser", "practiceSimilar"))
             .size(ModalSize::ExtraWide)
             .busy_lock(busy);
@@ -1246,7 +1246,7 @@ impl SimilarPositionsView {
             section = section.child(table::scroll("similar-history-scroll", hist_table));
 
             if let Some(cursor) = self.history_next_cursor {
-                let ent_more = ent.clone();
+                let ent_more = ent;
                 section = section.child(
                     div().h_flex().justify_center().child(
                         ActionButton::new("similar-history-load-older")
@@ -1453,7 +1453,7 @@ impl Render for SimilarPositionsView {
                             .child(div().text_panel().text_color(p.text).child(pb("similar")))
                             .child(div().text_meta().text_color(p.muted).child(
                                 if self.external.is_some() {
-                                    match_name.clone()
+                                    match_name
                                 } else {
                                     format!(
                                         "{match_name} · {} {} · {} {}",
@@ -1571,7 +1571,6 @@ impl Render for SimilarPositionsView {
             root = root.child(div().text_body().text_color(p.muted).child(pb("loading")));
         }
         if !self.loading && self.hits.is_empty() && self.search_error.is_none() {
-            let ent = ent.clone();
             let broadest = SimilarSearchFilters {
                 include_current_match: true,
                 ..SimilarSearchFilters::default()
@@ -2144,7 +2143,7 @@ impl SimilarPracticeSessionView {
         };
 
         let white = hit.white.clone();
-        let black = hit.black.clone();
+        let black = hit.black;
         self.board.update(cx, |bv, cx| {
             bv.set_position(bp, cx);
             bv.set_players(white, black, cx);
@@ -2717,7 +2716,7 @@ impl Render for SimilarPracticeSessionView {
                 );
         }
 
-        let ent_adv = ent.clone();
+        let ent_adv = ent;
         let next_label = if self.submitting_score {
             pb("practiceSkipScoring")
         } else {

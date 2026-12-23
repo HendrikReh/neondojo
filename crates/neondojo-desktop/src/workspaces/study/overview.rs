@@ -271,7 +271,6 @@ pub(super) fn due_transfer<'a>(
 }
 
 /// Renders Study → Overview.
-#[allow(clippy::too_many_arguments)]
 pub fn render_study_overview(
     state: &StudyOverviewState,
     player_picker: impl IntoElement,
@@ -1317,7 +1316,6 @@ fn retention_kpi(label: &str, value: String, palette: NeonPalette) -> impl IntoE
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_recent_activity_strip(
     recent_reports: &[StudyReportSummary],
     recent_practice: &[MistakePracticeDay],

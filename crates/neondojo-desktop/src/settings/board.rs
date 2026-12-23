@@ -170,7 +170,6 @@ fn saved_theme_gallery_artwork(
 }
 
 /// Opens a compact modal to name a new saved board theme or rename an existing one.
-#[allow(clippy::too_many_arguments)]
 fn open_board_theme_name_dialog(
     window: &mut Window,
     cx: &mut App,
@@ -341,7 +340,6 @@ fn open_board_theme_name_dialog(
 }
 
 /// Opens a compact confirmation dialog for updating or deleting a saved board theme.
-#[allow(clippy::too_many_arguments)]
 fn open_board_theme_confirm_dialog(
     window: &mut Window,
     cx: &mut App,
@@ -409,7 +407,6 @@ fn open_board_theme_confirm_dialog(
 
 /// Renders Settings → Board with an independently scrollable gallery on the left
 /// and a pinned live `BoardView` + compact Checkers/Cube/Dice dropdowns on the right.
-#[allow(clippy::too_many_arguments)]
 pub fn render_board_section(
     appearance: &ConfigurationAppearance,
     preview_board: &Entity<BoardView>,
@@ -1508,8 +1505,7 @@ impl super::SettingsDialogView {
                         "settings",
                         "removeThemeFailed",
                         &[("error", Param::from(error.to_string().as_str()))],
-                    )
-                    .to_string(),
+                    ),
                 });
             }
             let _ = this.update(cx, |view, cx| view.finish_theme_change(status, None, cx));

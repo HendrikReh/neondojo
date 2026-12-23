@@ -836,7 +836,6 @@ pub const PLAY_SIDE_PANEL_WIDTH: f32 = 220.0;
 
 /// Renders the Coach feedback panel for the column beside the board.
 /// It takes the turn toolbar's place while feedback is pending.
-#[allow(clippy::too_many_arguments)]
 pub fn render_coach_panel(
     session: &PlaySession,
     decision: &PlayDecision,

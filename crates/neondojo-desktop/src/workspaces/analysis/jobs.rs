@@ -247,7 +247,7 @@ impl MatchAnalysisJobEntity {
         else {
             return;
         };
-        let facade_clone = facade.clone();
+        let facade_clone = facade;
         let initial_selection = (self.options.engine, self.options.plies);
         let read = TokioBridge::read(cx, move || async move {
             let engines = facade_clone.list_engines().await?;

@@ -1215,7 +1215,7 @@ mod tests {
                 });
                 window.render_frame(cx);
                 assert!(window.try_find("saved-positions-empty").is_none());
-                let positions = shell.read(cx).positions_workspace().unwrap().clone();
+                let positions = shell.read(cx).positions_workspace().unwrap();
                 let saved = positions.read(cx).saved_view().clone();
                 // Complete the first read with an empty collection, then reload
                 // two bookmarks and verify the preview persists through navigation.
@@ -1397,7 +1397,7 @@ mod tests {
             .enqueue(p1.clone(), &mut local, Some(&path))
             .expect("enqueue p1");
         queue
-            .enqueue(p2.clone(), &mut local, Some(&path))
+            .enqueue(p2, &mut local, Some(&path))
             .expect("enqueue p2");
         // Re-enqueue same ID deduplicates
         queue
@@ -1426,9 +1426,7 @@ mod tests {
             )),
         );
         assert!(other.entries.is_empty());
-        other
-            .enqueue(p1.clone(), &mut reloaded_local, None)
-            .unwrap();
+        other.enqueue(p1, &mut reloaded_local, None).unwrap();
         other.remove(id1, &mut reloaded_local, None).unwrap();
         let mut recovered =
             PendingSimilarPracticeQueue::load_from_local_state(&reloaded_local, origin.clone());

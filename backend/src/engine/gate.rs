@@ -60,6 +60,9 @@ impl EngineGate {
     }
 }
 
+// The functions below box `work` before anything awaits it. Otherwise each
+// layer of the gate would hold its own copy of the caller's engine state.
+//
 // Every application-created engine subprocess shares this gate. The benchmark
 // owns the writer for its entire run; its task-local scope avoids recursive reads.
 static ENGINE_WORK: EngineGate = EngineGate::new();
@@ -71,26 +74,26 @@ pub(super) async fn engine_permit() -> Option<tokio::sync::RwLockReadGuard<'stat
 
 /// Acquire the ordinary shared gate before entering a timed pipeline. The task
 /// scope lets nested version/export commands reuse it even if a writer queues.
-pub(crate) async fn with_shared_access<F: std::future::Future>(work: F) -> F::Output {
-    ENGINE_WORK.with_shared_access(work).await
+pub(crate) fn with_shared_access<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    ENGINE_WORK.with_shared_access(Box::pin(work))
 }
 
 /// Hold admission through the entire Play startup. A pending benchmark writer
 /// also rejects new sessions; nested subprocesses reuse the outer read guard.
-pub(crate) async fn try_play_start<F: std::future::Future>(work: F) -> Option<F::Output> {
-    ENGINE_WORK.try_play_start(work).await
+pub(crate) fn try_play_start<F: Future>(work: F) -> impl Future<Output = Option<F::Output>> {
+    ENGINE_WORK.try_play_start(Box::pin(work))
 }
 
 /// Bound a request's total time, including admission to the shared engine gate.
-pub(crate) async fn with_shared_access_timeout<F: std::future::Future>(
+pub(crate) fn with_shared_access_timeout<F: Future>(
     timeout: Duration,
     work: F,
-) -> Result<F::Output, tokio::time::error::Elapsed> {
-    ENGINE_WORK.with_shared_access_timeout(timeout, work).await
+) -> impl Future<Output = Result<F::Output, tokio::time::error::Elapsed>> {
+    ENGINE_WORK.with_shared_access_timeout(timeout, Box::pin(work))
 }
 
-pub(crate) async fn benchmark_exclusive<F: std::future::Future>(work: F) -> F::Output {
-    ENGINE_WORK.benchmark_exclusive(work).await
+pub(crate) fn benchmark_exclusive<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    ENGINE_WORK.benchmark_exclusive(Box::pin(work))
 }
 
 #[cfg(test)]

@@ -1312,7 +1312,7 @@ mod tests {
         let path = PathBuf::from("/Volumes/Share/library.sqlite3");
         let cases = [
             (
-                OpenError::AlreadyOpen { path: path.clone() },
+                OpenError::AlreadyOpen { path },
                 "The library /Volumes/Share/library.sqlite3 is already open in another NeonDojo \
                  window or process.",
                 "Die Bibliothek /Volumes/Share/library.sqlite3 ist bereits in einem anderen \

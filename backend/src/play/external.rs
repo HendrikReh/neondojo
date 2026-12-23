@@ -115,7 +115,6 @@ pub(super) async fn choose<B: Backend>(
 
 /// Applies the human's `action`, then plays the bot's turns until
 /// the human is to act or the game ends.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn advance(
     session: &PlaySession,
     bot: &ExternalBot<'_>,

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "clippy.toml exempts only test functions, not their helpers"
+)]
+
 mod common;
 
 use neondojo_tachiai::{

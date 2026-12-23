@@ -16,6 +16,15 @@ cargo test --locked --workspace
 tools/build_local_desktop.sh --locked
 ```
 
+### Lints
+
+All crates inherit the Clippy lints in `[workspace.lints.clippy]` of the root [Cargo.toml](https://github.com/HendrikReh/neondojo/blob/main/Cargo.toml). A new crate needs `[lints]` with `workspace = true`. Findings are warnings while you work and errors in the Clippy command above and in `tools/verify_local.sh`.
+
+- `unwrap_used`: return an error, or use `expect` to name the invariant that rules out the failure. `clippy.toml` exempts test functions and test modules.
+- `large_futures`: box the innermost large future, or the work passed to a shared wrapper, as `Store::read` and the engine gate do. Every caller then stays small.
+- `redundant_clone`: remove the clone. Clippy can fix these with `cargo clippy --fix`.
+- `allow_attributes_without_reason`: suppress a finding on the smallest item, with `#[expect(lint, reason = "…")]`.
+
 ### Local verification
 
 Run verification on the Apple Silicon **M2 or later** Mac used to build and run NeonDojo (NeonGammon 6.0.0 requires `ARMv8.6-A i8mm`; Apple M1 Macs are not supported).

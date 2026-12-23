@@ -850,10 +850,12 @@ pub(super) fn validate_identity(profile: &NeonGammonSnapshot, identity: &Identit
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[path = "process_tests.rs"]
 pub(super) mod tests;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[path = "native_tests.rs"]
 mod native_tests;

@@ -319,7 +319,7 @@ impl Render for RestoreReviewDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let created_text = format_backup_created_at(locale, &self.contents, &self.filename);
 
@@ -334,7 +334,7 @@ impl Render for RestoreReviewDialog {
                 )
                 .into_any_element(),
             TargetCountsState::Error(msg) => {
-                let ent = entity.clone();
+                let ent = entity;
                 StatusBanner::new(
                     "backup-target-error",
                     BannerKind::Error,
@@ -793,7 +793,7 @@ impl DatabaseBackupWorkspace {
         };
         let locale = current_locale(cx);
         let busy = ModalBusyLock::new_entity(false, cx);
-        let parent = cx.entity().clone();
+        let parent = cx.entity();
         let dlg = cx.new(|cx| RestoreReviewDialog::new(path, contents, busy.clone(), parent, cx));
         let body_dlg = dlg.clone();
         let footer_dlg = dlg;
@@ -851,7 +851,7 @@ impl Render for DatabaseBackupWorkspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let exporting = matches!(self.export_phase, ExportPhase::Pending);
         let checking = matches!(self.check_phase, Some(CheckPhase::Pending));
@@ -874,7 +874,7 @@ impl Render for DatabaseBackupWorkspace {
         let export_ent = entity.clone();
         let choose_ent = entity.clone();
         let retry_ent = entity.clone();
-        let review_ent = entity.clone();
+        let review_ent = entity;
 
         div()
             .id("database-backup-workspace")

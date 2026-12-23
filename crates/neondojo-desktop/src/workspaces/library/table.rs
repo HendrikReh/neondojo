@@ -567,7 +567,7 @@ impl LibraryWorkspace {
                                 )
                             })
                             .child({
-                                let ent = entity.clone();
+                                let ent = entity;
                                 ActionButton::new("library-bulk-queue-close")
                                     .icon(ActionIconName::Close)
                                     .tooltip(I18n::t(locale, "library", "close"))
@@ -855,7 +855,7 @@ impl LibraryWorkspace {
                                     })
                             })
                             .child({
-                                let ent = entity.clone();
+                                let ent = entity;
                                 ActionButton::new("library-cols-default-btn")
                                     .label(I18n::t(locale, "library", "defaultColumns"))
                                     .palette(p)
@@ -1119,7 +1119,7 @@ impl LibraryWorkspace {
                             })
                     })
                     .child({
-                        let ent = entity.clone();
+                        let ent = entity;
                         ActionButton::new("library-batch-clear-btn")
                             .icon(ActionIconName::Clear)
                             .tooltip(I18n::t(locale, "library", "clearSelection"))

@@ -17,6 +17,24 @@ default-members = [
 ]
 resolver = "2"
 
+# Every crate inherits these with `[lints] workspace = true`. They warn during
+# development; tools/verify_local.sh turns warnings into errors. Suppress a
+# finding with `#[expect(lint, reason = "...")]` on the smallest item.
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+# Nested async calls copy their futures into each other. Box the innermost large
+# one, or let a shared wrapper box its work, instead of boxing every caller.
+large_futures = "warn"
+redundant_clone = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Return an error, or use `expect` to name the invariant that rules out failure.
+# clippy.toml exempts tests.
+unwrap_used = "warn"
+# Render helpers and repository functions pass their context explicitly.
+too_many_arguments = "allow"
+
 # Explicitly disable even Cargo's implicit debuginfo stripping. Older Rust/LLVM
 # can produce dylibs that macOS 27 refuses to load (including procedural macros).
 # Keep this at workspace level so direct builds, tests and local restarts agree.

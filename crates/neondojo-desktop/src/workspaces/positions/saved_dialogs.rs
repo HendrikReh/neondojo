@@ -559,11 +559,9 @@ impl Render for PositionDeckTransferDialog {
                             }),
                     )
                 })
-                .when(
-                    ready == 0 && first_needed.is_some() && self.parent.is_some(),
-                    |this| {
-                        let pid = first_needed.unwrap();
-                        let parent = self.parent.clone().unwrap();
+                .when_some(
+                    first_needed.zip(self.parent.clone()).filter(|_| ready == 0),
+                    |this, (pid, parent)| {
                         this.child(
                             ActionButton::new("transfer-open-analysis-btn")
                                 .icon(ActionIconName::Analysis)

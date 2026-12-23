@@ -131,7 +131,6 @@ impl NumberedSearchPagination {
         self
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_button(
         element_id: ElementId,
         label: SharedString,

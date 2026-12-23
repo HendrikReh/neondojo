@@ -1553,7 +1553,7 @@ impl SavedPositionsView {
             SaveSearchDialogView::new(facade, definition, active, busy.clone(), parent, window, cx)
         });
 
-        let body_view = dialog_view.clone();
+        let body_view = dialog_view;
         open_library_dialog(
             window,
             cx,
@@ -1631,7 +1631,7 @@ impl SavedPositionsView {
                 cx,
             )
         });
-        let body_view = dialog_view.clone();
+        let body_view = dialog_view;
         open_library_dialog(
             window,
             cx,
@@ -2285,7 +2285,7 @@ impl SavedPositionsView {
                 StatusBanner::new("saved-search-notice-banner", BannerKind::Info, pb(key))
                     .palette(p);
             if self.saved_searches.deleted_undo.is_some() {
-                let ent_u = ent.clone();
+                let ent_u = ent;
                 banner = banner.on_retry(pb("undo"), move |_, _, cx| {
                     ent_u.update(cx, |v, cx| v.undo_delete_saved_search(cx));
                 });
@@ -2705,7 +2705,7 @@ impl SavedPositionsView {
         }
 
         if let Some(err) = self.load_error.clone() {
-            let ent_retry = ent.clone();
+            let ent_retry = ent;
             let cur_page = self.page;
             wrapper = wrapper.child(
                 StatusBanner::new("saved-load-error", BannerKind::Error, err)

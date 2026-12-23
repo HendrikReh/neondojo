@@ -163,7 +163,12 @@ fn numeric_id(input: &[u8], namespace: &[u8]) -> i64 {
     hash.update(namespace);
     hash.update(input);
     let digest = hash.finalize();
-    (u64::from_be_bytes(digest[..8].try_into().unwrap()) & ((1 << 53) - 1)) as i64 + 1
+    (u64::from_be_bytes(
+        digest[..8]
+            .try_into()
+            .expect("a SHA-256 digest has 32 bytes"),
+    ) & ((1 << 53) - 1)) as i64
+        + 1
 }
 pub(super) fn identity_field(signature: &str) -> String {
     html(signature)

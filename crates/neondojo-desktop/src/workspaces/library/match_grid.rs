@@ -945,7 +945,7 @@ impl TableDelegate for MatchGrid {
                     .map(|job| job.status.as_str()),
             );
             let match_id = item.id;
-            let owner_report = owner.clone();
+            let owner_report = owner;
             let report_tip = I18n::t(locale, "library", "studyReport");
             return base()
                 .id(SharedString::from(format!(

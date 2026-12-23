@@ -139,8 +139,8 @@ impl CandidatePanel {
                     && row.locale == locale
                     && row.revision == revision
             })
+            && let Some(item) = recent.remove(i)
         {
-            let item = recent.remove(i).unwrap();
             recent.push_front(item.clone());
             return item;
         }
@@ -2458,7 +2458,6 @@ fn render_dice_heatmap_scale(half_span: f64, locale: Locale, p: NeonPalette) -> 
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_dice_matrix(
     position: &Position,
     position_id: Uuid,

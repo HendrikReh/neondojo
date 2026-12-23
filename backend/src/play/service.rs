@@ -61,7 +61,7 @@ pub(crate) async fn act_in_session_service(
     id: Uuid,
     request: PlayActionRequest,
 ) -> Result<PlaySession, DomainError> {
-    perform_action(state, id, request).await
+    Box::pin(perform_action(state, id, request)).await
 }
 
 pub(crate) async fn change_mode_service(
@@ -1037,7 +1037,7 @@ pub(crate) fn build_history_snapshots(
             gnubg_match_id: event.after_match_id,
             dice: vec![],
             notation: String::new(),
-            ..before.clone()
+            ..before
         };
         items.push(PlayHistorySnapshot {
             index,

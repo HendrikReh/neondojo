@@ -615,7 +615,7 @@ mod tests {
             },
             LocalRolloutResult {
                 choices: Vec::new(),
-                ..checker.clone()
+                ..checker
             },
             LocalRolloutResult {
                 cube_enabled: false,
@@ -732,7 +732,7 @@ mod tests {
             },
             LocalRolloutResult {
                 stream_seeds: vec![9, 10],
-                ..checker.clone()
+                ..checker
             },
             LocalRolloutResult {
                 cube_enabled: false,

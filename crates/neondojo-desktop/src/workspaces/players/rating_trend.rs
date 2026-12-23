@@ -675,7 +675,7 @@ impl Render for PlayerRatingTrendView {
         )
         .size_full();
 
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let ent_move = entity.clone();
         let ent_hover = entity.clone();
         let ent_down = entity.clone();
@@ -1116,7 +1116,6 @@ fn paint_rating_trend_canvas(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_dashed_optional_series(
     window: &mut Window,
     geom: &TrendChartGeometry,

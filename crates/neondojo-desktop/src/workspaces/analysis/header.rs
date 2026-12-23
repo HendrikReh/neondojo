@@ -618,7 +618,6 @@ impl AnalysisWorkspace {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_catalog_selector(
     selected: Option<&AnalysisCatalogEntry>,
     selected_id: Option<&str>,

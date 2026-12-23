@@ -32,6 +32,11 @@
 //!
 //! (and `bebop-tiebreak on` for `bebop-tiebreak.jsonl`).
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "clippy.toml exempts only test functions, not their helpers"
+)]
+
 mod common;
 
 use std::path::PathBuf;

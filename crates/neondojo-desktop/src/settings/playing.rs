@@ -49,7 +49,6 @@ pub struct PlaySectionCallbacks {
 }
 
 /// Renders Settings → Playing.
-#[allow(clippy::too_many_arguments)]
 pub fn render_playing_section(
     draft: &SettingsDraft,
     engines: &[EngineInfo],

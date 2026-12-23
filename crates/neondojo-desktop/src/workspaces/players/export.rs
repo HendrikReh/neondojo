@@ -291,7 +291,7 @@ async fn write_snapshot(
                         .map_err(|error| DomainError::unavailable(error.to_string()))
                 })
                 .await
-                .map_err(|error| format_domain_error(locale, &error).to_string())?;
+                .map_err(|error| format_domain_error(locale, &error))?;
             (temp, None)
         }
         report => (temp, Some(report)),

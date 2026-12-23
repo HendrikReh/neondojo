@@ -806,7 +806,7 @@ pub(super) fn info_icon_tooltip(
     p: NeonPalette,
 ) -> impl IntoElement {
     let hint: SharedString = hint.into();
-    let tip = hint.clone();
+    let tip = hint;
     div()
         .id(id.into())
         .h_flex()

@@ -38,7 +38,6 @@ pub type ProfileRenameSubmitHandler = Rc<dyn Fn(String, &mut Window, &mut App) +
 
 /// Opens a destructive confirmation dialog (delete, overwrite, or restore)
 /// stacked above Settings, gated by [`ModalBusyLock`] and a `DangerSolid` confirm CTA.
-#[allow(clippy::too_many_arguments)]
 pub fn open_profile_confirm_dialog(
     window: &mut Window,
     cx: &mut App,
@@ -305,7 +304,6 @@ pub fn format_diff_value(locale: Locale, value: &Value) -> String {
 }
 
 /// Renders Settings → Profiles.
-#[allow(clippy::too_many_arguments)]
 pub fn render_profiles_section(
     profiles: &[ConfigurationProfile],
     active_profile_id: Option<Uuid>,

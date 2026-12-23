@@ -734,28 +734,31 @@ impl Store {
     }
 
     /// Run `f` in one foreground write transaction. See [`Store::write_with`].
-    pub async fn write<T, E>(
+    ///
+    /// Boxed, as in [`Store::read`], so callers do not hold several copies of
+    /// what `f` captures in their own futures.
+    pub fn write<T, E>(
         &self,
         f: impl FnOnce(&mut WriteTx<'_>) -> Result<T, E> + Send + 'static,
-    ) -> Result<T, E>
+    ) -> impl Future<Output = Result<T, E>> + Send
     where
         T: Send + 'static,
         E: From<anyhow::Error> + Send + 'static,
     {
-        self.write_with(Priority::Foreground, f).await
+        Box::pin(self.write_with(Priority::Foreground, f))
     }
 
     /// Queue import, derived-index and worker writes behind interactive edits.
     /// Keep lease renewal, cancellation and shutdown on the foreground lane.
-    pub(crate) async fn write_background<T, E>(
+    pub(crate) fn write_background<T, E>(
         &self,
         f: impl FnOnce(&mut WriteTx<'_>) -> Result<T, E> + Send + 'static,
-    ) -> Result<T, E>
+    ) -> impl Future<Output = Result<T, E>> + Send
     where
         T: Send + 'static,
         E: From<anyhow::Error> + Send + 'static,
     {
-        self.write_with(Priority::Background, f).await
+        Box::pin(self.write_with(Priority::Background, f))
     }
 
     /// Run `f` inside `BEGIN IMMEDIATE` on the writer thread. `Ok` commits,
@@ -840,7 +843,18 @@ impl Store {
     /// Run `f` on a read-only connection inside one snapshot, so every query in
     /// `f` sees the same committed state. Dropping the returned future
     /// interrupts a running query.
-    pub async fn read<T, E>(
+    pub fn read<T, E>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, E> + Send + 'static,
+    ) -> impl Future<Output = Result<T, E>> + Send
+    where
+        T: Send + 'static,
+        E: From<anyhow::Error> + Send + 'static,
+    {
+        Box::pin(self.read_snapshot(f))
+    }
+
+    async fn read_snapshot<T, E>(
         &self,
         f: impl FnOnce(&Connection) -> Result<T, E> + Send + 'static,
     ) -> Result<T, E>
