@@ -26,12 +26,7 @@ pub enum PlayInterruption {
     MatchOver,
 }
 
-impl PlayInterruption {
-    /// Whether the player may dismiss this interruption with Escape, backdrop click, or Close.
-    pub const fn is_dismissible(self) -> bool {
-        matches!(self, Self::Resign | Self::Hint)
-    }
-}
+impl PlayInterruption {}
 
 /// Summary of the current pending feedback decision on a [`PlaySession`].
 #[derive(Debug, Clone)]

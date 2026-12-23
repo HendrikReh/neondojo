@@ -320,10 +320,12 @@ impl SimilarPracticeChartView {
         }
     }
 
+    #[cfg(test)]
     pub fn rolling_window(&self) -> usize {
         self.rolling_window
     }
 
+    #[cfg(test)]
     pub fn selected_round_id(&self) -> Option<Uuid> {
         let layout = self.layout()?;
         self.active_point(&layout).map(|p| p.id)

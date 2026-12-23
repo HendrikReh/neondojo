@@ -7,7 +7,7 @@ use crate::{
     match_analysis::Decision,
     model::{Job, Position},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -38,11 +38,6 @@ impl NativeCheckerEquityKind {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct PositionResultQuery {
-    /// Explicit identity; omission resolves the match's persisted or automatic selection.
-    pub analysis_id: Option<String>,
-}
 #[derive(Serialize)]
 pub struct SelectedPositionAnalysis {
     pub analysis_id: String,
@@ -147,12 +142,6 @@ pub(super) fn game_decision(
         NativeCheckerEquityKind::NormalizedCubeful,
     );
     Some((decision, unit))
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct PositionJobsQuery {
-    /// Calculation monitoring only; saved analysis selection never uses this filter.
-    pub engine_id: Option<MatchAnalysisEngine>,
 }
 
 pub(crate) async fn list_position_jobs(

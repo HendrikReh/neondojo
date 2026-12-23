@@ -350,23 +350,6 @@ impl AnkiCardFaceParts {
         )
         .into()
     }
-
-    pub(crate) fn http_document(&self) -> String {
-        let base = if is_valid_media_namespace(&self.package) {
-            format!(
-                r#"<base href="/api/anki-media/{}/" target="_blank">"#,
-                self.package
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            r#"<!doctype html><html><head><meta charset="utf-8">{base}<style>{}</style></head><body class="card card{} mac">{}</body></html>"#,
-            self.style_text(),
-            self.template_number,
-            self.reviewer_body(),
-        )
-    }
 }
 
 pub(crate) async fn load_card_face_parts(
@@ -920,7 +903,7 @@ mod tests {
         ));
 
         let hostile = "body{} </style><script>alert(1)</script></STYLE></StYlE >";
-        let html = AnkiCardFaceParts {
+        let css = AnkiCardFaceParts {
             xg2anki: false,
             audio: None,
             package: "a".repeat(64),
@@ -928,13 +911,11 @@ mod tests {
             template_number: 2,
             content: "<p>Q</p>".into(),
         }
-        .http_document();
-        // Only the legitimate closing </style> tag before </head> may exist.
+        .style_text()
+        .into_owned();
         assert_eq!(
-            html.to_ascii_lowercase().matches("</style").count(),
-            1,
-            "unexpected </style breakout in {html}"
+            css,
+            r"body{} <\/style><script>alert(1)</script><\/STYLE><\/StYlE >"
         );
-        assert!(html.contains(r"<\/style><script>alert(1)</script><\/STYLE><\/StYlE >"));
     }
 }

@@ -86,37 +86,12 @@ pub(crate) async fn check_book_path(path: String) -> Result<BookStatus, DomainEr
     .await)
 }
 
-pub(crate) async fn install_book_path(
-    state: &AppState,
-    path: String,
-) -> Result<BookStatus, DomainError> {
-    validate_path(&path)?;
-    let config = load(state).await?;
-    install_from_path(&config, &path)
-        .await
-        .map_err(|error| DomainError::invalid(format!("Cannot install opening book: {error:#}")))
-}
-
 pub(crate) async fn check_xg_book_path(
     state: &AppState,
     path: String,
 ) -> Result<xg_book::XgBookStatus, DomainError> {
     validate_path(&path)?;
     Ok(state.opening_books.xg.status(&path).await)
-}
-
-pub(crate) async fn install_xg_book_path(
-    state: &AppState,
-    path: String,
-) -> Result<xg_book::XgBookStatus, DomainError> {
-    validate_path(&path)?;
-    let config = load(state).await?;
-    state
-        .opening_books
-        .xg
-        .install_from_path(&config.xg_path, &path)
-        .await
-        .map_err(|error| DomainError::invalid(format!("Cannot install XG opening book: {error:#}")))
 }
 
 pub(crate) async fn lookup_position_book(

@@ -2,21 +2,16 @@ mod analysis;
 mod jobs;
 mod matches;
 
-pub use analysis::{
-    MatchAnalysisEngine, MatchAnalysisQuery, MatchAnalysisRequest, MoveAnalysisQuery,
-};
-pub(crate) use analysis::{
-    get_latest_match_analysis, get_match_analysis_jobs, list_move_analyses, submit_match_analysis,
-};
-pub use jobs::{JobRequest, JobStatusBatch, PositionJobKind};
+pub use analysis::{MatchAnalysisEngine, MatchAnalysisRequest, MoveAnalysisQuery};
+pub(crate) use analysis::{get_match_analysis_jobs, list_move_analyses, submit_match_analysis};
+pub use jobs::{JobRequest, PositionJobKind};
 pub(crate) use jobs::{
-    cancel_job_by_id, get_job_by_id, get_job_status_batch, job_in, submit_position_job,
-    watch_job_events_checked,
+    cancel_job_by_id, get_job_by_id, job_in, submit_position_job, watch_job_events_checked,
 };
-pub use matches::{GameScope, ImportQuery, PositionQuery};
+pub use matches::PositionQuery;
 pub(crate) use matches::{
     get_match_by_id, get_match_dice, get_match_games, get_match_import_warnings,
-    get_match_source_sgf, get_position_by_id, import_match_from_path, list_positions,
+    get_position_by_id, import_match_from_path, list_positions,
 };
 
 use crate::{
@@ -24,7 +19,7 @@ use crate::{
     match_assessment::{AssessmentPrompts, AssessmentProvider, AssessmentUpdate},
 };
 use serde::Serialize;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::sync::{Notify, Semaphore, broadcast};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
@@ -53,8 +48,6 @@ pub struct AppState {
     pub(crate) anki_limits: crate::learning::OperationLimits,
     pub(crate) anki_connection: Arc<crate::learning::AnkiConnection>,
     pub(crate) anki_connect_key: Option<String>,
-    /// How often a running analysis job renews its lease.
-    pub(crate) job_heartbeat: Duration,
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
     assessment_prompts: Arc<std::sync::RwLock<Option<Arc<AssessmentPrompts>>>>,
     environment_provider: Arc<AssessmentProvider>,
@@ -95,7 +88,6 @@ impl AppState {
             anki_limits: Default::default(),
             anki_connection: Arc::default(),
             anki_connect_key: anki_connect_key.filter(|key| !key.trim().is_empty()),
-            job_heartbeat: crate::jobs::DEFAULT_HEARTBEAT,
             running_jobs: Arc::default(),
             assessment_prompts: Arc::new(std::sync::RwLock::new(Some(Arc::default()))),
             environment_provider: Arc::new(openai),
@@ -183,10 +175,6 @@ impl AppState {
             .notify(job_id, crate::job_events::JobEventKind::Progress);
     }
 
-    pub fn notify_job_events_recheck(&self) {
-        self.job_notifications.notify_recheck();
-    }
-
     pub(crate) fn notify_database_restored(&self) {
         self.job_notifications.notify_restored();
     }
@@ -223,32 +211,6 @@ impl AppState {
         let _ = self.anki_sync_updates.send(deck_id);
     }
 
-    /// Sets how often running analysis jobs renew their lease. Each renewal
-    /// extends the lease by [`crate::jobs::LEASE`], so the interval must stay
-    /// at most half of it; at least one renewal then fits into every lease.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the interval is zero or longer than half the lease.
-    pub fn with_job_heartbeat(mut self, interval: Duration) -> Self {
-        assert!(
-            !interval.is_zero() && interval <= crate::jobs::LEASE / 2,
-            "job heartbeat must be positive and at most half the {:?} lease",
-            crate::jobs::LEASE
-        );
-        self.job_heartbeat = interval;
-        self
-    }
-
-    /// Uses this OpenAI key instead of the one in the environment. An
-    /// implausible key, such as an empty one, leaves AI assessments
-    /// unconfigured. Only the assessment worker calls the provider.
-    pub fn with_openai_key(mut self, key: &str) -> Self {
-        self.environment_provider =
-            Arc::new(crate::match_assessment::AssessmentProvider::with_key(key));
-        self
-    }
-
     /// Sets how long a database restore waits for background work it cannot
     /// stop (`preflight`) and then for running requests and stopped analysis
     /// jobs to release the database (`drain`). Call it before sharing the state.
@@ -259,7 +221,11 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_restore_waits(mut self, preflight: Duration, drain: Duration) -> Self {
+    pub(crate) fn with_restore_waits(
+        mut self,
+        preflight: std::time::Duration,
+        drain: std::time::Duration,
+    ) -> Self {
         self.backup = Arc::new(crate::database_backup::Access::with_waits(preflight, drain));
         self
     }

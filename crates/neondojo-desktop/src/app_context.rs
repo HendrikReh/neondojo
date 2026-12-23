@@ -356,18 +356,6 @@ pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
     }
 }
 
-/// Parses a single `KEY=VALUE` entry from `.env` content via `dotenvy`.
-pub fn parse_dotenv_value(content: &str, key: &str) -> Option<String> {
-    let iter = dotenvy::from_read_iter(content.as_bytes());
-    for entry in iter.flatten() {
-        let (k, v) = entry;
-        if k == key && !v.trim().is_empty() {
-            return Some(v);
-        }
-    }
-    None
-}
-
 fn find_dotenv_value_from(
     key: &str,
     app_support: &Path,
@@ -623,15 +611,6 @@ impl RestoreSyncState {
         }
     }
 
-    /// Marks an in-app restore as completed so a matching PG `NOTIFY` arriving
-    /// shortly afterward is deduplicated instead of triggering a second reset.
-    pub fn mark_self_restore_completed(&self) {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.restore_epoch = guard.restore_epoch.wrapping_add(1);
-            guard.pending_self_until = Some(Instant::now() + SELF_RESTORE_DEDUP_WINDOW);
-        }
-    }
-
     /// Evaluates an incoming `subscribe_database_restores()` notification.
     ///
     /// Returns `true` only for out-of-band restores that should trigger
@@ -653,13 +632,6 @@ impl RestoreSyncState {
         }
         guard.restore_epoch = guard.restore_epoch.wrapping_add(1);
         true
-    }
-
-    pub fn restore_epoch(&self) -> u64 {
-        self.inner
-            .lock()
-            .map(|guard| guard.restore_epoch)
-            .unwrap_or(0)
     }
 
     fn complete_in_app_restore(&self, succeeded: bool) -> bool {
@@ -757,18 +729,11 @@ impl DesktopAppContext {
         }
     }
 
-    pub fn with_facade(mut self, runtime: Arc<CoreRuntime>, facade: BackendFacade) -> Self {
-        self.connection = BackendConnectionState::Connected {
-            runtime,
-            facade: Box::new(facade),
-        };
-        self
-    }
-
     pub fn facade(&self) -> Option<BackendFacade> {
         self.connection.facade().cloned()
     }
 
+    #[cfg(test)]
     pub fn set_connecting(&mut self) {
         self.startup_profile_confirmed = false;
         self.connection = BackendConnectionState::Connecting;
@@ -802,6 +767,7 @@ impl DesktopAppContext {
         };
     }
 
+    #[cfg(test)]
     pub fn set_failed(&mut self, message: impl Into<String>) {
         self.startup_profile_confirmed = false;
         self.connection = BackendConnectionState::Failed {
@@ -1116,21 +1082,27 @@ mod tests {
 
     #[test]
     fn parses_dotenv_lines_with_quotes_and_comments() {
-        let env = r#"
+        let dir = tempdir().unwrap();
+        fs::write(
+            dir.path().join(".env"),
+            r#"
             # Comment line
             export EXAMPLE_PATH="/some path/python"
             GNUBG_BIN='/opt/homebrew/bin/gnubg'
             PLAIN=hello # trailing comment
-        "#;
-        assert_eq!(
-            parse_dotenv_value(env, "EXAMPLE_PATH").as_deref(),
-            Some("/some path/python")
-        );
-        assert_eq!(
-            parse_dotenv_value(env, "GNUBG_BIN").as_deref(),
-            Some("/opt/homebrew/bin/gnubg")
-        );
-        assert_eq!(parse_dotenv_value(env, "PLAIN").as_deref(), Some("hello"));
+        "#,
+        )
+        .unwrap();
+        for (key, expected) in [
+            ("EXAMPLE_PATH", "/some path/python"),
+            ("GNUBG_BIN", "/opt/homebrew/bin/gnubg"),
+            ("PLAIN", "hello"),
+        ] {
+            assert_eq!(
+                find_dotenv_value_from(key, dir.path(), None, None).as_deref(),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

@@ -159,7 +159,7 @@ Zensical 0.1.4.
 | A SQLite library file | Runs; the test creates the file in a temporary directory | No attribute; `#[test]`, `#[tokio::test]` or `#[gpui_kit::test]` |
 | GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets | Skipped | `#[ignore = "requires …"]` naming the resource |
 
-Name the required external resource in an ignored test’s reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. The SQLite facade integration tests use temporary libraries managed by [their test harness](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/native/main.rs).
+Name the required external resource in an ignored test’s reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_restore_waits` does for database restores. The SQLite facade integration tests use temporary libraries managed by [their test harness](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/native/main.rs).
 
 ### SQLite tests
 

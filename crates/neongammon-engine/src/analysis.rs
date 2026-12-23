@@ -4,8 +4,6 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use rayon::prelude::*;
-
 use crate::EngineError;
 use crate::board::{Board, flip};
 use crate::cube::{CubeContext, CubeDecision};
@@ -145,22 +143,6 @@ impl Engine {
             None
         };
         Ok(self)
-    }
-
-    /// Map independent items across this engine's thread budget.
-    pub fn map_on_search_threads<T, R, F>(&self, items: &[T], f: F) -> Vec<R>
-    where
-        T: Sync,
-        R: Send,
-        F: Fn(&T) -> R + Sync,
-    {
-        if items.len() <= 1 || self.pool.is_none() {
-            return items.iter().map(f).collect();
-        }
-        self.pool
-            .as_ref()
-            .expect("checked above")
-            .install(|| items.par_iter().map(&f).collect())
     }
 
     /// 1-ply checker play for all legal plays (used by dice luck and presets).

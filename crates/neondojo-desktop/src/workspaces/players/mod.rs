@@ -621,6 +621,7 @@ impl PlayersWorkspace {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
+    #[cfg(test)]
     pub fn current_selection(&self) -> Option<PlayerSelection> {
         self.selection
     }
@@ -1616,7 +1617,6 @@ impl PlayersWorkspace {
             self.load_profile_targets(false, cx);
         }
         cx.emit(WorkspaceEvent::AnalysisJobChanged {
-            match_id: None,
             active_jobs: accepted_count,
         });
         cx.notify();

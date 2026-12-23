@@ -429,7 +429,7 @@ mod tests {
         let card = reviews::reveal(&store, id, 1)
             .await
             .map_err(|e| anyhow::anyhow!("{}", e.body.error))?;
-        let grade = reviews::rate(
+        let (grade, _) = reviews::rate_with_undo(
             &store,
             id,
             ReviewCard {

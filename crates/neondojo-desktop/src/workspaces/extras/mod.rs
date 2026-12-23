@@ -39,8 +39,6 @@ pub enum ExtrasTool {
 }
 
 impl ExtrasTool {
-    pub const ALL: &'static [Self] = &[Self::Benchmark, Self::Duels, Self::Backup];
-
     /// Normalizes the saved tool ID.
     /// Unknown or retired values (such as `"versions"`) fall back to [`Self::Benchmark`].
     pub fn parse_lossy(raw: &str) -> Self {
@@ -175,6 +173,7 @@ impl ExtrasWorkspace {
         }
     }
 
+    #[cfg(test)]
     pub fn active_tool(&self) -> ExtrasTool {
         self.tool
     }

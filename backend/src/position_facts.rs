@@ -322,13 +322,6 @@ pub fn snapshot_from_local(local: &[i32; 26]) -> Result<PositionSnapshotFacts> {
     })
 }
 
-/// Build [`PositionSnapshotFacts`] from NeonDojo's absolute board (`player`: `0` White, `1` Black).
-pub fn snapshot_from_absolute(board: &[i32; 26], player: i32) -> Result<PositionSnapshotFacts> {
-    ensure!((0..=1).contains(&player), "player must be 0 or 1");
-    let local = local_board(board, player);
-    snapshot_from_local(&local)
-}
-
 /// Build deterministic before -> after move delta facts on a player-on-roll `local_board`.
 pub fn move_delta_from_local(
     local_before: &[i32; 26],

@@ -14,7 +14,7 @@ pub mod import;
 pub mod jobs;
 pub mod match_analysis;
 pub mod model;
-pub mod store;
+pub(crate) mod store;
 
 mod job_events;
 mod match_jobs;
@@ -46,7 +46,7 @@ pub mod analysis_statistics;
 pub mod move_assessments;
 pub mod position_browser;
 
-pub mod position_bookmarks;
+pub(crate) mod position_bookmarks;
 pub mod position_editor;
 
 mod position_retention;
@@ -57,11 +57,11 @@ mod game_result;
 
 pub mod benchmarks;
 
-pub mod explainer_verify;
+pub(crate) mod explainer_verify;
 pub mod match_assessment;
 pub mod neonjudge_trace;
 pub mod position_explainer;
-pub mod position_facts;
+pub(crate) mod position_facts;
 pub mod study;
 
 pub mod recurring_mistakes;

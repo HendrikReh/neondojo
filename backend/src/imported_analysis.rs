@@ -496,47 +496,8 @@ pub struct ImportedAnalysisRecord {
     #[serde(flatten)]
     pub data: ImportedAnalysisData,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ImportedAnalysisSummary {
-    pub status: String,
-    pub source_format: String,
-    pub record_count: i64,
-    pub checker_records: i64,
-    pub cube_records: i64,
-    pub engines: Vec<String>,
-    pub depths: Vec<String>,
-}
 use crate::api::AppState;
 use uuid::Uuid;
-
-impl ImportedAnalysisSummary {
-    /// The summary of a match in `format` with `count` records, of which
-    /// `checker` checker and `cube` cube decisions, by the distinct
-    /// `engines` at the distinct `depths`.
-    pub(crate) fn of(
-        format: String,
-        count: i64,
-        checker: i64,
-        cube: i64,
-        engines: Vec<String>,
-        depths: Vec<String>,
-    ) -> Self {
-        Self {
-            status: if checker + cube > 0 {
-                "available"
-            } else {
-                "missing"
-            }
-            .into(),
-            source_format: format,
-            record_count: count,
-            checker_records: checker,
-            cube_records: cube,
-            engines,
-            depths,
-        }
-    }
-}
 
 impl ImportedAnalysisRecord {
     /// A stored record `data` of a match in `format`, with the rollouts its
@@ -570,20 +531,6 @@ impl ImportedAnalysisRecord {
             data,
         })
     }
-}
-
-pub(crate) async fn load_match_summary(
-    s: &AppState,
-    id: Uuid,
-) -> Result<ImportedAnalysisSummary, crate::domain_error::DomainError> {
-    sqlite::match_summary(s, id).await
-}
-
-pub(crate) async fn load_position_records(
-    s: &AppState,
-    id: Uuid,
-) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
-    sqlite::position_records(s, id).await
 }
 
 pub(crate) async fn load_move_records(

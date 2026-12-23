@@ -27,9 +27,7 @@ pub(crate) async fn find_external(
     sqlite::rank(state.library(), sqlite::Origin::Setup(setup), query).await
 }
 pub(crate) mod sqlite;
-pub use history::{
-    HistoryQuery, SaveSimilarPracticeSummary, SimilarPracticeHistory, SimilarPracticeSummary,
-};
+pub use history::{SaveSimilarPracticeSummary, SimilarPracticeHistory, SimilarPracticeSummary};
 pub(crate) use history::{
     list_similar_practice_history_service, save_similar_practice_summary_service,
 };

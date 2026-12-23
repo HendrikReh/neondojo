@@ -1,5 +1,5 @@
 fn main() -> anyhow::Result<()> {
-    neondojo_desktop::diagnostics::init_desktop_logging("neondojo=info");
+    neondojo_desktop::init_desktop_logging("neondojo=info");
 
     let mut args = std::env::args_os()
         .skip(1)
@@ -20,7 +20,7 @@ fn main() -> anyhow::Result<()> {
                 .into();
             anyhow::ensure!(args.next().is_none(), "Expected one library path");
             neondojo::sqlite_store::ensure_supported_sqlite()?;
-            neondojo_desktop::app_context::open_main_library(library);
+            neondojo_desktop::open_main_library(library);
         }
         None => {}
         Some(arg) => anyhow::bail!("Unknown argument {arg}"),

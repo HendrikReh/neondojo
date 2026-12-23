@@ -1078,7 +1078,6 @@ impl AnalysisWorkspace {
             AnalysisJobEvent::MatchJobUpdated { match_id, job } => {
                 if self.record_job_status_transition(job) {
                     cx.emit(WorkspaceEvent::AnalysisJobChanged {
-                        match_id: Some(*match_id),
                         active_jobs: self.active_job_count(cx),
                     });
                 }
@@ -1110,7 +1109,6 @@ impl AnalysisWorkspace {
             AnalysisJobEvent::PositionAnalysisJobUpdated { position_id, job } => {
                 if self.record_job_status_transition(job) {
                     cx.emit(WorkspaceEvent::AnalysisJobChanged {
-                        match_id: self.match_id,
                         active_jobs: self.active_job_count(cx),
                     });
                 }
@@ -1130,7 +1128,6 @@ impl AnalysisWorkspace {
             } => {
                 if self.record_job_status_transition(job) {
                     cx.emit(WorkspaceEvent::AnalysisJobChanged {
-                        match_id: self.match_id,
                         active_jobs: self.active_job_count(cx),
                     });
                 }
@@ -3176,8 +3173,8 @@ impl AnalysisWorkspace {
                         ws.notes_drafts.as_mut(cx).mark_saved(&saved, &submitted);
                         ws.notes_saved_feedback = ws.current_note_target_key() == Some(key)
                             && !ws.notes_drafts.read(cx).has_dirty(key);
-                        if let Some(mid) = match_id {
-                            cx.emit(WorkspaceEvent::AnnotationSaved { match_id: mid });
+                        if match_id.is_some() {
+                            cx.emit(WorkspaceEvent::AnnotationSaved);
                         }
                     }
                     Ok(Err(err)) => {
@@ -3267,8 +3264,8 @@ impl AnalysisWorkspace {
                         Err(_) => {}
                     }
                 }
-                if saved_any && let Some(match_id) = match_id {
-                    cx.emit(WorkspaceEvent::AnnotationSaved { match_id });
+                if saved_any && match_id.is_some() {
+                    cx.emit(WorkspaceEvent::AnnotationSaved);
                 }
                 cx.notify();
                 ws.unsaved_note_count(cx)

@@ -3,12 +3,12 @@ mod anki;
 pub(crate) use anki::OperationLimits;
 pub(crate) use anki::auto_sync::AnkiConnection;
 pub use anki::auto_sync::{
-    AnkiConnectStatus, AnkiSyncHistoryEntry, AutoSyncSettings, LinkedAnkiDeck, OverviewStatus,
-    SyncAction, SyncActionRequest, SyncAttemptResult, SyncOutcome, SyncProblem,
+    AnkiSyncHistoryEntry, AutoSyncSettings, LinkedAnkiDeck, OverviewStatus, SyncAction,
+    SyncActionRequest, SyncAttemptResult, SyncOutcome, SyncProblem,
 };
 pub(crate) use anki::auto_sync::{
     act_service as anki_auto_sync_act_service, history_service as anki_sync_history_service,
-    overview_service as anki_sync_overview_service, probe_connect_status,
+    overview_service as anki_sync_overview_service,
     set_settings_service as set_anki_auto_sync_service,
     settings_service as get_anki_auto_sync_service,
 };
@@ -90,7 +90,7 @@ pub use search::{
     CardBrowseContext, CardBrowseItem, CardDeck, CardKind, CardQuery, CardReviewState,
     CardTableSort, StudyHold,
 };
-pub(crate) use search::{get_card_service, search_cards_service, search_count, search_window};
+pub(crate) use search::{search_count, search_window};
 pub use transfer::{TransferRequest, TransferSummary};
 pub(crate) use transfer::{start_transfer_service, transfer_history_service};
 
@@ -109,7 +109,7 @@ pub(crate) use routes::{
     add_cards_to_deck_service, add_decisions_to_deck_service, add_positions_to_deck_service,
     create_deck_service, delete_deck_service, export_deck_apkg_to_path_service,
     learning_summary_service, list_decks_service, next_card_service, rename_deck_service,
-    reveal_card_service, review_card_service, submit_card_attempt_service,
+    reveal_card_service, submit_card_attempt_service,
 };
 
 const MAX_CARDS: i64 = 1000;
@@ -187,11 +187,6 @@ pub struct CreateDeck {
 #[serde(deny_unknown_fields)]
 pub struct RenameDeck {
     pub name: String,
-    pub expected_version: i64,
-}
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeleteDeckQuery {
     pub expected_version: i64,
 }
 #[derive(Debug, Deserialize)]
@@ -432,10 +427,6 @@ pub struct NextCard {
     pub counts: ReviewCounts,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_attempt: Option<AttemptedCard>,
-}
-#[derive(Debug, Deserialize)]
-pub struct RevealCard {
-    pub expected_version: i64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RatingIntervals {

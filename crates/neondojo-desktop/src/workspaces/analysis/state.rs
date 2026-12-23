@@ -198,7 +198,6 @@ pub enum InterleavedMoveRow {
     },
     CubeAction {
         move_id: Option<Uuid>,
-        game_no: i32,
         move_no: i32,
         player: i32,
         notation: String,
@@ -300,7 +299,6 @@ impl<T> std::ops::DerefMut for Tracked<T> {
 pub struct MoveAssessmentSnapshot {
     pub severity: MoveSeverity,
     pub equity_loss: f64,
-    pub best_move: Option<String>,
     pub imported: bool,
     pub engine: String,
     pub depth: Option<String>,
@@ -311,7 +309,6 @@ impl From<&MoveAssessment> for MoveAssessmentSnapshot {
         Self {
             severity: a.severity,
             equity_loss: a.equity_loss,
-            best_move: a.best_move.clone(),
             imported: matches!(
                 a.source,
                 neondojo::move_assessments::AssessmentSource::Imported
@@ -378,7 +375,6 @@ pub fn build_interleaved_move_rows(
                 if filter.matches_severity(sev) && matches_player(mv.player) {
                     rows.push(InterleavedMoveRow::CubeAction {
                         move_id: Some(mv.id),
-                        game_no: mv.game_no,
                         move_no: mv.move_no,
                         player: mv.player,
                         notation: mv.notation.clone(),
@@ -402,7 +398,6 @@ pub fn build_interleaved_move_rows(
             if filter.matches_severity(sev) && matches_player(review.decision.player) {
                 rows.push(InterleavedMoveRow::CubeAction {
                     move_id: review.move_id,
-                    game_no: review.game_no,
                     move_no: review.decision.decision_no,
                     player: review.decision.player,
                     notation: review.decision.played.clone(),
@@ -482,9 +477,7 @@ pub enum DiceTabState {
     Running {
         position_id: Uuid,
         engine: MatchAnalysisEngine,
-        job_id: Uuid,
         progress: i32,
-        status: String,
     },
     /// Completed 21-pair distribution ready for the 6×6 matrix.
     Ready {
@@ -700,13 +693,11 @@ impl DiceTabState {
                     manual_retry_only: true,
                 };
             }
-            other => {
+            _ => {
                 *self = Self::Running {
                     position_id,
                     engine,
-                    job_id: job.id,
                     progress: job.progress,
-                    status: other.to_string(),
                 };
             }
         }
@@ -762,14 +753,6 @@ impl DiceTabState {
         };
         if !keep {
             *self = Self::Idle;
-        }
-    }
-
-    pub fn active_job_id(&self) -> Option<Uuid> {
-        match self {
-            Self::Running { job_id, .. } => Some(*job_id),
-            Self::Ready { job_id, .. } => *job_id,
-            _ => None,
         }
     }
 }
@@ -1055,10 +1038,6 @@ impl NotesDraftCache {
         self.drafts.get(&key)
     }
 
-    pub fn get_mut(&mut self, key: NoteTargetKey) -> Option<&mut NoteDraft> {
-        self.drafts.get_mut(&key)
-    }
-
     pub fn ensure_entry(&mut self, key: NoteTargetKey) -> &mut NoteDraft {
         self.drafts.entry(key).or_insert_with(|| NoteDraft {
             tags: Vec::new(),
@@ -1304,10 +1283,6 @@ impl MonotonicRemainingTimer {
         {
             self.display_remaining_ms = Some((ms - 1_000.0).max(0.0));
         }
-    }
-
-    pub fn clear(&mut self) {
-        *self = Self::default();
     }
 }
 

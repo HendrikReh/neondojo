@@ -750,4 +750,47 @@ mod export_tests {
         assert!(after[0] > before[0]);
         store.close().await.unwrap();
     }
+
+    /// AnkiConnect sync must not replace an imported card with a rendered one.
+    /// Only the user's explicit compatible copy may leave its original face out.
+    #[tokio::test]
+    async fn only_a_compatible_copy_exports_a_card_with_its_original_anki_face() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::library::open(folder.path().join("library.sqlite3"))
+            .await
+            .unwrap();
+        let (deck, card) = (Uuid::new_v4(), Uuid::new_v4());
+        let payload = crate::learning::sqlite::tests::sample_checker_payload("shared");
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "INSERT INTO decks(id,name,created_at) VALUES(?1,'deck',0)",
+                    [Id(deck)],
+                )?;
+                tx.execute(
+                    "INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at)
+                     VALUES(?1,'shared',?2,0,0,0)",
+                    params![Id(card), payload],
+                )?;
+                tx.execute(
+                    "INSERT INTO deck_cards(deck_id,card_id) VALUES(?1,?2)",
+                    params![Id(deck), Id(card)],
+                )?;
+                tx.execute(
+                    "INSERT INTO anki_card_faces VALUES(?1,'package','','front','back',1)",
+                    [Id(card)],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let refused = export_cards(&store, deck, false).await.err().unwrap();
+        assert_eq!(refused.body.error, anki_cards().body.error);
+        let copy = export_cards(&store, deck, true)
+            .await
+            .map_err(|e| (e.kind, e.body))
+            .unwrap();
+        assert_eq!(copy.cards.len(), 1);
+        store.close().await.unwrap();
+    }
 }

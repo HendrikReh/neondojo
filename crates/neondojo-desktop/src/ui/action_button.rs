@@ -179,11 +179,6 @@ impl ActionButton {
         self
     }
 
-    pub fn no_tab_stop(mut self) -> Self {
-        self.tab_stop = false;
-        self
-    }
-
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
@@ -238,11 +233,6 @@ impl ActionButton {
 
     pub fn ghost(mut self) -> Self {
         self.variant = ActionButtonVariant::Ghost;
-        self
-    }
-
-    pub fn size(mut self, size: ActionButtonSize) -> Self {
-        self.size = size;
         self
     }
 

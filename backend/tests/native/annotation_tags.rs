@@ -1,6 +1,6 @@
 use super::open_library;
 use neondojo::{
-    annotations::{AnnotationKind, AnnotationUpdate, SearchQuery, TagQuery},
+    annotations::{AnnotationKind, AnnotationUpdate, SearchQuery},
     api::PositionQuery,
     databases::LibraryAction,
     domain_error::ErrorKind,
@@ -27,16 +27,15 @@ fn update(tags: &[&str], comment: &str, expected_version: i64) -> AnnotationUpda
     }
 }
 
+async fn tag_names(facade: &BackendFacade) -> Vec<String> {
+    let catalog = facade.annotation_tag_catalog().await.unwrap();
+    catalog.into_iter().map(|tag| tag.name).collect()
+}
+
 #[tokio::test]
 async fn annotation_tag_catalog_keeps_unused_tags_out_of_assignment_filters() {
     let (_directory, library, facade) = open_library().await;
-    assert!(
-        facade
-            .annotation_tag_names()
-            .await
-            .unwrap()
-            .contains(&"opening".into())
-    );
+    assert!(tag_names(&facade).await.contains(&"opening".into()));
     assert_eq!(
         facade
             .create_annotation_tag("  ÜBER  ANALYSE  ".into())
@@ -61,24 +60,12 @@ async fn annotation_tag_catalog_keeps_unused_tags_out_of_assignment_filters() {
             .uses,
         0
     );
-    assert!(
-        facade
-            .list_tags(TagQuery::default())
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(catalog.iter().all(|tag| tag.uses == 0));
     facade
         .remove_annotation_tag("opening".into(), 0)
         .await
         .unwrap();
-    assert!(
-        !facade
-            .annotation_tag_names()
-            .await
-            .unwrap()
-            .contains(&"opening".into())
-    );
+    assert!(!tag_names(&facade).await.contains(&"opening".into()));
     library.close().await.unwrap();
 }
 
@@ -211,11 +198,16 @@ async fn annotation_tag_rename_and_remove_update_match_and_saved_position_annota
             .items
             .is_empty()
     );
-    assert_eq!(
-        facade.list_tags(TagQuery::default()).await.unwrap(),
-        ["sort before"]
-    );
-    let names = facade.annotation_tag_names().await.unwrap();
+    let used: Vec<_> = facade
+        .annotation_tag_catalog()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|tag| tag.uses > 0)
+        .map(|tag| tag.name)
+        .collect();
+    assert_eq!(used, ["sort before"]);
+    let names = tag_names(&facade).await;
     assert!(!names.contains(&"old label".into()));
     assert!(!names.contains(&"zebra label".into()));
     library.close().await.unwrap();

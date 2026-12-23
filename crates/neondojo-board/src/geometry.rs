@@ -276,6 +276,7 @@ impl BoardTransform {
 
     /// Inverse mapping from a screen-space pointer location to logical board
     /// coordinates.
+    #[cfg(test)]
     pub fn screen_to_logical(&self, screen: Point<Pixels>) -> LogicalPoint {
         let raw_x = (f32::from(screen.x) - f32::from(self.origin.x)) / self.scale.max(1e-6);
         let raw_y = (f32::from(screen.y) - f32::from(self.origin.y)) / self.scale.max(1e-6);
@@ -373,18 +374,6 @@ impl BoardGeometry {
     pub fn native_point_x(index: usize) -> f32 {
         let bar_skip = if index >= 6 { 1.0 } else { 0.0 };
         NATIVE_FIELD.x + (index as f32 + 0.5 + bar_skip) * NATIVE_POINT_PITCH
-    }
-
-    /// Sum of the two outer playing point centers (`columns[1]` and
-    /// `columns[13]`) used to mirror BGBlitz point-number strips cleanly despite
-    /// uneven transparent strip margins.
-    pub fn outer_point_center_sum(&self) -> Option<f32> {
-        match self {
-            Self::BuiltIn => None,
-            Self::BgBlitz(m) => Some(
-                m.columns[1] + m.columns[13] + 2.0 * m.checker_offset_x + m.white_checker_size.0,
-            ),
-        }
     }
 }
 
@@ -1262,17 +1251,6 @@ pub fn dice_placements(
         .collect()
 }
 
-/// Computes the two logical rectangles for BGBlitz point-number strips,
-/// honoring both top/bottom rails (standard themes) and center-band numbers
-/// (`cl_green`: `numbers_y = [682, 764]`) as well as `LR*` margin mirroring.
-pub fn number_strip_rects(
-    m: &BgBlitzMetrics,
-    orientation: NumberOrientation,
-    strip_sizes: [(f32, f32); 2],
-) -> [LogicalRect; 2] {
-    std::array::from_fn(|i| number_image_rect(m, orientation, m.numbers_y[i], strip_sizes[i]))
-}
-
 pub(crate) fn number_image_rect(
     m: &BgBlitzMetrics,
     orientation: NumberOrientation,
@@ -1640,7 +1618,14 @@ mod tests {
         let geom = BoardGeometry::BgBlitz(m.clone());
         assert!((geom.aspect_ratio() - (2062.0 / 1477.0)).abs() < 1e-4);
 
-        let rld = number_strip_rects(&m, NumberOrientation::Rld, [(1534.0, 25.0), (1529.0, 25.0)]);
+        let strips = |orientation| {
+            [(1534.0, 25.0), (1529.0, 25.0)]
+                .into_iter()
+                .zip(m.numbers_y)
+                .map(|(size, y)| number_image_rect(&m, orientation, y, size))
+                .collect::<Vec<_>>()
+        };
+        let rld = strips(NumberOrientation::Rld);
         assert!((rld[0].x - 257.0).abs() < 1e-3);
         assert!((rld[0].y - 682.0).abs() < 1e-3);
         assert!((rld[1].y - 764.0).abs() < 1e-3);
@@ -1648,7 +1633,7 @@ mod tests {
         assert!(rld[0].bottom() < m.bg_height / 2.0);
         assert!(rld[1].y > m.bg_height / 2.0);
 
-        let lrd = number_strip_rects(&m, NumberOrientation::Lrd, [(1534.0, 25.0), (1529.0, 25.0)]);
+        let lrd = strips(NumberOrientation::Lrd);
         assert!(lrd[0].x > 0.0 && lrd[0].right() < m.bg_width);
 
         // Cube sits on outer left/right rails when owned, centered on bar when unowned.

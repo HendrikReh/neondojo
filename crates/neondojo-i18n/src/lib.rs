@@ -59,6 +59,7 @@ impl I18n {
     /// Strict variant of [`I18n::format`] returning an [`IcuError`] on missing
     /// parameters or malformed plural syntax (and `Ok(key.to_owned())` if the
     /// key itself is absent).
+    #[cfg(test)]
     pub fn try_format(
         locale: Locale,
         group: &str,
@@ -132,7 +133,8 @@ impl AppError {
         Self::new("app", key)
     }
 
-    /// Creates an error with typed interpolation parameters.
+    /// Creates an error with typed interpolation parameters. Only tests build one
+    /// so far; those in the desktop crate need it public.
     #[must_use]
     pub fn with_params(
         group: impl Into<String>,
@@ -371,7 +373,6 @@ mod tests {
         assert_eq!(Locale::parse("en"), Locale::En);
         for unsupported in ["es", "fr", "it", "pl", "pt-BR", ""] {
             assert_eq!(Locale::parse(unsupported), Locale::En);
-            assert_eq!(Locale::try_parse(unsupported), None);
         }
         assert_eq!(Locale::En.code(), "en");
         assert_eq!(Locale::De.code(), "de");

@@ -188,25 +188,6 @@ async fn restore_request_timeout_leaves_running_analysis_untouched() -> Result<(
     Ok(())
 }
 
-#[tokio::test]
-async fn heartbeat_interval_defaults_and_must_fit_into_half_the_lease() {
-    let library =
-        crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
-    let state = || library.facade.state().clone();
-    assert_eq!(state().job_heartbeat, DEFAULT_HEARTBEAT);
-    assert_eq!(
-        state().with_job_heartbeat(LEASE / 2).job_heartbeat,
-        LEASE / 2
-    );
-    for invalid in [Duration::ZERO, LEASE / 2 + Duration::from_millis(1)] {
-        let state = state();
-        let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            state.with_job_heartbeat(invalid)
-        }));
-        assert!(rejected.is_err(), "{invalid:?}");
-    }
-}
-
 #[test]
 fn busy_and_locked_writes_are_retryable() {
     for code in [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_LOCKED] {
@@ -246,7 +227,7 @@ fn a_job_registering_during_a_drain_is_stopped_until_the_drain_ends() {
 
 #[test]
 fn renewals_are_retried_only_while_the_next_attempt_fits_into_the_lease() {
-    let interval = DEFAULT_HEARTBEAT;
+    let interval = HEARTBEAT;
     assert!(may_retry_renewal(Duration::ZERO, interval));
     assert!(may_retry_renewal(
         LEASE - interval - Duration::from_millis(1),

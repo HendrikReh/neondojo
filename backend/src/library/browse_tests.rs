@@ -1,16 +1,35 @@
 use super::test_support::{MISSING_GNUBG, OnLibrary};
 use crate::{
     api::AppState,
-    databases::{LibraryQuery, MetadataWrite},
+    databases::{LibraryAction, LibraryQuery, MatchEdit, MatchEditTarget},
     engine::Engine,
     facade::BackendFacade,
 };
 use chrono::NaiveDate;
 use std::path::PathBuf;
+use uuid::Uuid;
+
 pub(super) fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
+}
+
+/// The library action that copies or moves `match_ids` to `target`.
+fn transfer(
+    action: &str,
+    match_ids: Vec<Uuid>,
+    database_id: Option<Uuid>,
+    target: Uuid,
+) -> LibraryAction {
+    LibraryAction {
+        action: action.into(),
+        match_ids,
+        database_id,
+        target_database_id: Some(target),
+        add_tags: Vec::new(),
+        remove_tags: Vec::new(),
+    }
 }
 
 const SORTS: [&str; 20] = [
@@ -95,20 +114,6 @@ fn sorted(sort: &str, direction: &str, limit: i64) -> LibraryQuery {
     }
 }
 
-fn metadata(m: &crate::databases::DatabaseMatch) -> MetadataWrite {
-    MetadataWrite {
-        version: m.version,
-        display_name: m.display_name.clone(),
-        played_on: m.played_on,
-        tournament: m.tournament.clone(),
-        round: m.round.clone(),
-        place: m.place.clone(),
-        result_state: m.result_state.clone(),
-        white_score: m.white_score,
-        black_score: m.black_score,
-    }
-}
-
 #[tokio::test]
 async fn location_filter_matches_saved_places_case_insensitively_and_literally() {
     let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
@@ -126,11 +131,11 @@ async fn location_filter_matches_saved_places_case_insensitively_and_literally()
             .id;
         let current = facade.get_match_metadata(id).await.unwrap();
         facade
-            .update_match_metadata(
-                id,
-                MetadataWrite {
-                    place: Some(place.into()),
-                    ..metadata(&current)
+            .edit_matches(
+                vec![MatchEditTarget::from(&current)],
+                MatchEdit {
+                    place: Some(Some(place.into())),
+                    ..Default::default()
                 },
             )
             .await
@@ -188,18 +193,25 @@ async fn a_new_played_date_drops_the_match_from_the_decision_index() {
         .unwrap();
 
     let current = facade.get_match_metadata(id).await.unwrap();
-    let renamed = MetadataWrite {
-        display_name: "Renamed".into(),
-        ..metadata(&current)
+    let renamed = MatchEdit {
+        display_name: Some("Renamed".into()),
+        ..Default::default()
     };
-    let current = facade.update_match_metadata(id, renamed).await.unwrap();
+    facade
+        .edit_matches(vec![MatchEditTarget::from(&current)], renamed)
+        .await
+        .unwrap();
     assert!(library.store().read(indexed).await.unwrap());
 
-    let dated = MetadataWrite {
-        played_on: NaiveDate::from_ymd_opt(2021, 3, 4).map(Into::into),
-        ..metadata(&current)
+    let current = facade.get_match_metadata(id).await.unwrap();
+    let dated = MatchEdit {
+        played_on: Some(NaiveDate::from_ymd_opt(2021, 3, 4).map(Into::into)),
+        ..Default::default()
     };
-    facade.update_match_metadata(id, dated).await.unwrap();
+    facade
+        .edit_matches(vec![MatchEditTarget::from(&current)], dated)
+        .await
+        .unwrap();
     assert!(!library.store().read(indexed).await.unwrap());
     library.close().await;
 }
@@ -475,8 +487,6 @@ pub(super) fn recreate_views(tx: &rusqlite::Connection) -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn played_year_round_trips_and_paginates_with_full_dates() {
-    use crate::databases::{MatchEdit, MatchEditTarget};
-
     let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let facade = &library.facade;
     let older = facade
@@ -493,15 +503,12 @@ async fn played_year_round_trips_and_paginates_with_full_dates() {
         .id;
     for (id, played) in [(older, "1998"), (newer, "1998-06-15")] {
         let row = facade.get_match_metadata(id).await.unwrap();
-        let write: MetadataWrite = serde_json::from_value(serde_json::json!({
-            "version": row.version, "played_on": played, "result_state": row.result_state
-        }))
-        .unwrap();
+        let played_on = serde_json::from_value(serde_json::json!(played)).unwrap();
         facade
             .edit_matches(
                 vec![MatchEditTarget::from(&row)],
                 MatchEdit {
-                    played_on: Some(write.played_on),
+                    played_on: Some(Some(played_on)),
                     ..Default::default()
                 },
             )
@@ -531,7 +538,7 @@ async fn played_year_round_trips_and_paginates_with_full_dates() {
 
 #[tokio::test]
 async fn match_edits_preserve_unselected_fields_and_commit_as_a_batch() {
-    use crate::databases::{MatchEdit, MatchEditTarget, MatchTagEdit};
+    use crate::databases::MatchTagEdit;
     use crate::domain_error::ErrorKind;
 
     let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
@@ -640,7 +647,7 @@ async fn match_edits_preserve_unselected_fields_and_commit_as_a_batch() {
 
 #[tokio::test]
 async fn wave4_library_filters_coverage_player_ids_luck_and_engine_duel_error_code() {
-    use crate::databases::{LibraryActionErrorCode, MatchEdit, MatchEditTarget};
+    use crate::databases::LibraryActionErrorCode;
     use crate::engine_matches::ENGINE_DUELS_DATABASE_ID;
     use crate::sqlite_store::codec::Id;
 
@@ -658,19 +665,11 @@ async fn wave4_library_filters_coverage_player_ids_luck_and_engine_duel_error_co
         .unwrap()
         .r#match;
 
-    // 1. Per-database analyzed_count & unanalyzed_match_ids
+    // 1. Per-database analyzed_count
     let dbs = facade.list_databases().await.unwrap();
     let unsorted = dbs.iter().find(|d| d.is_default).expect("default db");
     assert_eq!(unsorted.match_count, 2);
     assert_eq!(unsorted.analyzed_count, 1);
-
-    let unanalyzed = facade
-        .unanalyzed_match_ids(Some(unsorted.id))
-        .await
-        .unwrap();
-    assert_eq!(unanalyzed, vec![bgf.id]);
-    let all_unanalyzed = facade.unanalyzed_match_ids(None).await.unwrap();
-    assert_eq!(all_unanalyzed, vec![bgf.id]);
 
     // 2. Exact player IDs & match_luck projection
     let xg_row = facade.get_match_metadata(xg.id).await.unwrap();
@@ -808,7 +807,12 @@ async fn wave4_library_filters_coverage_player_ids_luck_and_engine_duel_error_co
         .unwrap();
 
     let copy_resp = facade
-        .copy_matches(vec![bgf.id], Some(ENGINE_DUELS_DATABASE_ID), unsorted.id)
+        .apply_library_action(transfer(
+            "copy",
+            vec![bgf.id],
+            Some(ENGINE_DUELS_DATABASE_ID),
+            unsorted.id,
+        ))
         .await
         .unwrap();
     assert_eq!(copy_resp.results[0].status, "invalid");
@@ -818,7 +822,12 @@ async fn wave4_library_filters_coverage_player_ids_luck_and_engine_duel_error_co
     );
 
     let move_resp = facade
-        .move_matches(vec![bgf.id], Some(ENGINE_DUELS_DATABASE_ID), unsorted.id)
+        .apply_library_action(transfer(
+            "move",
+            vec![bgf.id],
+            Some(ENGINE_DUELS_DATABASE_ID),
+            unsorted.id,
+        ))
         .await
         .unwrap();
     assert_eq!(move_resp.results[0].status, "invalid");
@@ -838,10 +847,12 @@ async fn wave4_library_filters_coverage_player_ids_luck_and_engine_duel_error_co
 
 #[tokio::test]
 async fn wave4_saved_library_filters_crud_and_isolation() {
-    use crate::databases::{CreateLibraryFilter, LibraryFilterDefinition, UpdateLibraryFilter};
     use crate::position_browser::{
         CreateDecisionSearch, CreatePositionFilter, DecisionFilterDefinition,
         PositionFilterDefinition,
+    };
+    use crate::position_browser::{
+        CreateLibraryFilter, LibraryFilterDefinition, UpdateLibraryFilter,
     };
     use crate::recurring_mistakes::DecisionSearchQuery;
 
@@ -973,11 +984,13 @@ async fn wave4_saved_library_filters_crud_and_isolation() {
 /// errors, whichever facade methods reach them.
 #[tokio::test]
 async fn saved_filters_of_every_kind_follow_the_same_rules() {
-    use crate::databases::{CreateLibraryFilter, LibraryFilterDefinition, UpdateLibraryFilter};
     use crate::domain_error::{DomainError, ErrorKind};
     use crate::position_browser::{
         CreateDecisionSearch, CreatePositionFilter, DecisionFilterDefinition,
         PositionFilterDefinition, UpdateDecisionSearch, UpdatePositionFilter,
+    };
+    use crate::position_browser::{
+        CreateLibraryFilter, LibraryFilterDefinition, UpdateLibraryFilter,
     };
     use crate::recurring_mistakes::DecisionSearchQuery;
     use uuid::Uuid;

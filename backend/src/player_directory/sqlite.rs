@@ -8,9 +8,8 @@
 //! the row locks PostgreSQL takes during a merge are not needed.
 
 use super::{
-    ListPlan, PlayerAlias, PlayerDetails, PlayerMerge, PlayerNameWrite, PlayerPage, PlayerProfile,
-    PlayerProfileWrite, PlayerQuery, PlayerSearchHit, PlayerSort, RatingHistory, VirtualPlayerRef,
-    alias_taken, stale,
+    ListPlan, PlayerAlias, PlayerDetails, PlayerPage, PlayerProfile, PlayerProfileWrite,
+    PlayerQuery, PlayerSearchHit, PlayerSort, RatingHistory, VirtualPlayerRef, alias_taken, stale,
 };
 use crate::{
     domain_error::DomainError,
@@ -363,15 +362,19 @@ pub(super) fn ratings(
 pub(super) async fn update(
     library: &Store,
     id: Uuid,
-    name: PlayerNameWrite,
-    profile: Option<PlayerProfileWrite>,
+    profile: PlayerProfileWrite,
 ) -> Result<PlayerDetails, DomainError> {
     library
         .write(move |tx| {
             let changed = tx.execute(
                 "UPDATE player_profiles SET first_name = ?2, last_name = ?3, version = version + 1
                  WHERE id = ?1 AND version = ?4",
-                params![Id(id), name.first_name, name.last_name, name.version],
+                params![
+                    Id(id),
+                    profile.name.first_name,
+                    profile.name.last_name,
+                    profile.name.version
+                ],
             )?;
             if changed == 0 {
                 return Err(if exists(tx, id)? {
@@ -380,21 +383,19 @@ pub(super) async fn update(
                     DomainError::missing()
                 });
             }
-            if let Some(profile) = profile {
-                tx.execute(
-                    "UPDATE player_profiles
-                     SET country_code = ?2, birth_year = ?3, profile_pr = ?4, comment = ?5, tags = ?6
-                     WHERE id = ?1",
-                    params![
-                        Id(id),
-                        profile.country_code,
-                        profile.birth_year,
-                        profile.profile_pr,
-                        profile.comment,
-                        Json(profile.tags),
-                    ],
-                )?;
-            }
+            tx.execute(
+                "UPDATE player_profiles
+                 SET country_code = ?2, birth_year = ?3, profile_pr = ?4, comment = ?5, tags = ?6
+                 WHERE id = ?1",
+                params![
+                    Id(id),
+                    profile.country_code,
+                    profile.birth_year,
+                    profile.profile_pr,
+                    profile.comment,
+                    Json(profile.tags),
+                ],
+            )?;
             details(tx, id)
         })
         .await
@@ -410,31 +411,29 @@ fn exists(db: &Connection, id: Uuid) -> rusqlite::Result<bool> {
 
 pub(crate) async fn merge(
     library: &Store,
-    id: Uuid,
-    body: PlayerMerge,
-    preview: Option<super::PlayerMergePreview>,
+    preview: super::PlayerMergePreview,
 ) -> Result<PlayerDetails, DomainError> {
     library
         .write(move |tx| {
+            let id = preview.target.profile.id;
+            let source_id = preview.source.profile.id;
             let found = tx
                 .prepare("SELECT id, version FROM player_profiles WHERE id IN (?1, ?2)")?
-                .query_map(params![Id(id), Id(body.source_id)], |row| {
+                .query_map(params![Id(id), Id(source_id)], |row| {
                     Ok((row.get::<_, Id>(0)?.0, row.get::<_, i64>(1)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            if !found.contains(&(id, body.version))
-                || !found.contains(&(body.source_id, body.source_version))
+            if !found.contains(&(id, preview.target.profile.version))
+                || !found.contains(&(source_id, preview.source.profile.version))
             {
                 return Err(stale());
             }
             // Imports and virtual membership changes need not change profile
             // versions. Validate what the dialog showed inside the same write.
-            if let Some(expected) = preview
-                && merge_preview(tx, id, body.source_id)? != expected
-            {
+            if merge_preview(tx, id, source_id)? != preview {
                 return Err(stale());
             }
-            let (target, source) = (Id(id), Id(body.source_id));
+            let (target, source) = (Id(id), Id(source_id));
             tx.execute(
                 "UPDATE player_aliases SET profile_id = ?1 WHERE profile_id = ?2",
                 params![target, source],

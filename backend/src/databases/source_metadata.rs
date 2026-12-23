@@ -12,6 +12,7 @@ pub struct SourceMetadata {
 }
 
 /// Only explicit SGF properties are trusted. A game RE alone is not a match result.
+/// Only tests call this; those in `tests/native` need it public.
 pub fn source_metadata(sgf: &str) -> SourceMetadata {
     let trees = crate::import::sgf::parse_trees(sgf).unwrap_or_default();
     metadata_from_trees(&trees)

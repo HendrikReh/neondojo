@@ -17,18 +17,6 @@ pub fn compute_checker_turns(
         .map_err(|error| DomainError::invalid(error.to_string()))
 }
 
-pub(crate) async fn list_sessions_service(
-    state: &AppState,
-) -> Result<Vec<PlaySession>, DomainError> {
-    let rows = recent_sessions(state).await?;
-    let mut sessions = Vec::with_capacity(rows.len());
-    for (session, sgf) in rows {
-        // Keep the list bounded: only one source replay is queued at a time.
-        sessions.push(present_with_results(session, sgf).await?);
-    }
-    Ok(sessions)
-}
-
 pub(crate) async fn get_session_service(
     state: &AppState,
     id: Uuid,

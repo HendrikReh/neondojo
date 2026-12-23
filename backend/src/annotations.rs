@@ -185,14 +185,6 @@ pub struct SearchQuery {
     pub database_id: Option<Uuid>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct TagQuery {
-    /// Optional literal tag substring, at most 64 characters.
-    pub q: Option<String>,
-    pub limit: Option<i64>,
-    pub database_id: Option<Uuid>,
-}
-
 pub(crate) const MAX_TAGS: usize = 30;
 /// Joins an `annotations` row (`a`) to every target table that resolves back to
 /// its owning `match_uuid`.
@@ -207,18 +199,6 @@ pub(crate) async fn load_target_annotation(
     id: Uuid,
 ) -> Result<Annotation, DomainError> {
     sqlite::load(state.library(), kind, id).await
-}
-
-/// Fetch all saved position and move annotations belonging to one source game.
-pub(crate) async fn load_game_move_annotations(
-    state: &AppState,
-    match_id: Uuid,
-    game_no: i32,
-) -> Result<Vec<Annotation>, DomainError> {
-    if game_no <= 0 {
-        return Err(DomainError::invalid("game_no must be positive"));
-    }
-    sqlite::game_moves(state.library(), match_id, game_no).await
 }
 
 pub(crate) fn normalize_tag(tag: &str) -> DomainResult<String> {
@@ -331,22 +311,5 @@ pub(crate) async fn run_search_annotations(
             limit,
         };
         sqlite::search(library, search).await
-    }
-}
-
-pub(crate) async fn list_annotation_tags(
-    state: &AppState,
-    query: TagQuery,
-) -> Result<Vec<String>, DomainError> {
-    let q = normalize_tag(query.q.as_deref().unwrap_or(""))?;
-    let limit = limit(query.limit)?;
-    {
-        sqlite::tags(
-            state.library(),
-            literal_pattern(&q),
-            limit,
-            query.database_id,
-        )
-        .await
     }
 }

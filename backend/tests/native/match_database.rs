@@ -152,14 +152,6 @@ async fn relative_results_and_queue_counts_respect_sides_and_source_revision() {
             .find(|db| db.id == row.database_id)
             .unwrap();
         assert_eq!(db.eligible_count, expected);
-        assert_eq!(
-            facade
-                .unanalyzed_match_ids(Some(row.database_id))
-                .await
-                .unwrap()
-                .len() as i64,
-            expected
-        );
     };
     check(1).await;
     library.store().write(|tx|->anyhow::Result<()>{

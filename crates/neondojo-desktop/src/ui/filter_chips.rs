@@ -41,11 +41,6 @@ impl AppliedFilterChip {
         self.value = Some(value.into());
         self
     }
-
-    pub fn removable(mut self, removable: bool) -> Self {
-        self.removable = removable;
-        self
-    }
 }
 
 /// Wrapping strip of removable filter chips with optional "Clear all" trigger.

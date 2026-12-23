@@ -467,26 +467,6 @@ pub(crate) async fn restore(
         .await
 }
 
-pub(crate) async fn availability(
-    app: &AppState,
-    library: &Store,
-) -> Result<ConfigurationAvailability> {
-    let seen = library.read(snapshot).await?;
-    let issues = resources_with(
-        app,
-        &seen.host,
-        &seen.state.current_configuration,
-        true,
-        true,
-    )
-    .await?;
-    Ok(ConfigurationAvailability {
-        revision: seen.state.revision,
-        valid: issues.is_empty(),
-        issues,
-    })
-}
-
 pub(crate) async fn list_profiles(library: &Store) -> Result<Vec<ConfigurationProfile>> {
     library.read(profiles).await
 }

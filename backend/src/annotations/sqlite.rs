@@ -194,42 +194,6 @@ pub(crate) fn save_on(
     saved.ok_or_else(|| DomainError::conflict("Annotation changed; reload before saving"))
 }
 
-/// The saved position and move notes of one game of a match.
-pub(super) async fn game_moves(
-    library: &Store,
-    match_id: Uuid,
-    game_no: i32,
-) -> Result<Vec<Annotation>, DomainError> {
-    library
-        .read(move |db| {
-            if crate::play::review_blocked(db, match_id)? {
-                return Err(DomainError::invalid(
-                    "Complete the competition match before requesting analysis",
-                ));
-            }
-            let exists: bool = db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM match_games WHERE match_uuid = ?1 AND game_no = ?2)",
-                params![Id(match_id), game_no],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                return Err(DomainError::missing());
-            }
-            Ok(db
-                .prepare(&format!(
-                    "SELECT {COLUMNS} FROM annotations
-                     WHERE position_uuid IN (SELECT id FROM positions
-                             WHERE match_uuid = ?1 AND game_no = ?2)
-                         OR move_uuid IN (SELECT id FROM match_moves
-                             WHERE match_uuid = ?1 AND game_no = ?2)
-                     ORDER BY target_kind, target_id"
-                ))?
-                .query_map(params![Id(match_id), game_no], annotation)?
-                .collect::<rusqlite::Result<_>>()?)
-        })
-        .await
-}
-
 /// The validated filters of a note search.
 pub(super) struct Search {
     pub(super) pattern: Option<String>,
@@ -319,42 +283,6 @@ pub(super) async fn search(library: &Store, search: Search) -> Result<Annotation
                 next_cursor,
                 total,
             })
-        })
-        .await
-}
-
-/// The distinct tags matching `pattern`, in code-point order.
-pub(super) async fn tags(
-    library: &Store,
-    pattern: String,
-    limit: i64,
-    database_id: Option<Uuid>,
-) -> Result<Vec<String>, DomainError> {
-    library
-        .read(move |db| {
-            Ok(db
-                .prepare(&format!(
-                    "SELECT DISTINCT t.value FROM {ANNOTATION_MATCH_JOIN_SQL}
-                     JOIN matches m ON m.id = {ANNOTATION_MATCH_UUID_EXPR}, json_each(a.tags) t
-                     WHERE t.value LIKE ?1 ESCAPE '\\' AND (?3 IS NULL OR m.database_id = ?3)
-                     ORDER BY t.value LIMIT ?2"
-                ))?
-                .query_map(params![pattern, limit, database_id.map(Id)], |row| {
-                    row.get(0)
-                })?
-                .collect::<rusqlite::Result<_>>()?)
-        })
-        .await
-}
-
-/// All registered names, including tags that have no assignments.
-pub(crate) async fn tag_names(library: &Store) -> Result<Vec<String>, DomainError> {
-    library
-        .read(|db| {
-            Ok(db
-                .prepare("SELECT name FROM annotation_tags ORDER BY name")?
-                .query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?)
         })
         .await
 }

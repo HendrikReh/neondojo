@@ -26,23 +26,6 @@ use std::rc::Rc;
 /// Minimum inset from window edges when clamping a dragged board dialog (`16px`).
 pub const DIALOG_VIEWPORT_MARGIN: f32 = 16.0;
 
-/// Clamps a dialog's center point `(cx, cy)` so its full `(width, height)` box
-/// stays within `[margin, viewport - margin]` on both axes.
-pub fn clamp_dialog_center(
-    center: (f32, f32),
-    dialog_size: (f32, f32),
-    viewport_size: (f32, f32),
-    margin: f32,
-) -> (f32, f32) {
-    let half_w = (dialog_size.0 * 0.5).max(0.0);
-    let half_h = (dialog_size.1 * 0.5).max(0.0);
-    let min_x = half_w + margin;
-    let max_x = (viewport_size.0 - half_w - margin).max(min_x);
-    let min_y = half_h + margin;
-    let max_y = (viewport_size.1 - half_h - margin).max(min_y);
-    (center.0.clamp(min_x, max_x), center.1.clamp(min_y, max_y))
-}
-
 /// Clamps a manual drag offset `(dx, dy)` relative to the centered anchor box so
 /// the dialog cannot be dragged outside the available viewport bounds.
 pub fn clamp_drag_offset(

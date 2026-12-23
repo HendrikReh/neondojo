@@ -1,4 +1,4 @@
-use super::open_library;
+use super::{open_library, transfer};
 use neondojo::{
     api::PositionQuery,
     databases::{DatabaseWrite, LibraryActionErrorCode},
@@ -23,10 +23,6 @@ async fn source_games_warnings_positions_and_rolls_share_the_imported_match() {
         .r#match
         .id;
 
-    assert_eq!(
-        facade.match_source_bytes(id).await.unwrap(),
-        SOURCE.as_bytes()
-    );
     assert!(facade.match_import_warnings(id).await.unwrap().is_empty());
     let warning = ImportWarning::at(ImportWarningKind::ScoreMismatch, 2, None);
     let stored = vec![warning.clone()];
@@ -175,14 +171,6 @@ async fn source_games_warnings_positions_and_rolls_share_the_imported_match() {
         ErrorKind::NotFound
     );
     assert_eq!(
-        facade
-            .match_source_bytes(Uuid::new_v4())
-            .await
-            .unwrap_err()
-            .kind,
-        ErrorKind::NotFound
-    );
-    assert_eq!(
         facade.match_dice(id, Some(8)).await.unwrap_err().kind,
         ErrorKind::UnprocessableEntity
     );
@@ -233,7 +221,6 @@ async fn running_competition_hides_match_reads_and_cross_match_position_search()
     }).await.unwrap();
     for error in [
         facade.match_games(id).await.unwrap_err(),
-        facade.match_source_bytes(id).await.unwrap_err(),
         facade.match_import_warnings(id).await.unwrap_err(),
         facade.match_dice(id, None).await.unwrap_err(),
         facade.get_match_luck(id).await.unwrap_err(),
@@ -314,7 +301,7 @@ async fn running_competition_match_cannot_be_copied_into_a_rated_match() {
     assert_eq!(counts().await, (1, 0));
 
     let refused = facade
-        .copy_matches(vec![id], None, target)
+        .apply_library_action(transfer("copy", vec![id], None, target))
         .await
         .unwrap()
         .results;
@@ -329,7 +316,7 @@ async fn running_competition_match_cannot_be_copied_into_a_rated_match() {
 
     // A move keeps the id, so the session still gates the match where it lands.
     let moved = facade
-        .move_matches(vec![id], None, target)
+        .apply_library_action(transfer("move", vec![id], None, target))
         .await
         .unwrap()
         .results;
@@ -366,7 +353,7 @@ async fn running_competition_match_cannot_be_copied_into_a_rated_match() {
         .unwrap()
         .id;
     let copied = facade
-        .copy_matches(vec![id], None, default_database)
+        .apply_library_action(transfer("copy", vec![id], None, default_database))
         .await
         .unwrap()
         .results;

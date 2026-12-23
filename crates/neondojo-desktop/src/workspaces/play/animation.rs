@@ -121,10 +121,12 @@ impl PlayAnimationEntity {
         self.state.is_active() || self.current_visual.is_some()
     }
 
+    #[cfg(test)]
     pub fn is_sounds_enabled(&self) -> bool {
         self.audio.is_enabled()
     }
 
+    #[cfg(test)]
     pub fn audio_generation(&self) -> u64 {
         self.audio.generation()
     }
@@ -166,6 +168,7 @@ impl PlayAnimationEntity {
         &self.last_enqueued_batch
     }
 
+    #[cfg(test)]
     pub fn tick_count(&self) -> u64 {
         self.tick_count
     }

@@ -248,22 +248,12 @@ impl StartupProfilePickerView {
         view
     }
 
-    pub fn mode(&self) -> &PickerMode {
-        &self.mode
-    }
-
+    #[cfg(test)]
     pub fn selected_profile_id(&self) -> Option<Uuid> {
         self.selected_profile_id
     }
 
-    pub fn is_working(&self) -> bool {
-        self.working || matches!(self.mode, PickerMode::Loading)
-    }
-
-    pub fn action_error(&self) -> Option<&str> {
-        self.action_error.as_deref()
-    }
-
+    #[cfg(test)]
     pub fn name_input(&self) -> &Entity<InputState> {
         &self.name_input
     }

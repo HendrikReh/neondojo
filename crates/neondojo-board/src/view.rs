@@ -701,6 +701,7 @@ impl BoardView {
     }
 
     /// Returns cumulative paint-cache counters (`shape_line_calls`, `triangle_builds`).
+    #[cfg(test)]
     pub fn paint_cache_stats(&self) -> BoardPaintCacheStats {
         self.paint_cache
             .lock()
@@ -3301,10 +3302,6 @@ pub struct BoardGalleryTile {
 }
 
 impl BoardGalleryTile {
-    pub fn render_element(self, id: impl Into<ElementId>) -> impl IntoElement {
-        self.render_element_with_badge(id, None)
-    }
-
     pub fn render_element_with_badge(
         self,
         id: impl Into<ElementId>,
@@ -3798,7 +3795,7 @@ mod tests {
                     border: rgb(0xdce2ea).into(),
                     surface_selected: rgb(0xeaf0ff).into(),
                 }
-                .render_element("tile-forest");
+                .render_element_with_badge("tile-forest", None);
 
                 let tile_textured = BoardGalleryTile {
                     theme_id: "viridian".into(),
@@ -3809,7 +3806,7 @@ mod tests {
                     border: rgb(0xdce2ea).into(),
                     surface_selected: rgb(0xeaf0ff).into(),
                 }
-                .render_element("tile-viridian");
+                .render_element_with_badge("tile-viridian", None);
 
                 let tile_composite = BoardGalleryTile {
                     theme_id: "walnut".into(),
@@ -3848,7 +3845,7 @@ mod tests {
                         border: rgb(0xdce2ea).into(),
                         surface_selected: rgb(0xeaf0ff).into(),
                     }
-                    .render_element("tile-bgblitz");
+                    .render_element_with_badge("tile-bgblitz", None);
                     row = row.child(tile_bgblitz);
                 }
 

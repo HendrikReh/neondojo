@@ -171,15 +171,6 @@ impl CardQuery {
 // lookups with OR made PostgreSQL scan every game for each card and note pair.
 // Resolve move IDs as an array so the planner can combine the annotation indexes.
 
-pub(crate) async fn search_cards_service(
-    state: &AppState,
-    deck_id: Option<Uuid>,
-    query: CardQuery,
-    sort: Option<(CardTableSort, bool)>,
-) -> DomainResult<CardPage> {
-    load_sorted(state, deck_id, query, sort, true).await
-}
-
 /// Numbered browser page. The total is a lower bound until the last page.
 pub(crate) async fn search_window(
     state: &AppState,
@@ -189,55 +180,17 @@ pub(crate) async fn search_window(
     if query.after.is_some() {
         return Err(DomainError::invalid("Use a numbered page for card windows"));
     }
-    load_sorted(state, None, query, sort, false).await
+    let q = query.validate()?;
+    let limit = q.limit.unwrap_or(50);
+    let offset = crate::search::page_offset(q.page, false, limit)?;
+    sqlite::prepare_game_plans(state.library(), &q).await?;
+    sqlite::page(state.library(), q, limit, offset, sort)
+        .await?
+        .assemble(sort)
 }
 
 pub(crate) async fn search_count(state: &AppState, query: CardQuery) -> DomainResult<i64> {
     sqlite::count(state.library(), query.validate()?).await
-}
-
-pub(crate) async fn get_card_service(
-    state: &AppState,
-    id: Uuid,
-) -> Result<CardBrowseItem, crate::domain_error::DomainError> {
-    let card = sqlite::card(state.library(), id).await?;
-    Ok(card
-        .ok_or_else(crate::domain_error::DomainError::missing)?
-        .assemble())
-}
-
-/// A card with its decks and the tags and comments of its notes.
-pub(super) struct CardRows {
-    hold: Option<StudyHold>,
-    row: CardRow,
-    decks: Vec<(Uuid, String)>,
-    notes: Vec<(Vec<String>, String)>,
-}
-
-impl CardRows {
-    fn assemble(self) -> CardBrowseItem {
-        let mut context = CardBrowseContext {
-            hold: self.hold,
-            card_tags: self.row.tags.clone(),
-            tags_version: self.row.tags_version,
-            decks: self
-                .decks
-                .into_iter()
-                .map(|(id, name)| CardDeck { id, name })
-                .collect(),
-            ..CardBrowseContext::default()
-        };
-        let mut tags = BTreeSet::new();
-        for (values, comment) in self.notes {
-            tags.extend(values);
-            extend_excerpt(&mut context.comment_excerpt, &comment);
-        }
-        context.tags = tags.into_iter().collect();
-        CardBrowseItem {
-            card: self.row.question(),
-            browse: context,
-        }
-    }
 }
 
 /// Append a note's comment to a card's excerpt of at most 280 characters.
@@ -247,33 +200,6 @@ fn extend_excerpt(excerpt: &mut String, comment: &str) {
         let remaining = 280 - excerpt.chars().count();
         excerpt.extend(separator.chars().chain(comment.chars()).take(remaining));
     }
-}
-
-async fn load_sorted(
-    state: &AppState,
-    path: Option<Uuid>,
-    query: CardQuery,
-    sort: Option<(CardTableSort, bool)>,
-    exact: bool,
-) -> DomainResult<CardPage> {
-    let q = query.validate()?;
-    if sort.is_some() && q.after.is_some() {
-        return Err(DomainError::invalid(
-            "Card sorting requires page-based pagination",
-        ));
-    }
-    if path.zip(q.deck_id).is_some_and(|(a, b)| a != b) {
-        return Err(DomainError::invalid(
-            "deck_id does not match the requested deck",
-        ));
-    }
-    let deck = path.or(q.deck_id);
-    let limit = q.limit.unwrap_or(50);
-    let offset = crate::search::page_offset(q.page, q.after.is_some(), limit)?;
-    sqlite::prepare_game_plans(state.library(), &q).await?;
-    sqlite::page(state.library(), q, deck, limit, offset, sort, exact)
-        .await?
-        .assemble(sort)
 }
 
 /// A page of cards, at most one more than its limit, with the decks and

@@ -8,12 +8,11 @@
 
 use crate::review::checker_turn::InteractiveCheckerTurn;
 use gpui_kit::Context;
-use neondojo::play::{CheckerTurn, LiveCheckerTurn, PlaySession, live_checker_turns};
+use neondojo::play::{LiveCheckerTurn, PlaySession, live_checker_turns};
 use neondojo_board::{
     CheckerFrame, apply_absolute_steps, checker_frame, relative_point, reverse_frame,
 };
 use neondojo_i18n::{I18n, Locale};
-use neondojo_rules::backgammon::checker_paths;
 
 /// Computes live checker turns synchronously for `session`, preferring the
 /// server's pre-matched `legal_turns` catalog and falling back to
@@ -33,12 +32,13 @@ pub fn resolve_live_checker_turns(session: &PlaySession) -> Vec<LiveCheckerTurn>
 
 /// Pure helper computing legal turns directly from `(board, player, dice)`
 /// without needing a backend session (used in tests and offline validation).
+#[cfg(test)]
 pub fn synchronous_checker_turns(
     board: &[i32; 26],
     player: i32,
     dice: [i32; 2],
 ) -> Vec<LiveCheckerTurn> {
-    let Ok(paths) = checker_paths(board, player, dice) else {
+    let Ok(paths) = neondojo_rules::backgammon::checker_paths(board, player, dice) else {
         return Vec::new();
     };
     let mut end_boards: Vec<[i32; 26]> = Vec::new();
@@ -52,7 +52,7 @@ pub fn synchronous_checker_turns(
             idx
         };
         out.push(LiveCheckerTurn {
-            turn: CheckerTurn::from_path(path, player),
+            turn: neondojo::play::CheckerTurn::from_path(path, player),
             move_index,
         });
     }
@@ -120,6 +120,7 @@ impl PlayTurnEntity {
     }
 
     /// Directly loads turns and dice (useful in synchronous unit tests).
+    #[cfg(test)]
     pub fn load_local_position(&mut self, board: &[i32; 26], player: i32, dice: [u8; 2]) {
         let turns = synchronous_checker_turns(board, player, dice.map(i32::from));
         let move_count = turns

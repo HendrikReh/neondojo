@@ -49,13 +49,6 @@ impl SimilarPracticeSummary {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HistoryQuery {
-    /// Pass next_cursor to continue from the previous page.
-    pub before: Option<Uuid>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct SimilarPracticeHistory {
     pub items: Vec<SimilarPracticeSummary>,

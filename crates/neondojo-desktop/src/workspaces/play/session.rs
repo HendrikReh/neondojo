@@ -45,7 +45,6 @@ pub struct AcceptedSession {
 /// Structured error surfaced by [`PlaySessionEntity`].
 #[derive(Debug, Clone)]
 pub struct PlaySessionError {
-    pub kind: ErrorKind,
     pub message: String,
     pub resignation_declined: bool,
     pub session_version_conflict: bool,
@@ -54,16 +53,14 @@ pub struct PlaySessionError {
 impl PlaySessionError {
     pub fn from_domain(locale: neondojo_i18n::Locale, err: &DomainError) -> Self {
         Self {
-            kind: err.kind,
             message: format_domain_error(locale, err),
             resignation_declined: is_resignation_declined(err),
             session_version_conflict: is_session_version_conflict(err),
         }
     }
 
-    pub fn simple(kind: ErrorKind, message: impl Into<String>) -> Self {
+    pub fn simple(message: impl Into<String>) -> Self {
         Self {
-            kind,
             message: message.into(),
             resignation_declined: false,
             session_version_conflict: false,
@@ -118,10 +115,6 @@ impl InFlight {
             Self::None | Self::InitialLoad { .. } => false,
         }
     }
-
-    fn is_initial_load(&self) -> bool {
-        matches!(self, Self::InitialLoad { .. })
-    }
 }
 
 /// Single-flight session state and async command coordinator.
@@ -174,12 +167,9 @@ impl PlaySessionEntity {
         self.in_flight.is_busy()
     }
 
+    #[cfg(test)]
     pub fn is_mutation_in_flight(&self) -> bool {
         self.in_flight.is_mutation()
-    }
-
-    pub fn is_initial_load_in_flight(&self) -> bool {
-        self.in_flight.is_initial_load()
     }
 
     pub fn error(&self) -> Option<&PlaySessionError> {
@@ -215,11 +205,8 @@ impl PlaySessionEntity {
         self.handle_mutation_error(err, window, cx);
     }
 
-    pub fn retry_session_id(&self) -> Option<Uuid> {
-        self.retry_session_id
-    }
-
     /// Injects a session directly (used in headless/unit tests without an open library).
+    #[cfg(test)]
     pub fn set_session_for_test(
         &mut self,
         session: PlaySession,
@@ -679,10 +666,7 @@ impl PlaySessionEntity {
     /// Reports a backend task that ended without a result. The caller has already released
     /// `in_flight`, so the controls work again.
     fn report_interruption(&mut self, cx: &mut Context<Self>) {
-        let error = PlaySessionError::simple(
-            ErrorKind::Internal,
-            task_interrupted_message(current_locale(cx)),
-        );
+        let error = PlaySessionError::simple(task_interrupted_message(current_locale(cx)));
         self.error = Some(error.clone());
         cx.emit(PlaySessionEvent::Error(error));
         cx.notify();

@@ -9,30 +9,29 @@ use crate::{
         AnalysisSelectionUpdate, SelectedPositionAnalysis,
     },
     analysis_statistics::{
-        self, JobAnalysisStatistics,
+        self,
         catalog::{CatalogStatisticsQuery, MatchAnalysisStatistics},
     },
     analysis_timing::{self, AnalysisRemainingTime},
     annotations::{
         self, Annotation, AnnotationKind, AnnotationPage, AnnotationTag, AnnotationTagColor,
-        AnnotationTagStyle, AnnotationUpdate, SearchQuery, TagQuery,
+        AnnotationTagStyle, AnnotationUpdate, SearchQuery,
     },
     api::{
-        self, JobRequest, MatchAnalysisEngine, MatchAnalysisQuery, MatchAnalysisRequest,
-        MoveAnalysisQuery, PositionQuery,
+        self, JobRequest, MatchAnalysisEngine, MatchAnalysisRequest, MoveAnalysisQuery,
+        PositionQuery,
     },
     benchmarks::estimate::{self, AnalysisTimeEstimate, EstimateQuery},
-    cube_context::{self, CubeChances, CubeContext},
+    cube_context::CubeChances,
     domain_error::DomainError,
     game_plan::{self, GamePlans},
-    imported_analysis::{self, ImportedAnalysisRecord, ImportedAnalysisSummary},
+    imported_analysis::{self, ImportedAnalysisRecord},
     model::{
         AnalysisComparisonRun, DiceStats, ImportWarning, Job, MatchGame, MoveAnalysisPage,
         Position, PositionPage,
     },
     move_assessments::{self, GameMoveAssessments, MoveAssessmentQuery},
-    move_catalog::{self, GameDecisions, StoredMove},
-    move_explanation::{self, MoveExplanation, MoveExplanationRequest},
+    move_catalog::{self, GameDecisions},
     opening_book::{self, BookLookup},
     player_insights::luck::{self, MatchLuckSummary},
     position_rollouts::{self, CreateRolloutRequest, RolloutTargetQuery, RolloutTargetView},
@@ -62,16 +61,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             api::get_match_dice(&self.state, match_id, game_no).await
-        })
-    }
-
-    /// Returns the stored SGF bytes for a match (same payload as `GET /api/matches/{id}/source`).
-    pub fn match_source_bytes(&self, match_id: Uuid) -> FacadeFuture<'_, Vec<u8>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            Ok(api::get_match_source_sgf(&self.state, match_id)
-                .await?
-                .into_bytes())
         })
     }
 
@@ -153,17 +142,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             position_rollouts::submit(&self.state, request).await
-        })
-    }
-
-    pub fn latest_match_analysis(
-        &self,
-        match_id: Uuid,
-        query: MatchAnalysisQuery,
-    ) -> FacadeFuture<'_, Option<Job>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            api::get_latest_match_analysis(&self.state, match_id, query).await
         })
     }
 
@@ -285,13 +263,6 @@ impl BackendFacade {
         })
     }
 
-    pub fn get_job_statistics(&self, job_id: Uuid) -> FacadeFuture<'_, JobAnalysisStatistics> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            analysis_statistics::load_statistics(&self.state, job_id).await
-        })
-    }
-
     pub fn get_match_luck(&self, match_id: Uuid) -> FacadeFuture<'_, Option<MatchLuckSummary>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
@@ -341,13 +312,6 @@ impl BackendFacade {
         })
     }
 
-    pub fn get_move(&self, move_id: Uuid) -> FacadeFuture<'_, StoredMove> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            move_catalog::load_move(&self.state, move_id).await
-        })
-    }
-
     pub fn list_review_decisions(
         &self,
         match_id: Uuid,
@@ -356,26 +320,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             review_decisions::load_review(&self.state, match_id, query).await
-        })
-    }
-
-    pub fn get_imported_analysis(
-        &self,
-        match_id: Uuid,
-    ) -> FacadeFuture<'_, ImportedAnalysisSummary> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            imported_analysis::load_match_summary(&self.state, match_id).await
-        })
-    }
-
-    pub fn get_position_imported_analysis(
-        &self,
-        position_id: Uuid,
-    ) -> FacadeFuture<'_, Vec<ImportedAnalysisRecord>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            imported_analysis::load_position_records(&self.state, position_id).await
         })
     }
 
@@ -409,15 +353,6 @@ impl BackendFacade {
         })
     }
 
-    /// Synchronous, database-free match equity & take-point context for a cube decision.
-    pub fn get_cube_context(
-        &self,
-        match_id: &str,
-        doubler: i32,
-    ) -> Result<CubeContext, DomainError> {
-        cube_context::cube_context(match_id, doubler).map_err(DomainError::invalid)
-    }
-
     pub fn calculate_cube_chances<'a>(
         &'a self,
         position: &'a Position,
@@ -432,14 +367,6 @@ impl BackendFacade {
     /// Synchronous, database-free game-plan classification for both sides.
     pub fn classify_game_plans(&self, board: &[i32; 26]) -> Result<GamePlans, DomainError> {
         game_plan::classify(board).map_err(DomainError::invalid)
-    }
-
-    /// Synchronous, database-free deterministic move explanation.
-    pub fn explain_move(
-        &self,
-        request: &MoveExplanationRequest,
-    ) -> Result<MoveExplanation, DomainError> {
-        move_explanation::explain(request).map_err(DomainError::invalid)
     }
 
     // ── Annotations & Tags ───────────────────────────────────────────────────
@@ -467,20 +394,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             annotations::run_search_annotations(&self.state, query).await
-        })
-    }
-
-    pub fn list_tags(&self, query: TagQuery) -> FacadeFuture<'_, Vec<String>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            annotations::list_annotation_tags(&self.state, query).await
-        })
-    }
-
-    pub fn annotation_tag_names(&self) -> FacadeFuture<'_, Vec<String>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            annotations::sqlite::tag_names(self.state.library()).await
         })
     }
 
@@ -527,17 +440,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             annotations::sqlite::remove_tag(self.state.library(), name, expected_uses).await
-        })
-    }
-
-    pub fn game_move_annotations(
-        &self,
-        match_id: Uuid,
-        game_no: i32,
-    ) -> FacadeFuture<'_, Vec<Annotation>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            annotations::load_game_move_annotations(&self.state, match_id, game_no).await
         })
     }
 }

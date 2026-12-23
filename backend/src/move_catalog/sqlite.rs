@@ -110,25 +110,6 @@ pub(crate) async fn game_decisions(
         .await
 }
 
-/// [`load_move`](super::load_move) on a library.
-pub(crate) async fn load_move(state: &AppState, id: Uuid) -> Result<StoredMove, DomainError> {
-    let library = state.library();
-    library
-        .read(move |db| {
-            let found = db
-                .query_row(
-                    &format!("SELECT {} FROM match_moves e WHERE e.id = ?1", columns("e")),
-                    [Id(id)],
-                    required_move,
-                )
-                .optional()?
-                .ok_or_else(DomainError::missing)?;
-            review_blocked(db, found.match_uuid)?;
-            Ok(found)
-        })
-        .await
-}
-
 /// One indexed read per game. Card identity includes Match ID and the
 /// no-cube rule. A note or bookmark belongs to an occurrence instead.
 pub(crate) async fn history_marks(

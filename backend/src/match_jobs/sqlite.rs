@@ -126,29 +126,6 @@ fn submit(
     .context("The active job")
 }
 
-/// Find the newest job for the current match source and game scope, optionally restricted to
-/// one engine.
-pub(crate) fn latest_match_job(
-    db: &Connection,
-    match_id: Uuid,
-    game_no: Option<i32>,
-    engine_id: Option<&str>,
-) -> Result<Option<Job>> {
-    Ok(db
-        .query_row(
-            &format!(
-                "SELECT {JOB} FROM jobs
-                 WHERE source_revision = (SELECT source_revision FROM matches WHERE id = ?1)
-                     AND match_uuid = ?1 AND game_no IS ?2 AND kind = 'match'
-                     AND (?3 IS NULL OR coalesce(engine_snapshot ->> 'engine_id', 'gnubg') = ?3)
-                 ORDER BY created_at DESC, id DESC LIMIT 1"
-            ),
-            params![Id(match_id), game_no, engine_id],
-            job,
-        )
-        .optional()?)
-}
-
 /// Select the first job for each combination of engine, depth, status and scope in query
 /// order.
 pub(crate) fn comparison_runs(

@@ -218,17 +218,14 @@ pub enum WorkspaceEvent {
     },
     /// Notify listeners that an analysis job started, progressed, completed, or failed.
     AnalysisJobChanged {
-        match_id: Option<Uuid>,
         active_jobs: usize,
     },
     /// Notify Analysis to invalidate cached data after Play switches to Competition mode.
     PlaySwitchedToCompetition {
         match_id: Uuid,
     },
-    /// Notify listeners that annotations were saved for a match.
-    AnnotationSaved {
-        match_id: Uuid,
-    },
+    /// Notify listeners that annotations were saved.
+    AnnotationSaved,
     /// Notify listeners that My player profile was set in the player database.
     MyPlayerProfileChanged,
     /// Request a full desktop entity reset (for example after restoring a database backup).

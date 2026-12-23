@@ -134,6 +134,7 @@ pub fn last_domain_error() -> Option<RecordedDomainError> {
 }
 
 /// Clears the recorded last backend error (primarily for tests and app resets).
+#[cfg(test)]
 pub fn clear_last_domain_error() {
     with_last_domain_error(|slot| *slot = None);
 }
@@ -505,17 +506,6 @@ impl RotatingLogWriter {
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
         })
-    }
-
-    /// Writes a complete log payload after credential redaction.
-    pub fn write_entry(&self, raw: &str) -> io::Result<()> {
-        let redacted = redact_uri_passwords(raw);
-        let mut guard = self
-            .state
-            .lock()
-            .map_err(|_| io::Error::other("rotating log mutex poisoned"))?;
-        guard.write_redacted_bytes(redacted.as_bytes())?;
-        guard.flush()
     }
 }
 

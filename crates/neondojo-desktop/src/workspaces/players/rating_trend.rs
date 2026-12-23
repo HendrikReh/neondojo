@@ -309,15 +309,6 @@ pub struct PlayerRatingTrendView {
 impl EventEmitter<RatingTrendEvent> for PlayerRatingTrendView {}
 
 impl PlayerRatingTrendView {
-    pub fn new(
-        id: impl Into<SharedString>,
-        profile_label: String,
-        points: Vec<PlayerRatingPoint>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::from_profiles(id, vec![(profile_label, points)], cx)
-    }
-
     /// Creates a trend view supporting multiple analysis profiles, defaulting to
     /// the profile with the most rated matches.
     pub fn from_profiles(
@@ -392,6 +383,7 @@ impl PlayerRatingTrendView {
         }
     }
 
+    #[cfg(test)]
     pub fn selected_profile(&self) -> &str {
         &self.profile_label
     }
@@ -423,11 +415,6 @@ impl PlayerRatingTrendView {
 
     pub fn active_index(&self) -> Option<usize> {
         self.hovered_index.or(self.selected_index)
-    }
-
-    pub fn set_selected_index(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        self.selected_index = index.map(|i| i.min(self.points.len().saturating_sub(1)));
-        cx.notify();
     }
 
     pub fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {

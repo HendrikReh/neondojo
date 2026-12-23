@@ -101,23 +101,6 @@ impl SavedDataColumn {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.id() == id)
     }
-
-    pub const fn to_column(self) -> SavedPositionColumn {
-        match self {
-            Self::Origin => SavedPositionColumn::Origin,
-            Self::Database => SavedPositionColumn::Database,
-            Self::Game => SavedPositionColumn::Game,
-            Self::Ply => SavedPositionColumn::Ply,
-            Self::Player => SavedPositionColumn::Player,
-            Self::Opponent => SavedPositionColumn::Opponent,
-            Self::Dice => SavedPositionColumn::Dice,
-            Self::Score => SavedPositionColumn::Score,
-            Self::Cube => SavedPositionColumn::Cube,
-            Self::Loss => SavedPositionColumn::Loss,
-            Self::Decks => SavedPositionColumn::Decks,
-            Self::Notes => SavedPositionColumn::Notes,
-        }
-    }
 }
 
 /// Static column geometry specification.
@@ -146,23 +129,6 @@ impl SavedPositionColumn {
         Self::Decks,
         Self::Notes,
         Self::Actions,
-    ];
-
-    /// The 13 sortable / hideable / resizable content columns.
-    pub const CONTENT_COLUMNS: &'static [Self] = &[
-        Self::Origin,
-        Self::Database,
-        Self::Game,
-        Self::Ply,
-        Self::Player,
-        Self::Opponent,
-        Self::Dice,
-        Self::Score,
-        Self::Cube,
-        Self::PlayedMove,
-        Self::Loss,
-        Self::Decks,
-        Self::Notes,
     ];
 
     pub const fn spec(self) -> ColumnSpec {
@@ -437,13 +403,6 @@ impl SavedTableLayout {
         let spec = column.spec();
         let clamped = width.clamp(spec.min_width, MAX_COLUMN_WIDTH_PX);
         self.column_widths.insert(spec.id.to_string(), clamped);
-    }
-
-    /// Adjusts `column`'s width by signed delta pixels.
-    pub fn resize_by(&mut self, column: SavedPositionColumn, delta: i32) {
-        let current = self.width_for(column) as i64;
-        let next = (current + i64::from(delta)).max(0) as u32;
-        self.set_width(column, next);
     }
 
     /// Returns `true` when any column has a custom width override.
@@ -731,12 +690,6 @@ impl DecisionTableLayout {
             spec.id.to_string(),
             width.clamp(spec.min_width, MAX_COLUMN_WIDTH_PX),
         );
-    }
-
-    pub fn resize_by(&mut self, column: DecisionTableColumn, delta: i32) {
-        let current = self.width_for(column) as i64;
-        let next = (current + i64::from(delta)).max(0) as u32;
-        self.set_width(column, next);
     }
 
     pub fn has_custom_widths(&self) -> bool {

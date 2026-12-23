@@ -380,7 +380,10 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
     let done_job = sample_job(pos_a, "completed", Some(dist_json), None);
     state.on_job_update(pos_a, gnubg, &done_job);
     assert!(matches!(state, DiceTabState::Ready { .. }));
-    assert_eq!(state.active_job_id(), Some(done_job.id));
+    assert!(matches!(
+        state,
+        DiceTabState::Ready { job_id: Some(id), .. } if id == done_job.id
+    ));
 
     // 4) Explicit delete transitions to DeletedAwaitingExplicitRequest and stays silent!
     state.on_deleted(pos_a, gnubg);
@@ -1417,7 +1420,6 @@ fn move_history_keeps_the_selected_checker_row_clear_of_its_neighbors(cx: &mut T
                 super::MoveAssessmentSnapshot {
                     severity: MoveSeverity::Bad,
                     equity_loss: 0.035,
-                    best_move: None,
                     imported: true,
                     engine: "XG".into(),
                     depth: None,

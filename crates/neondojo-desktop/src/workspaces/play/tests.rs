@@ -1,7 +1,7 @@
 use super::*;
 use crate::keybindings::{CloseModal, register_keybindings};
 use crate::theme::{NeonPaletteId, ThemeMode};
-use crate::workspaces::play::board_dialog::{clamp_dialog_center, clamp_drag_offset};
+use crate::workspaces::play::board_dialog::clamp_drag_offset;
 use crate::workspaces::play::dialogs::project_resignation;
 use crate::workspaces::play::interruption::{
     PlayTurnStatusContext, compute_play_turn_status, double_unavailable_reason_key,
@@ -495,8 +495,6 @@ fn resignation_projection_decline_detection_and_dialog_clamping() {
     let other = DomainError::new(ErrorKind::Conflict, "Stale version");
     assert!(!is_resignation_declined(&other));
 
-    let clamped = clamp_dialog_center((2000.0, -100.0), (500.0, 400.0), (1280.0, 800.0), 16.0);
-    assert_eq!(clamped, (1280.0 - 250.0 - 16.0, 200.0 + 16.0));
     let offset = clamp_drag_offset((999.0, -999.0), (500.0, 400.0), (1280.0, 800.0), 16.0);
     assert_eq!(offset, (374.0, -184.0));
 }

@@ -144,6 +144,7 @@ impl AssessmentProvider {
     }
 
     /// Zero-config default provider targeting local Apple Silicon oMLX + Splash + DFlash2 + Qwen4.
+    #[cfg(test)]
     pub fn local_omlx_default() -> Self {
         Self {
             key: Some(String::new()),
@@ -277,6 +278,7 @@ impl AssessmentProvider {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn with_key(key: &str) -> Self {
         Self::from_settings(
             OPENAI_BASE_URL,

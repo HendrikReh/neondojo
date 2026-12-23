@@ -157,7 +157,7 @@ async fn action_timings_on_a_library_file() {
         .unwrap();
     let copied = timed(
         "copy the largest match",
-        facade.copy_matches(vec![largest], None, copies.id),
+        facade.apply_library_action(action("copy", vec![largest], Some(copies.id))),
     )
     .await
     .unwrap();
@@ -168,7 +168,7 @@ async fn action_timings_on_a_library_file() {
         .unwrap();
     timed(
         "copy 20 matches",
-        facade.copy_matches(twenty.clone(), None, batch.id),
+        facade.apply_library_action(action("copy", twenty.clone(), Some(batch.id))),
     )
     .await
     .unwrap();

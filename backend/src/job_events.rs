@@ -46,10 +46,6 @@ impl JobNotifications {
         let _ = self.signals.send(Some(JobNotification { job_id, kind }));
     }
 
-    pub(crate) fn notify_recheck(&self) {
-        let _ = self.signals.send(None);
-    }
-
     pub(crate) fn notify_restored(&self) {
         self.restores.send_replace(());
         let _ = self.signals.send(None);
@@ -84,24 +80,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recheck_and_restore_wake_all_subscribers() {
+    async fn restore_wakes_all_subscribers() {
         let bus = JobNotifications::default();
         let target = Uuid::new_v4();
         let mut jobs_rx = bus.subscribe();
         let mut restore_rx = bus.subscribe_restores();
 
-        bus.notify_recheck();
+        bus.notify_restored();
         tokio::time::timeout(Duration::from_millis(200), wait(&mut jobs_rx, target))
             .await
-            .expect("recheck must wake wait()");
-
-        bus.notify_restored();
+            .expect("restore notification must also trigger job-event recheck");
         tokio::time::timeout(Duration::from_millis(200), restore_rx.changed())
             .await
             .expect("restore notification must wake restore subscriber")
             .unwrap();
-        tokio::time::timeout(Duration::from_millis(200), wait(&mut jobs_rx, target))
-            .await
-            .expect("restore notification must also trigger job-event recheck");
     }
 }

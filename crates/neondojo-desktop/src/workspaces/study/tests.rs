@@ -30,7 +30,7 @@ use self::overview::{
     rank_mistake_groups, recommend_study_action,
 };
 use self::reports::{
-    StudyReportGroup, format_evidence_ref_chip, group_study_reports, parse_evidence_ref,
+    StudyReportGroup, format_evidence_ref_chip, group_study_report_refs, parse_evidence_ref,
 };
 
 // The closed pool makes the real facade finish every read/write with a database
@@ -882,12 +882,12 @@ fn parses_assessment_evidence_refs_and_groups_money_sessions() {
     assert_eq!(format_evidence_ref_chip("2:14"), "2.14");
 
     let money_session = Uuid::new_v4();
-    let list = vec![
+    let list = [
         study_report_summary(money_session, 0, Some(2)),
         study_report_summary(Uuid::new_v4(), 7, None),
         study_report_summary(money_session, 0, Some(1)),
     ];
-    let groups = group_study_reports(&list);
+    let groups = group_study_report_refs(&list.iter().collect::<Vec<_>>());
     assert_eq!(groups.len(), 2);
     match &groups[0] {
         StudyReportGroup::MoneySession { reports, .. } => {
@@ -2399,7 +2399,6 @@ fn opening_checker_position() -> Position {
 fn checker_exercise_controller_plays_opening_31_and_undoes() {
     let pos = opening_checker_position();
     let mut ctrl = common::CheckerExerciseController::from_position(&pos, None);
-    assert!(!ctrl.is_forced_pass());
     assert!(!ctrl.is_complete());
     // Single-click 8 advances with preferred first die (3) -> 8/5
     assert!(ctrl.handle_point_click(8));

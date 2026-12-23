@@ -18,7 +18,6 @@ use neondojo::model::{ImportWarning, ImportWarningKind, Job};
 use neondojo::play::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, PlayMode};
 use neondojo_i18n::{I18n, Locale, Param, format_datetime_medium_local, format_naive_date_medium};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -32,8 +31,6 @@ pub const ENGINE_DUELS_DATABASE_ID: Uuid = Uuid::from_u128(5);
 pub const MAX_SELECTION: usize = 100;
 /// Maximum number of matches allowed in a single export action.
 pub const MAX_EXPORT_SELECTION: usize = 50;
-/// Maximum combined export payload size enforced by the backend (64 MiB).
-pub const MAX_EXPORT_BYTES: usize = 64 * 1024 * 1024;
 /// Default page size for annotation / notes search.
 pub const NOTES_PAGE_SIZE: usize = 20;
 /// Default group page size for the cursor-paged duplicate match finder.
@@ -176,11 +173,6 @@ pub fn accepts_library_matches(database_id: Uuid) -> bool {
 /// Returns true if a database can be emptied (`Empty database` action on non-paused system DBs).
 pub fn can_empty_database(db: &Database) -> bool {
     db.is_system && db.id != PAUSED_MATCHES_DATABASE_ID && db.match_count > 0
-}
-
-/// Returns true if a database can be permanently deleted (user databases only).
-pub fn can_delete_database(db: &Database) -> bool {
-    !db.is_system
 }
 
 /// Translates seeded collection labels without changing stored names or user renames.
@@ -958,12 +950,6 @@ impl ColumnLayoutState {
 
     pub fn adjust_width(&mut self, col: LibraryDataColumn, delta: i32) {
         let current = self.width_of(col) as i32;
-        let next = (current + delta).max(col.min_width() as i32) as u32;
-        self.set_width(col.id(), col.min_width(), next);
-    }
-
-    pub fn adjust_occurrence_width(&mut self, col: OccurrenceColumn, delta: i32) {
-        let current = self.width_of_occurrence(col) as i32;
         let next = (current + delta).max(col.min_width() as i32) as u32;
         self.set_width(col.id(), col.min_width(), next);
     }
@@ -2279,7 +2265,6 @@ pub enum ImportFileStatus {
 
 #[derive(Debug, Clone)]
 pub struct ImportFileRow {
-    pub path: PathBuf,
     pub display_name: String,
     pub status: ImportFileStatus,
 }
@@ -2421,16 +2406,5 @@ impl ImportRunState {
         self.running = false;
         self.stopping = false;
         self.stopped = was_stopped;
-    }
-
-    pub fn total_warning_count(&self) -> usize {
-        self.rows
-            .iter()
-            .map(|r| match &r.status {
-                ImportFileStatus::Imported { warnings, .. }
-                | ImportFileStatus::Duplicate { warnings, .. } => warnings.len(),
-                ImportFileStatus::Failed(_) => 0,
-            })
-            .sum()
     }
 }

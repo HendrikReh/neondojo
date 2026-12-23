@@ -148,12 +148,6 @@ async fn persist_session_with_prepared(
     present_with_results(current, sgf.to_owned()).await
 }
 
-pub(super) async fn recent_sessions(
-    state: &AppState,
-) -> Result<Vec<(PlaySession, String)>, DomainError> {
-    super::sqlite::recent_sessions(state.library()).await
-}
-
 pub(super) async fn insert_saved_session(
     state: &AppState,
     session: &mut PlaySession,

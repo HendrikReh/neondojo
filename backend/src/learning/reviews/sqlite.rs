@@ -560,14 +560,6 @@ pub(in crate::learning) async fn reveal(
         .await
 }
 
-pub(in crate::learning) async fn rate(
-    library: &Store,
-    id: Uuid,
-    body: ReviewCard,
-) -> DomainResult<ReviewResult> {
-    Ok(rate_with_undo(library, id, body).await?.0)
-}
-
 /// Ephemeral receipt for the precise native schedule preceding a desktop rating.
 /// Never serialized or constructed by a client.
 #[derive(Clone, Debug)]

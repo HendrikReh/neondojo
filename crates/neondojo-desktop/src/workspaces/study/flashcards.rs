@@ -54,9 +54,9 @@ use gpui_kit::{
 };
 use neondojo::game_plan::GamePlan;
 use neondojo::learning::{
-    AnkiConnectStatus, AnkiReimportPolicy, AnkiSyncHistoryEntry, AutoSyncSettings, CardAnswer,
-    CardBrowseItem, CardKind, CardPage, CardQuery, CardQuestion, CardReviewState, CardTopic, Deck,
-    DuplicatePage, LinkedAnkiDeck, OverviewStatus, SyncOutcome,
+    AnkiReimportPolicy, AnkiSyncHistoryEntry, AutoSyncSettings, CardAnswer, CardBrowseItem,
+    CardKind, CardPage, CardQuery, CardQuestion, CardReviewState, CardTopic, Deck, DuplicatePage,
+    LinkedAnkiDeck, OverviewStatus, SyncOutcome,
 };
 use neondojo_board::BoardView;
 use neondojo_i18n::{
@@ -355,7 +355,6 @@ pub struct FlashcardsState {
     pub transfer_error: Option<String>,
     pub transfer_busy: bool,
     pub reimport_policy: AnkiReimportPolicy,
-    pub anki_connect: Option<AnkiConnectStatus>,
     pub deck_auto_sync: Option<AutoSyncSettings>,
     pub show_tools_drawer: bool,
 }
@@ -428,7 +427,6 @@ impl FlashcardsState {
             transfer_error: None,
             transfer_busy: false,
             reimport_policy: AnkiReimportPolicy::default(),
-            anki_connect: None,
             deck_auto_sync: None,
             show_tools_drawer: false,
         }

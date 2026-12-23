@@ -2,7 +2,7 @@
 
 use super::{
     Database, DatabaseRemoval, ExportFormat, ExportSources, LibraryBulkJobStatus, MAX_EXPORT_BYTES,
-    MatchDate, MetadataWrite, XgSource, conflict,
+    MatchDate, XgSource, conflict,
 };
 use crate::domain_error::{DomainError, DomainResult};
 use crate::{
@@ -197,60 +197,6 @@ pub(super) async fn remove(
                     tx.execute("DELETE FROM databases WHERE id = ?1", [Id(id)])?
                 }
             };
-            Ok(())
-        })
-        .await
-}
-
-/// Save the edited metadata of a match at `w.version`.
-pub(super) async fn write_match_metadata(
-    library: &Store,
-    id: Uuid,
-    w: MetadataWrite,
-) -> DomainResult<()> {
-    library
-        .write(move |tx| -> DomainResult<_> {
-            let current = tx
-                .query_row(
-                    "SELECT played_on FROM matches
-                     WHERE id = ?1 AND metadata_version = ?2 AND NOT collection_only",
-                    params![Id(id), w.version],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()?;
-            let Some(played_on) = current else {
-                let exists: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM matches WHERE id = ?1 AND NOT collection_only)",
-                    [Id(id)],
-                    |row| row.get(0),
-                )?;
-                return Err(if exists {
-                    conflict("Metadata changed; reload before saving")
-                } else {
-                    DomainError::missing()
-                });
-            };
-            let new_played_on = w.played_on.map(|date| date.to_string());
-            tx.execute(
-                "UPDATE matches SET display_name = ?2, played_on = ?3, tournament = ?4, round = ?5,
-                     place = ?6, result_state = ?7, white_score = ?8, black_score = ?9,
-                     metadata_version = metadata_version + 1
-                 WHERE id = ?1",
-                params![
-                    Id(id),
-                    w.display_name.trim(),
-                    new_played_on,
-                    w.tournament,
-                    w.round,
-                    w.place,
-                    w.result_state,
-                    w.white_score,
-                    w.black_score,
-                ],
-            )?;
-            if played_on != new_played_on {
-                crate::library::derived::forget_decision_index_match(tx, id)?;
-            }
             Ok(())
         })
         .await

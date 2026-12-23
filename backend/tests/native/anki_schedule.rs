@@ -104,8 +104,8 @@ async fn anki_reimport_uses_preset_ease_for_cards_with_legacy_local_reviews() ->
         .card
         .context("new card")?;
     let reveal = facade.reveal_fsrs_card(card.id, card.version).await?;
-    let native = facade
-        .submit_fsrs_grade(
+    let (native, _) = facade
+        .grade_with_undo(
             card.id,
             ReviewCard {
                 session_id: reveal.session_id,
@@ -116,8 +116,8 @@ async fn anki_reimport_uses_preset_ease_for_cards_with_legacy_local_reviews() ->
         .await?;
     facade.import_anki_package_from_path(&path).await?;
     let reveal = facade.reveal_fsrs_card(card.id, native.version).await?;
-    let grade = facade
-        .submit_fsrs_grade(
+    let (grade, _) = facade
+        .grade_with_undo(
             card.id,
             ReviewCard {
                 session_id: reveal.session_id,
@@ -250,8 +250,8 @@ async fn malformed_anki_schedule_metadata_keeps_cards_reviewable() -> Result<()>
             .with_context(|| {
                 format!("reveal with source type {kind}, left {left}, retention {retention:?}")
             })?;
-        let grade = facade
-            .submit_fsrs_grade(
+        let (grade, _) = facade
+            .grade_with_undo(
                 card.id,
                 ReviewCard {
                     session_id: reveal.session_id,

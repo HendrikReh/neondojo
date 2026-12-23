@@ -15,7 +15,9 @@ pub(super) use container::{
 };
 #[cfg(test)]
 pub(super) use container::{main_records, xg_beaver_rule};
-pub use convert::{convert_xg, xg_to_sgf};
+pub use convert::convert_xg;
+#[cfg(test)]
+pub(crate) use convert::xg_to_sgf;
 pub use rollout::XgRolloutDetail;
 pub(crate) use rollout::decode_xg_rollout;
 

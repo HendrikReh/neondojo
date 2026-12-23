@@ -16,9 +16,10 @@ use uuid::Uuid;
 /// Lease that a claim, a progress update, a match checkpoint, and each
 /// heartbeat grant a running job.
 pub const LEASE: Duration = Duration::from_secs(120);
-/// Lease renewal interval of running analysis jobs unless the application
-/// state sets another one with [`AppState::with_job_heartbeat`].
-pub const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(20);
+/// Lease renewal interval of running analysis jobs.
+pub const HEARTBEAT: Duration = Duration::from_secs(20);
+// At least one renewal must fit into every lease.
+const _: () = assert!(HEARTBEAT.as_secs() * 2 <= LEASE.as_secs());
 
 /// Error of a job the user cancelled. Cancelling uses the existing `failed`
 /// state, as a database restore or an advancing match already do when they
@@ -345,7 +346,8 @@ where
 }
 
 /// Runs one queued benchmark or analysis job to completion.
-pub async fn run_one(state: &AppState) -> Result<bool> {
+#[cfg(test)]
+pub(crate) async fn run_one(state: &AppState) -> Result<bool> {
     if let Some(_access) = state
         .backup
         .try_background(crate::database_backup::BackgroundWork::Benchmark)
@@ -375,6 +377,7 @@ pub(crate) async fn release_leases_in(
 }
 
 /// Claim the oldest queued job, after recovering expired leases.
+#[cfg(test)]
 async fn claim(state: &AppState) -> Result<Option<Claimed>> {
     claim_keeping(state, Vec::new()).await
 }
@@ -444,7 +447,7 @@ async fn execute_with_heartbeat(
         job.id,
         token,
         execution,
-        state.job_heartbeat,
+        HEARTBEAT,
     ));
     // Dropping the work on cancellation terminates its engine processes. A
     // job stopped before it registered never starts its work.

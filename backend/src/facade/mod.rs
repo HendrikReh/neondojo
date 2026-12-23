@@ -15,7 +15,7 @@ mod settings;
 mod study;
 
 use crate::{
-    api::{self, AppState, Health, JobStatusBatch, VersionInfo},
+    api::{self, AppState, Health, VersionInfo},
     domain_error::DomainError,
     match_assessment::AssessmentUpdate,
     model::{Job, JobEvent},
@@ -81,13 +81,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             api::cancel_job_by_id(&self.state, id).await
-        })
-    }
-
-    pub fn job_status_batch(&self, ids: Vec<Uuid>) -> FacadeFuture<'_, JobStatusBatch> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            api::get_job_status_batch(&self.state, ids).await
         })
     }
 
@@ -170,7 +163,6 @@ mod tests {
             facade.list_players(PlayerQuery::default()).await.err(),
             facade.list_virtual_profiles().await.err(),
             facade.list_benchmarks().await.err(),
-            facade.benchmark_status().await.err(),
             facade.list_engine_matches(None).await.err(),
             facade.backup_target_counts().await.err(),
             // Analysis facade
@@ -207,7 +199,6 @@ mod tests {
                 .await
                 .err(),
             // Play facade
-            facade.list_play_sessions().await.err(),
             facade.get_play_session(id).await.err(),
             // Positions facade
             facade
@@ -230,13 +221,12 @@ mod tests {
                 .await
                 .err(),
             facade.list_decks().await.err(),
-            facade.search_cards(None, CardQuery::default()).await.err(),
+            facade.card_window(CardQuery::default(), None).await.err(),
             facade.anki_sync_overview().await.err(),
             facade
                 .get_anki_card_face_parts(id, crate::learning::Side::Front)
                 .await
                 .err(),
-            facade.get_anki_card_face_html(id, "front").await.err(),
             facade.get_anki_media_blob("pkg", "img.png").await.err(),
         ] {
             let err = result.expect("call must be rejected during restore");
@@ -328,14 +318,6 @@ mod tests {
                 .kind,
             ErrorKind::NotFound
         );
-        assert_eq!(
-            facade
-                .get_anki_card_face_html(Uuid::new_v4(), "sideways")
-                .await
-                .unwrap_err()
-                .kind,
-            ErrorKind::UnprocessableEntity
-        );
     }
 
     #[tokio::test]
@@ -350,11 +332,6 @@ mod tests {
 
         let turns = facade.checker_turns(&board, 0, [3, 1]).unwrap();
         assert!(!turns.is_empty());
-
-        let match_id = crate::backgammon::ids::match_id(7, [0, 0], 1, -1, false, false, 0, [0, 0]);
-        let cube = facade.get_cube_context(&match_id, 0).unwrap();
-        assert_eq!(cube.match_length, 7);
-        assert_eq!(cube.cube_value, 1);
     }
 
     #[tokio::test]
@@ -403,7 +380,6 @@ mod tests {
             engine: None,
             cubeful: None,
         }));
-        assert_send(&facade.list_play_sessions());
         assert_send(&facade.list_players(PlayerQuery::default()));
         assert_send(&facade.search_saved_positions(
             PositionFilterDefinition::default(),
@@ -413,9 +389,7 @@ mod tests {
         ));
         assert_send(&facade.get_configuration());
         assert_send(&facade.study_overview());
-        assert_send(&facade.anki_connect_status());
         assert_send(&facade.get_anki_card_face_parts(id, crate::learning::Side::Front));
-        assert_send(&facade.get_anki_card_face_html(id, "front"));
         assert_send(&facade.get_anki_media_blob("pkg", "img.png"));
         assert_send(&facade.list_benchmarks());
         assert_send(&facade.restore_backup_path(path, false));

@@ -227,11 +227,6 @@ impl DifficultyPolicy {
         self.difficulty
     }
 
-    /// Restart the random stream.
-    pub fn reseed(&mut self, seed: u64) {
-        self.rng = PythonRandom::new(seed);
-    }
-
     /// The post-move board the opponent plays, mover's perspective
     /// (`select_checker_move`). A forced play draws nothing from the stream.
     pub fn select_checker_move(

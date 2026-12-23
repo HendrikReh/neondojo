@@ -39,13 +39,6 @@ pub(crate) async fn load_game_decisions(
     sqlite::game_decisions(state, id, game_no).await
 }
 
-pub(crate) async fn load_move(
-    state: &AppState,
-    id: Uuid,
-) -> Result<StoredMove, crate::domain_error::DomainError> {
-    sqlite::load_move(state, id).await
-}
-
 /// Optional compact-history indicators. Keyed by the exact occurrence.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct HistoryMarks {

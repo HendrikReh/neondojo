@@ -3,8 +3,7 @@
 use super::{BackendFacade, FacadeFuture};
 use crate::{
     configuration::{
-        self, ConfigurationAvailability, ConfigurationProfile, ConfigurationState,
-        RestoreConfiguration, UpdateConfiguration,
+        self, ConfigurationProfile, ConfigurationState, RestoreConfiguration, UpdateConfiguration,
     },
     opening_book::{self, BookConfigWrite, BookSettings, BookStatus, xg_book::XgBookStatus},
     profiles::{
@@ -41,13 +40,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             Ok(configuration::store::restore(&self.state, input).await?)
-        })
-    }
-
-    pub fn configuration_availability(&self) -> FacadeFuture<'_, ConfigurationAvailability> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            Ok(configuration::availability(&self.state).await?)
         })
     }
 
@@ -187,21 +179,7 @@ impl BackendFacade {
         Box::pin(async move { opening_book::check_book_path(path).await })
     }
 
-    pub fn install_opening_book(&self, path: String) -> FacadeFuture<'_, BookStatus> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            opening_book::install_book_path(&self.state, path).await
-        })
-    }
-
     pub fn check_xg_opening_book(&self, path: String) -> FacadeFuture<'_, XgBookStatus> {
         Box::pin(async move { opening_book::check_xg_book_path(&self.state, path).await })
-    }
-
-    pub fn install_xg_opening_book(&self, path: String) -> FacadeFuture<'_, XgBookStatus> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            opening_book::install_xg_book_path(&self.state, path).await
-        })
     }
 }

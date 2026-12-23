@@ -1054,10 +1054,12 @@ impl AnkiCardFaceView {
         }
     }
 
+    #[cfg(test)]
     pub fn request(&self) -> Option<&AnkiCardFaceRequest> {
         self.request.as_ref()
     }
 
+    #[cfg(test)]
     pub fn is_visible(&self) -> bool {
         self.visible
     }

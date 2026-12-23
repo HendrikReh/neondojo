@@ -1,6 +1,7 @@
 use super::*;
 use gpui_kit::{BorrowAppContext, Role, TestAppContext, WindowOptions, test::TestWindowExt};
 use neondojo::configuration::{ConfigurationBookProvider, ConfigurationEngine, ConfigurationScope};
+use neondojo_i18n::Locale;
 
 #[test]
 fn every_sound_pair_has_a_localized_name_and_description() {
@@ -1415,7 +1416,7 @@ async fn apply_keeps_saved_steps_and_never_reports_its_own_profile_save_as_a_con
         applied_events.borrow()[0].play_defaults.revision,
         start_revision + 1
     );
-    assert_eq!(applied_events.borrow()[0].locale, Locale::De);
+    assert_eq!(cx.read(current_locale), Locale::De);
 
     // 2. Retrying with a valid path and another profile edit saves both.
     edit(cx, &|draft| {

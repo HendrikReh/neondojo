@@ -22,7 +22,6 @@ use crate::ui::engine_choices::{
 };
 use crate::ui::icons::ActionIconName;
 use crate::ui::match_length::match_length_radios;
-pub use crate::ui::play_mode::PLAY_MODES;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::dialogs::{PlayArgCallback, PlayVoidCallback};
 use gpui_kit::{

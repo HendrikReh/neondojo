@@ -294,15 +294,6 @@ pub fn render_position_prompt(req: &PositionExplainRequest) -> Result<RenderedPo
     })
 }
 
-/// Render and execute a single-position checkerplay explanation via [`AssessmentProvider`].
-pub async fn explain_position(
-    provider: &AssessmentProvider,
-    req: &PositionExplainRequest,
-    max_tokens: Option<u32>,
-) -> Result<PositionExplainOutput> {
-    explain_position_with_repair(provider, req, max_tokens, 0).await
-}
-
 /// Render and execute a single-position checkerplay explanation with an optional
 /// deterministic local verify -> self-repair loop (`max_repairs` bounded to 0..=2).
 /// Returns the draft with the fewest violations.

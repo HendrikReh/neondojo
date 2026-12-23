@@ -261,7 +261,6 @@ fn compare_optional_f64(
 #[derive(Debug, Clone)]
 pub struct BenchmarkComparisonRow {
     pub run: BenchmarkRun,
-    pub count: usize,
     pub median: f64,
     pub minimum: f64,
     pub maximum: f64,
@@ -329,7 +328,6 @@ pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRo
         times.sort_by(f64::total_cmp);
         out.push(BenchmarkComparisonRow {
             run: sample[0].clone(),
-            count: 3,
             minimum: times[0],
             median: times[1],
             maximum: times[2],
@@ -2068,7 +2066,6 @@ mod tests {
         ];
         let cmp = benchmark_comparisons(&four);
         assert_eq!(cmp.len(), 1);
-        assert_eq!(cmp[0].count, 3);
         assert!((cmp[0].minimum - 12.0).abs() < 1e-9);
         assert!((cmp[0].median - 15.0).abs() < 1e-9);
         assert!((cmp[0].maximum - 18.0).abs() < 1e-9);

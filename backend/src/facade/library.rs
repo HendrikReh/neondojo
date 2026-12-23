@@ -5,13 +5,11 @@ use crate::{
     api,
     databases::{
         self, ActionResponse, Database, DatabaseMatch, DatabaseWrite, ExportFormat, ExportRequest,
-        LibraryAction, LibraryPage, LibraryQuery, MatchEdit, MatchEditTarget, MetadataWrite,
+        LibraryAction, LibraryPage, LibraryQuery, MatchEdit, MatchEditTarget,
     },
     duplicate_matches::{self, DuplicateMatchPage, DuplicateMatchQuery},
     model::{ImportResponse, MatchSummary},
-    position_browser::{
-        self, CreateLibraryFilter, LibraryFilterDefinition, SavedLibraryFilter, UpdateLibraryFilter,
-    },
+    position_browser::{self, CreateLibraryFilter, LibraryFilterDefinition, SavedLibraryFilter},
 };
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -79,16 +77,6 @@ impl BackendFacade {
         })
     }
 
-    /// Analyzable matches in `database_id` (or all library databases when `None`)
-    /// without a queued, running, or completed whole-match analysis for the
-    /// current source revision and without reviewable imported analysis.
-    pub fn unanalyzed_match_ids(&self, database_id: Option<Uuid>) -> FacadeFuture<'_, Vec<Uuid>> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            databases::unanalyzed_match_ids_in(&self.state, database_id).await
-        })
-    }
-
     /// All eligible distinct match IDs in the applied search, across every page.
     pub fn library_insights(
         &self,
@@ -124,10 +112,13 @@ impl BackendFacade {
         })
     }
 
+    /// The app replaces smart collections instead of editing them. The shared
+    /// saved-filter tests still check the rules for this kind.
+    #[cfg(test)]
     pub fn update_library_filter(
         &self,
         id: Uuid,
-        input: UpdateLibraryFilter,
+        input: position_browser::UpdateLibraryFilter,
     ) -> FacadeFuture<'_, SavedLibraryFilter> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
@@ -185,17 +176,6 @@ impl BackendFacade {
         })
     }
 
-    pub fn update_match_metadata(
-        &self,
-        id: Uuid,
-        input: MetadataWrite,
-    ) -> FacadeFuture<'_, DatabaseMatch> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            databases::update_metadata_service(&self.state, id, input).await
-        })
-    }
-
     pub fn get_match_edit_rows(&self, ids: Vec<Uuid>) -> FacadeFuture<'_, Vec<DatabaseMatch>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
@@ -231,38 +211,6 @@ impl BackendFacade {
             match_ids,
             database_id,
             target_database_id: None,
-            add_tags: Vec::new(),
-            remove_tags: Vec::new(),
-        })
-    }
-
-    pub fn move_matches(
-        &self,
-        match_ids: Vec<Uuid>,
-        database_id: Option<Uuid>,
-        target_database_id: Uuid,
-    ) -> FacadeFuture<'_, ActionResponse> {
-        self.apply_library_action(LibraryAction {
-            action: "move".into(),
-            match_ids,
-            database_id,
-            target_database_id: Some(target_database_id),
-            add_tags: Vec::new(),
-            remove_tags: Vec::new(),
-        })
-    }
-
-    pub fn copy_matches(
-        &self,
-        match_ids: Vec<Uuid>,
-        database_id: Option<Uuid>,
-        target_database_id: Uuid,
-    ) -> FacadeFuture<'_, ActionResponse> {
-        self.apply_library_action(LibraryAction {
-            action: "copy".into(),
-            match_ids,
-            database_id,
-            target_database_id: Some(target_database_id),
             add_tags: Vec::new(),
             remove_tags: Vec::new(),
         })

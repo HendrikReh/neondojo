@@ -213,7 +213,6 @@ async fn a_library_fences_benchmark_workers_by_their_lease() {
         .await
         .unwrap();
     assert_eq!(running().await, (true, Some("test".into()), true));
-    assert!(crate::benchmarks::read_status(state).await.unwrap().active);
     assert!(crate::benchmarks::list_history(state).await.unwrap().active);
     library.close().await;
 }

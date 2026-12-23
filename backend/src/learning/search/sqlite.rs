@@ -6,7 +6,7 @@
 //! converts them with `unhex`. Text sorts compare by code point; PostgreSQL
 //! uses its database collation.
 
-use super::{CardQuery, CardReviewState, CardRows, CardTableSort, PageRows};
+use super::{CardQuery, CardReviewState, CardTableSort, PageRows};
 use crate::domain_error::{DomainError, DomainResult};
 use crate::{
     learning::{
@@ -67,13 +67,8 @@ pub(in crate::learning) const NOTE_SCOPE: &str = concat!(
 );
 
 /// Build card filters using `now` for due-time comparisons.
-pub(in crate::learning) fn filters(
-    sql: &mut Sql,
-    q: &CardQuery,
-    deck: Option<Uuid>,
-    now: DateTime<Utc>,
-) {
-    if let Some(id) = deck {
+pub(in crate::learning) fn filters(sql: &mut Sql, q: &CardQuery, now: DateTime<Utc>) {
+    if let Some(id) = q.deck_id {
         let id = sql.bind(uuid(id));
         sql.push(&format!(
             " JOIN deck_cards chosen ON chosen.card_id = c.id WHERE chosen.deck_id = {id}"
@@ -250,22 +245,25 @@ fn sort_key(sort: CardTableSort) -> String {
     }
 }
 
-fn page_queries(
+fn count_query(q: &CardQuery, now: DateTime<Utc>) -> Sql {
+    let mut sql = Sql::default();
+    sql.push("SELECT count(*) FROM learning_cards c");
+    filters(&mut sql, q, now);
+    sql
+}
+
+fn page_query(
     q: &CardQuery,
-    deck: Option<Uuid>,
     now: DateTime<Utc>,
     limit: i64,
     offset: Option<i64>,
     sort: Option<(CardTableSort, bool)>,
-) -> (Sql, Sql) {
-    let mut count = Sql::default();
-    count.push("SELECT count(*) FROM learning_cards c");
-    filters(&mut count, q, deck, now);
+) -> Sql {
     let mut sql = Sql::default();
     sql.push(&format!("SELECT {CARD} FROM learning_cards c"));
-    filters(&mut sql, q, deck, now);
+    filters(&mut sql, q, now);
     // With a selected deck its membership index supplies both the cursor and order.
-    let id_key = if deck.is_some() {
+    let id_key = if q.deck_id.is_some() {
         "chosen.card_id"
     } else {
         "c.id"
@@ -289,7 +287,7 @@ fn page_queries(
         let offset = sql.bind(offset);
         sql.push(&format!(" OFFSET {offset}"));
     }
-    (count, sql)
+    sql
 }
 
 fn study_holds(
@@ -316,33 +314,23 @@ fn study_holds(
 pub(super) async fn page(
     library: &Store,
     q: CardQuery,
-    deck: Option<Uuid>,
     limit: i64,
     offset: Option<i64>,
     sort: Option<(CardTableSort, bool)>,
-    exact: bool,
 ) -> DomainResult<PageRows> {
     library
         .read(move |db| {
-            if let Some(id) = deck {
+            if let Some(id) = q.deck_id {
                 require_deck(db, id)?;
             }
             let now = Utc::now();
-            let (count, sql) = page_queries(&q, deck, now, limit, offset, sort);
+            let sql = page_query(&q, now, limit, offset, sort);
             let mut rows = db
                 .prepare(&sql.text)?
                 .query_map(rusqlite::params_from_iter(&sql.params), card_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            // A window needs just a lower bound. Keep the existing API's exact snapshot count.
-            let total = if exact {
-                db.query_row(
-                    &count.text,
-                    rusqlite::params_from_iter(&count.params),
-                    |r| r.get(0),
-                )?
-            } else {
-                offset.unwrap_or_default() + rows.len() as i64
-            };
+            // A window needs just a lower bound.
+            let total = offset.unwrap_or_default() + rows.len() as i64;
             let more = PageRows::cut(&mut rows, limit);
             let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
             let (memberships, notes) = if ids.is_empty() {
@@ -396,9 +384,7 @@ pub(super) async fn count(library: &Store, query: CardQuery) -> DomainResult<i64
             if let Some(deck) = query.deck_id {
                 require_deck(db, deck)?;
             }
-            let mut sql = Sql::default();
-            sql.push("SELECT count(*) FROM learning_cards c");
-            filters(&mut sql, &query, query.deck_id, Utc::now());
+            let sql = count_query(&query, Utc::now());
             Ok(
                 db.query_row(&sql.text, rusqlite::params_from_iter(&sql.params), |r| {
                     r.get(0)
@@ -454,33 +440,6 @@ fn notes(db: &Connection, id: Uuid) -> DomainResult<Vec<(Vec<String>, String)>> 
         }
     }
     Ok(live)
-}
-
-pub(super) async fn card(library: &Store, id: Uuid) -> DomainResult<Option<CardRows>> {
-    library
-        .read(move |db| {
-            let Some(row) = read_card(db, id)? else {
-                return Ok(None);
-            };
-            let decks = db
-                .prepare(
-                    "SELECT d.id, d.name FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
-                     WHERE dc.card_id = ?1 ORDER BY nd_lower(d.name), d.id",
-                )?
-                .query_map([Id(id)], |row| Ok((row.get::<_, Id>(0)?.0, row.get(1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let notes = notes(db, id)?;
-            let hold = study_holds(db, &[id], Utc::now())?
-                .pop()
-                .map(|(_, hold)| hold);
-            Ok(Some(CardRows {
-                row,
-                decks,
-                notes,
-                hold,
-            }))
-        })
-        .await
 }
 
 pub(in crate::learning) fn answer(db: &Connection, row: &CardRow) -> DomainResult<CardAnswer> {

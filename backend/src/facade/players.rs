@@ -2,9 +2,8 @@
 
 use super::{BackendFacade, FacadeFuture};
 use crate::player_directory::{
-    self, MyPlayerProfile, PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite,
-    PlayerPage, PlayerProfileWrite, PlayerQuery, VirtualPlayerDetails, VirtualPlayerList,
-    VirtualPlayerMember,
+    self, MyPlayerProfile, PlayerAliasWrite, PlayerDetails, PlayerPage, PlayerProfileWrite,
+    PlayerQuery, VirtualPlayerDetails, VirtualPlayerList, VirtualPlayerMember,
 };
 use crate::player_insights::{
     self, InsightFocus, PlayerInsights, PlayerStats, PlayerStatsQuery, luck::LuckProgress,
@@ -96,18 +95,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, PlayerDetails> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            let input = PlayerMerge {
-                source_id: preview.source.profile.id,
-                version: preview.target.profile.version,
-                source_version: preview.source.profile.version,
-            };
-            player_directory::sqlite::merge(
-                self.state.library(),
-                preview.target.profile.id,
-                input,
-                Some(preview),
-            )
-            .await
+            player_directory::sqlite::merge(self.state.library(), preview).await
         })
     }
 
@@ -115,17 +103,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             player_directory::get_player_details_service(&self.state, id).await
-        })
-    }
-
-    pub fn update_player(
-        &self,
-        id: Uuid,
-        input: PlayerNameWrite,
-    ) -> FacadeFuture<'_, PlayerDetails> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            player_directory::update_player_service(&self.state, id, input).await
         })
     }
 
@@ -137,13 +114,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             player_directory::update_player_profile_service(&self.state, id, input).await
-        })
-    }
-
-    pub fn merge_players(&self, id: Uuid, input: PlayerMerge) -> FacadeFuture<'_, PlayerDetails> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            player_directory::merge_players_service(&self.state, id, input).await
         })
     }
 

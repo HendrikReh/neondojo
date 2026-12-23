@@ -349,32 +349,6 @@ async fn unsupported_money_rules_never_match_bgdb_no_beaver_data() {
 }
 
 #[tokio::test]
-async fn installs_valid_book_atomically_and_rejects_invalid_source() {
-    let (_source, config) = book(true);
-    let dest = tempfile::tempdir().unwrap();
-    let destination = BookConfig {
-        version: 0,
-        xg_path: xg_book::default_path(),
-        provider: "automatic".into(),
-        path: dest
-            .path()
-            .join("book.sqlite")
-            .to_string_lossy()
-            .into_owned(),
-    };
-    let installed = install_from_path(&destination, &config.path).await.unwrap();
-    assert!(installed.available);
-    let invalid = dest.path().join("invalid");
-    std::fs::write(&invalid, b"not sqlite").unwrap();
-    assert!(
-        install_from_path(&destination, invalid.to_str().unwrap())
-            .await
-            .is_err()
-    );
-    assert!(status(&destination).await.available);
-}
-
-#[tokio::test]
 #[ignore = "requires installed official BackgammonDB SQLite"]
 async fn released_full_book_serves_real_scores_both_movers_and_cube() {
     let config = BookConfig {

@@ -268,11 +268,6 @@ impl RollCounts {
         self.counts.iter().sum()
     }
 
-    pub fn average_pips(&self) -> Option<f64> {
-        let rolls = self.rolls();
-        (rolls > 0).then(|| self.pips as f64 / rolls as f64)
-    }
-
     pub(crate) fn add(&mut self, die1: i32, die2: i32) {
         if let Some(index) = roll_index(die1, die2) {
             self.counts[index] += 1;
@@ -354,13 +349,6 @@ pub struct SkillVsLuckPoint {
     pub opponent_rate: f64,
     /// Player's net luck (`own - opponent`) for this match.
     pub net_luck: f64,
-}
-
-impl SkillVsLuckPoint {
-    /// Positive when the player had a lower (better) rate than the opponent.
-    pub fn skill_advantage(&self) -> f64 {
-        self.opponent_rate - self.own_rate
-    }
 }
 
 /// Summary of matches that have both analysed rates and calculated luck.
@@ -877,8 +865,8 @@ mod tests {
                 counts.add(die1, die2);
             }
         }
-        assert_eq!(counts.rolls(), 36);
-        assert!((counts.average_pips().unwrap() - 49.0 / 6.0).abs() < 1e-12);
+        // 294 / 36 = 49 / 6.
+        assert_eq!((counts.pips, counts.rolls()), (294, 36));
     }
 
     #[test]

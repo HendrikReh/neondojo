@@ -188,6 +188,7 @@ fn scores(line: &str) -> Result<([&str; 2], [i32; 2])> {
 
 /// Convert a complete transcript, rejecting any unplayable cell. The public
 /// library importer additionally recovers valid prefixes and returns warnings.
+/// Only tests call this; the corpus test in `tests/native` needs it public.
 pub fn normalize_mat(bytes: &[u8]) -> Result<String> {
     Ok(convert(bytes, false)?.sgf)
 }

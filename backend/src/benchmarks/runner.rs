@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 use crate::worker_lease::{self, Owner};
 
-pub async fn run_one(state: &AppState) -> Result<bool> {
+#[cfg(test)]
+pub(crate) async fn run_one(state: &AppState) -> Result<bool> {
     run_with_token(state, Uuid::new_v4()).await
 }
 

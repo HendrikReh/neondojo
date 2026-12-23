@@ -2,43 +2,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobKind {
-    Analysis,
-    Dice,
-    Match,
-    Rollout,
-}
-impl JobKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Analysis => "analysis",
-            Self::Dice => "dice",
-            Self::Match => "match",
-            Self::Rollout => "rollout",
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobStatus {
-    Queued,
-    Running,
-    Completed,
-    Failed,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum JobResult {
-    Analysis(crate::engine::Analysis),
-    Dice(crate::engine::Distribution),
-    Match(Box<MatchAnalysisSummary>),
-    Rollout(Box<crate::position_rollouts::LocalRolloutResult>),
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchSummary {
     pub id: Uuid,
@@ -156,17 +119,6 @@ pub struct JobEvent {
     pub created_at: DateTime<Utc>,
 }
 
-/// The payload of a job event.
-#[derive(Debug, Serialize)]
-pub struct JobProgress {
-    pub status: JobStatus,
-    pub progress: i32,
-    pub error: Option<String>,
-    pub attempt: Option<i32>,
-    pub total_games: Option<i32>,
-    pub completed_games: Option<i32>,
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ImportResponse {
     pub r#match: MatchSummary,
@@ -231,12 +183,6 @@ impl ImportWarning {
             recorded_score: None,
         }
     }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MatchPage {
-    pub items: Vec<MatchSummary>,
-    pub next_cursor: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

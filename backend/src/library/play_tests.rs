@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     api::AppState,
+    domain_error::DomainError,
     facade::BackendFacade,
     play::{
         BOT_DATABASE_ID, PlayAction, PlayActionRequest, PlayMode, PlayModeRequest, PlayReview,
@@ -551,11 +552,10 @@ async fn bot_match(facade: &BackendFacade, t: &mut Transcript) {
         facade.resume_play_session(BOT, version).await,
     )
     .ok();
-    t.step("pause", facade.pause_play_session(BOT, version).await)
-        .unwrap();
+    t.step("pause", pause(facade, BOT, version).await).unwrap();
     t.step(
         "pause a paused match",
-        facade.pause_play_session(BOT, version + 1).await,
+        pause(facade, BOT, version + 1).await,
     )
     .ok();
     tables(state, t, "while paused").await;
@@ -568,11 +568,8 @@ async fn bot_match(facade: &BackendFacade, t: &mut Transcript) {
     detach(state, BOT).await;
     t.step("detached", facade.get_play_session(BOT).await)
         .unwrap();
-    t.step(
-        "pause detached",
-        facade.pause_play_session(BOT, version + 2).await,
-    )
-    .unwrap();
+    t.step("pause detached", pause(facade, BOT, version + 2).await)
+        .unwrap();
     tables(state, t, "archived on pause").await;
     detach(state, BOT).await;
     t.step(
@@ -623,11 +620,8 @@ async fn human_match(facade: &BackendFacade, t: &mut Transcript) -> Option<PlayR
     )
     .unwrap();
     let version = current(facade, HUMAN).await.version;
-    t.step(
-        "pause human",
-        facade.pause_play_session(HUMAN, version).await,
-    )
-    .unwrap();
+    t.step("pause human", pause(facade, HUMAN, version).await)
+        .unwrap();
     tables(state, t, "while the human match is paused").await;
     t.step(
         "resume human",
@@ -645,7 +639,7 @@ async fn human_match(facade: &BackendFacade, t: &mut Transcript) -> Option<PlayR
         .unwrap();
     t.step(
         "pause a finished match",
-        facade.pause_play_session(HUMAN, version + 3).await,
+        pause(facade, HUMAN, version + 3).await,
     )
     .ok();
     t.step(
@@ -736,7 +730,7 @@ async fn money_session(facade: &BackendFacade, t: &mut Transcript, review: Optio
     }
 
     // Copies in every destination block the resume.
-    t.step("pause money", facade.pause_play_session(MONEY, 6).await)
+    t.step("pause money", pause(facade, MONEY, 6).await)
         .unwrap();
     copy(
         state,
@@ -766,11 +760,8 @@ async fn money_session(facade: &BackendFacade, t: &mut Transcript, review: Optio
         )
     };
     exec(state, to_unsorted(lib)).await;
-    t.step(
-        "pause money from unsorted",
-        facade.pause_play_session(MONEY, 8).await,
-    )
-    .unwrap();
+    t.step("pause money from unsorted", pause(facade, MONEY, 8).await)
+        .unwrap();
     copy(state, MONEY, None, "copy in unsorted.sgf").await;
     t.step(
         "resume from unsorted into bot matches",
@@ -816,11 +807,15 @@ async fn measuring_benchmark(facade: &BackendFacade, t: &mut Transcript) {
     .await;
 }
 
+async fn pause(facade: &BackendFacade, id: Uuid, version: i64) -> Result<PlaySession, DomainError> {
+    let request = serde_json::from_value(json!({"action": "pause", "version": version})).unwrap();
+    facade.act_in_play_session(id, request).await
+}
+
 async fn scenario(facade: &BackendFacade, t: &mut Transcript) {
     bot_match(facade, t).await;
     let review = human_match(facade, t).await;
     money_session(facade, t, review).await;
-    t.step("list", facade.list_play_sessions().await).unwrap();
     for id in [BOT, HUMAN, MONEY] {
         t.step(&format!("sgf of {id}"), facade.play_session_sgf(id).await)
             .unwrap();
@@ -889,7 +884,7 @@ async fn play(
         request["version"] = json!(session.version);
         let label = format!("{name} {step}: {}", action["action"]);
         let answer = match action["action"].as_str().unwrap() {
-            "pause" => facade.pause_play_session(session.id, session.version).await,
+            "pause" => pause(facade, session.id, session.version).await,
             "resume" => {
                 facade
                     .resume_play_session(session.id, session.version)
@@ -997,7 +992,6 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
         ],
     )
     .await;
-    t.step("list", facade.list_play_sessions().await).unwrap();
     revisions(state, t, Some("revisions after play"), &mut seen).await;
     scrubbed_tables(state, t, "after the bot match").await;
 

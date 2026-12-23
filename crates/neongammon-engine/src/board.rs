@@ -17,19 +17,6 @@ pub const STARTING_BOARD: Board = [
     0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0,
 ];
 
-/// Game outcome from the player's perspective: positive wins, negative losses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(i32)]
-pub enum GameResult {
-    NotOver = 0,
-    WinSingle = 1,
-    WinGammon = 2,
-    WinBackgammon = 3,
-    LossSingle = -1,
-    LossGammon = -2,
-    LossBackgammon = -3,
-}
-
 /// The same position from the opponent's perspective.
 pub fn flip(b: &Board) -> Board {
     let mut f = [0; 26];
@@ -39,53 +26,6 @@ pub fn flip(b: &Board) -> Board {
         f[i] = -b[25 - i];
     }
     f
-}
-
-/// Whether one side has borne off all checkers, and by how much.
-pub fn check_game_over(b: &Board) -> GameResult {
-    let mut sum1 = b[25];
-    let mut sum2 = b[0];
-    for &n in &b[1..=24] {
-        if n > 0 {
-            sum1 += n;
-        }
-        if n < 0 {
-            sum2 -= n;
-        }
-    }
-    if sum1 == 0 && sum2 > 0 {
-        if sum2 < 15 {
-            return GameResult::WinSingle;
-        }
-        let mut home = b[0];
-        for &n in &b[1..=6] {
-            if n < 0 {
-                home -= n;
-            }
-        }
-        return if home > 0 {
-            GameResult::WinBackgammon
-        } else {
-            GameResult::WinGammon
-        };
-    }
-    if sum2 == 0 && sum1 > 0 {
-        if sum1 < 15 {
-            return GameResult::LossSingle;
-        }
-        let mut home = b[25];
-        for &n in &b[19..=24] {
-            if n > 0 {
-                home += n;
-            }
-        }
-        return if home > 0 {
-            GameResult::LossBackgammon
-        } else {
-            GameResult::LossGammon
-        };
-    }
-    GameResult::NotOver
 }
 
 /// No contact: every player checker has passed every opponent checker.
@@ -169,21 +109,6 @@ mod tests {
         assert_eq!(flip(&STARTING_BOARD), STARTING_BOARD);
         assert_eq!(pip_counts(&STARTING_BOARD), (167, 167));
         assert!(!is_race(&STARTING_BOARD));
-        assert_eq!(check_game_over(&STARTING_BOARD), GameResult::NotOver);
-    }
-
-    #[test]
-    fn terminal_results() {
-        let mut b = [0; 26];
-        b[1] = -15;
-        assert_eq!(check_game_over(&b), GameResult::WinBackgammon);
-        b[1] = 0;
-        b[7] = -15;
-        assert_eq!(check_game_over(&b), GameResult::WinGammon);
-        b[7] = -14;
-        assert_eq!(check_game_over(&b), GameResult::WinSingle);
-        let flipped = flip(&b);
-        assert_eq!(check_game_over(&flipped), GameResult::LossSingle);
     }
 
     #[test]
