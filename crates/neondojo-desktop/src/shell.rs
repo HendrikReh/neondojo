@@ -1026,6 +1026,7 @@ impl AppShell {
         self.sync_header_chrome(cx);
         let shell_complete = cx.entity();
         let shell_quit = cx.entity();
+        let shell_about = cx.entity();
         let view = open_startup_profile_dialog(
             window,
             cx,
@@ -1040,6 +1041,9 @@ impl AppShell {
                 shell_quit.update(cx, |shell, cx| {
                     shell.quit_from_startup_picker(window, cx);
                 });
+            }),
+            Rc::new(move |window, cx| {
+                shell_about.update(cx, |shell, cx| shell.open_about_modal(window, cx));
             }),
         );
         self.active_startup_profile_picker = Some(view);
@@ -2439,8 +2443,10 @@ impl AppShell {
         install_app_menus(cx, &state);
     }
 
+    /// Opens About. It needs no profile, so it also opens over the startup
+    /// profile picker, but not before the picker is there.
     fn open_about_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.awaiting_startup_profile {
+        if self.awaiting_startup_profile && self.active_startup_profile_picker.is_none() {
             return;
         }
         open_about_modal_dialog(cx.weak_entity(), &self.version, true, window, cx);

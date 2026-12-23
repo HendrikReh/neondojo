@@ -5,7 +5,7 @@
 //! new named profile from NeonDojo's built-in defaults.
 
 use crate::i18n::{UiText, current_locale};
-use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
+use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev, OpenAbout};
 use crate::settings::profiles::confirm_profile_switch;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
@@ -111,6 +111,9 @@ pub type StartupProfileCompleteCallback =
 /// Callback invoked when the user chooses **Quit NeonDojo** from the picker.
 pub type StartupProfileQuitCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
+/// Callback invoked when the user opens **About NeonDojo** over the picker.
+pub type StartupProfileAboutCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+
 /// Mode of the startup profile picker dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickerMode {
@@ -179,6 +182,8 @@ pub struct StartupProfilePickerView {
     profiles: Vec<ConfigurationProfile>,
     selected_profile_id: Option<Uuid>,
     working: bool,
+    /// A Save or Discard question about the current profile is open.
+    confirming_switch: bool,
     working_status_key: Option<&'static str>,
     action_error: Option<SharedString>,
     name_input: Entity<InputState>,
@@ -186,6 +191,7 @@ pub struct StartupProfilePickerView {
     row_focus_handles: Vec<(Uuid, FocusHandle)>,
     needs_focus_selected: bool,
     needs_focus_name_input: bool,
+    load_error_focus: FocusHandle,
     on_complete: StartupProfileCompleteCallback,
     on_quit: StartupProfileQuitCallback,
     _task: Option<Task<()>>,
@@ -232,6 +238,7 @@ impl StartupProfilePickerView {
             profiles: Vec::new(),
             selected_profile_id: None,
             working: false,
+            confirming_switch: false,
             working_status_key: None,
             action_error: None,
             name_input,
@@ -239,6 +246,7 @@ impl StartupProfilePickerView {
             row_focus_handles: Vec::new(),
             needs_focus_selected: false,
             needs_focus_name_input: false,
+            load_error_focus: cx.focus_handle(),
             on_complete,
             on_quit,
             _task: None,
@@ -258,6 +266,13 @@ impl StartupProfilePickerView {
 
     pub fn is_working(&self) -> bool {
         self.working || matches!(self.mode, PickerMode::Loading)
+    }
+
+    /// Whether another dialog may open over the picker. Finishing a load or a
+    /// profile change moves focus or closes the topmost dialog, which has to be
+    /// the picker then.
+    fn can_open_about(&self) -> bool {
+        !self.is_working() && !self.confirming_switch
     }
 
     pub fn action_error(&self) -> Option<&str> {
@@ -304,7 +319,7 @@ impl StartupProfilePickerView {
             task,
             window,
             cx,
-            |view: &mut Self, result, _, cx| match result {
+            |view: &mut Self, result, window, cx| match result {
                 Ok((cfg, profiles)) => {
                     let preselect = cfg.active_profile.id;
                     let selected = if profiles.iter().any(|p| p.id == preselect) {
@@ -324,6 +339,7 @@ impl StartupProfilePickerView {
                     let heading = I18n::t(current_locale(cx), "profile", "startupLoadFailed");
                     let msg = format!("{heading} {}", failure.message);
                     view.mode = PickerMode::LoadFailed(msg.trim_end().to_owned().into());
+                    view.load_error_focus.focus(window, cx);
                 }
             },
         ));
@@ -455,11 +471,16 @@ impl StartupProfilePickerView {
         let switching_from_modified = selected_id != cfg.active_profile.id && cfg.dirty;
         if switching_from_modified {
             let choice = confirm_profile_switch(&target.name, window, cx);
+            self.confirming_switch = true;
+            cx.notify();
             self._task = Some(cx.spawn_in(window, async move |this, cx| {
-                let Some(source_action) = choice.await else {
-                    return;
-                };
+                let choice = choice.await;
                 let _ = this.update_in(cx, |view, window, cx| {
+                    view.confirming_switch = false;
+                    cx.notify();
+                    let Some(source_action) = choice else {
+                        return;
+                    };
                     view.run_activate(selected_id, target.revision, source_action, window, cx);
                 });
             }));
@@ -550,11 +571,16 @@ impl StartupProfilePickerView {
 
         if cfg.dirty {
             let choice = confirm_profile_switch(&name, window, cx);
+            self.confirming_switch = true;
+            cx.notify();
             self._task = Some(cx.spawn_in(window, async move |this, cx| {
-                let Some(source_action) = choice.await else {
-                    return;
-                };
+                let choice = choice.await;
                 let _ = this.update_in(cx, |view, window, cx| {
+                    view.confirming_switch = false;
+                    cx.notify();
+                    let Some(source_action) = choice else {
+                        return;
+                    };
                     view.run_create_default(name, source_action, window, cx);
                 });
             }));
@@ -926,6 +952,7 @@ impl Render for StartupProfilePickerView {
             PickerMode::LoadFailed(message) => div()
                 .id("startup-profile-load-error")
                 .test_support()
+                .track_focus(&self.load_error_focus)
                 .v_flex()
                 .gap(px(12.0))
                 .child(
@@ -1088,6 +1115,26 @@ impl Render for StartupProfilePickerView {
     }
 }
 
+/// Handles **About NeonDojo** for `content` of the picker dialog.
+///
+/// The dialog is not a descendant of the shell, so the shell's own handler is
+/// off the dispatch path and macOS would disable the menu item.
+fn with_about_action(
+    content: impl IntoElement,
+    picker: &Entity<StartupProfilePickerView>,
+    on_about: &StartupProfileAboutCallback,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    let on_about = on_about.clone();
+    div()
+        .w_full()
+        .when(picker.read(cx).can_open_about(), |el| {
+            el.on_action(move |_: &OpenAbout, window, cx| on_about(window, cx))
+        })
+        .child(content)
+        .into_any_element()
+}
+
 /// Opens the mandatory startup **Choose a profile** modal dialog.
 pub fn open_startup_profile_dialog(
     window: &mut Window,
@@ -1096,6 +1143,7 @@ pub fn open_startup_profile_dialog(
     busy: ModalBusyLock,
     on_complete: StartupProfileCompleteCallback,
     on_quit: StartupProfileQuitCallback,
+    on_about: StartupProfileAboutCallback,
 ) -> Entity<StartupProfilePickerView> {
     let view = cx.new(|cx| {
         StartupProfilePickerView::new(service, busy.clone(), on_complete, on_quit, window, cx)
@@ -1105,6 +1153,7 @@ pub fn open_startup_profile_dialog(
     let view_for_confirm = view.clone();
     let view_for_body = view.clone();
     let view_for_footer = view.clone();
+    let about_for_body = on_about.clone();
 
     let config = ModalConfig::new(UiText::localized("profile", "startupTitle"))
         .size(ModalSize::Standard)
@@ -1123,10 +1172,14 @@ pub fn open_startup_profile_dialog(
         window,
         cx,
         config,
-        move |_: &mut Window, _| view_for_body.clone().into_any_element(),
+        move |_: &mut Window, cx: &mut App| {
+            with_about_action(view_for_body.clone(), &view_for_body, &about_for_body, cx)
+        },
         Some(move |_: &mut Window, cx: &mut App| {
-            let ent = view_for_footer.clone();
-            view_for_footer.read(cx).render_footer(ent, cx)
+            let footer = view_for_footer
+                .read(cx)
+                .render_footer(view_for_footer.clone(), cx);
+            with_about_action(footer, &view_for_footer, &on_about, cx)
         }),
         None,
     );
@@ -1761,6 +1814,151 @@ mod tests {
             assert!(!shell.read(cx).is_awaiting_startup_profile());
             assert_eq!(shell.read(cx).profile_summary().name, "Practice");
             assert_eq!(service.profile_names(), vec!["Practice", "Standard"]);
+        })
+        .unwrap();
+    }
+
+    /// About opens over the picker from a profile row, the name field and a
+    /// failed load, and closing it leaves the profile choice as it was.
+    #[gpui_kit::test]
+    async fn about_opens_over_picker_without_bypassing_it(cx: &mut TestAppContext) {
+        let standard_id = Uuid::new_v4();
+        let club_id = Uuid::new_v4();
+        let service = MockStartupProfileService::new(
+            vec![
+                make_profile(club_id, "Club", default_profile_configuration()),
+                make_profile(standard_id, "Standard", default_profile_configuration()),
+            ],
+            standard_id,
+            default_profile_configuration(),
+        );
+        let (window, shell) = open_shell_with_mock(cx, Locale::En, service.clone());
+        let picker = cx.read(|cx| {
+            shell
+                .read(cx)
+                .active_startup_profile_picker()
+                .expect("picker")
+                .clone()
+        });
+
+        let about_and_back = |cx: &mut TestAppContext| {
+            let focused = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    assert!(window.is_action_available(&OpenAbout, cx));
+                    window.dispatch_action(Box::new(OpenAbout), cx);
+                    window.focused(cx).expect("focus in the picker")
+                })
+                .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.find("about-modal-body").visible());
+                // About neither stacks twice nor opens a way past the picker.
+                assert!(!window.is_action_available(&OpenAbout, cx));
+                window.press("cmd-2", cx);
+                window.press("enter", cx);
+                window.render_frame(cx);
+                assert!(shell.read(cx).is_awaiting_startup_profile());
+                assert_eq!(shell.read(cx).active_view(), AppView::Home);
+
+                window.press("escape", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("about-modal-body").is_none());
+                assert!(window.has_active_dialog(cx));
+                assert!(shell.read(cx).is_awaiting_startup_profile());
+                assert_eq!(window.focused(cx), Some(focused));
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+
+        about_and_back(cx);
+
+        cx.update_window(window, |_, window, cx| {
+            picker.update(cx, |view, cx| view.enter_create_mode(window, cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
+        about_and_back(cx);
+        assert_eq!(
+            cx.read(|cx| picker.read(cx).mode().clone()),
+            PickerMode::Create
+        );
+
+        service.push_load_error(DomainError::invalid("no profiles"));
+        cx.update_window(window, |_, window, cx| {
+            picker.update(cx, |view, cx| {
+                view.cancel_create_mode(window, cx);
+                view.load_profiles(window, cx);
+            });
+            window.render_frame(cx);
+            // The pending load would take focus back from About.
+            assert!(!window.is_action_available(&OpenAbout, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(matches!(
+            cx.read(|cx| picker.read(cx).mode().clone()),
+            PickerMode::LoadFailed(_)
+        ));
+        about_and_back(cx);
+
+        // The picker still works from the keyboard after About closed.
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        about_and_back(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.press("up", cx);
+            window.render_frame(cx);
+            assert_eq!(picker.read(cx).selected_profile_id(), Some(club_id));
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+            assert!(!shell.read(cx).is_awaiting_startup_profile());
+        })
+        .unwrap();
+        assert_eq!(service.activate_calls().len(), 1);
+    }
+
+    /// The answer to the Save or Discard question closes the topmost dialog, so
+    /// About must not open while it is pending.
+    #[gpui_kit::test]
+    async fn about_is_unavailable_while_a_profile_switch_is_confirmed(cx: &mut TestAppContext) {
+        let standard_id = Uuid::new_v4();
+        let club_id = Uuid::new_v4();
+        let mut modified = default_profile_configuration();
+        modified.appearance.mode = ConfigurationMode::Dark;
+        let service = MockStartupProfileService::new(
+            vec![
+                make_profile(club_id, "Club", default_profile_configuration()),
+                make_profile(standard_id, "Standard", default_profile_configuration()),
+            ],
+            standard_id,
+            modified,
+        );
+        let (window, shell) = open_shell_with_mock(cx, Locale::En, service);
+        cx.update_window(window, |_, window, cx| {
+            window.press("up", cx);
+            window.render_frame(cx);
+            assert!(window.is_action_available(&OpenAbout, cx));
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(!window.is_action_available(&OpenAbout, cx));
+        })
+        .unwrap();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.is_action_available(&OpenAbout, cx));
+            assert!(shell.read(cx).is_awaiting_startup_profile());
         })
         .unwrap();
     }

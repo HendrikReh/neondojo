@@ -13,6 +13,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 ### Fixed
 
 - **Switching to Competition before your first decision.** A bot match that starts in Coach, Training or Tutor now counts as **Unassisted** when you switch it to **Competition** before your first move, cube decision or hint. It used to stay **Assisted · unrated** and never counted toward PR. Matches with manual dice, and matches already saved as assisted, are unchanged. [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
+- **About while choosing a profile.** **NeonDojo → About NeonDojo** opens while **Choose a profile** is showing at launch. Closing it returns to the profile choice. [Configuration profiles](docs/reference/settings.md#configuration-profiles)
 - **PureTD money reviews.** A money play outside PureTD's 3-ply shortlist is now valued with the same reply search as the best plays, so its equity loss is consistent. New reviews and practice answers can differ slightly from saved ones.
 
 ### Removed
