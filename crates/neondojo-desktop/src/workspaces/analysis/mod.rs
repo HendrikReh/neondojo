@@ -1591,6 +1591,10 @@ impl AnalysisWorkspace {
             return;
         };
         self.game_navigation = Some(GameNavigation { game_no, target });
+        // A Cube list limited to one game follows to the game that is opened.
+        if self.current_game_no != Some(game_no) && self.cube_filter.game_no.is_some() {
+            self.cube_filter.game_no = Some(game_no);
+        }
         self.current_game_no = Some(game_no);
         self.position_epoch = self.position_epoch.wrapping_add(1);
         self.position_load_task = None;
@@ -1736,6 +1740,12 @@ impl AnalysisWorkspace {
                         ws.sync_board(cx);
                     }
                 }
+                // A cube decision opened by its number loads the list itself.
+                if ws.cube_filter.game_no.is_some()
+                    && !matches!(target, Some(AnalysisTarget::ReviewDecision(_)))
+                {
+                    ws.load_cube_decisions(match_id, window, cx);
+                }
                 if ws.active_checker_position_id().is_none() {
                     ws.refresh_catalog(match_id, None, window, cx);
                     ws.persist_workspace_selection(cx);
@@ -1801,6 +1811,10 @@ impl AnalysisWorkspace {
                     self.error_positions.push(item.position_id);
                 }
                 self.assessments.insert(item.position_id, snap);
+            }
+            // A list of errors only gets its rows here, after the play was selected.
+            if self.move_filter != MoveHistoryFilter::All {
+                self.scroll_to_selected_move();
             }
         } else {
             self.assessment_status = AssessmentStatus::Unavailable;
@@ -1904,6 +1918,26 @@ impl AnalysisWorkspace {
         );
     }
 
+    /// Brings the selected row into view in the move list. A skipped double has no row
+    /// of its own, so the list shows the play it belongs to.
+    fn scroll_to_selected_move(&self) {
+        let rows = self.interleaved_rows();
+        let row_of = |target: Option<&ActiveBoardTarget>| {
+            rows.iter().position(|row| row.is_selected(target))
+        };
+        let row = row_of(self.active_target.as_ref()).or_else(|| match &self.active_target {
+            Some(ActiveBoardTarget::Cube { review_id, .. }) => {
+                let position_id = self.linked_checker_position(review_id)?;
+                row_of(Some(&ActiveBoardTarget::Checker { position_id }))
+            }
+            _ => None,
+        });
+        if let Some(row) = row {
+            self.move_scroll
+                .scroll_to_item(row, gpui_kit::ScrollStrategy::Nearest);
+        }
+    }
+
     fn set_board_target(
         &mut self,
         target: Option<ActiveBoardTarget>,
@@ -1916,6 +1950,7 @@ impl AnalysisWorkspace {
             self.history_cube_review.clear();
         }
         self.active_target = target;
+        self.scroll_to_selected_move();
         if previous_position != self.active_checker_position_id() {
             // The selection belongs to the match. Only entries and the cursor are position-scoped.
             self.catalog_items.clear();
@@ -3763,9 +3798,6 @@ impl AnalysisWorkspace {
             None => 0,
         };
 
-        self.move_scroll
-            .scroll_to_item(next_idx, gpui_kit::ScrollStrategy::Nearest);
-
         if let Some(target) = rows[next_idx].board_target() {
             self.select_history_target(target, window, cx);
         }
@@ -3808,14 +3840,6 @@ impl AnalysisWorkspace {
             },
         };
         self.select_history_target(target, window, cx);
-        if let Some(row) = self
-            .interleaved_rows()
-            .iter()
-            .position(|row| row.is_selected(self.active_target.as_ref()))
-        {
-            self.move_scroll
-                .scroll_to_item(row, gpui_kit::ScrollStrategy::Nearest);
-        }
     }
 
     fn select_history_target(

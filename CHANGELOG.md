@@ -6,6 +6,11 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Fixed
+
+- **The move list follows the selected play.** In **Analysis**, stepping through **Review errors**, continuing a match or opening another game now scrolls the move list to the selected play. For a skipped double it shows the play the decision belongs to.
+- **The Cube tab follows to another game.** After **Review errors** opened a cube decision, the **Cube** tab kept listing that game when you switched to another one. A list limited to one game now moves along with the open game. **All games in this analysis** stays as it is.
+
 ## [3.1.1] - 2026-12-23
 
 ### Fixed

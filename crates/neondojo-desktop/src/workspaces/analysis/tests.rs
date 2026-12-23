@@ -6800,35 +6800,88 @@ fn an_interrupted_analysis_job_call_is_explained_in_german(cx: &mut TestAppConte
     });
 }
 
-/// A cube decision shows the checker position it returns to. The Checker tab must
-/// list that position's candidates, also when it draws before they are loaded.
-#[gpui_kit::test]
-async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_to(
-    cx: &mut TestAppContext,
-) {
-    use super::extract_candidates;
-    use crate::app_context::DesktopAppContext;
-    use gpui_kit::BorrowAppContext;
-    use neondojo::runtime::{CoreConfig, CoreRuntime};
-    use std::{
-        path::Path,
-        sync::Arc,
-        time::{Duration, Instant},
-    };
+/// An analysed match in a disposable library, open in game 1 with everything loaded.
+struct ImportedMatch {
+    _dir: tempfile::TempDir,
+    handle: tokio::runtime::Handle,
+    rt: std::sync::Arc<neondojo::runtime::CoreRuntime>,
+    match_id: Uuid,
+    window: gpui_kit::AnyWindowHandle,
+    workspace: gpui_kit::Entity<AnalysisWorkspace>,
+}
 
-    fn settle(
+impl ImportedMatch {
+    fn open(cx: &mut TestAppContext) -> Self {
+        use crate::app_context::DesktopAppContext;
+        use gpui_kit::BorrowAppContext;
+        use neondojo::runtime::{CoreConfig, CoreRuntime};
+        use std::{path::Path, sync::Arc};
+
+        init_headless_test_env(cx);
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let dir = tempdir().unwrap();
+        let handle = cx.update(|cx| TokioBridge::handle(cx));
+        let (rt, match_id) = handle.block_on(async {
+            let config = CoreConfig::on_library(dir.path().join("library.sqlite3"));
+            let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../backend/tests/fixtures/WC2014.xg");
+            let imported = rt.facade().import_match_path(&path, None).await.unwrap();
+            (rt, imported.r#match.id)
+        });
+        let (window, workspace) = cx.update(|cx| {
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+                ctx.set_connected(rt.clone(), rt.facade())
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let this = Self {
+            _dir: dir,
+            handle,
+            rt,
+            match_id,
+            window,
+            workspace,
+        };
+        this.update(cx, |ws, window, cx| {
+            ws.cube_filter.errors_only = false;
+            ws.open_match(match_id, Some(1), None, None, window, cx);
+        });
+        this.settle(cx, |ws| {
+            ws.position_result.is_some() && !ws.cube_decisions.is_empty()
+        });
+        this
+    }
+
+    fn update<R>(
+        &self,
         cx: &mut TestAppContext,
-        workspace: &gpui_kit::Entity<AnalysisWorkspace>,
-        ready: impl Fn(&AnalysisWorkspace) -> bool,
-    ) {
+        update: impl FnOnce(
+            &mut AnalysisWorkspace,
+            &mut gpui_kit::Window,
+            &mut gpui_kit::Context<AnalysisWorkspace>,
+        ) -> R,
+    ) -> R {
+        cx.update_window(self.window, |_, window, cx| {
+            self.workspace.update(cx, |ws, cx| update(ws, window, cx))
+        })
+        .unwrap()
+    }
+
+    fn settle(&self, cx: &mut TestAppContext, ready: impl Fn(&AnalysisWorkspace) -> bool) {
+        use std::time::{Duration, Instant};
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             cx.run_until_parked();
-            if workspace.read_with(cx, |ws, _| {
+            if self.workspace.read_with(cx, |ws, _| {
                 !ws.loading_game
                     && !ws.catalog_loading
                     && !ws.position_result_loading
                     && !ws.opening_book_loading
+                    && !ws.cube_loading
                     && ready(ws)
             }) {
                 return;
@@ -6841,37 +6894,232 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
         }
     }
 
-    init_headless_test_env(cx);
-    cx.update(|cx| cx.background_executor().allow_parking());
-    let dir = tempdir().unwrap();
-    let handle = cx.update(|cx| TokioBridge::handle(cx));
-    let (rt, match_id) = handle.block_on(async {
-        let config = CoreConfig::on_library(dir.path().join("library.sqlite3"));
-        let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg");
-        let imported = rt.facade().import_match_path(&path, None).await.unwrap();
-        (rt, imported.r#match.id)
-    });
-    let (window, workspace) = cx.update(|cx| {
-        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
-            ctx.set_connected(rt.clone(), rt.facade())
+    fn close(self, cx: &mut TestAppContext) {
+        use crate::app_context::DesktopAppContext;
+        use gpui_kit::BorrowAppContext;
+        cx.update(|cx| {
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
         });
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        self.handle
+            .block_on(crate::app_context::shutdown_core_runtime(self.rt));
+    }
+}
+
+/// The move list has to show the play that Review errors or a game change selects.
+#[gpui_kit::test]
+async fn the_move_list_scrolls_to_the_play_selected_elsewhere(cx: &mut TestAppContext) {
+    use super::state::InterleavedMoveRow;
+
+    // The selected row, or for a skipped double the play it belongs to.
+    fn assert_row_visible(open: &ImportedMatch, cx: &mut TestAppContext, what: &str) -> usize {
+        cx.update_window(open.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let ws = open.workspace.read(cx);
+            let rows = ws.interleaved_rows();
+            let target = ws.active_target.clone();
+            let play = ws.active_checker_position_id();
+            let row = rows
+                .iter()
+                .position(|row| row.is_selected(target.as_ref()))
+                .or_else(|| {
+                    rows.iter().position(|row| {
+                        matches!(row, InterleavedMoveRow::Checker { position, .. } if Some(position.id) == play)
+                    })
+                })
+                .unwrap_or_else(|| panic!("{what}: no row for {target:?}"));
+            let id = match &rows[row] {
+                InterleavedMoveRow::Checker { position, .. } => format!("move-row-{}", position.id),
+                _ => format!("cube-row-{row}"),
+            };
+            assert!(
+                window.try_find(id).is_some_and(|row| row.visible()),
+                "{what}: row {row} is outside the visible part of the list"
+            );
+            row
         })
         .unwrap()
-    });
-    cx.update_window(window, |_, window, cx| {
-        workspace.update(cx, |ws, cx| {
-            ws.cube_filter.errors_only = false;
-            ws.open_match(match_id, Some(1), None, None, window, cx);
+    }
+
+    let open = ImportedMatch::open(cx);
+    open.settle(cx, |ws| ws.session.points.len() > 5);
+    open.update(cx, |ws, _, _| ws.session.mixed = true);
+    let errors = open
+        .workspace
+        .read_with(cx, |ws, _| ws.session.points.len());
+    let (mut far_down, mut recorded_cube, mut skipped_double) = (false, false, false);
+    for step in 0..errors {
+        if far_down && recorded_cube && skipped_double {
+            break;
+        }
+        open.update(cx, |ws, window, cx| ws.step_mixed(true, window, cx));
+        open.settle(cx, |ws| ws.active_target.is_some());
+        far_down |= assert_row_visible(&open, cx, &format!("error {step}")) > 20;
+        open.workspace.read_with(cx, |ws, _| {
+            if let Some(cube) = ws.active_cube_decision() {
+                let skipped = cube.decision.played == "no double";
+                skipped_double |= skipped;
+                recorded_cube |= !skipped;
+            }
         });
+    }
+    assert!(far_down, "the errors reach far enough down the list");
+    assert!(recorded_cube, "the errors include a recorded cube action");
+    assert!(skipped_double, "the errors include a skipped double");
+
+    // Another game starts with its first play, wherever the list was before.
+    let (long_game, other_game) = open.workspace.read_with(cx, |ws, _| {
+        let long = ws.games.iter().max_by_key(|game| game.position_count);
+        let long = long.unwrap().game_no;
+        let other = ws.games.iter().find(|game| game.game_no != long);
+        (long, other.unwrap().game_no)
+    });
+    open.update(cx, |ws, window, cx| {
+        ws.session.mixed = false;
+        ws.select_game(long_game, None, window, cx);
+    });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    open.update(cx, |ws, window, cx| {
+        let last = ws.positions.last().unwrap().id;
+        ws.select_checker_position(last, window, cx);
+    });
+    assert!(assert_row_visible(&open, cx, "last play") > 20);
+    open.update(cx, |ws, window, cx| {
+        ws.select_game(other_game, None, window, cx)
+    });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    assert_eq!(assert_row_visible(&open, cx, "first play"), 0);
+    open.close(cx);
+}
+
+/// With the list limited to errors, its rows arrive after the play was selected.
+#[gpui_kit::test]
+fn the_error_list_scrolls_once_its_rows_arrive(cx: &mut TestAppContext) {
+    use super::MoveHistoryFilter;
+    use neondojo::move_assessments::{AssessmentSource, GameMoveAssessments, MoveAssessment};
+
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.update_window(window, |_, window, cx| {
+        let last = workspace.update(cx, |ws, cx| {
+            let match_id = ws.match_id.unwrap();
+            *ws.positions = (1..=60)
+                .map(|ply| sample_position(match_id, 1, ply))
+                .collect();
+            ws.move_filter = MoveHistoryFilter::Errors;
+            let last = ws.positions.last().unwrap().id;
+            ws.select_checker_position(last, window, cx);
+            assert!(ws.interleaved_rows().is_empty());
+            let items = ws.positions.iter().map(|position| MoveAssessment {
+                position_id: position.id,
+                severity: MoveSeverity::Blunder,
+                equity_loss: 0.1,
+                best_move: None,
+                source: AssessmentSource::Imported,
+                engine: "XG".into(),
+                depth: None,
+                depth_plies: None,
+                job_id: None,
+            });
+            let marks = GameMoveAssessments {
+                match_id,
+                game_no: 1,
+                analysis_id: None,
+                items: items.collect(),
+            };
+            assert!(ws.apply_game_assessments(ws.game_epoch, Some(marks)));
+            cx.notify();
+            last
+        });
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let row = window.try_find(format!("move-row-{last}"));
+        assert!(row.is_some_and(|row| row.visible()));
     })
     .unwrap();
-    settle(cx, &workspace, |ws| {
-        ws.position_result.is_some() && !ws.cube_decisions.is_empty()
+}
+
+/// Review errors limits the Cube tab to the game of the decision it opens. That
+/// limit has to follow to the next game instead of showing the previous one.
+#[gpui_kit::test]
+async fn the_cube_list_follows_to_the_game_that_is_opened(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let games = |ws: &AnalysisWorkspace| {
+        ws.cube_decisions
+            .iter()
+            .map(|row| row.game_no)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let first = open
+        .workspace
+        .read_with(cx, |ws, _| ws.cube_decisions[0].decision.decision_no);
+    let pin_to_game_1 = |cx: &mut TestAppContext| {
+        open.update(cx, |ws, window, cx| {
+            ws.open_match(open.match_id, Some(1), None, Some(first), window, cx)
+        });
+        open.settle(cx, |ws| {
+            ws.active_cube_decision().is_some() && ws.cube_filter.game_no == Some(1)
+        });
+    };
+
+    // From the Checker tab: the Cube tab then opens a decision of the new game.
+    pin_to_game_1(cx);
+    open.update(cx, |ws, window, cx| {
+        ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+        ws.select_game(2, None, window, cx);
     });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.cube_filter.game_no, Some(2));
+        assert_eq!(games(ws), [2].into());
+    });
+    open.update(cx, |ws, window, cx| {
+        ws.select_detail_tab(AnalysisDetailTab::Cube, window, cx)
+    });
+    open.settle(cx, |ws| ws.active_cube_decision().is_some());
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.active_cube_decision().unwrap().game_no, 2);
+    });
+
+    // With the Cube tab open.
+    pin_to_game_1(cx);
+    open.update(cx, |ws, window, cx| {
+        assert_eq!(ws.active_tab, AnalysisDetailTab::Cube);
+        ws.select_game(2, None, window, cx);
+    });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.cube_filter.game_no, Some(2));
+        assert_eq!(games(ws), [2].into());
+    });
+
+    // A list of all games stays one.
+    open.update(cx, |ws, window, cx| {
+        ws.cube_filter.reset();
+        ws.load_cube_decisions(open.match_id, window, cx);
+        ws.select_game(1, None, window, cx);
+    });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.cube_filter.game_no, None);
+        assert!(games(ws).len() > 1);
+    });
+    open.close(cx);
+}
+
+/// A cube decision shows the checker position it returns to. The Checker tab must
+/// list that position's candidates, also when it draws before they are loaded.
+#[gpui_kit::test]
+async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_to(
+    cx: &mut TestAppContext,
+) {
+    use super::extract_candidates;
+
+    let open = ImportedMatch::open(cx);
+    let settle = |cx: &mut TestAppContext, ready: &dyn Fn(&AnalysisWorkspace) -> bool| {
+        open.settle(cx, ready)
+    };
+    let (handle, rt, match_id) = (&open.handle, &open.rt, open.match_id);
+    let (window, workspace) = (open.window, open.workspace.clone());
 
     // Positions with different candidate lists, in game order.
     let expected = |id: Uuid, player: i32| {
@@ -6939,7 +7187,7 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
             });
         })
         .unwrap();
-        settle(cx, &workspace, |ws| ws.position_result.is_some());
+        settle(cx, &|ws| ws.position_result.is_some());
         assert_eq!(shown(cx), first.1);
 
         cx.update_window(window, |_, window, cx| {
@@ -6954,7 +7202,7 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
             Vec::<String>::new(),
             "no candidates before the position's own result is loaded"
         );
-        settle(cx, &workspace, |ws| ws.position_result.is_some());
+        settle(cx, &|ws| ws.position_result.is_some());
         assert_eq!(shown(cx), *routes, "after selecting the cube decision");
         workspace.read_with(cx, |ws, _| {
             assert_eq!(ws.active_checker_position_id(), Some(position_id));
@@ -6970,7 +7218,7 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
             });
         })
         .unwrap();
-        settle(cx, &workspace, |ws| ws.position_result.is_some());
+        settle(cx, &|ws| ws.position_result.is_some());
         assert_eq!(shown(cx), *routes, "after selecting the play itself");
     }
 
@@ -7006,7 +7254,7 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
             });
         })
         .unwrap();
-        settle(cx, &workspace, |ws| {
+        settle(cx, &|ws| {
             ws.active_cube_decision()
                 .is_some_and(|row| row.id == cube.id)
         });
@@ -7027,12 +7275,9 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
             );
         })
         .unwrap();
-        settle(cx, &workspace, |ws| ws.position_result.is_some());
+        settle(cx, &|ws| ws.position_result.is_some());
     }
-    cx.update(|cx| {
-        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
-    });
-    handle.block_on(crate::app_context::shutdown_core_runtime(rt));
+    open.close(cx);
 }
 
 /// The Dice equity tab must not keep the dice of the play selected before a cube
