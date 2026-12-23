@@ -485,24 +485,21 @@ impl EngineSeriesSetupDialog {
                 return;
             }
         };
-        let locale = current_locale(cx);
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
             facade.start_engine_match(req).await
         }) else {
             return;
         };
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
-
         let parent = self.parent.clone();
         let draft_copy = self.draft.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let res = write_task.await;
-            let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(Ok(series)) => {
+        self.busy
+            .run_task(
+                write_task,
+                window,
+                cx,
+                move |dlg: &mut Self, result, window, cx| match result {
+                    Ok(series) => {
                         parent.update(cx, |ws, cx| {
                             ws.draft = draft_copy;
                             ws.select_series(series.id, cx);
@@ -510,18 +507,10 @@ impl EngineSeriesSetupDialog {
                         });
                         window.close_dialog(cx);
                     }
-                    Ok(Err(err)) => {
-                        dlg.error = Some(format_domain_error(locale, &err).into());
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        dlg.error = Some(err.to_string().into());
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+                    Err(failure) => dlg.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 
     fn render_competitor(
@@ -1277,13 +1266,10 @@ impl EngineMatchWorkspace {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.action_busy = false;
-                match res {
-                    Ok(Ok(_)) => ws.reload_series_and_selected(cx),
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                match format_facade_task_result(locale, res) {
+                    Ok(_) => ws.reload_series_and_selected(cx),
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -1356,8 +1342,8 @@ impl EngineMatchWorkspace {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.action_busy = false;
-                match res {
-                    Ok(Ok(())) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(()) => {
                         if ws.effective_selected_id() == Some(id) {
                             ws.selected_id = None;
                             ws.details = None;
@@ -1369,11 +1355,8 @@ impl EngineMatchWorkspace {
                         ws.older_pages.clear();
                         ws.reload_all(cx);
                     }
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -1411,17 +1394,14 @@ impl EngineMatchWorkspace {
                     return;
                 }
                 ws.opening_match = None;
-                match res {
-                    Ok(Ok(summary)) => {
+                match format_facade_task_result(locale, res) {
+                    Ok(summary) => {
                         if ws.visible {
                             cx.emit(EngineMatchEvent::OpenMatchInAnalysis(summary.id));
                         }
                     }
-                    Ok(Err(err)) => {
-                        ws.error_message = Some(format_domain_error(locale, &err).into());
-                    }
-                    Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Err(message) => {
+                        ws.error_message = Some(message.into());
                     }
                 }
                 cx.notify();
@@ -1471,7 +1451,7 @@ impl EngineMatchWorkspace {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
                     }
                     Err(err) => {
-                        ws.finish_sgf_write(&dest_path, Err(err.to_string()), locale);
+                        ws.error_message = Some(format_task_interruption(locale, &err).into());
                     }
                 }
                 cx.notify();

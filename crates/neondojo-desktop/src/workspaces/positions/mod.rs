@@ -45,6 +45,7 @@ use crate::keybindings::{
 };
 use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::tokio_bridge::TaskInterrupted;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
@@ -66,7 +67,6 @@ use saved_positions::{SavedPositionsEvent, SavedPositionsView};
 use similar_positions::{SimilarPositionsEvent, SimilarPositionsView};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use tokio::task::JoinError;
 
 fn pane_width(preferred: f32, window: &Window) -> gpui_kit::Pixels {
     // Respect the saved splitter width again after a narrow window is enlarged.
@@ -418,7 +418,10 @@ where
     Some(TokioBridge::read(cx, f))
 }
 
-pub(crate) fn spawn_facade_write<F, Fut, R>(cx: &App, f: F) -> Option<Task<Result<R, JoinError>>>
+pub(crate) fn spawn_facade_write<F, Fut, R>(
+    cx: &App,
+    f: F,
+) -> Option<Task<Result<R, TaskInterrupted>>>
 where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = R> + Send + 'static,

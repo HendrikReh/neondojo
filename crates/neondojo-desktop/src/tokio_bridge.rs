@@ -25,6 +25,34 @@ use tokio::{
 /// Default graceful shutdown budget when the GPUI application exits.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// A backend task that panicked or was cancelled before it answered.
+///
+/// It has no `Display` on purpose: Tokio's text is English and names internals. Views show
+/// [`format_task_interruption`](crate::i18n::format_task_interruption) instead.
+#[derive(Debug)]
+pub struct TaskInterrupted(#[allow(dead_code, reason = "read through Debug in the log")] JoinError);
+
+#[cfg(test)]
+impl TaskInterrupted {
+    /// The error of a task that was cancelled before it answered.
+    pub(crate) fn for_test() -> Self {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let task = tokio::spawn(std::future::pending::<()>());
+                task.abort();
+                Self(task.await.unwrap_err())
+            })
+    }
+}
+
+impl From<JoinError> for TaskInterrupted {
+    fn from(error: JoinError) -> Self {
+        Self(error)
+    }
+}
+
 struct OwnedRuntime {
     runtime: Option<Runtime>,
     handle: Handle,
@@ -45,14 +73,16 @@ impl Drop for OwnedRuntime {
 /// runnable, replacing browser `AbortController` guards reliably across both
 /// production and headless [`gpui_kit::TestAppContext`] runs.
 pub struct ReadTask<R> {
-    task: Task<Result<R, JoinError>>,
+    task: Task<Result<R, TaskInterrupted>>,
     abort: AbortHandle,
 }
 
 impl<R: Send + 'static> ReadTask<R> {
     fn from_join(cx: &App, join: tokio::task::JoinHandle<R>) -> Self {
         let abort = join.abort_handle();
-        let task = cx.background_executor().spawn(join);
+        let task = cx
+            .background_executor()
+            .spawn(async move { join.await.map_err(TaskInterrupted) });
         Self { task, abort }
     }
 }
@@ -64,7 +94,7 @@ impl<R> Drop for ReadTask<R> {
 }
 
 impl<R: Unpin + 'static> Future for ReadTask<R> {
-    type Output = Result<R, JoinError>;
+    type Output = Result<R, TaskInterrupted>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
         Pin::new(&mut self.task).poll(cx)
@@ -135,7 +165,7 @@ impl TokioBridge {
         Self::spawn_read(cx, async move { make().await })
     }
 
-    pub(crate) fn write<F, Fut, R>(cx: &App, make: F) -> Task<Result<R, JoinError>>
+    pub(crate) fn write<F, Fut, R>(cx: &App, make: F) -> Task<Result<R, TaskInterrupted>>
     where
         F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = R> + Send + 'static,
@@ -158,13 +188,14 @@ impl TokioBridge {
     /// Dropping the returned GPUI [`Task`] detaches observation without
     /// cancelling the backend write (required for Play turns, FSRS reviews,
     /// exports, and database restores).
-    pub fn spawn_write<Fut, R>(cx: &App, fut: Fut) -> Task<Result<R, JoinError>>
+    pub fn spawn_write<Fut, R>(cx: &App, fut: Fut) -> Task<Result<R, TaskInterrupted>>
     where
         Fut: Future<Output = R> + Send + 'static,
         R: Send + 'static,
     {
         let join_handle = Self::handle(cx).spawn(fut);
-        cx.background_executor().spawn(join_handle)
+        cx.background_executor()
+            .spawn(async move { join_handle.await.map_err(TaskInterrupted) })
     }
 }
 
@@ -179,7 +210,10 @@ where
     Some(TokioBridge::read(cx, move || op(facade)))
 }
 
-pub(crate) fn spawn_facade_write<F, Fut, R>(cx: &App, op: F) -> Option<Task<Result<R, JoinError>>>
+pub(crate) fn spawn_facade_write<F, Fut, R>(
+    cx: &App,
+    op: F,
+) -> Option<Task<Result<R, TaskInterrupted>>>
 where
     F: FnOnce(BackendFacade) -> Fut + Send + 'static,
     Fut: Future<Output = R> + Send + 'static,

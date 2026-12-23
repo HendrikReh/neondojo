@@ -1,12 +1,12 @@
 //! Runs a backend call while a dialog is locked and reports how it ended.
 
 use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
+use crate::tokio_bridge::TaskInterrupted;
 use crate::ui::modal::ModalBusyLock;
 use gpui_kit::{Context, SharedString, Task, Window};
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo_i18n::Locale;
 use std::future::Future;
-use tokio::task::JoinError;
 
 /// Whether the edited record was changed or deleted by someone else, so reloading it helps.
 pub(crate) fn is_revision_conflict(err: &DomainError) -> bool {
@@ -17,6 +17,8 @@ pub(crate) fn is_revision_conflict(err: &DomainError) -> bool {
 #[derive(Debug)]
 pub(crate) struct CallFailure {
     pub message: SharedString,
+    /// The kind of backend error, or `None` when the call was interrupted.
+    pub kind: Option<ErrorKind>,
     /// See [`is_revision_conflict`]. An interrupted call is never a conflict.
     pub revision_conflict: bool,
 }
@@ -25,16 +27,18 @@ impl CallFailure {
     /// Separates the value of a backend call from the failure to show.
     pub(crate) fn check<T>(
         locale: Locale,
-        result: Result<Result<T, DomainError>, JoinError>,
+        result: Result<Result<T, DomainError>, TaskInterrupted>,
     ) -> Result<T, Self> {
         match result {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(err)) => Err(Self {
                 message: format_domain_error(locale, &err).into(),
+                kind: Some(err.kind),
                 revision_conflict: is_revision_conflict(&err),
             }),
             Err(err) => Err(Self {
                 message: format_task_interruption(locale, &err).into(),
+                kind: None,
                 revision_conflict: false,
             }),
         }
@@ -61,7 +65,7 @@ impl ModalBusyLock {
     /// call and leaves the dialog locked, so keep it in the view or detach it.
     pub(crate) fn run_task<V: 'static, T: 'static>(
         &self,
-        task: impl Future<Output = Result<Result<T, DomainError>, JoinError>> + 'static,
+        task: impl Future<Output = Result<Result<T, DomainError>, TaskInterrupted>> + 'static,
         window: &Window,
         cx: &mut Context<V>,
         finish: impl FnOnce(&mut V, Result<T, CallFailure>, &mut Window, &mut Context<V>) + 'static,

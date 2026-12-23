@@ -8,6 +8,7 @@ use crate::i18n::{UiText, current_locale};
 use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
 use crate::settings::profiles::confirm_profile_switch;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::tokio_bridge::TaskInterrupted;
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -42,7 +43,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use tokio::task::JoinError;
 use uuid::Uuid;
 
 /// Async backend contract for [`StartupProfilePickerView`].
@@ -134,7 +134,7 @@ fn spawn_service_call<T: Send + Unpin + 'static>(
     is_write: bool,
     cx: &mut App,
     fut: StartupProfileFuture<T>,
-) -> Task<Result<Result<T, DomainError>, JoinError>> {
+) -> Task<Result<Result<T, DomainError>, TaskInterrupted>> {
     if cx.try_global::<TokioBridge>().is_some() {
         if is_write {
             TokioBridge::spawn_write(cx, fut)
@@ -500,7 +500,7 @@ impl StartupProfilePickerView {
     fn finish_with(
         &mut self,
         status_key: &'static str,
-        task: Task<Result<Result<ConfigurationState, DomainError>, JoinError>>,
+        task: Task<Result<Result<ConfigurationState, DomainError>, TaskInterrupted>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

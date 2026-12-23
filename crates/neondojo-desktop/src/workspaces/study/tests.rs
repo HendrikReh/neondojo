@@ -3266,17 +3266,6 @@ async fn recurring_mistake_practice_modal_board_resizes_smoothly_and_persists(
     .expect("recurring mistake practice modal resize test");
 }
 
-fn join_error() -> tokio::task::JoinError {
-    tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let task = tokio::spawn(std::future::pending::<()>());
-            task.abort();
-            task.await.unwrap_err()
-        })
-}
-
 fn saved_topic(name: &str) -> neondojo::learning::CardTopic {
     neondojo::learning::CardTopic {
         id: Uuid::new_v4(),
@@ -3409,7 +3398,7 @@ async fn failed_study_loads_report_errors_and_keep_what_was_shown(
             for failure in [
                 Ok(DomainError::unavailable("database is busy")),
                 Ok(DomainError::new(ErrorKind::Internal, "boom")),
-                Err(join_error()),
+                Err(crate::tokio_bridge::TaskInterrupted::for_test()),
             ] {
                 ws.practice_round.as_mut(cx).loading = true;
                 ws.flashcards.as_mut(cx).transfer_error = None;

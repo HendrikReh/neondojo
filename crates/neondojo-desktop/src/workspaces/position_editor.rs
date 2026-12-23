@@ -1,7 +1,7 @@
 use crate::ui::choice::ChoiceGroup;
 use crate::{
     app_context::{DesktopAppContext, themed_board},
-    i18n::{current_locale, format_domain_error, format_task_interruption},
+    i18n::current_locale,
     theme::{NeonPalette, NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
     ui::{
@@ -700,18 +700,17 @@ impl PositionEditor {
         };
         let facade = self.facade.clone();
         let name = name.to_owned();
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
-        cx.notify();
         let task = TokioBridge::write(cx, move || async move {
             facade.save_manual_position(name, setup).await
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |editor, window, cx| {
-                editor.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(position)) => {
+        self.busy
+            .run_task(
+                task,
+                window,
+                cx,
+                move |editor: &mut Self, result, window, cx| match result {
+                    Ok(position) => {
                         if close_and_open {
                             window.close_dialog(cx);
                             (editor.on_saved)(&position, cx);
@@ -719,13 +718,10 @@ impl PositionEditor {
                             stay_cb(&position, cx);
                         }
                     }
-                    Ok(Err(err)) => editor.error = Some(format_domain_error(locale, &err).into()),
-                    Err(err) => editor.error = Some(format_task_interruption(locale, &err).into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                    Err(failure) => editor.error = Some(failure.message),
+                },
+            )
+            .detach();
     }
 
     fn input(&self, field: Field, locale: Locale, p: NeonPalette, cx: &App) -> gpui_kit::Div {
@@ -1862,30 +1858,24 @@ fn open_inner(
 
     if let Some(id) = source {
         let task = TokioBridge::read(cx, move || async move { facade.position_setup(id).await });
-        let window_handle = window.window_handle();
-        cx.spawn(async move |cx| {
-            let result = task.await;
-            let _ = window_handle.update(cx, |_, window, cx| {
-                editor.update(cx, |editor, cx| {
-                    editor.busy.set_busy_cx(false, cx);
-                    match result {
-                        Ok(Ok(setup)) => {
+        editor.update(cx, |editor, cx| {
+            editor
+                .busy
+                .run_task(
+                    task,
+                    window,
+                    cx,
+                    |editor: &mut _, result, window, cx| match result {
+                        Ok(setup) => {
                             editor.setup = setup;
                             editor.initialize_inputs(window, cx);
                             editor.ready = true;
                         }
-                        Ok(Err(err)) => {
-                            editor.error = Some(format_domain_error(locale, &err).into())
-                        }
-                        Err(err) => {
-                            editor.error = Some(format_task_interruption(locale, &err).into())
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
+                        Err(failure) => editor.error = Some(failure.message),
+                    },
+                )
+                .detach();
+        });
     }
 }
 

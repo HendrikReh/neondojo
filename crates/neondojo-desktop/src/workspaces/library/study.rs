@@ -345,8 +345,8 @@ impl LibraryWorkspace {
             let result = task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.deck_busy = false;
-                ws.action_notice = Some(match result {
-                    Ok(Ok((name, added, skipped, failures))) => {
+                ws.action_notice = Some(match format_facade_task_result(locale, result) {
+                    Ok((name, added, skipped, failures)) => {
                         cx.emit(WorkspaceEvent::LibraryMutated {
                             changed: ChangedMatches::None,
                         });
@@ -360,8 +360,7 @@ impl LibraryWorkspace {
                             failures.first().cloned().unwrap_or_default()
                         )
                     }
-                    Ok(Err(e)) => format_domain_error(locale, &e),
-                    Err(e) => e.to_string(),
+                    Err(message) => message,
                 });
                 cx.notify();
             });

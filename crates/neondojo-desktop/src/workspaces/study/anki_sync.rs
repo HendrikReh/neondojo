@@ -263,11 +263,7 @@ impl StudyWorkspace {
                     });
                     let ms2 = ms.clone();
                     cx.spawn(async move |cx| {
-                        let result = match read.await {
-                            Ok(Ok(rows)) => Ok(rows),
-                            Ok(Err(err)) => Err(format_domain_error(locale, &err)),
-                            Err(err) => Err(err.to_string()),
-                        };
+                        let result = format_facade_task_result(locale, read.await);
                         cx.update(|cx| {
                             ms2.update(cx, |s, cx| {
                                 s.finish_history_load(generation, result);

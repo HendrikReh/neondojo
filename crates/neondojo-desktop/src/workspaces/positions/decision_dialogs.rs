@@ -6,7 +6,7 @@ use super::decision_search::{DecisionHitRow, DecisionSearchView};
 use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::app_context::themed_board;
-use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
+use crate::i18n::current_locale;
 use crate::keybindings::{
     SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
     SplitterShrinkFast,
@@ -129,36 +129,27 @@ impl DecisionDeckDialogView {
             return;
         };
         self.creating = true;
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         let Some(task) =
             spawn_facade_write(cx, move || async move { facade.create_deck(name).await })
         else {
             self.creating = false;
-            self.busy.set_busy_cx(false, cx);
             return;
         };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |v, window, cx| {
+        self.busy
+            .run_task(task, window, cx, |v: &mut Self, result, window, cx| {
                 v.creating = false;
-                v.busy.set_busy_cx(false, cx);
-                match format_facade_task_result(current_locale(cx), res) {
+                match result {
                     Ok(deck) => {
                         v.selected_deck_id = Some(deck.id);
                         v.decks.push(deck);
                         v.new_deck_input
                             .update(cx, |s, cx| s.set_value(String::new(), window, cx));
                     }
-                    Err(err) => {
-                        v.error = Some(err.into());
-                    }
+                    Err(failure) => v.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -173,40 +164,30 @@ impl DecisionDeckDialogView {
             return;
         };
         self.submitting = true;
-        self.busy.set_busy_cx(true, cx);
         self.error = None;
         let refs = self.references.clone();
         let Some(task) = spawn_facade_write(cx, move || async move {
             facade.add_decisions_to_deck(deck_id, refs).await
         }) else {
             self.submitting = false;
-            self.busy.set_busy_cx(false, cx);
             return;
         };
-        cx.spawn_in(window, async move |this, cx| {
-            let res = task.await;
-            let _ = this.update_in(cx, |v, window, cx| {
+        self.busy
+            .run_task(task, window, cx, |v: &mut Self, result, window, cx| {
                 v.submitting = false;
-                v.busy.set_busy_cx(false, cx);
-                let locale = current_locale(cx);
-                match format_facade_task_result(locale, res) {
+                match result {
                     Ok(outcome) => {
-                        let summary = format_decision_deck_outcome(locale, &outcome);
+                        let summary = format_decision_deck_outcome(current_locale(cx), &outcome);
                         v.parent.update(cx, |parent, cx| {
                             parent.deck_outcome_banner = Some(summary.into());
                             cx.notify();
                         });
                         window.close_dialog(cx);
                     }
-                    Err(err) => {
-                        v.error = Some(err.into());
-                    }
+                    Err(failure) => v.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 }
 
@@ -601,7 +582,12 @@ impl DecisionPracticeDialogView {
         cx.notify();
     }
 
-    fn submit_answer(&mut self, answer: PracticeAnswer, cx: &mut Context<Self>) {
+    fn submit_answer(
+        &mut self,
+        answer: PracticeAnswer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(q) = self.current().cloned() else {
             return;
         };
@@ -622,34 +608,21 @@ impl DecisionPracticeDialogView {
             return;
         };
         self.submitting = true;
-        self.busy.set_busy_cx(true, cx);
-        cx.spawn(async move |this, cx| {
-            let result = task
-                .await
-                .map_err(|error| {
-                    neondojo::domain_error::DomainError::from(anyhow::Error::from(error))
-                })
-                .and_then(|result| result);
-            let _ = this.update(cx, |v, cx| {
+        self.busy
+            .run_task(task, window, cx, |v: &mut Self, result, _, cx| {
                 v.submitting = false;
-                v.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(outcome) => {
                         v.outcome = Some(outcome);
                         v.sync_board(cx);
                     }
-                    Err(err) => {
-                        v.error = Some(format_domain_error(current_locale(cx), &err).into());
-                    }
+                    Err(failure) => v.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 
-    fn reveal(&mut self, cx: &mut Context<Self>) {
+    fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(q) = self.current().cloned() else {
             return;
         };
@@ -662,34 +635,24 @@ impl DecisionPracticeDialogView {
             return;
         };
         self.submitting = true;
-        self.busy.set_busy_cx(true, cx);
         let Some(task) = spawn_facade_read(cx, move || async move {
             facade.reveal_recurring_mistake(&reference).await
         }) else {
             self.submitting = false;
-            self.busy.set_busy_cx(false, cx);
             return;
         };
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_this, cx| {
-            let res = task.await;
-            let _ = weak.update(cx, |v, cx| {
+        self.busy
+            .run_task(task, window, cx, |v: &mut Self, result, _, cx| {
                 v.submitting = false;
-                v.busy.set_busy_cx(false, cx);
-                match format_facade_task_result(current_locale(cx), res) {
-                    Ok(ans) => {
-                        v.outcome = Some(DecisionPracticeOutcome::Revealed(ans));
+                match result {
+                    Ok(answer) => {
+                        v.outcome = Some(DecisionPracticeOutcome::Revealed(answer));
                         v.sync_board(cx);
                     }
-                    Err(err) => {
-                        v.error = Some(err.into());
-                    }
+                    Err(failure) => v.error = Some(failure.message),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            })
+            .detach();
     }
 
     fn next_question(&mut self, cx: &mut Context<Self>) {
@@ -783,12 +746,13 @@ impl Render for DecisionPracticeDialogView {
                             .primary()
                             .disabled(self.submitting || !can_submit)
                             .palette(p)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 ent_c.update(cx, |v, cx| {
                                     v.submit_answer(
                                         PracticeAnswer::Checker {
                                             steps: steps.clone(),
                                         },
+                                        window,
                                         cx,
                                     );
                                 });
@@ -804,12 +768,13 @@ impl Render for DecisionPracticeDialogView {
                             .shortcut("N")
                             .disabled(self.submitting)
                             .palette(p)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 ent_nd.update(cx, |v, cx| {
                                     v.submit_answer(
                                         PracticeAnswer::CubeOffer {
                                             action: CubeOfferAction::NoDouble,
                                         },
+                                        window,
                                         cx,
                                     );
                                 });
@@ -823,12 +788,13 @@ impl Render for DecisionPracticeDialogView {
                             .primary()
                             .disabled(self.submitting)
                             .palette(p)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 ent_d.update(cx, |v, cx| {
                                     v.submit_answer(
                                         PracticeAnswer::CubeOffer {
                                             action: CubeOfferAction::Double,
                                         },
+                                        window,
                                         cx,
                                     );
                                 });
@@ -846,12 +812,13 @@ impl Render for DecisionPracticeDialogView {
                             .primary()
                             .disabled(self.submitting)
                             .palette(p)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 ent_t.update(cx, |v, cx| {
                                     v.submit_answer(
                                         PracticeAnswer::CubeResponse {
                                             action: CubeResponseAction::Take,
                                         },
+                                        window,
                                         cx,
                                     );
                                 });
@@ -864,12 +831,13 @@ impl Render for DecisionPracticeDialogView {
                             .shortcut("P")
                             .disabled(self.submitting)
                             .palette(p)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 ent_p.update(cx, |v, cx| {
                                     v.submit_answer(
                                         PracticeAnswer::CubeResponse {
                                             action: CubeResponseAction::Drop,
                                         },
+                                        window,
                                         cx,
                                     );
                                 });
@@ -884,7 +852,9 @@ impl Render for DecisionPracticeDialogView {
                     .label(rm("reveal"))
                     .disabled(self.submitting)
                     .palette(p)
-                    .on_click(move |_, _, cx| ent_rev.update(cx, |v, cx| v.reveal(cx))),
+                    .on_click(move |_, window, cx| {
+                        ent_rev.update(cx, |v, cx| v.reveal(window, cx))
+                    }),
             );
         } else {
             let ent_nxt = ent.clone();
@@ -997,83 +967,90 @@ impl Render for DecisionPracticeDialogView {
         div()
             .id("decision-practice-modal")
             .test_support()
-            .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
-                let stroke = &event.keystroke;
-                if stroke.modifiers.platform || stroke.modifiers.control || stroke.modifiers.alt {
-                    return;
-                }
-                let Some(q) = this.questions.get(this.index).cloned() else {
-                    return;
-                };
-                if this.submitting {
-                    return;
-                }
-                if this.outcome.is_some() {
-                    if stroke.key == "enter" {
-                        cx.stop_propagation();
-                        this.next_question(cx);
+            .on_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    let stroke = &event.keystroke;
+                    if stroke.modifiers.platform || stroke.modifiers.control || stroke.modifiers.alt
+                    {
+                        return;
                     }
-                    return;
-                }
-                match q.kind.as_str() {
-                    "checker" => {
-                        if stroke.key.eq_ignore_ascii_case("z") {
-                            if let Some(d) = &mut this.checker_draft
-                                && d.undo_step()
+                    let Some(q) = this.questions.get(this.index).cloned() else {
+                        return;
+                    };
+                    if this.submitting {
+                        return;
+                    }
+                    if this.outcome.is_some() {
+                        if stroke.key == "enter" {
+                            cx.stop_propagation();
+                            this.next_question(cx);
+                        }
+                        return;
+                    }
+                    match q.kind.as_str() {
+                        "checker" => {
+                            if stroke.key.eq_ignore_ascii_case("z") {
+                                if let Some(d) = &mut this.checker_draft
+                                    && d.undo_step()
+                                {
+                                    cx.stop_propagation();
+                                    this.sync_board(cx);
+                                }
+                            } else if stroke.key == "enter"
+                                && let Some(d) = this.checker_draft.as_ref()
+                                && d.can_submit()
                             {
+                                let steps = d.play_steps();
                                 cx.stop_propagation();
-                                this.sync_board(cx);
+                                this.submit_answer(PracticeAnswer::Checker { steps }, window, cx);
                             }
-                        } else if stroke.key == "enter"
-                            && let Some(d) = this.checker_draft.as_ref()
-                            && d.can_submit()
-                        {
-                            let steps = d.play_steps();
-                            cx.stop_propagation();
-                            this.submit_answer(PracticeAnswer::Checker { steps }, cx);
                         }
-                    }
-                    "cube_offer" => {
-                        if stroke.key.eq_ignore_ascii_case("n") {
-                            cx.stop_propagation();
-                            this.submit_answer(
-                                PracticeAnswer::CubeOffer {
-                                    action: CubeOfferAction::NoDouble,
-                                },
-                                cx,
-                            );
-                        } else if stroke.key.eq_ignore_ascii_case("d") {
-                            cx.stop_propagation();
-                            this.submit_answer(
-                                PracticeAnswer::CubeOffer {
-                                    action: CubeOfferAction::Double,
-                                },
-                                cx,
-                            );
+                        "cube_offer" => {
+                            if stroke.key.eq_ignore_ascii_case("n") {
+                                cx.stop_propagation();
+                                this.submit_answer(
+                                    PracticeAnswer::CubeOffer {
+                                        action: CubeOfferAction::NoDouble,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            } else if stroke.key.eq_ignore_ascii_case("d") {
+                                cx.stop_propagation();
+                                this.submit_answer(
+                                    PracticeAnswer::CubeOffer {
+                                        action: CubeOfferAction::Double,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
                         }
-                    }
-                    "cube_response" => {
-                        if stroke.key.eq_ignore_ascii_case("t") {
-                            cx.stop_propagation();
-                            this.submit_answer(
-                                PracticeAnswer::CubeResponse {
-                                    action: CubeResponseAction::Take,
-                                },
-                                cx,
-                            );
-                        } else if stroke.key.eq_ignore_ascii_case("p") {
-                            cx.stop_propagation();
-                            this.submit_answer(
-                                PracticeAnswer::CubeResponse {
-                                    action: CubeResponseAction::Drop,
-                                },
-                                cx,
-                            );
+                        "cube_response" => {
+                            if stroke.key.eq_ignore_ascii_case("t") {
+                                cx.stop_propagation();
+                                this.submit_answer(
+                                    PracticeAnswer::CubeResponse {
+                                        action: CubeResponseAction::Take,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            } else if stroke.key.eq_ignore_ascii_case("p") {
+                                cx.stop_propagation();
+                                this.submit_answer(
+                                    PracticeAnswer::CubeResponse {
+                                        action: CubeResponseAction::Drop,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
-                }
-            }))
+                }),
+            )
             .on_action(cx.listener(|this, _: &SplitterShrink, window, cx| {
                 this.adjust_board_width(-24, window, cx);
             }))
@@ -1303,6 +1280,91 @@ mod tests {
         test::TestWindowExt,
     };
 
+    fn sample_question() -> RoundQuestion {
+        RoundQuestion {
+            kind: "checker".into(),
+            position: Position {
+                cube_enabled: Some(true),
+                id: Uuid::new_v4(),
+                match_uuid: Uuid::new_v4(),
+                ordinal: 1,
+                game_no: 1,
+                ply: 1,
+                player: 0,
+                dice: vec![3, 1],
+                board: neondojo::backgammon::initial_board().to_vec(),
+                position_id: "4HPwATDgc/ABMA".into(),
+                gnubg_match_id: "cAgAAAAAAAAA".into(),
+                notation: String::new(),
+            },
+            players: ["Alice".into(), "Bob".into()],
+            game_no: 1,
+            event: 1,
+            reference: MistakeReference {
+                job_id: Some(Uuid::new_v4()),
+                imported_analysis_id: None,
+                game_no: 1,
+                decision_no: 1,
+            },
+        }
+    }
+
+    #[gpui_kit::test]
+    fn interrupted_practice_calls_unlock_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let (window, facade) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            crate::i18n::set_locale(neondojo_i18n::Locale::De, cx);
+            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+            .unwrap();
+            (
+                window,
+                crate::app_context::connect_interrupted_test_backend(cx),
+            )
+        });
+        let message = I18n::t(neondojo_i18n::Locale::De, "app", "error.taskInterrupted");
+        let (dialog, busy) = cx
+            .update_window(window, |_, window, cx| {
+                let busy = ModalBusyLock::new_entity(false, cx);
+                let lock = busy.clone();
+                let dialog = cx.new(|cx| {
+                    DecisionPracticeDialogView::with_questions(
+                        Some(facade),
+                        vec![sample_question()],
+                        lock,
+                        window,
+                        cx,
+                    )
+                });
+                (dialog, busy)
+            })
+            .unwrap();
+        for reveal in [false, true] {
+            cx.update_window(window, |_, window, cx| {
+                dialog.update(cx, |view, cx| {
+                    if reveal {
+                        view.reveal(window, cx);
+                    } else {
+                        let answer = PracticeAnswer::Checker { steps: Vec::new() };
+                        view.submit_answer(answer, window, cx);
+                    }
+                    assert!(view.submitting && view.error.is_none());
+                });
+                assert!(busy.is_busy_cx(cx));
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let view = dialog.read(cx);
+                assert!(!view.submitting && view.outcome.is_none());
+                assert!(!busy.is_busy_cx(cx));
+                assert_eq!(view.error.as_deref(), Some(message));
+            });
+        }
+    }
+
     #[gpui_kit::test]
     async fn decision_practice_modal_board_resizes_smoothly_and_persists(
         cx: &mut gpui_kit::TestAppContext,
@@ -1335,32 +1397,7 @@ mod tests {
             .expect("open decision practice host window")
         });
 
-        let sample_question = RoundQuestion {
-            kind: "checker".into(),
-            position: Position {
-                cube_enabled: Some(true),
-                id: Uuid::new_v4(),
-                match_uuid: Uuid::new_v4(),
-                ordinal: 1,
-                game_no: 1,
-                ply: 1,
-                player: 0,
-                dice: vec![3, 1],
-                board: neondojo::backgammon::initial_board().to_vec(),
-                position_id: "4HPwATDgc/ABMA".into(),
-                gnubg_match_id: "cAgAAAAAAAAA".into(),
-                notation: String::new(),
-            },
-            players: ["Alice".into(), "Bob".into()],
-            game_no: 1,
-            event: 1,
-            reference: MistakeReference {
-                job_id: Some(Uuid::new_v4()),
-                imported_analysis_id: None,
-                game_no: 1,
-                decision_no: 1,
-            },
-        };
+        let sample_question = sample_question();
 
         cx.update_window(window, |_, window, cx| {
             let busy = ModalBusyLock::new_entity(false, cx);

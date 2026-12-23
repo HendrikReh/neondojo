@@ -6,7 +6,6 @@ mod results;
 use super::state::ActionCb;
 use crate::{
     app_context::DesktopAppContext,
-    i18n::format_domain_error,
     theme::NeonTypographyExt,
     ui::{
         action_button::ActionButton,
@@ -17,7 +16,7 @@ use gpui_kit::{
     App, Entity, IntoElement, ParentElement, Render, Styled, Window, base::StyledExt,
     component::WindowExt, div, px,
 };
-use neondojo::{domain_error::DomainError, facade::BackendFacade, model::Position};
+use neondojo::{facade::BackendFacade, model::Position};
 use neondojo_i18n::{I18n, Locale};
 use neondojo_rules::backgammon::ids::MatchId;
 use uuid::Uuid;
@@ -33,15 +32,6 @@ fn field(locale: Locale, key: &'static str, value: impl std::fmt::Display) -> St
 fn facade(cx: &App) -> Option<BackendFacade> {
     cx.try_global::<DesktopAppContext>()
         .and_then(|ctx| ctx.facade())
-}
-
-fn read_result<T>(
-    result: Result<Result<T, DomainError>, tokio::task::JoinError>,
-    locale: Locale,
-) -> Result<T, String> {
-    result
-        .map_err(|err| err.to_string())?
-        .map_err(|err| format_domain_error(locale, &err))
 }
 
 fn show_dialog<T: Render>(

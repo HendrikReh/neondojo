@@ -6105,16 +6105,6 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
         })
         .unwrap()
     });
-    let failed_task = || {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let task = tokio::spawn(std::future::pending::<()>());
-                task.abort();
-                task.await.unwrap_err()
-            })
-    };
     let open = Uuid::new_v4();
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
@@ -6150,7 +6140,12 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
             true,
             false,
         ),
-        (open, Err(failed_task()), true, false),
+        (
+            open,
+            Err(crate::tokio_bridge::TaskInterrupted::for_test()),
+            true,
+            false,
+        ),
         (
             Uuid::new_v4(),
             Ok(DomainError::conflict("other match")),
@@ -6735,4 +6730,255 @@ fn move_list_follows_a_switched_analysis_without_a_render_in_between(cx: &mut Te
         ws.history_cube_review.clear();
         assert!(std::rc::Rc::ptr_eq(&rows, &ws.interleaved_rows()));
     });
+}
+
+#[gpui_kit::test]
+fn an_interrupted_analysis_job_call_is_explained_in_german(cx: &mut TestAppContext) {
+    let jobs = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        crate::i18n::set_locale(neondojo_i18n::Locale::De, cx);
+        crate::app_context::connect_interrupted_test_backend(cx);
+        cx.new(super::jobs::MatchAnalysisJobEntity::new)
+    });
+    cx.run_until_parked();
+    let job = Uuid::new_v4();
+    jobs.update(cx, |jobs, cx| jobs.cancel_job(job, cx));
+    cx.run_until_parked();
+    jobs.read_with(cx, |jobs, _| {
+        assert_eq!(
+            jobs.last_error.as_deref(),
+            Some("Der Vorgang wurde unterbrochen. Versuche es erneut.")
+        );
+        assert!(jobs.cancelling_jobs.is_empty());
+    });
+}
+
+/// A cube decision shows the checker position it returns to. The Checker tab must
+/// list that position's candidates, also when it draws before they are loaded.
+#[gpui_kit::test]
+async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_to(
+    cx: &mut TestAppContext,
+) {
+    use super::extract_candidates;
+    use crate::app_context::DesktopAppContext;
+    use gpui_kit::BorrowAppContext;
+    use neondojo::runtime::{CoreConfig, CoreRuntime};
+    use std::{
+        path::Path,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    fn settle(
+        cx: &mut TestAppContext,
+        workspace: &gpui_kit::Entity<AnalysisWorkspace>,
+        ready: impl Fn(&AnalysisWorkspace) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            cx.run_until_parked();
+            if workspace.read_with(cx, |ws, _| {
+                !ws.loading_game
+                    && !ws.catalog_loading
+                    && !ws.position_result_loading
+                    && !ws.opening_book_loading
+                    && ready(ws)
+            }) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the workspace did not finish loading"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let dir = tempdir().unwrap();
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let (rt, match_id) = handle.block_on(async {
+        let config = CoreConfig::on_library(dir.path().join("library.sqlite3"));
+        let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg");
+        let imported = rt.facade().import_match_path(&path, None).await.unwrap();
+        (rt, imported.r#match.id)
+    });
+    let (window, workspace) = cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+            ctx.set_connected(rt.clone(), rt.facade())
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.cube_filter.errors_only = false;
+            ws.open_match(match_id, Some(1), None, None, window, cx);
+        });
+    })
+    .unwrap();
+    settle(cx, &workspace, |ws| {
+        ws.position_result.is_some() && !ws.cube_decisions.is_empty()
+    });
+
+    // Positions with different candidate lists, in game order.
+    let expected = |id: Uuid, player: i32| {
+        let result = handle
+            .block_on(rt.facade().get_position_analysis_result(id, None))
+            .unwrap()
+            .unwrap();
+        let mut routes: Vec<_> = extract_candidates(&result, player, None)
+            .iter()
+            .map(|candidate| candidate.preview().to_owned())
+            .collect();
+        routes.sort();
+        routes
+    };
+    let mut plays: Vec<(Uuid, Vec<String>)> = Vec::new();
+    for (id, player) in workspace.read_with(cx, |ws, _| {
+        ws.positions
+            .iter()
+            .map(|pos| (pos.id, pos.player))
+            .collect::<Vec<_>>()
+    }) {
+        let routes = expected(id, player);
+        if routes.len() > 1 && plays.iter().all(|(_, seen)| *seen != routes) {
+            plays.push((id, routes));
+        }
+        if plays.len() == 3 {
+            break;
+        }
+    }
+    let [first, reviewed, recorded] = plays.try_into().expect("three evaluated plays");
+
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let mut routes = workspace.read(cx).candidate_panel.routes();
+            routes.sort();
+            routes
+        })
+        .unwrap()
+    };
+    let review = workspace.read_with(cx, |ws, _| ws.cube_decisions[0].clone());
+    for (target, (position_id, routes)) in [
+        (
+            ActiveBoardTarget::Cube {
+                review_id: review.id.clone(),
+                decision_no: review.decision.decision_no,
+                return_position_id: Some(reviewed.0),
+            },
+            &reviewed,
+        ),
+        (
+            ActiveBoardTarget::RecordedCube {
+                move_id: Uuid::new_v4(),
+                unavailable: false,
+                return_position_id: Some(recorded.0),
+            },
+            &recorded,
+        ),
+    ] {
+        let position_id = *position_id;
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+                ws.select_checker_position(first.0, window, cx);
+            });
+        })
+        .unwrap();
+        settle(cx, &workspace, |ws| ws.position_result.is_some());
+        assert_eq!(shown(cx), first.1);
+
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.select_history_target(target, window, cx);
+                ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+            });
+        })
+        .unwrap();
+        assert_eq!(
+            shown(cx),
+            Vec::<String>::new(),
+            "no candidates before the position's own result is loaded"
+        );
+        settle(cx, &workspace, |ws| ws.position_result.is_some());
+        assert_eq!(shown(cx), *routes, "after selecting the cube decision");
+        workspace.read_with(cx, |ws, _| {
+            assert_eq!(ws.active_checker_position_id(), Some(position_id));
+            assert_eq!(
+                ws.position_result.as_ref().unwrap().position_id,
+                position_id
+            );
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.select_checker_position(position_id, window, cx)
+            });
+        })
+        .unwrap();
+        settle(cx, &workspace, |ws| ws.position_result.is_some());
+        assert_eq!(shown(cx), *routes, "after selecting the play itself");
+    }
+    cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+    });
+    handle.block_on(crate::app_context::shutdown_core_runtime(rt));
+}
+
+/// The Dice equity tab must not keep the dice of the play selected before a cube
+/// decision, and has to start the missing calculation once it is shown again.
+#[gpui_kit::test]
+fn cube_decisions_replace_the_dice_of_the_play_selected_before(cx: &mut TestAppContext) {
+    use super::state::CheckerSubTab;
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let first = ws.active_checker_position_id().unwrap();
+            let next = sample_position(ws.match_id.unwrap(), 1, 2);
+            let next_id = next.id;
+            ws.positions.push(next);
+            let engine = ws.calculation_engine(cx);
+            ws.checker_subtab = CheckerSubTab::Dice;
+            ws.dice_state
+                .on_failed(first, engine, "dice of the first play");
+
+            ws.active_tab = AnalysisDetailTab::Cube;
+            ws.select_cube_decision("review".into(), 3, Some(next_id), window, cx);
+            assert!(matches!(ws.dice_state, DiceTabState::Idle));
+
+            ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+            assert!(
+                matches!(
+                    ws.dice_state,
+                    DiceTabState::Submitting { position_id, .. } if position_id == next_id
+                ),
+                "{:?}",
+                ws.dice_state
+            );
+
+            // Opening a play from the Cube tab calculates its dice, not those of the decision.
+            ws.active_tab = AnalysisDetailTab::Cube;
+            ws.dice_state = DiceTabState::Idle;
+            let target = ActiveBoardTarget::Checker { position_id: first };
+            ws.select_history_target(target, window, cx);
+            assert_eq!(ws.active_tab, AnalysisDetailTab::Overview);
+            assert!(
+                matches!(
+                    ws.dice_state,
+                    DiceTabState::Submitting { position_id, .. } if position_id == first
+                ),
+                "{:?}",
+                ws.dice_state
+            );
+        });
+    })
+    .unwrap();
 }
