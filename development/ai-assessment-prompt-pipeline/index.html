@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.1.1</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.2</li>
       </ul>
     
   </div>
@@ -429,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.1.1</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.2</li>
       </ul>
     
   </div>
@@ -2324,7 +2324,7 @@
 <li><code>EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v4"</code> (<code>metadata.explainer_template_version</code>)</li>
 <li><code>DEFAULT_BOARD_REP = "neondojo_facts_v1_2"</code> (<code>board_rep</code>)</li>
 <li><code>FACTS_SCHEMA_VERSION = "1.2"</code> (<code>metadata.facts_schema_version</code>)</li>
-<li><code>neondojo_version = "3.1.1"</code> (<code>CARGO_PKG_VERSION</code>, <code>metadata.neondojo_version</code>)</li>
+<li><code>neondojo_version = "3.1.2"</code> (<code>CARGO_PKG_VERSION</code>, <code>metadata.neondojo_version</code>)</li>
 <li>Default <code>prompt_label</code>: <code>"neondojo-checker-explainer-v4+facts-v1.2"</code> (<code>position_explainer::default_prompt_label()</code>)</li>
 </ul>
 <h3 id="why-this-split-matters">Why This Split Matters</h3>
@@ -2392,16 +2392,16 @@
 <p>Provider settings and requests are implemented in <code>backend/src/match_assessment/provider.rs</code>, the request and reply formats of each API in <code>protocol.rs</code> next to it, and the curl call they share with NeonJudge in <code>backend/src/curl.rs</code>:</p>
 <h3 id="default-provider-resolution-order">Default Provider Resolution Order</h3>
 <ol>
-<li><strong>Desktop saved settings</strong> (<code>~/Library/Application Support/NeonDojo/assessment-provider.json</code>) if present. <strong>Settings → AI provider → Connection</strong> offers 1-click quick presets for <strong>OpenAI <code>gpt-6.2-sol</code> (Top Cloud · <code>effort: medium</code>)</strong>, <strong>Claude Sonnet 5.5 (Cloud · <code>effort: medium</code>)</strong>, and <strong>Local oMLX (<code>$0</code> · Offline)</strong>.</li>
+<li><strong>Desktop saved settings</strong> (<code>~/Library/Application Support/NeonDojo/assessment-provider.json</code>) if present. <strong>Settings → AI provider → Connection</strong> offers 1-click quick presets for <strong>OpenAI <code>gpt-6.2-sol</code> (Top Cloud · <code>effort: medium</code>)</strong>, <strong>Claude Sonnet 5.6 (Cloud · <code>effort: medium</code>)</strong>, and <strong>Local oMLX (<code>$0</code> · Offline)</strong>.</li>
 <li><strong>Environment / <code>.env</code> oMLX settings:</strong> If either <code>OMLX_BASE_URL</code> or <code>OMLX_API_KEY</code> is set, it wins over cloud keys and targets oMLX (default URL <code>http://127.0.0.1:8000/v1</code>, optional key on loopback, default model <code>Qwen4-35B-A3B-4bit</code>, overridable via <code>NEONDOJO_ASSESSMENT_MODEL</code>).</li>
-<li><strong>Environment / <code>.env</code> Anthropic cloud:</strong> <code>ANTHROPIC_API_KEY</code> → <code>https://api.anthropic.com/v1</code> (Messages API <code>/v1/messages</code>, <code>x-api-key</code> + <code>anthropic-version: 2023-06-01</code>, default model <code>claude-sonnet-5-5</code>, default reasoning effort <code>medium</code> via <code>thinking: {type: "adaptive"}</code> + <code>output_config: {effort}</code> for Claude 4.7+/5.x, overridable via <code>NEONDOJO_ASSESSMENT_MODEL</code> and <code>NEONDOJO_ASSESSMENT_REASONING_EFFORT</code>).</li>
+<li><strong>Environment / <code>.env</code> Anthropic cloud:</strong> <code>ANTHROPIC_API_KEY</code> → <code>https://api.anthropic.com/v1</code> (Messages API <code>/v1/messages</code>, <code>x-api-key</code> + <code>anthropic-version: 2023-06-01</code>, default model <code>claude-sonnet-5-6</code>, default reasoning effort <code>medium</code> via <code>thinking: {type: "adaptive"}</code> + <code>output_config: {effort}</code> for Claude 4.7+/5.x, overridable via <code>NEONDOJO_ASSESSMENT_MODEL</code> and <code>NEONDOJO_ASSESSMENT_REASONING_EFFORT</code>).</li>
 <li><strong>Environment / <code>.env</code> OpenAI cloud:</strong> <code>OPENAI_API_KEY</code> → <code>https://api.openai.com/v1</code> (default model <code>gpt-6.2-sol</code>, Responses API; model and reasoning effort overridable via <code>NEONDOJO_ASSESSMENT_MODEL</code> and <code>NEONDOJO_ASSESSMENT_REASONING_EFFORT</code>).</li>
 <li><strong>Zero-config local fallback:</strong> <code>AssessmentProvider::local_omlx_default()</code> → <code>http://127.0.0.1:8000/v1</code>, <code>Qwen4-35B-A3B-4bit</code>, empty key (still honoring <code>NEONDOJO_ASSESSMENT_MODEL</code> if set).</li>
 </ol>
 <h3 id="realistic-local-vs-cloud-role-split-neonjudge-benchmark-5-evidence">Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)</h3>
 <ul>
 <li><strong>Top Cloud Coach (<code>OpenAI gpt-6.2-sol · effort: medium</code>):</strong> With NeonDojo's deterministic <code>v4 + facts v1.2</code>, <code>gpt-6.2-sol</code> at <code>effort: medium</code> achieves <strong><code>18/18 (100%)</code></strong> code checks and <strong><code>17/18 (94.4%)</code></strong> calibrated Judge PASS (<code>11/12 = 91.7%</code> <code>dev+test</code>, <code>6/6</code> <code>test</code>) in <strong>6.3 s</strong> at <strong>~$0.0086/position</strong>—matching <code>claude-opus-5-5 · high</code> (<code>17/18</code>, <code>17.2 s</code>, <code>~$0.049/pos</code>) at 2.7× lower latency and 5.7× lower cost.</li>
-<li><strong>Recommended Anthropic Cloud Coach (<code>Claude Sonnet 5.5 · effort: medium</code>):</strong> Achieves <strong><code>18/18 (100%)</code></strong> code checks and <strong><code>14/18 (77.8%)</code></strong> calibrated Judge PASS (<code>75.0%</code> <code>dev+test</code>) in <strong>6.3 s</strong> at <strong>~$0.014/position</strong>.</li>
+<li><strong>Recommended Anthropic Cloud Coach (<code>Claude Sonnet 5.6 · effort: medium</code>):</strong> Not benchmarked yet. Its predecessor <code>Claude Sonnet 5.5 · effort: medium</code> achieved <strong><code>18/18 (100%)</code></strong> code checks and <strong><code>14/18 (77.8%)</code></strong> calibrated Judge PASS (<code>75.0%</code> <code>dev+test</code>) in <strong>6.3 s</strong> at <strong>~$0.014/position</strong>.</li>
 <li><strong>Local <code>oMLX + Qwen4-35B-A3B-4bit</code> (<code>$0</code> offline / experimental):</strong> Fast and private (~15–18 s, ~125–140 tok/s, keep oMLX <code>model_settings.json</code> on <code>low / 1536</code>—raising <code>thinking_budget</code> to <code>6144</code> only moves calibrated Judge PASS from <code>0/18</code> to <code>1/18</code> while increasing latency 2.5×). Even with <code>v4 + facts v1.2 + repair1</code>, 3B active 4-bit parameters reach <code>17/18 (94.4%)</code> code checks and <code>3/18 (16.7%)</code> calibrated Judge PASS.</li>
 </ul>
 <h3 id="transport--parsing-rules-for-omlx--splash--dflash2">Transport &amp; Parsing Rules for oMLX + Splash + DFlash2</h3>
@@ -2511,7 +2511,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 </tr>
 <tr>
 <td style="text-align: left;"><code>metadata</code></td>
-<td style="text-align: left;"><code>{"neondojo_version": "3.1.1", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}</code>, plus <code>max_repairs</code>, <code>verifier_initial_flagged</code>, <code>verifier_repaired_clean</code>, <code>verifier_repair_calls</code> and <code>verifier_repair_errors</code> (<code>[{"benchmark_item_id", "sample_index", "error"}]</code>)</td>
+<td style="text-align: left;"><code>{"neondojo_version": "3.1.2", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}</code>, plus <code>max_repairs</code>, <code>verifier_initial_flagged</code>, <code>verifier_repaired_clean</code>, <code>verifier_repair_calls</code> and <code>verifier_repair_errors</code> (<code>[{"benchmark_item_id", "sample_index", "error"}]</code>)</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>traces[]</code></td>

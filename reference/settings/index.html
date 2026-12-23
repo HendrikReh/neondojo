@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.1.1</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.2</li>
       </ul>
     
   </div>
@@ -429,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.1.1</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.2</li>
       </ul>
     
   </div>
@@ -1952,7 +1952,7 @@ explains why the same search can have different depth labels.</p>
 <p>Open <strong>Settings → Sounds</strong>, directly below <strong>Playing</strong>. <strong>Game sounds</strong> turns playback on or off for the current configuration. <strong>Preview</strong> plays one roll and two moves, even when game sounds are off. It leaves the selection unchanged. Another preview, switching categories or closing Settings stops the previous preview.</p>
 <p>Select <strong>Original</strong> or one of ten numbered pairs and click <strong>Apply</strong>. The pair is shared across profiles on this Mac and takes effect on the next roll or move, even in an open match. <strong>Discard draft</strong> keeps the saved pair. Bear-offs use the checker sound. Hits and cube offers keep their own sounds.</p>
 <h3 id="ai-provider">AI provider</h3>
-<p>Under <strong>Settings → AI provider → Connection</strong>, NeonDojo defaults to local <strong>oMLX + Splash + DFlash2 + Qwen4</strong> (<code>http://127.0.0.1:8000/v1</code>, model <code>Qwen4-35B-A3B-4bit</code>, free offline/experimental tier), and provides 1-click quick presets for <strong>OpenAI <code>gpt-6.2-sol</code> (Top Cloud · Medium)</strong> (<code>https://api.openai.com/v1</code>, <strong>Reasoning effort</strong> <code>medium</code>, ~6 s and ~$0.009/position for top-ranked Grandmaster coaching), <strong>Claude Sonnet 5.5 (Cloud · Medium)</strong> (<code>https://api.anthropic.com/v1</code>, <code>claude-sonnet-5-5</code>, <strong>Reasoning effort</strong> <code>medium</code>, ~6 s and ~$0.014/position), and <strong>Local oMLX</strong>, plus any HTTPS OpenAI-compatible provider. Plain <code>http://</code> and empty API keys are permitted exclusively on loopback hosts (<code>127.0.0.1</code>, <code>localhost</code>, <code>::1</code>). When no saved <code>assessment-provider.json</code> is present, environment fallback resolves in order: <code>OMLX_BASE_URL</code> / <code>OMLX_API_KEY</code> → <code>ANTHROPIC_API_KEY</code> (<code>claude-sonnet-5-5</code>, effort <code>medium</code>) → <code>OPENAI_API_KEY</code> → zero-config local oMLX default. <strong>Assessment prompt</strong> manages your prompt library and the default shown first in <strong>Create AI assessment</strong>. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.</p>
+<p>Under <strong>Settings → AI provider → Connection</strong>, NeonDojo defaults to local <strong>oMLX + Splash + DFlash2 + Qwen4</strong> (<code>http://127.0.0.1:8000/v1</code>, model <code>Qwen4-35B-A3B-4bit</code>, free offline/experimental tier), and provides 1-click quick presets for <strong>OpenAI <code>gpt-6.2-sol</code> (Top Cloud · Medium)</strong> (<code>https://api.openai.com/v1</code>, <strong>Reasoning effort</strong> <code>medium</code>, ~6 s and ~$0.009/position for top-ranked Grandmaster coaching), <strong>Claude Sonnet 5.6 (Cloud · Medium)</strong> (<code>https://api.anthropic.com/v1</code>, <code>claude-sonnet-5-6</code>, <strong>Reasoning effort</strong> <code>medium</code>), and <strong>Local oMLX</strong>, plus any HTTPS OpenAI-compatible provider. Plain <code>http://</code> and empty API keys are permitted exclusively on loopback hosts (<code>127.0.0.1</code>, <code>localhost</code>, <code>::1</code>). When no saved <code>assessment-provider.json</code> is present, environment fallback resolves in order: <code>OMLX_BASE_URL</code> / <code>OMLX_API_KEY</code> → <code>ANTHROPIC_API_KEY</code> (<code>claude-sonnet-5-6</code>, effort <code>medium</code>) → <code>OPENAI_API_KEY</code> → zero-config local oMLX default. <strong>Assessment prompt</strong> manages your prompt library and the default shown first in <strong>Create AI assessment</strong>. Both settings apply across profiles and match libraries on this Mac, including when you use a key from the environment.</p>
 <ol>
 <li>Choose <strong>Match coach</strong> for the original detailed assessment, <strong>Quick review</strong> for a short debrief, or <strong>Practice plan</strong> for drills. Type in the picker to search by name.</li>
 <li>Expand <strong>Show base prompt</strong> to inspect the immutable grounding system prompt (<code>BASE_SYSTEM_PROMPT</code>) that NeonDojo always prepends to every default and custom prompt alongside canonical player-perspective position, pip, move-delta, and match facts. See the <a href="../../development/ai-assessment-prompt-pipeline/">AI Assessment Prompt Pipeline</a> for all six assembly phases and the NeonJudge evaluation workflow.</li>
