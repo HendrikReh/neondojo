@@ -6,12 +6,30 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-23
+
+### Added
+
+- **AI assessments on this Mac or with Claude.** **Settings → AI provider** has quick presets for OpenAI `gpt-6.2-sol`, Claude Sonnet 5.5 through Anthropic's Messages API, and a local oMLX server. A local server may use plain `http://` and needs no API key. [AI provider](docs/reference/settings.md#ai-provider)
+- **Checked facts in every assessment.** NeonDojo computes the position and match facts itself and puts fixed grounding rules before every prompt, including your own. **Show base prompt** displays the rules. [AI assessment](docs/reference/study.md#ai-assessment)
+
 ### Changed
 
+- **Clearer controls.** Main actions, secondary actions, links, switches and single choices look the same in every workspace. In **Analysis**, the tabs stay in place and the timeline, error review and self-test appear in their own row only while they are on. **Mixed errors** is now **Review errors**. Study, Positions and Players label their filters. [Analysis](docs/reference/analysis.md)
+- **Default AI provider.** Without saved provider settings or a key in the environment, assessments go to a local oMLX server instead of asking for an OpenAI key. If both `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are set in the environment, Anthropic is used. Settings saved in the app take precedence. [AI provider](docs/reference/settings.md#ai-provider)
 - **PureTD 0.1.7.** NeonDojo builds with the PureTD 0.1.7 crates. Both 5L-Wide networks and the bearoff table are unchanged from 0.1.6, so profiles saved with 0.1.6 stay usable. The faster money search in 0.1.7 covers a cube mode that NeonDojo does not use. [PureTD](docs/reference/settings.md#puretd)
 
 ### Fixed
 
+- **Work saved for NeonGammon 5.0.0.** Unfinished matches, analyses and rollouts from NeonDojo 2.x now explain why they cannot continue and what to do, instead of showing `Unsupported NeonGammon package version`.
+- **PureTD feedback in money games.** Live feedback at 3-ply failed for some money plays. It now evaluates all legal plays together, which is also faster in match play.
+- **TachiAI after a double.** A position with a turned cube is no longer treated as the Crawford game.
+- **Switching analyses.** The move list shows the error grades of the analysis you switched to.
+- **Dialogs after an interrupted task.** They no longer stay locked, and actions that ended without a message now show an error.
+- **Board thumbnails.** Position suggestions show the whole board in your board theme.
+- **My player profile.** **Study** and **Positions → All analyzed decisions** follow a changed profile without a restart. **Add member** shows the site of players who share a name.
+- **Two Humans games.** The status line names the player who doubled.
+- **Move notes.** The dialog opens at the selected decision. In small windows, the comment, its buttons and the **Move notes** button stay in view.
 - **Switching to Competition before your first decision.** A bot match that starts in Coach, Training or Tutor now counts as **Unassisted** when you switch it to **Competition** before your first move, cube decision or hint. It used to stay **Assisted · unrated** and never counted toward PR. Matches with manual dice, and matches already saved as assisted, are unchanged. [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
 - **About while choosing a profile.** **NeonDojo → About NeonDojo** opens while **Choose a profile** is showing at launch. Closing it returns to the profile choice. [Configuration profiles](docs/reference/settings.md#configuration-profiles)
 - **Notes on cube decisions.** With a cube decision selected, **Notes → Position** showed and saved the note of an earlier checker move. It now uses the note of the selected double, take or pass. A skipped double shares the note of the checker play after it, and **Move notes** opens there. [Tags and comments](docs/reference/analysis.md#tags-and-comments)

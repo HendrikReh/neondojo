@@ -110,7 +110,7 @@ Launch the app bundles on the target Mac and exercise the workflows affected by 
 
 ```sh
 assets="/path/to/printed-release-directory"
-tag=v3.0.0
+tag=v3.1.0
 git tag -a "$tag" "$(cat "$assets/COMMIT")" -m "NeonDojo $tag"
 git push origin "refs/tags/$tag"
 gh release create "$tag" "$assets"/*.zip "$assets/COMMIT" "$assets/SHA256SUMS" --verify-tag --generate-notes
