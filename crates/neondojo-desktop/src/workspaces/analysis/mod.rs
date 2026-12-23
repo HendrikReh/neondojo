@@ -44,8 +44,8 @@ use self::jobs::{AnalysisJobEvent, MatchAnalysisJobEntity};
 use self::move_history::{AnalysisMoveHistoryView, MoveHistoryInputs};
 use self::notes_cards::{
     CardsCallbacks, CardsViewProps, NoteEditorBinding, NotesCallbacks, NotesViewProps,
-    note_comment_input, open_move_notes_dialog, render_cards_inspector, render_notes_inspector,
-    suggestion_board,
+    cube_caption, cube_note_key, note_comment_input, open_move_notes_dialog, position_caption,
+    render_cards_inspector, render_notes_inspector, suggestion_board,
 };
 use self::state::{
     ActiveBoardTarget, AnalysisDetailTab, BOARD_SPLITTER_WIDTH, BoardWidthController,
@@ -1246,18 +1246,7 @@ impl AnalysisWorkspace {
                 kind: AnnotationKind::Game,
                 target_id: id,
             }),
-            AnnotationKind::Position | AnnotationKind::Move => self
-                .active_recorded_move()
-                .map(|mv| NoteTargetKey {
-                    kind: AnnotationKind::Move,
-                    target_id: mv.id,
-                })
-                .or_else(|| {
-                    self.active_checker_position_id().map(|id| NoteTargetKey {
-                        kind: AnnotationKind::Position,
-                        target_id: id,
-                    })
-                }),
+            AnnotationKind::Position | AnnotationKind::Move => self.decision_note_key(),
         }
     }
 
@@ -2904,6 +2893,10 @@ impl AnalysisWorkspace {
                 ws.cube_next_cursor = page.next_cursor;
                 ws.cube_total = page.total;
                 ws.cube_loading_more = false;
+                // Another analysis can drop the selected review, which moves the note target.
+                if ws.active_tab == AnalysisDetailTab::Notes {
+                    ws.load_current_note(window, cx);
+                }
                 if ws.game_navigation.is_none()
                     && ws.active_target.is_none()
                     && ws.positions.is_empty()
@@ -3095,8 +3088,13 @@ impl AnalysisWorkspace {
 
     pub(crate) fn load_current_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.current_note_target_key();
-        self.comment_binding
-            .sync(&self.notes_drafts, key, &self.comment_input, window, cx);
+        if self
+            .comment_binding
+            .sync(&self.notes_drafts, key, &self.comment_input, window, cx)
+        {
+            self.notes_validation_error = None;
+            self.notes_saved_feedback = false;
+        }
         if let Some(key) = key {
             self.refresh_note(key, cx);
         }
@@ -4268,17 +4266,17 @@ impl AnalysisWorkspace {
         .detach();
     }
 
-    /// The decision on the board, as the Move notes dialog identifies it.
-    fn selected_move_note(&self) -> Option<NoteTargetKey> {
-        let cube_move = match self.active_target {
-            Some(ActiveBoardTarget::RecordedCube { move_id, .. }) => Some(move_id),
-            _ => self.active_cube_decision().and_then(|cube| cube.move_id),
-        };
-        cube_move
-            .map(|target_id| NoteTargetKey {
+    /// The note of the decision on the board, for the Notes tab and the Move
+    /// notes dialog.
+    fn decision_note_key(&self) -> Option<NoteTargetKey> {
+        if let Some(ActiveBoardTarget::RecordedCube { move_id, .. }) = self.active_target {
+            return Some(NoteTargetKey {
                 kind: AnnotationKind::Move,
-                target_id,
-            })
+                target_id: move_id,
+            });
+        }
+        self.active_cube_decision()
+            .and_then(cube_note_key)
             .or_else(|| {
                 self.active_checker_position_id()
                     .map(|target_id| NoteTargetKey {
@@ -4290,7 +4288,7 @@ impl AnalysisWorkspace {
 
     /// Opens the Move notes dialog at the selected decision.
     fn open_move_notes(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.selected_move_note();
+        let selected = self.decision_note_key();
         let active_cube = self.active_cube_decision();
         let target_game_no = active_cube.map(|c| c.game_no).or(self.current_game_no);
         let Some(game_no) = target_game_no else {

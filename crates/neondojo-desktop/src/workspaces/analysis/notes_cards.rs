@@ -40,9 +40,10 @@ use neondojo::{
     learning::{CardSuggestion, CardSuggestions, Deck, SuggestionReference},
     model::{ImportWarning, Position},
     move_catalog::StoredMove,
+    review_decisions::ReviewDecision,
 };
 use neondojo_board::{BoardPosition, BoardView};
-use neondojo_i18n::{I18n, format_decimal};
+use neondojo_i18n::{I18n, Locale, format_decimal, localize_decision};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
@@ -91,21 +92,32 @@ pub struct NotesViewProps<'a> {
     pub import_warnings: &'a [ImportWarning],
     pub has_game_target: bool,
     pub has_position_target: bool,
-    pub position: Option<&'a Position>,
-    pub recorded_move: Option<&'a StoredMove>,
+    /// The decision a position note belongs to.
+    pub target_caption: Option<String>,
     pub source_available: bool,
     pub callbacks: NotesCallbacks,
     pub palette: NeonPalette,
 }
 
-pub(super) fn position_caption(position: &Position, cx: &App) -> String {
-    let locale = current_locale(cx);
-    let game = I18n::format(
+fn game_caption(game_no: i32, locale: Locale) -> String {
+    I18n::format(
         locale,
         "annotation",
         "game",
-        &[("number", i64::from(position.game_no).into())],
-    );
+        &[("number", i64::from(game_no).into())],
+    )
+}
+
+/// Names a cube action, which has no ply of its own.
+pub(super) fn cube_caption(game_no: i32, notation: &str, cx: &App) -> String {
+    let locale = current_locale(cx);
+    let action = localize_decision(locale, notation);
+    format!("{} · {action}", game_caption(game_no, locale))
+}
+
+pub(super) fn position_caption(position: &Position, cx: &App) -> String {
+    let locale = current_locale(cx);
+    let game = game_caption(position.game_no, locale);
     let ply = I18n::format(
         locale,
         "annotation",
@@ -168,16 +180,6 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
     let has_conflict = props.draft.is_some_and(|d| d.has_conflict);
     let comment_len = props.comment_input.read(cx).value().chars().count();
 
-    let target_caption = props
-        .position
-        .map(|pos| position_caption(pos, cx))
-        .or_else(|| {
-            props
-                .recorded_move
-                .map(|mv| neondojo_i18n::localize_decision(locale, &mv.notation).to_string())
-        })
-        .filter(|_| props.scope == AnnotationKind::Position);
-
     let mut root = div()
         .id("analysis-notes-inspector")
         .test_support()
@@ -203,7 +205,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                 }),
         )
         // On its own line: long notation would push the button out of the inspector.
-        .when_some(target_caption, |el, caption| {
+        .when_some(props.target_caption, |el, caption| {
             el.child(
                 div()
                     .id("notes-target-caption")
@@ -498,6 +500,7 @@ impl NoteEditorBinding {
         Ok(())
     }
 
+    /// Follows `target` and its draft. Returns whether the target or its comment changed.
     pub(super) fn sync(
         &mut self,
         drafts: &Entity<NotesDraftCache>,
@@ -509,12 +512,12 @@ impl NoteEditorBinding {
         // Preserve pending input for its original target before following the cache.
         // Over-limit drafts also belong in the cache; Save validates them again.
         let _ = self.record_input(input, drafts, cx);
-        self.target = target;
+        let target_changed = std::mem::replace(&mut self.target, target) != target;
         let comment = target
             .and_then(|key| drafts.read(cx).get(key))
             .map_or("", |d| d.comment.as_str());
         if self.text == comment {
-            return false;
+            return target_changed;
         }
         self.text = comment.to_owned();
         input.update(cx, |field, cx| {
@@ -1037,6 +1040,24 @@ pub fn open_move_notes_dialog(
         None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
         None,
     );
+}
+
+/// The note of a reviewed cube decision, as [`move_note_key`] identifies its move.
+///
+/// A skipped double has no move of its own. It shares the note of the checker
+/// play after it, which belongs to the position.
+pub(super) fn cube_note_key(cube: &ReviewDecision) -> Option<NoteTargetKey> {
+    if matches!(cube.decision.played.as_str(), "no double" | "no_double") {
+        let position = cube.review_position.as_ref()?;
+        return (!position.id.is_nil()).then_some(NoteTargetKey {
+            kind: AnnotationKind::Position,
+            target_id: position.id,
+        });
+    }
+    cube.move_id.map(|target_id| NoteTargetKey {
+        kind: AnnotationKind::Move,
+        target_id,
+    })
 }
 
 fn move_note_key(mv: &StoredMove) -> NoteTargetKey {

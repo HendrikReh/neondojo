@@ -234,7 +234,7 @@ Store downloaded book files outside Git (for example in `~/Library/Application S
 
 ## Tags and comments
 
-Open **Analysis → Notes** and select **Match**, **Game**, or **Position** (or **Cube and move notes** for game notes and recorded doubles, takes, passes, and resignations across games, loaded on demand). Press **⌘S** to save the current draft from anywhere in Analysis, including while typing in a Notes field.
+Open **Analysis → Notes** and select **Match**, **Game**, or **Position** (or **Cube and move notes** for game notes and recorded doubles, takes, passes, and resignations across games, loaded on demand). With a double, take or pass selected, **Position** holds the note of that cube decision. A skipped double shares the note of the checker play after it. Press **⌘S** to save the current draft from anywhere in Analysis, including while typing in a Notes field.
 
 - **Limits & tag picker:** Up to 30 normalized tags per note (64 chars each) using the shared tag input and filter cloud, and 20,000-character plain-text comments.
 - **Draft safety:** Drafts persist across tabs during a session; quitting, closing the window, switching libraries, or restoring a backup prompts **Save**, **Don't Save**, or **Cancel** (optimistic version checks protect against overwriting concurrent edits).
