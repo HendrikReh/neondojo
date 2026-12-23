@@ -556,7 +556,7 @@ impl AnalysisWorkspace {
                 card_action: self.candidate_card_action(cx),
                 card_feedback: self.checker_card_feedback(),
                 position: self.shown_position(),
-                position_result: self.position_result.as_ref(),
+                position_result: self.active_position_result(),
                 position_result_loading: self.position_result_loading,
                 preview: self.preview.effective_candidate().as_ref(),
                 active_engine: self.calculation_engine(cx),
@@ -859,7 +859,7 @@ impl AnalysisWorkspace {
             "up" => {
                 if self.active_tab == AnalysisDetailTab::Overview
                     && self.checker_subtab == CheckerSubTab::Candidates
-                    && self.position_result.is_some()
+                    && self.active_position_result().is_some()
                     && ev.keystroke.modifiers.alt
                 {
                     self.step_candidate_preview(-1, cx);
@@ -870,7 +870,7 @@ impl AnalysisWorkspace {
             "down" => {
                 if self.active_tab == AnalysisDetailTab::Overview
                     && self.checker_subtab == CheckerSubTab::Candidates
-                    && self.position_result.is_some()
+                    && self.active_position_result().is_some()
                     && ev.keystroke.modifiers.alt
                 {
                     self.step_candidate_preview(1, cx);

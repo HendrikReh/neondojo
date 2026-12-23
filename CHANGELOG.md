@@ -14,6 +14,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 - **PureTD money reviews.** A money play outside PureTD's 3-ply shortlist is now valued with the same reply search as the best plays, so its equity loss is consistent. New reviews and practice answers can differ slightly from saved ones.
 - **Interrupted tasks.** When a background task stops before it answers, every view now shows the same message in the app language instead of an English technical text.
+- **Candidate moves after a cube decision.** Selecting a double, take or pass and then opening **Checker** could list the candidates of a play selected earlier, and kept them for the play shown. The tab now loads that play's own candidates. Saved analyses were not affected.
 
 ### Removed
 
