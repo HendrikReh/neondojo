@@ -39,7 +39,7 @@ impl AnalysisWorkspace {
         let analysis_id = self.catalog_selected_id.clone();
         let mut missing = sources.clone();
         let mut slots: [Vec<CheckerCandidate>; CompareEngineSlot::COUNT] = Default::default();
-        if let Some(primary) = &self.position_result {
+        if let Some(primary) = self.active_position_result() {
             for slot in CompareEngineSlot::ALL {
                 let i = slot as usize;
                 if missing[i].as_deref() == Some(primary.analysis_id.as_str()) {
