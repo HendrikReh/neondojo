@@ -2,7 +2,7 @@
   <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study + play" width="100%">
 </h1>
 
-**[Download NeonDojo 3.1.0](https://github.com/HendrikReh/neondojo/releases/tag/v3.1.0)** ·
+**[Download NeonDojo 3.1.1](https://github.com/HendrikReh/neondojo/releases/tag/v3.1.1)** ·
 [Player handbook](https://hendrikreh.github.io/neondojo/) ·
 [Try the opening 3–1](#analyze-your-first-match) ·
 [What’s new](CHANGELOG.md) ·
@@ -23,9 +23,9 @@ two moves side by side and give your opponent the same roll on both boards.
 
 ## Quick start
 
-[Download the Apple Silicon M2+ ZIP](https://github.com/HendrikReh/neondojo/releases/tag/v3.1.0) · [SHA-256 checksums](https://github.com/HendrikReh/neondojo/releases/download/v3.1.0/SHA256SUMS)
+[Download the Apple Silicon M2+ ZIP](https://github.com/HendrikReh/neondojo/releases/tag/v3.1.1) · [SHA-256 checksums](https://github.com/HendrikReh/neondojo/releases/download/v3.1.1/SHA256SUMS)
 
-NeonDojo 3.1.0 is signed with Developer ID and notarized by Apple.
+NeonDojo 3.1.1 is signed with Developer ID and notarized by Apple.
 Unzip it and move **NeonDojo.app** to **Applications** before opening it.
 On first launch, keep **Standard** selected and click **Continue**.
 The app includes NeonGammon and PureTD. You can play and analyze locally

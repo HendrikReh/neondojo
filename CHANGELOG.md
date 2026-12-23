@@ -6,6 +6,8 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-23
+
 ### Fixed
 
 - **Back to the checker move after reopening a match.** Continuing an analysis on a double, take, pass or skipped double, or opening one from the error review, left the button without effect and the **Checker** tab empty. Both now show the play that belongs to the decision.

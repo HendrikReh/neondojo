@@ -106,4 +106,4 @@ format = "pymdownx.superfences.fence_code_format"
 social_image = "assets/github-social-preview.png"
 # Shown statically in docs-theme/partials/source.html because the repository is private
 # (unauthenticated GitHub API requests from the browser return 404).
-release_version = "v3.1.0"
+release_version = "v3.1.1"
