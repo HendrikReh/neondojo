@@ -240,9 +240,9 @@ pub(super) fn report_schema() -> Value {
         })), "Up to three distinct decisions."),
         "training": list(object(json!({
             "focus":string,"exercise":string,"success_criterion":string,
-            "evidence_refs":list(reference.clone(), "One to three references.")
+            "evidence_refs":list(reference, "One to three references.")
         })), "Up to three exercises."),
-        "limitations":list(string.clone(), "Up to five limitations.")
+        "limitations":list(string, "Up to five limitations.")
     }))
 }
 

@@ -459,7 +459,6 @@ fn history_toggle_icon(collapsed: bool, narrow: bool) -> ActionIconName {
 
 /// Renders the move history column: the full scrollable list, or when
 /// `collapsed`, a slim rail (beside the board) or header row (below it).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_play_history_panel(
     session: &Rc<PlaySession>,
     white_name: &str,
@@ -858,7 +857,6 @@ pub(super) fn render_play_history_panel(
 }
 
 /// Renders the version-pinned board-top review toolbar.
-#[allow(clippy::too_many_arguments)]
 pub fn render_play_history_review_toolbar(
     review: &PlayHistoryReviewState,
     session: &PlaySession,

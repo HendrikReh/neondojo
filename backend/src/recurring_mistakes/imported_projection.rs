@@ -517,7 +517,7 @@ mod tests {
             }
             assert!(projection(&wrong, &s, MatchFormat::Xg).is_none());
         }
-        let mut wrong = r.clone();
+        let mut wrong = r;
         wrong.candidates[1].equity = Some(f64::NAN);
         assert!(projection(&wrong, &s, MatchFormat::Xg).is_none());
     }

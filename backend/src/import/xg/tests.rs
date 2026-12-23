@@ -829,7 +829,7 @@ fn transcripts_can_start_a_game_from_a_recorded_position_and_cube() {
         );
     }
     // Edits after the first checker record remain unsupported.
-    let mut edited = original.clone();
+    let mut edited = original;
     edited[played[3] * RECORD_BYTES + 2528] = 1;
     assert!(
         xg_to_sgf(&wrap(&edited, None))

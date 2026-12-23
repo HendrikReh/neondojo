@@ -382,7 +382,6 @@ pub struct MistakesCallbacks {
 }
 
 /// Renders Study → Recurring Mistakes (filters, unanalyzed drawer, group table + sticky inspector).
-#[allow(clippy::too_many_arguments)]
 pub fn render_recurring_mistakes(
     state: &RecurringMistakesState,
     scope_pickers: impl IntoElement,

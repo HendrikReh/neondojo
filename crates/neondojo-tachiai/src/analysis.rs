@@ -170,7 +170,6 @@ impl Evaluator {
     /// # Errors
     ///
     /// When the match equity table has no value for the score.
-    #[allow(clippy::too_many_arguments)]
     pub fn best_plays(
         &self,
         board: &Board,

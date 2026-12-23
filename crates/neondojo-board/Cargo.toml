@@ -3,6 +3,9 @@ name = "neondojo-board"
 version = "3.0.0"
 edition = "2024"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1"
 gpui-kit = { version = "0.11", features = ["gpui-fast"] }

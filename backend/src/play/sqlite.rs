@@ -148,7 +148,6 @@ pub(super) struct Persisted {
 
 /// The session write of
 /// [`persist_session_with_prepared`](super::repo) on the library.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn persist(
     library: &Store,
     session: PlaySession,

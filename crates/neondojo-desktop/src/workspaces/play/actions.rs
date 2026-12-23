@@ -68,7 +68,6 @@ impl PlayWorkspace {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn dispatch_action_with_dice(
         &mut self,
         action: PlayActionKind,

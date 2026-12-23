@@ -196,7 +196,6 @@ impl NeonJudgeTraceItem {
 }
 
 /// Build the full `POST /api/experiments/import-traces` envelope with NeonDojo provenance metadata.
-#[allow(clippy::too_many_arguments)]
 pub fn build_import_request(
     benchmark_id: i64,
     model_provider: &str,

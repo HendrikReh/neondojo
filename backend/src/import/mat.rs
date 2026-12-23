@@ -173,7 +173,7 @@ fn tag<'a>(header: &'a str, key: &str) -> Option<&'a str> {
 
 fn scores(line: &str) -> Result<([&str; 2], [i32; 2])> {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\s*(.+?)\s*:\s*([0-9]+)\s+(.+?)\s*:\s*([0-9]+)\s*$").unwrap()
+        Regex::new(r"^\s*(.+?)\s*:\s*([0-9]+)\s+(.+?)\s*:\s*([0-9]+)\s*$").expect("valid pattern")
     });
     let groups = HEADER
         .captures(line)

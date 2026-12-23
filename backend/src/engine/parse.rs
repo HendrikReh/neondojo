@@ -42,7 +42,7 @@ fn parse_cube_probabilities(output: &str) -> Option<[f64; 6]> {
         Regex::new(
             r"(?m)cubeless equity[^\n]*\n\s*(-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+) - (-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+)\s*$",
         )
-        .unwrap()
+        .expect("valid pattern")
     });
     let row = pattern.captures(output)?;
     let mut values = [0.0_f64; 6];
@@ -56,7 +56,8 @@ fn parse_cube_probabilities(output: &str) -> Option<[f64; 6]> {
 
 pub(super) fn parse_cube_depth(output: &str) -> Result<i32> {
     static DEPTH: OnceLock<Regex> = OnceLock::new();
-    let depth = DEPTH.get_or_init(|| Regex::new(r"(?m)^\s*(\d+)-ply cubeless equity").unwrap());
+    let depth = DEPTH
+        .get_or_init(|| Regex::new(r"(?m)^\s*(\d+)-ply cubeless equity").expect("valid pattern"));
     Ok(plies_from_gnubg(
         depth
             .captures(output)
@@ -69,7 +70,7 @@ pub(crate) fn parse_cube_equities(output: &str) -> Result<CubeEquities> {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     let pattern = PATTERN.get_or_init(|| {
         Regex::new(r"(?m)^\s*\d\. (No double|Double, take|Double, pass)\s+([+-]?[0-9]+\.[0-9]+)")
-            .unwrap()
+            .expect("valid pattern")
     });
     let mut values = [None; 3];
     for row in pattern.captures_iter(output) {
@@ -123,7 +124,7 @@ pub(crate) fn parse_checker_candidates(
         Regex::new(
             r"^\s*(\*)?\s*(\d+)\.\s+(Cube(?:ful|less))\s+(\d+)-ply\s+(.+?)\s+Eq\.:\s*([+-]?[0-9]+\.[0-9]+)",
         )
-        .unwrap()
+        .expect("valid pattern")
     });
     let mut candidates = Vec::new();
     let mut lines = output.lines();

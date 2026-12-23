@@ -650,7 +650,6 @@ fn scoped_sql() -> String {
 }
 
 /// `index::groups`.
-#[allow(clippy::too_many_arguments)]
 fn groups(
     db: &Connection,
     database: Option<Uuid>,

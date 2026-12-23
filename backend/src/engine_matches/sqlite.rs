@@ -32,7 +32,7 @@ use crate::{
     store::{PreparedImport, matches_sqlite},
     worker_lease::LEASE,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
@@ -126,7 +126,7 @@ pub(super) async fn insert(
                     Micros(tx.now()),
                 ],
             )?;
-            Ok(get(tx, id)?.expect("the series just inserted"))
+            get(tx, id)?.context("The new engine match is missing")
         })
         .await
 }

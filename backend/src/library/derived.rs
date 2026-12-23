@@ -200,7 +200,7 @@ impl PlayedRecord {
         if !self.0.is_empty() {
             self.0.push(',');
         }
-        write!(self.0, "{game} {position} ").unwrap();
+        write!(self.0, "{game} {position} ").expect("writing to a string cannot fail");
         let Some([white, black, crawford, cube, owner]) = context else {
             self.0.push_str(match_id);
             return;
@@ -221,7 +221,7 @@ impl PlayedRecord {
             a.min(b),
             a.max(b)
         )
-        .unwrap();
+        .expect("writing to a string cannot fail");
     }
 
     fn finish(self) -> Option<Vec<u8>> {

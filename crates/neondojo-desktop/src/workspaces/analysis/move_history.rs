@@ -114,7 +114,6 @@ impl gpui_kit::Render for AnalysisMoveHistoryView {
 
 /// Renders the left Move History pane including severity filters, `uniform_list`
 /// of interleaved cube/checker rows, and `GameResultSummary` footer.
-#[allow(clippy::too_many_arguments)]
 pub fn render_move_history_pane(
     rows: Rc<[InterleavedMoveRow]>,
     active_target: Option<&ActiveBoardTarget>,
@@ -132,7 +131,7 @@ pub fn render_move_history_pane(
     let total_rows = rows.len();
     let active_target = active_target.cloned();
     let rows_rc = rows;
-    let list_rows = rows_rc.clone();
+    let list_rows = rows_rc;
     let list_callbacks = callbacks.clone();
     let list_players = players.clone();
 

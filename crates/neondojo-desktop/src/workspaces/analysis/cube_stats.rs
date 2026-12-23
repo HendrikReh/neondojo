@@ -1124,7 +1124,6 @@ fn kpi_tile(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_player_stats_card(
     player_idx: i32,
     player_name: &SharedString,
@@ -1431,7 +1430,6 @@ fn compact_game_result(
     format!("{initial} +{}{tag}", res.points)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_per_game_table(
     games: &[CatalogGameStatistics],
     games_meta: &[MatchGame],
@@ -1633,7 +1631,6 @@ fn render_per_game_table(
     table::scroll("analysis-stats-games-scroll", table).into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_match_analysis_comparison(
     catalog_items: &[AnalysisCatalogEntry],
     compare: &[super::ComparisonStatistics; 2],

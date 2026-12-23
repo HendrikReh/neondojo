@@ -1015,7 +1015,6 @@ impl MatchCube<'_> {
     }
 
     /// `JCube.a(Board, Equity, ax, ay, cube, GameState)`.
-    #[allow(clippy::too_many_arguments)]
     fn jcube(
         &self,
         race: f64,

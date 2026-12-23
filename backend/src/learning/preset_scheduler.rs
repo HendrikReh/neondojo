@@ -415,7 +415,6 @@ fn schedule(
     Ok(scheduled)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn transition(
     preset: &Preset,
     state: State,

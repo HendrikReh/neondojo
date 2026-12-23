@@ -240,7 +240,9 @@ impl BoardPaintCache {
             self.stats.triangle_builds += builds;
             self.point_triangles = Some(CachedPointTriangles { key, top, bottom });
         }
-        self.point_triangles.as_ref().unwrap()
+        self.point_triangles
+            .as_ref()
+            .expect("built above when missing")
     }
 
     fn shaped_line(
@@ -1581,7 +1583,7 @@ impl Render for BoardView {
                     cube_logical,
                 );
                 if let Ok(mut guard) = snapshot.last_hitboxes.lock() {
-                    *guard = hitboxes.clone();
+                    *guard = hitboxes;
                 }
                 (snapshot, transform, dice, cube_logical)
             },
@@ -2295,7 +2297,6 @@ fn paint_board(
 /// cleanly on top of the following arrow's start. Translucent arrows use
 /// `EvenOdd` non-overlapping rings so every pixel is composited once at the
 /// requested opacity.
-#[allow(clippy::too_many_arguments)]
 fn paint_move_arrows(
     window: &mut Window,
     transform: &BoardTransform,
@@ -2631,7 +2632,6 @@ fn build_arrow_contour(
     pts
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_checker_piece(
     window: &mut Window,
     textures: &FrameThemeTextures,
@@ -2720,7 +2720,6 @@ fn paint_checker_piece(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_stack_badge(
     window: &mut Window,
     cx: &mut App,
@@ -2786,7 +2785,6 @@ fn paint_stack_badge(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_themed_die(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -2979,7 +2977,6 @@ fn paint_circle_stroke(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_centered_text_cached(
     window: &mut Window,
     cx: &mut App,
@@ -3055,7 +3052,6 @@ fn ensure_builtin_gallery_assets(
 /// frame, rail gradient & inlay, felt + `resvg` surface texture, bar, bear-off
 /// tray, 24 alternating points, all preview checkers (points, bars & trays),
 /// doubling cube, and themed dice.
-#[allow(clippy::too_many_arguments)]
 fn paint_builtin_gallery_preview(
     theme: BuiltInThemeId,
     checker_theme: BuiltInThemeId,

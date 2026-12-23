@@ -2477,7 +2477,7 @@ impl AppShell {
         let snapshot_for_copy = snapshot;
         let shell_for_versions = cx.entity();
         let copied_state = cx.new(|_| false);
-        let copied_for_footer = copied_state.clone();
+        let copied_for_footer = copied_state;
         let config = ModalConfig::new(AppNoticeText::localized("app", "menu.diagnostics"))
             .size(ModalSize::Wide);
 

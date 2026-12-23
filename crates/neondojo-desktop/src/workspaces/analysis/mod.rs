@@ -4578,7 +4578,7 @@ impl AnalysisWorkspace {
         let Some(pos) = self.active_position().cloned() else {
             return;
         };
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let preview: state::ActionCb<String> = Rc::new(move |notation, _, cx| {
             entity.update(cx, |ws, cx| {
                 ws.preview_candidate(CandidatePreview::move_only(notation), cx);

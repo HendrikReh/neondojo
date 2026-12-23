@@ -10,7 +10,10 @@
 //! behind a thin C ABI bridge, guarded at runtime by `check_cpu_support()` so
 //! Apple M1 machines fail gracefully instead of crashing with `SIGILL`.
 
-#![allow(clippy::needless_range_loop)]
+#![allow(
+    clippy::needless_range_loop,
+    reason = "board loops use the point number as well as the index"
+)]
 
 pub mod analysis;
 pub mod assets;

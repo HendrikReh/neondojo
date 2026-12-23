@@ -80,7 +80,6 @@ impl PlayerPicker {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_with_placeholder(
         &mut self,
         id: &'static str,

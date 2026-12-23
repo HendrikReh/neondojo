@@ -14,7 +14,6 @@ pub(super) async fn saved(state: &AppState, id: Uuid) -> Result<Saved, DomainErr
     super::sqlite::saved(state.library(), id).await
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn persist_session(
     state: &AppState,
     session: &PlaySession,
@@ -52,7 +51,6 @@ pub(super) async fn persist_session_rewind(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn persist_session_with_report(
     state: &AppState,
     session: &PlaySession,
@@ -77,7 +75,6 @@ pub(super) async fn persist_session_with_report(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn persist_session_with_report_and_prepare<'a, F, Fut>(
     state: &AppState,
     session: &'a PlaySession,
@@ -111,7 +108,6 @@ where
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn persist_session_with_prepared(
     state: &AppState,
     session: &PlaySession,

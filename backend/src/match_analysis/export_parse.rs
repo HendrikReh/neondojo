@@ -12,8 +12,9 @@ pub(super) fn parse_native_statistics(
     cube_enabled: bool,
 ) -> Option<[NativePlayerStatistics; 2]> {
     static HEADER: OnceLock<Regex> = OnceLock::new();
-    let header =
-        HEADER.get_or_init(|| Regex::new(r"(?m)^Game statistics for game (\d+)\r?$").unwrap());
+    let header = HEADER.get_or_init(|| {
+        Regex::new(r"(?m)^Game statistics for game (\d+)\r?$").expect("valid pattern")
+    });
     let mut sections = header.captures_iter(export);
     let section = sections.next()?;
     if section[1].parse::<i32>().ok()? != game_no
@@ -58,7 +59,7 @@ pub(super) fn parse_native_statistics(
         // The first value is the normalized loss; the bracket holds match
         // winning chances in a match and points in a money game.
         r"(?m)^Error total EMG \((?:MWC|Points)\)\s+(-\d+\.\d+)\s+\([^\n)]*\)\s+(-\d+\.\d+)\s+\([^\n)]*\)\s*$"
-    ).unwrap()
+    ).expect("valid pattern")
     });
     let mut rows = loss.captures_iter(overall);
     let row = rows.next()?;
@@ -195,10 +196,11 @@ pub(super) fn parse_source_game(
         );
     }
     static HEADERS: OnceLock<Regex> = OnceLock::new();
-    let headers = HEADERS.get_or_init(|| Regex::new(r"(?m)^Move number (\d+):[^\n]*").unwrap());
+    let headers = HEADERS
+        .get_or_init(|| Regex::new(r"(?m)^Move number (\d+):[^\n]*").expect("valid pattern"));
     let starts: Vec<_> = headers
         .captures_iter(text)
-        .map(|c| (c.get(0).unwrap().start(), c[1].parse::<usize>()))
+        .map(|c| (c.get_match().start(), c[1].parse::<usize>()))
         .collect();
     ensure!(
         starts.len() == source_moves.len(),

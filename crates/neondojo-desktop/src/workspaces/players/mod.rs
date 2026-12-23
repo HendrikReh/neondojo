@@ -1683,7 +1683,7 @@ impl PlayersWorkspace {
         if self.virtuals.is_empty() {
             return None;
         }
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let create_ent = entity.clone();
 
         let mut cards = div().h_flex().items_center().gap(px(8.0)).flex_wrap();
@@ -1829,7 +1829,7 @@ impl PlayersWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let create_ent = entity.clone();
         let shortcuts = self.shortcuts(locale, window, cx);
         let last_page = (self.players_total.max(0) as usize)
@@ -2288,7 +2288,7 @@ impl Render for PlayersWorkspace {
             }
         }
         if let Some(match_ids) = self.pending_bulk_analysis.take() {
-            let parent = cx.entity().clone();
+            let parent = cx.entity();
             window.defer(cx, move |window, cx| {
                 open_bulk_analysis_dialog(match_ids, parent, window, cx);
             });

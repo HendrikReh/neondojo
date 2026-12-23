@@ -1075,7 +1075,7 @@ fn render_loss_trend_chart(
                         .child(
                             div().h(px(110.0)).w_full().child(
                                 canvas(
-                                    move |bounds, _window, _cx| (bounds, values.clone()),
+                                    move |bounds, _window, _cx| (bounds, values),
                                     move |_bounds, (bounds, pts), window, _cx| {
                                         if pts.len() < 2 {
                                             return;

@@ -160,7 +160,7 @@ impl PlayersWorkspace {
         let can_add_to_vp = d.profile.virtual_profile.is_none() && !self.virtuals.is_empty();
         let pid = d.profile.id;
         let pname = d.profile.display_name.clone();
-        let ent_add_vp = entity.clone();
+        let ent_add_vp = entity;
 
         div()
             .h_flex()
@@ -239,7 +239,7 @@ impl PlayersWorkspace {
         let ent_me = entity.clone();
         let ent_add = entity.clone();
         let ent_ren = entity.clone();
-        let ent_del = entity.clone();
+        let ent_del = entity;
         div()
             .h_flex()
             .flex_wrap()
@@ -1084,7 +1084,7 @@ impl PlayersWorkspace {
         let ent_open = entity.clone();
         let ent_row_dbl = entity.clone();
         let ent_row_key = entity.clone();
-        let ent_opp = entity.clone();
+        let ent_opp = entity;
         let opp_id = view.opponent_id;
         let opp_name = view.opponent_name.clone();
 

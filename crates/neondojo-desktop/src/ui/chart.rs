@@ -48,7 +48,6 @@ pub fn paint_line_series(
 }
 
 /// Paints a tabular-numeral chart axis label at `anchor` aligned by `align`.
-#[allow(clippy::too_many_arguments)]
 pub fn paint_axis_label(
     window: &mut Window,
     cx: &mut App,

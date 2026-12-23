@@ -992,10 +992,7 @@ fn database_rules_filter_chips_notes_validation_and_bulk_tracker_work() {
     let mut tracker = BulkAnalysisTracker::default();
     let j1 = sample_job(Uuid::new_v4(), Uuid::new_v4(), "queued", 0);
     let j2 = sample_job(Uuid::new_v4(), Uuid::new_v4(), "running", 40);
-    tracker.track_jobs(
-        &[(j1.clone(), unsorted.id), (j2.clone(), unsorted.id)],
-        false,
-    );
+    tracker.track_jobs(&[(j1.clone(), unsorted.id), (j2, unsorted.id)], false);
     assert_eq!(
         tracker.scope_progress(Some(unsorted.id)),
         Some(BulkAnalysisProgress {
@@ -1004,7 +1001,7 @@ fn database_rules_filter_chips_notes_validation_and_bulk_tracker_work() {
         })
     );
 
-    let mut j1_done = j1.clone();
+    let mut j1_done = j1;
     j1_done.status = "completed".to_string();
     j1_done.progress = 100;
     let (changed, finished) = tracker.apply_batch(vec![(&j1_done).into()]);
@@ -2288,7 +2285,7 @@ async fn import_report_rows_expand_to_fit_warnings_and_errors(cx: &mut gpui_kit:
         let duplicate_row = format!("library-import-row-{duplicate_id}-1");
         let failed_row = "library-import-row-error.mat-2";
         let warning = window
-            .within(duplicate_row.clone())
+            .within(duplicate_row)
             .find("library-import-warnings")
             .bounds();
         let failure = window.find(failed_row).bounds();

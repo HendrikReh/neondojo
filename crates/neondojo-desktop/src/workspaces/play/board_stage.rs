@@ -534,7 +534,7 @@ impl PlayBoardStage {
             let dice = if self.snapshot.opening_phase {
                 Vec::new()
             } else {
-                draft_dice.clone()
+                draft_dice
             };
             let mut pos = position_to_board_position(&session.position);
             pos.board = live_board;

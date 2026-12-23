@@ -88,7 +88,7 @@ impl StudyWorkspace {
         });
 
         let on_delete = Rc::new({
-            let ws = ws_entity.clone();
+            let ws = ws_entity;
             move |st: Entity<DeckManageModalState>,
                   id: Uuid,
                   ver: i64,
@@ -792,10 +792,10 @@ impl StudyWorkspace {
                 cx,
                 move || async move { facade.update_card_tags(req).await },
             );
-            let input_c = input.clone();
-            let status_c = status.clone();
-            let ver_c = ver.clone();
-            let ws_c = ws.clone();
+            let input_c = input;
+            let status_c = status;
+            let ver_c = ver;
+            let ws_c = ws;
             window
                 .spawn(cx, async move |cx| {
                     let res = task.await;
@@ -827,10 +827,10 @@ impl StudyWorkspace {
                 .detach();
         };
 
-        let input_body = tag_input.clone();
-        let status_body = status.clone();
-        let ver_body = version_holder.clone();
-        let ws_body = ws_weak.clone();
+        let input_body = tag_input;
+        let status_body = status;
+        let ver_body = version_holder;
+        let ws_body = ws_weak;
         open_modal_dialog(
             window,
             cx,

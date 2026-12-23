@@ -589,7 +589,7 @@ impl Render for PlayerEditDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let is_busy = self.busy.is_busy_cx(cx);
         let alias_can_add = !is_busy && !self.alias_name_input.read(cx).value().trim().is_empty();
 
@@ -636,7 +636,7 @@ impl Render for PlayerEditDialogView {
 
         let busy = self.busy.is_busy_cx(cx);
         let add_ent = entity.clone();
-        let reload_ent = entity.clone();
+        let reload_ent = entity;
         let label = |key| I18n::t(locale, "player-directory", key);
         let field = |key| {
             div()
@@ -1077,7 +1077,7 @@ impl Render for PlayerMergeDialogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let reload_ent = entity.clone();
 
         let mut rows = Vec::new();
@@ -1523,8 +1523,8 @@ impl Render for VirtualProfileNameDialogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
-        let reload_ent = entity.clone();
+        let entity = cx.entity();
+        let reload_ent = entity;
 
         let busy = self.busy.is_busy_cx(cx);
         div()
@@ -1816,7 +1816,7 @@ impl Render for VirtualProfileMemberDialogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let reload_ent = entity.clone();
         let vp_id = self.details.profile.id;
         let is_busy = self.busy.is_busy_cx(cx);
@@ -2098,7 +2098,7 @@ impl Render for VirtualProfileDeleteDialogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let reload_ent = cx.entity().clone();
+        let reload_ent = cx.entity();
 
         div()
             .v_flex()
@@ -2986,7 +2986,7 @@ impl Render for InsightDecisionDeckDialogView {
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child({
-                        let ent_s = ent.clone();
+                        let ent_s = ent;
                         ActionButton::new("insight-deck-submit")
                             .icon(ActionIconName::Add)
                             .label(add_lbl)

@@ -391,7 +391,6 @@ async fn from_match(
 
 /// One decision of a saved match analysis as a card, with the board and match
 /// state of the original game.
-#[allow(clippy::too_many_arguments)]
 fn decision_card(
     position_uuid: Option<Uuid>,
     game_no: i32,

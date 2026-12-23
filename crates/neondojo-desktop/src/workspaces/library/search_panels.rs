@@ -331,7 +331,7 @@ impl LibraryWorkspace {
 
         if !chips.is_empty() {
             let ent_remove = entity.clone();
-            let ent_clear = entity.clone();
+            let ent_clear = entity;
             section = section.child(
                 AppliedFilterChips::new("library-applied-filter-chips", chips)
                     .clear_all_label(I18n::t(locale, "library", "clearFilters"))

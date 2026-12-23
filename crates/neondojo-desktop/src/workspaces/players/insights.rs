@@ -1388,7 +1388,6 @@ impl PlayerInsightsView {
 
     /// Clickable row that highlights selection with `bg(p.selected)` + left accent bar,
     /// preserves selection background on hover, and renders a keyboard focus ring.
-    #[allow(clippy::too_many_arguments)]
     fn focus_row_with_subtitle(
         &self,
         id: SharedString,

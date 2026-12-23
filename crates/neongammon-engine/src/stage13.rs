@@ -182,7 +182,6 @@ unsafe extern "C" {
         err_len: usize,
     ) -> i32;
 
-    #[allow(clippy::too_many_arguments)]
     fn ng_s13_rollout_cube(
         handle: *const NgS13Engine,
         board_raw: *const i32,
@@ -285,7 +284,6 @@ impl Stage13Model {
         &self.fingerprint
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn checker_play(
         &self,
         board: &Board,
@@ -429,7 +427,6 @@ impl Stage13Model {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn rollout_cube(
         &self,
         board: &Board,

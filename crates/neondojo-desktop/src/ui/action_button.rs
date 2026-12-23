@@ -507,7 +507,7 @@ impl RenderOnce for ActionButton {
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg).border_color(hover_border));
             if let Some(handler) = self.on_click {
-                let focus_after_click = button_focus.clone();
+                let focus_after_click = button_focus;
                 el = el.on_click(move |event, window, cx| {
                     handler(event, window, cx);
                     // On mouse clicks, if the handler did not intentionally move focus

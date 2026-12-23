@@ -3,6 +3,9 @@ name = "neondojo-rules"
 version = "3.0.0"
 edition = "2024"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1"
 base64 = "0.22"

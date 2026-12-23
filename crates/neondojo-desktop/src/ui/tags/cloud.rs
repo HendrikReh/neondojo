@@ -175,7 +175,6 @@ pub(crate) fn edit_tag_cloud<V: 'static>(
     edit_tag_cloud_with_filter(id, tags, selected, disabled, None, on_pick, window, cx)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn edit_tag_cloud_with_filter<V: 'static>(
     id: &'static str,
     tags: &[AnnotationTagStyle],

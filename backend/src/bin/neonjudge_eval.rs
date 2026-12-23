@@ -219,9 +219,10 @@ async fn main() -> Result<()> {
         serde_json::from_slice(&raw)
             .with_context(|| format!("failed to parse {}", path.display()))?
     } else {
-        let url = cli.fetch_url.as_deref().unwrap();
-        let bm_id = cli.benchmark_id.unwrap();
-        fetch_benchmark_inputs(url, bm_id).await?
+        let (Some(url), Some(id)) = (&cli.fetch_url, cli.benchmark_id) else {
+            bail!("pass --inputs, or --fetch with --benchmark-id");
+        };
+        fetch_benchmark_inputs(url, id).await?
     };
 
     let total_items = cli

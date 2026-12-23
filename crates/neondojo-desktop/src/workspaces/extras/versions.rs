@@ -332,7 +332,7 @@ impl Render for VersionInfoView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let commit_opt = (!self.app_version.commit.is_empty()).then_some(self.app_version.commit);
         let version_heading = format_about_version(&self.app_version);
@@ -387,7 +387,7 @@ impl Render for VersionInfoView {
 
         let ent_gnubg = entity.clone();
         let ent_details = entity.clone();
-        let ent_copy = entity.clone();
+        let ent_copy = entity;
         let show_engines = self.show_engines;
 
         div()

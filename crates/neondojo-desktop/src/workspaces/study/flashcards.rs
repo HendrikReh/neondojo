@@ -665,7 +665,7 @@ pub fn open_deck_management_dialog(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let st_body = state.clone();
+    let st_body = state;
     let config =
         ModalConfig::new(I18n::t(locale, "deck-library", "decks")).size(ModalSize::Standard);
 
@@ -905,7 +905,7 @@ pub fn open_duplicate_cards_dialog(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let st_body = state.clone();
+    let st_body = state;
     let config =
         ModalConfig::new(I18n::t(locale, "deck-library", "duplicates")).size(ModalSize::Wide);
 
@@ -1205,7 +1205,7 @@ pub fn open_anki_sync_overview_modal(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let st_body = state.clone();
+    let st_body = state;
     let config = ModalConfig::new(I18n::t(locale, "card-practice", "ankiOverview"))
         .size(ModalSize::ExtraWide);
 

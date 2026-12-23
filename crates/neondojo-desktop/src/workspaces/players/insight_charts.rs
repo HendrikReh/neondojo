@@ -166,7 +166,6 @@ fn label(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_pill(
     window: &mut Window,
     cx: &mut App,
@@ -557,7 +556,7 @@ pub(super) fn radar(
 
     let state_hover = state.clone();
     let state_move = state.clone();
-    let state_click = state.clone();
+    let state_click = state;
     let on_select = config.on_select;
     let clickable = on_select.is_some();
 
@@ -959,7 +958,7 @@ pub(super) fn signed_bars(
 
     let state_hover = state.clone();
     let state_move = state.clone();
-    let state_click = state.clone();
+    let state_click = state;
     let on_select_match = config.on_select_match;
     let clickable = on_select_match.is_some();
 
@@ -1199,7 +1198,7 @@ pub(super) fn roll_shares(
     .size_full();
 
     let state_hover = state.clone();
-    let state_move = state.clone();
+    let state_move = state;
 
     div()
         .v_flex()
@@ -1625,7 +1624,7 @@ pub(super) fn cube_quadrant(
     .size_full();
 
     let state_hover = state.clone();
-    let state_move = state.clone();
+    let state_move = state;
 
     div()
         .v_flex()

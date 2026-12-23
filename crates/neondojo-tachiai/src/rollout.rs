@@ -1493,7 +1493,7 @@ mod tests {
             RolloutSettings {
                 seed: 0,
                 cubeful: false,
-                ..settings.clone()
+                ..settings
             }
             .check()
             .is_err()

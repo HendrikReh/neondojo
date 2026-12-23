@@ -179,10 +179,10 @@ pub fn format_domain_error(locale: Locale, error: &DomainError) -> String {
     };
 
     let Some(issues) = error.body.issues.as_deref() else {
-        return base.to_string();
+        return base;
     };
     if issues.is_empty() {
-        return base.to_string();
+        return base;
     }
 
     let details: Vec<String> = issues

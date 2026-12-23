@@ -31,7 +31,8 @@ pub(super) fn matches(a: &Value, b: &Value) -> bool {
 }
 
 fn renamed_template(template: &mut Value, names: &BTreeMap<String, String>) {
-    static TOKENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{([^{}]+)\}\}").unwrap());
+    static TOKENS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{\{([^{}]+)\}\}").expect("valid pattern"));
     if names.is_empty() {
         return;
     }

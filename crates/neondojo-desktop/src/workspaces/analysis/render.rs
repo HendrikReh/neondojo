@@ -94,7 +94,7 @@ impl Render for AnalysisWorkspace {
 
 impl AnalysisWorkspace {
     fn welcome_screen(&self, p: NeonPalette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let entity_browse = entity.clone();
         div()
             .id("analysis-welcome-drop-screen")
@@ -306,7 +306,8 @@ impl AnalysisWorkspace {
                 AnalysisMoveHistoryView::new(workspace, inputs, rows, self.move_scroll.clone())
             }));
         }
-        self.move_history_view.as_ref().unwrap().clone().cached(
+        let view = self.move_history_view.clone();
+        view.expect("created above when missing").cached(
             gpui_kit::StyleRefinement::default()
                 .w(px(MOVE_LIST_PANE_WIDTH))
                 .h_full()

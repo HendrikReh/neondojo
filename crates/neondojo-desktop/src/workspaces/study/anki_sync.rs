@@ -395,7 +395,7 @@ impl StudyWorkspace {
                 }
             }),
             on_refresh: Rc::new({
-                let ws = ws_entity.clone();
+                let ws = ws_entity;
                 move |_, cx| {
                     ws.update(cx, |w, cx| w.refresh_anki_sync_modal(cx));
                 }

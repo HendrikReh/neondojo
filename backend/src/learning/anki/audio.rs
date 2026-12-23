@@ -41,7 +41,8 @@ impl FaceAudio {
     }
 }
 
-static SOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[sound:([^\]]+)\]").unwrap());
+static SOUND: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[sound:([^\]]+)\]").expect("valid pattern"));
 
 pub(super) fn extract(html: String, prefix: char, clips: &mut Vec<String>) -> Result<String> {
     if !html.contains("[sound:") {
@@ -50,7 +51,7 @@ pub(super) fn extract(html: String, prefix: char, clips: &mut Vec<String>) -> Re
     let mut rendered = String::new();
     let mut end = 0;
     for c in SOUND.captures_iter(&html) {
-        let marker = c.get(0).unwrap();
+        let marker = c.get_match();
         let name = template::decode_entities(&c[1]);
         ensure!(
             super::valid_media_name(&name),

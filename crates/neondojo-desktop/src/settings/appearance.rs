@@ -181,7 +181,6 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
 }
 
 /// Renders Settings → Appearance with palette/mode pickers and scoped live preview.
-#[allow(clippy::too_many_arguments)]
 pub fn render_appearance_section(
     selected_palette: NeonPaletteId,
     selected_mode: ThemeMode,

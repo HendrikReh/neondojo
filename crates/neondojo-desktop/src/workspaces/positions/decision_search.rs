@@ -1891,7 +1891,7 @@ impl DecisionSearchView {
         let dialog = cx.new(|cx| {
             DecisionDeckDialogView::new(facade, capped, busy.clone(), parent, window, cx)
         });
-        let body = dialog.clone();
+        let body = dialog;
         open_library_dialog(
             window,
             cx,
@@ -2885,7 +2885,7 @@ impl DecisionSearchView {
         }
 
         if let Some(err) = self.error.clone() {
-            let ent_r = ent.clone();
+            let ent_r = ent;
             container = container.child(
                 StatusBanner::new("ds-load-error", BannerKind::Error, err)
                     .palette(p)

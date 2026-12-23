@@ -375,7 +375,6 @@ impl PlaySessionEntity {
         true
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn start_resume_after_load(
         &mut self,
         token: u64,
@@ -459,7 +458,6 @@ impl PlaySessionEntity {
     /// Executes an in-match action (`Roll`, `Move`, `Pass`, `Double`, `Take`, `Drop`,
     /// `Resign`, `ForfeitMatch`, `NextGame`, `EndSession`, `Pause`, `Resume`,
     /// `OpeningRoll`, `StartOpeningMove`) via non-abortable `TokioBridge::spawn_write`.
-    #[allow(clippy::too_many_arguments)]
     pub fn perform_action(
         &mut self,
         action: PlayActionKind,

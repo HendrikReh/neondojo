@@ -14,6 +14,7 @@ use crate::{
         codec::{Id, Json, Micros},
     },
 };
+use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row, ffi, params};
 use uuid::Uuid;
 
@@ -109,7 +110,7 @@ pub(super) async fn create<D: FilterDefinition>(
                 params![Id(id), name, Json(&definition), now],
             )
             .map_err(write_error)?;
-            Ok(by_id(tx, id)?.expect("the new filter"))
+            Ok(by_id(tx, id)?.context("The new filter is missing")?)
         })
         .await
 }

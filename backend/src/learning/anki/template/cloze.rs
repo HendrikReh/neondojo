@@ -7,7 +7,8 @@ use std::{borrow::Cow, sync::LazyLock};
 const MAX_NESTING: usize = 10;
 const IMAGE_OCCLUSION: &str = "image-occlusion:";
 
-static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{c([0-9]+)::|\}\}").unwrap());
+static MARKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{\{c([0-9]+)::|\}\}").expect("valid pattern"));
 
 enum Part<'a> {
     Text(&'a str),
@@ -58,7 +59,7 @@ fn parse(text: &str) -> Vec<Part<'_>> {
     let mut stack: Vec<Deletion<'_>> = Vec::new();
     let mut end = 0;
     for marker in MARKER.captures_iter(text) {
-        let span = marker.get(0).unwrap();
+        let span = marker.get_match();
         let ordinal = if let Some(digits) = marker.get(1) {
             let Ok(ordinal) = digits.as_str().parse::<u16>() else {
                 continue;

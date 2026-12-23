@@ -5530,7 +5530,7 @@ fn dice_heatmap_normalization_is_symmetric_monotonic_and_floored() {
     assert!(dice_heatmap_intensity(0.130, 0.125, flat_span) < 0.25);
 
     // Skewed distribution takes the largest absolute deviation symmetrically.
-    let mut skewed = flat.clone();
+    let mut skewed = flat;
     skewed.rolls[0].best.equity = 0.525; // +0.400 above mean
     skewed.rolls.push(super::state::DiceRollEntry {
         dice: [2, 1],
@@ -6253,7 +6253,7 @@ fn move_history_player_filter_filters_checker_and_cube_rows() {
     pos_w.player = 0;
     let mut pos_b = sample_position(match_id, 1, 2);
     pos_b.player = 1;
-    let positions = vec![pos_w.clone(), pos_b.clone()];
+    let positions = vec![pos_w, pos_b];
     let all = build_interleaved_move_rows(
         &positions,
         &[],

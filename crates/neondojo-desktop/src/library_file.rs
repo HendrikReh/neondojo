@@ -217,7 +217,7 @@ impl LibraryFileSheet {
             row.check = Check::Pending;
             let path = row.path.clone();
             let development = row.name == "development";
-            let task = TokioBridge::spawn_read(cx, Library::inspect(path.clone()));
+            let task = TokioBridge::spawn_read(cx, Library::inspect(path));
             let locale = current_locale(cx);
             cx.spawn(async move |this, cx| {
                 let result = flatten_task(locale, task.await);

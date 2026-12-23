@@ -886,7 +886,7 @@ impl BenchmarkWorkspace {
         let (selected_play, play_fallback) = self.selected_play_depth();
         let supported_play = self.supported_play_depths();
         let active_engine = self.active_engine();
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let engines: Vec<_> = if self.engines.is_empty() {
             BENCHMARK_ENGINES
@@ -961,7 +961,7 @@ impl BenchmarkWorkspace {
                             .insert(ws.engine_id.clone(), all_play[index]);
                         cx.notify();
                     }));
-                let start_ent = entity.clone();
+                let start_ent = entity;
                 let can_start_play =
                     can_start_base && selected_play.is_some() && active_engine.is_some();
                 div()
@@ -1046,7 +1046,7 @@ impl BenchmarkWorkspace {
                             })),
                     );
                 }
-                let start_ent = entity.clone();
+                let start_ent = entity;
                 let can_start_analysis = can_start_base
                     && self.reference.is_some()
                     && active_engine.is_some()
@@ -1176,7 +1176,7 @@ impl BenchmarkWorkspace {
         if active.is_empty() {
             return None;
         }
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
         let mut section = div()
             .v_flex()
             .gap(px(8.0))
@@ -1307,7 +1307,7 @@ impl BenchmarkWorkspace {
         let heading = I18n::t(locale, "benchmark", "comparisonHeading");
         let col_median = I18n::t(locale, "benchmark", "median");
         let col_range = I18n::t(locale, "benchmark", "range");
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let panel = div()
             .v_flex()
@@ -1458,7 +1458,7 @@ impl BenchmarkWorkspace {
     ) -> impl IntoElement {
         let play = self.mode == BenchmarkMode::Play;
         let sorted = sort_benchmark_runs(mode_runs, self.history_order, play, locale);
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let layout = table::Layout::new("benchmark-history", cx);
         let details_width = layout.width(6, Fill(100.));
@@ -1885,7 +1885,7 @@ impl Render for BenchmarkWorkspace {
             .filter(|r| r.play_reference.is_some() == play)
             .cloned()
             .collect();
-        let entity = cx.entity().clone();
+        let entity = cx.entity();
 
         let ref_section = if !play {
             self.reference.as_ref().map(|reference| {
@@ -1966,7 +1966,7 @@ impl Render for BenchmarkWorkspace {
             None
         };
 
-        let retry_entity = entity.clone();
+        let retry_entity = entity;
 
         div()
             .id("benchmark-workspace")

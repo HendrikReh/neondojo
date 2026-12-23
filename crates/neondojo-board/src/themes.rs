@@ -1189,11 +1189,9 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
             theme_defs.push((xml_name, parsed));
         }
     }
-    ensure!(
-        theme_defs.len() == 1,
-        "ZIP must contain exactly one theme definition"
-    );
-    let (def_name, xml) = theme_defs.pop().unwrap();
+    let Ok([(def_name, xml)]) = <[_; 1]>::try_from(theme_defs) else {
+        bail!("ZIP must contain exactly one theme definition");
+    };
     let base_dir = def_name.rsplit_once('/').map_or("", |(dir, _)| dir);
 
     ensure!(
@@ -2762,7 +2760,7 @@ mod tests {
             metrics: decoded.metrics.clone(),
             thumbnail_bg: render_image_from_rgba(tiny.clone()),
             thumbnail_white_checker: render_image_from_rgba(tiny.clone()),
-            thumbnail_black_checker: render_image_from_rgba(tiny.clone()),
+            thumbnail_black_checker: render_image_from_rgba(tiny),
         };
         let mut cache = ThemeAtlasCache::default();
         cache.set_bgblitz_entries(vec![entry.clone()]);

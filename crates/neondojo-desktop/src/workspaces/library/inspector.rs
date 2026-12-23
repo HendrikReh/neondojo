@@ -101,7 +101,7 @@ impl LibraryWorkspace {
                     .child(I18n::t(locale, "library", "matchInspector")),
             )
             .child({
-                let ent = entity.clone();
+                let ent = entity;
                 ActionButton::new("library-inspector-close-btn")
                     .icon(ActionIconName::Close)
                     .tooltip(I18n::t(locale, "library", "close"))

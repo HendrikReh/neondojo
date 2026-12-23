@@ -45,7 +45,6 @@ pub struct EngineSectionCallbacks {
 }
 
 /// Renders Settings → Engines.
-#[allow(clippy::too_many_arguments)]
 pub fn render_engines_section(
     draft: &SettingsDraft,
     gnubg_path_input: &Entity<InputState>,
@@ -255,7 +254,6 @@ pub fn render_engines_section(
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_thread_selector(
     group_id: &'static str,
     label: &'static str,

@@ -693,8 +693,7 @@ mod tests {
         assert_eq!(override_payload["thinking_budget"], 6144);
         assert_eq!(override_payload["enable_thinking"], true);
 
-        let disabled_thinking =
-            payload(&default_omlx.clone().with_thinking_overrides(None, Some(0)));
+        let disabled_thinking = payload(&default_omlx.with_thinking_overrides(None, Some(0)));
         assert_eq!(disabled_thinking["thinking_budget"], 0);
         assert_eq!(disabled_thinking["enable_thinking"], false);
         assert!(disabled_thinking.get("reasoning_effort").is_none());

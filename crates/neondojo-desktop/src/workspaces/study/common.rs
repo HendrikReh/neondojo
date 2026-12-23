@@ -667,7 +667,6 @@ pub fn format_match_context_badges(
 
 /// Renders a shared compact match-context badge strip for FSRS Review, Practice Rounds,
 /// Transfer Practice, Mistake Practice modal, and Flashcards Preview.
-#[allow(clippy::too_many_arguments)]
 pub fn render_match_context_strip(
     id: impl Into<SharedString>,
     position: &Position,
