@@ -1,13 +1,14 @@
 ---
 type: Reference
 title: "Native libraries and language bindings"
-description: "Choose among libpuretd, the Rust crates, ctypes and the optional Python benchmarking extension."
+description: "Identify the embedded version, packaged C examples, Rust crates and optional Python interfaces."
 tags: [puretd, api, abi, rust, python]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-23T15:08:10Z" }
 status: stable
-stale_after: "2027-03-16T22:00:50Z"
+stale_after: "2027-03-23T15:09:41Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
 sources:
   - id: integration
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/integration-guide.md"
@@ -25,10 +26,10 @@ sources:
     author: "human:HendrikReh"
     last_modified: "2026-12-07T11:03:10Z"
   - id: adapter
-    resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/puretd.rs"
+    resource: "https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/backend/src/engines/puretd.rs"
     title: "Embedded PureTD adapter"
     author: "human:HendrikReh"
-    last_modified: "2026-12-15T19:06:26Z"
+    last_modified: "2026-12-22T21:37:04Z"
   - id: capi
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/c_api/README.md"
     title: "libpuretd scope and builds"
@@ -49,9 +50,44 @@ sources:
     title: "Rust C declarations"
     author: "human:HendrikReh"
     last_modified: "2026-12-08T12:26:03Z"
+  - id: v17
+    resource: "https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/CHANGELOG.md#L9-L26"
+    title: "PureTD 0.1.7 release changes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T15:00:14Z"
+  - id: build
+    resource: "https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/c_api/build.sh#L76-L100"
+    title: "Shared library names and example search path"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T15:00:14Z"
+  - id: pin
+    resource: "https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/docs/neongammon-native.md#L45"
+    title: "Embedded PureTD version"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T19:30:52Z"
+  - id: revision
+    resource: "https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/tools/puretd/revision"
+    title: "Pinned PureTD commit"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T19:30:52Z"
+  - id: manifest
+    resource: "https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/backend/Cargo.toml#L26-L27"
+    title: "Direct PureTD dependencies in NeonDojo"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-23T12:05:01Z"
+  - id: search-deps
+    resource: "https://github.com/HendrikReh/puretd/blob/13028f3f9d9cc3ace8b094fe0b4c5e30e43638d2/rust/puretd-search/Cargo.toml#L7-L11"
+    title: "Network and system dependencies of the search crate"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-05T13:59:32Z"
+  - id: loader
+    resource: "https://github.com/HendrikReh/puretd/blob/13028f3f9d9cc3ace8b094fe0b4c5e30e43638d2/rust/puretd-search/src/expectimax/engine.rs"
+    title: "Loading BGNV weights through the network crate"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-15T08:54:25Z"
 ---
 
-For embedding, `puretd-nn` loads model weights and `puretd-search` provides [search](search.md), match play and [rollouts](rollouts.md). NeonDojo consumes the Rust crates directly. The optional PyO3 module `puretd_rs` exposes Rust capabilities for Python experiments and sits outside the core Cargo workspace.[^integration][^rust][^pybind][^adapter]
+For embedding, `puretd-nn` loads model weights and `puretd-search` provides [search](search.md), match play and [rollouts](rollouts.md).[^loader][^rust] NeonDojo links `puretd-search` and `puretd-sys` directly.[^manifest][^adapter] The search crate brings in `puretd-nn`.[^search-deps] The optional PyO3 module `puretd_rs` exposes Rust capabilities for Python experiments and sits outside the core Cargo workspace.[^integration][^pybind]
 
 # Which boundary matters?
 
@@ -59,13 +95,24 @@ The C API `libpuretd` handles native 0- and 1-ply checker play, money cube decis
 
 At this snapshot the public C header, Python ctypes binding and `puretd-sys` FFI declarations agree on ABI **7**. A public structure or signature change requires keeping all three in sync. For an incompatible binary, compare the ABI and selected backend before investigating a [weight export](exports.md).[^header][^ctypes][^ffi]
 
+# Which version am I running?
+
+PureTD released 0.1.7 on 22 December 2026. Its packaged `puretd_selfplay_*` examples find the matching `libpuretd` beside the executable via `@loader_path`. Keep the pair together when moving a download. The current NeonDojo checkout pins PureTD 0.1.7 at `13028f3f9d9c` for its embedded crates.[^v17][^build][^pin][^revision]
+
 [PureTD](index.md) · [All topics](../index.md)
 
 [^integration]: PureTD · [Native integration and deployment guide](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/integration-guide.md) · `docs/integration-guide.md`
 [^rust]: PureTD · [Rust search exports](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-search/src/lib.rs) · `rust/puretd-search/src/lib.rs`
 [^pybind]: PureTD · [Optional puretd_rs Python harness](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-py/README.md) · `rust/puretd-py/README.md`
-[^adapter]: NeonDojo · [Embedded PureTD adapter](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/engines/puretd.rs) · `backend/src/engines/puretd.rs`
+[^adapter]: NeonDojo · [Embedded PureTD adapter](https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/backend/src/engines/puretd.rs) · `backend/src/engines/puretd.rs`
 [^capi]: PureTD · [libpuretd scope and builds](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/c_api/README.md) · `c_api/README.md`
 [^header]: PureTD · [C handles and ABI contract](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/c_api/puretd.h#L27) · `c_api/puretd.h`
 [^ctypes]: PureTD · [Python ABI checks](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/c_api/puretd_py.py#L61) · `c_api/puretd_py.py`
 [^ffi]: PureTD · [Rust C declarations](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/rust/puretd-sys/src/ffi.rs#L35) · `rust/puretd-sys/src/ffi.rs`
+[^v17]: PureTD · [PureTD 0.1.7 release changes](https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/CHANGELOG.md#L9-L26) · `CHANGELOG.md`
+[^build]: PureTD · [Shared library names and example search path](https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/c_api/build.sh#L76-L100) · `c_api/build.sh`
+[^pin]: NeonDojo · [Embedded PureTD version](https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/docs/neongammon-native.md#L45) · `docs/neongammon-native.md`
+[^revision]: NeonDojo · [Pinned PureTD commit](https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/tools/puretd/revision) · `tools/puretd/revision`
+[^manifest]: NeonDojo · [Direct PureTD dependencies in NeonDojo](https://github.com/HendrikReh/neondojo/blob/45fa59ea25025ed939cdced158495aaee913fec5/backend/Cargo.toml#L26-L27) · `backend/Cargo.toml`
+[^search-deps]: PureTD · [Network and system dependencies of the search crate](https://github.com/HendrikReh/puretd/blob/13028f3f9d9cc3ace8b094fe0b4c5e30e43638d2/rust/puretd-search/Cargo.toml#L7-L11) · `rust/puretd-search/Cargo.toml`
+[^loader]: PureTD · [Loading BGNV weights through the network crate](https://github.com/HendrikReh/puretd/blob/13028f3f9d9cc3ace8b094fe0b4c5e30e43638d2/rust/puretd-search/src/expectimax/engine.rs) · `rust/puretd-search/src/expectimax/engine.rs`

@@ -1,21 +1,22 @@
 ---
 type: Reference
 title: "Saved and local position rollouts"
-description: "Choose a checker comparison or cube experiment and interpret its uncertainty alongside imported evidence."
+description: "Locate saved rollouts, interpret uncertainty and recognize a job that needs restarting."
 tags: [neondojo, rollouts, checker, cube]
-generated: { by: "codex/gpt-6", at: "2026-12-19T17:39:22Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-22T17:08:48Z" }
 status: stable
-stale_after: "2027-03-20T08:45:00Z"
+stale_after: "2027-03-23T15:09:41Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T07:52:40Z" }
   - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
+  - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
 sources:
   - id: analysis
-    resource: "https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/reference/analysis.md#position-rollouts"
-    title: "Position rollout choices and intervals"
+    resource: "https://github.com/HendrikReh/neondojo/blob/093b990636e098c67d54d644abce13cc4f4594d0/docs/reference/analysis.md"
+    title: "Review filters, candidates, saved results and recovery"
     author: "human:HendrikReh"
-    last_modified: "2026-12-19T13:55:02Z"
+    last_modified: "2026-12-22T13:10:50Z"
   - id: catalog
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/analysis.rs#L135"
     title: "Analysis catalog, import and rollout entry points"
@@ -36,6 +37,26 @@ sources:
     title: "Rollout execution and uncertainty"
     author: "human:HendrikReh"
     last_modified: "2026-12-19T13:55:02Z"
+  - id: saved
+    resource: "https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/CHANGELOG.md#L22-L25"
+    title: "NeonGammon work saved by earlier releases"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-20T05:25:32Z"
+  - id: job
+    resource: "https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/backend/src/jobs.rs#L26-L45"
+    title: "Recognizing an unsupported NeonGammon profile in a job failure"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-20T08:44:07Z"
+  - id: translation
+    resource: "https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/crates/neondojo-desktop/src/i18n.rs"
+    title: "Translation of the saved job error and English and German tests"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-20T08:44:07Z"
+  - id: view
+    resource: "https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/crates/neondojo-desktop/src/workspaces/analysis/rollouts/local.rs#L920-L937"
+    title: "Local rollout job failure display"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-20T08:44:07Z"
 ---
 
 A local rollout records extra evidence for one decision. [Displayed analysis](analysis.md), match PR and card grading remain independent. An imported XG **Rollout details** record comes from the original match file and retains its own settings, units and perspective.[^analysis][^catalog]
@@ -51,10 +72,22 @@ For [Stage 13](../suite/stage-13.md) the limits are 20,736 checker trials per li
 
 Check the money rules first. A MAT file with unspecified beaver rules can prevent a run. In checker comparisons, an approximate 95% interval spanning zero yields **Too close to call**. NeonDojo combines independent standard errors for [NeonGammon](../neongammon/rollouts.md) and uses paired trial differences for [PureTD](../puretd/rollouts.md).[^analysis][^worker]
 
+# Where are the saved trials?
+
+Open **Rollout (N)** on the candidate toolbar to inspect saved local or imported rollouts for this position. **Roll out selected moves** starts a comparison. The row below controls **Probabilities** and **Hover preview**. Preview arrows alone do not identify the played move.[^analysis]
+
+# Can I resume an older rollout?
+
+Finish a NeonGammon rollout saved by NeonDojo 2.12.0 in that version before upgrading, or start a new one in 3.0. The saved job requires NeonGammon 5.0.0. The local rollout view translates the [unsupported profile message](analysis.md#why-did-my-saved-job-fail-after-the-upgrade) when the worker reports that failure.[^saved][^job][^translation][^view]
+
 [NeonDojo](index.md) · [All topics](../index.md)
 
-[^analysis]: NeonDojo · [Position rollout choices and intervals](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/reference/analysis.md#position-rollouts) · `docs/reference/analysis.md`
+[^analysis]: NeonDojo · [Review filters, candidates, saved results and recovery](https://github.com/HendrikReh/neondojo/blob/093b990636e098c67d54d644abce13cc4f4594d0/docs/reference/analysis.md) · `docs/reference/analysis.md`
 [^catalog]: NeonDojo · [Analysis catalog, import and rollout entry points](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/analysis.rs#L135) · `backend/src/facade/analysis.rs`
 [^behavior]: NeonDojo · [Stage 13 behavior in the desktop app](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#engine-behavior) · `docs/neongammon-native.md`
 [^limits]: NeonDojo · [Trial counts and limits](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/shared/configuration-options.json) · `shared/configuration-options.json`
 [^worker]: NeonDojo · [Rollout execution and uncertainty](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/backend/src/position_rollouts/worker.rs) · `backend/src/position_rollouts/worker.rs`
+[^saved]: NeonDojo · [NeonGammon work saved by earlier releases](https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/CHANGELOG.md#L22-L25) · `CHANGELOG.md`
+[^job]: NeonDojo · [Recognizing an unsupported NeonGammon profile in a job failure](https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/backend/src/jobs.rs#L26-L45) · `backend/src/jobs.rs`
+[^translation]: NeonDojo · [Translation of the saved job error and English and German tests](https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/crates/neondojo-desktop/src/i18n.rs) · `crates/neondojo-desktop/src/i18n.rs`
+[^view]: NeonDojo · [Local rollout job failure display](https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/crates/neondojo-desktop/src/workspaces/analysis/rollouts/local.rs#L920-L937) · `crates/neondojo-desktop/src/workspaces/analysis/rollouts/local.rs`

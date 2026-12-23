@@ -1,14 +1,15 @@
 ---
 type: Reference
 title: "Mover-relative boards and batch calls"
-description: "Choose the correct orientation for a move, a reply, a blocked roll or a batch evaluation."
+description: "Choose the board orientation and check cube owners, batch rows and Stage 13 results."
 tags: [neongammon, python, board, perspective, batch]
-generated: { by: "codex/gpt-6", at: "2026-12-19T17:39:22Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-22T17:08:48Z" }
 status: stable
-stale_after: "2027-03-20T08:45:00Z"
+stale_after: "2027-03-23T15:09:41Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
+  - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
 sources:
   - id: layout
     resource: "https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/_primitives.py#L35"
@@ -55,6 +56,26 @@ sources:
     title: "NeonGammon 6.0.0 model, ABI and API changes"
     author: "human:HendrikReh"
     last_modified: "2026-12-19T10:34:56Z"
+  - id: next
+    resource: "https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/CHANGELOG.md#L20-L77"
+    title: "Unreleased Stage 13 and Stage 11R changes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T14:15:16Z"
+  - id: context
+    resource: "https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/_cube_context.py"
+    title: "Cube context validation"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T13:53:04Z"
+  - id: rows
+    resource: "https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/batch.py"
+    title: "Validation of batch rows"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T14:15:16Z"
+  - id: results
+    resource: "https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/tests/test_stage13.py"
+    title: "Direct owner and result compatibility tests"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T14:15:16Z"
 ---
 
 NeonGammon’s 26 integers are relative to the mover. Points 1–24 use positive counts for the mover and negative counts for the opponent. Both bars are nonnegative. Index 0 holds the opponent’s bar and 25 holds the mover’s.[^layout]
@@ -68,6 +89,12 @@ NeonGammon’s 26 integers are relative to the mover. Points 1–24 use positive
 
 For Stage 13 unlimited play, `gammonless=True` scores wins as singles. Batch evaluation accepts a default and a per-position setting. Confirm the rule alongside the orientation when comparing values. The option is unavailable in match play.[^batch][^rulescheck][^release]
 
+# What changes in the source checkout?
+
+The unreleased Stage 13 direct APIs accept cube owner names in any case, `CubeOwner` values and codes 0–2. An unknown owner raises `ValueError`. Stage 11R checks that each `beaver` value in `batch_post_move_evaluate` is a boolean.[^next][^context][^rows]
+
+Stage 13 batch results compute move probabilities and outcome tables on first access. Results support equality checks, deep copying, `dataclasses.replace` and pickling for transfer between processes.[^next][^results]
+
 [NeonGammon](index.md) · [All topics](../index.md)
 
 [^layout]: NeonGammon · [Board validation and orientation](https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/python/neongammon/_primitives.py#L35) · `python/neongammon/_primitives.py`
@@ -79,3 +106,7 @@ For Stage 13 unlimited play, `gammonless=True` scores wins as singles. Batch eva
 [^batch-tests]: NeonGammon · [Analyzer and batch parity tests](https://github.com/HendrikReh/neongammon/blob/0e18f8ef7f44460bc0d9dc53a281b6fa27f0d6fa/tests/test_batch_checker_play_parity.py#L258) · `tests/test_batch_checker_play_parity.py`
 [^rulescheck]: NeonGammon · [Single-game scoring and rule checks](https://github.com/HendrikReh/neongammon/blob/e04a8e5925821bc34a56490b854765882d93bc37/tests/test_gammonless.py) · `tests/test_gammonless.py`
 [^release]: NeonGammon · [NeonGammon 6.0.0 model, ABI and API changes](https://github.com/HendrikReh/neongammon/blob/e04a8e5925821bc34a56490b854765882d93bc37/CHANGELOG.md#L24-L43) · `CHANGELOG.md`
+[^next]: NeonGammon · [Unreleased Stage 13 and Stage 11R changes](https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/CHANGELOG.md#L20-L77) · `CHANGELOG.md`
+[^context]: NeonGammon · [Cube context validation](https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/_cube_context.py) · `python/neongammon/_cube_context.py`
+[^rows]: NeonGammon · [Validation of batch rows](https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/batch.py) · `python/neongammon/batch.py`
+[^results]: NeonGammon · [Direct owner and result compatibility tests](https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/tests/test_stage13.py) · `tests/test_stage13.py`

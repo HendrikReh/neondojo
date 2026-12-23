@@ -1,6 +1,59 @@
 # Bundle history
 
+## 2026-12-23
+
+### PureTD 0.1.7 and NeonGammon source checks
+
+* Updated the [desktop build revision](playbooks/desktop-setup.md) and [Rust dependencies](puretd/interfaces.md) after NeonDojo adopted PureTD 0.1.7. The [money search measurements](puretd/search.md) cover the standalone engine.
+* Clarified when a [Stage 13 analyzer](neongammon/analyzer.md) reuses loaded weights and which [rollout options](neongammon/rollouts.md) the source build rejects.
+
+### Source snapshots
+
+* [NeonDojo at `45fa59ea2502`](https://github.com/HendrikReh/neondojo/tree/45fa59ea25025ed939cdced158495aaee913fec5)
+* [NeonGammon at `59bc5a4d763d`](https://github.com/HendrikReh/neongammon/tree/59bc5a4d763dfd50750c0198b12efb3596d06cf1)
+* [PureTD at `4c85adf1c2d2`](https://github.com/HendrikReh/puretd/tree/4c85adf1c2d2372bdc2ccee3c6d1c62b4f4fc187)
+
+## 2026-12-22
+
+### Desktop review, standalone engines and shared experiments
+
+* Traced [review filters](neondojo/analysis.md), [player selection](neondojo/positions.md), [saved rollouts](neondojo/rollouts.md), [live feedback](neondojo/play.md), [profile changes](neondojo/engines.md) and [interrupted dialogs](neondojo/desktop.md) in the NeonDojo checkout.
+* Updated [assessment completion](neondojo/assessments.md), [checker repairs](neondojo/checker-explanations.md) and the model defaults source for [local coaching](metrics/local-coaching.md).
+* Separated NeonGammon 6.0.0 from unreleased [extension changes](neongammon/analyzer.md), [batch validation](neongammon/boards.md), [rollout stopping](neongammon/rollouts.md) and [build checks](playbooks/verification.md).
+* Compared [PureTD versions](puretd/interfaces.md), documented [money search measurements](puretd/search.md) and [sampling options](puretd/training.md), and linked the [Control Room](puretd/control-room.md) to the [reservation procedure](playbooks/experiments.md).
+
+### Source snapshots
+
+* [NeonDojo at `093b990636e0`](https://github.com/HendrikReh/neondojo/tree/093b990636e098c67d54d644abce13cc4f4594d0)
+* [NeonGammon at `307aec2b29ef`](https://github.com/HendrikReh/neongammon/tree/307aec2b29ef056a1b3551c110504d0adc397e0c)
+* [PureTD at `b598e0af084b`](https://github.com/HendrikReh/puretd/tree/b598e0af084bef9178af93cb4b7c61cefd6eb4c5)
+
+## 2026-12-21
+
+### AI provider selection and local coaching evidence
+
+* Updated [AI assessments](neondojo/assessments.md) for cloud presets, environment priority and local defaults. Separated [thinking budgets](neondojo/checker-explanations.md#how-do-i-interpret-a-local-thinking-budget) from repair attempts.
+* Added the [Gemma 4 comparison](metrics/local-coaching.md) with judge counts and response times. Eight runs reused the same 18 positions.
+
+### Source snapshots
+
+* [NeonDojo at `2d2b058a0fe8`](https://github.com/HendrikReh/neondojo/tree/2d2b058a0fe8c032476dd5e850c36b3486ddcad5)
+* [NeonGammon at `e04a8e592582`](https://github.com/HendrikReh/neongammon/tree/e04a8e5925821bc34a56490b854765882d93bc37)
+* [PureTD at `bc50acbf1210`](https://github.com/HendrikReh/puretd/tree/bc50acbf121095df46676dacaa8a6741d11d19ec)
+
 ## 2026-12-20
+
+### AI explanations, match context and saved jobs
+
+* Added [AI assessments](neondojo/assessments.md) and [checker explanations](neondojo/checker-explanations.md) with facts schema 1.2, prompt isolation and optional repair.
+* Documented TachiAI’s Crawford checks in [decision context](neondojo/positions.md). Explained how to restart incompatible [analysis jobs](neondojo/analysis.md) and [local rollouts](neondojo/rollouts.md).
+* Linked the [experiment protocol](playbooks/experiments.md) to the archived Stage 12.4 exclusions and documented shared compute capacity.
+
+### Source snapshots
+
+* [NeonDojo at `cd4502dcd8ce`](https://github.com/HendrikReh/neondojo/tree/cd4502dcd8ce2a966429008b596153c7f5e658a6)
+* [NeonGammon at `e04a8e592582`](https://github.com/HendrikReh/neongammon/tree/e04a8e5925821bc34a56490b854765882d93bc37)
+* [PureTD at `ba0708785eeb`](https://github.com/HendrikReh/puretd/tree/ba0708785eeb7c0bf6b3356be0d7b64a129c4a41)
 
 ### Review of the NeonDojo 3.0 refresh
 

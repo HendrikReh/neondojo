@@ -11,8 +11,17 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 
 | Question | Follow the evidence |
 | --- | --- |
+| Why is a move missing from review? | [Review filters](neondojo/analysis.md#how-do-i-find-a-missing-decision) → [Player selection](neondojo/positions.md#whose-decisions-am-i-searching) |
+| Why does a source build require a newer extension? | [Extension ABI](neongammon/analyzer.md#which-extension-should-i-load) → [Rollout stopping](neongammon/rollouts.md#when-does-the-next-batch-run) |
+| Does the desktop include the faster PureTD money search? | [Embedded version](puretd/interfaces.md#which-version-am-i-running) → [Measurement](puretd/search.md) |
+| Does starting a dashboard run reserve the Mac? | [Control Room](puretd/control-room.md#what-does-the-dashboard-check) → [Reservation procedure](playbooks/experiments.md) |
 | Can I install 3.0.0 on my Mac and keep my old library? | [Signed app](playbooks/macos-release.md) → [Library selection](neondojo/library.md#which-library-opens) → [Upgrade a copy](neondojo/library.md#how-do-i-open-an-older-library-safely) |
 | Why does a local build open a different database? | [Startup paths](neondojo/desktop.md#how-does-the-desktop-open-a-library) → [Saved choices](neondojo/library.md#which-library-opens) |
+| Why did an older NeonGammon job fail? | [Saved profile](neondojo/analysis.md#why-did-my-saved-job-fail-after-the-upgrade) → [Local rollout](neondojo/rollouts.md#can-i-resume-an-older-rollout) |
+| What evidence goes into an AI report? | [Match assessments](neondojo/assessments.md) → [Desktop presets and environment defaults](neondojo/assessments.md#which-provider-receives-a-request) |
+| What changed when Gemma 4 had more time to think? | [Judge decisions and latency](metrics/local-coaching.md) → [Thinking budget](neondojo/checker-explanations.md#how-do-i-interpret-a-local-thinking-budget) |
+| Can the checker explainer see the best move? | [Prompt modes](neondojo/checker-explanations.md#can-the-model-see-the-best-move) → [Factual checks and repairs](neondojo/checker-explanations.md#what-happens-when-a-check-fails) |
+| When does TachiAI clear a Crawford flag? | [Score and cube state](neondojo/positions.md#when-does-tachiai-keep-the-crawford-flag) |
 | Why is my match missing a rating? | [Analysis coverage](neondojo/analysis.md) → [Eligible sides](neondojo/play.md) → [PR denominator](metrics/performance-rating.md) |
 | How do I compare profiles on the same matches? | [Engine profiles](neondojo/engines.md) → [Common decisions and linked XG results](metrics/performance-rating.md) |
 | Why do two engines disagree on a move? | [Decision context](neondojo/positions.md) → [Ply conversion](suite/depth.md) → [Investigation steps](playbooks/disagreement.md) |
@@ -24,7 +33,7 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | What happened to my review date? | [Native cards](neondojo/study.md) → [Anki review exchange](neondojo/anki.md) |
 | Did Stage 12.6 change the app? | [Snake selection](suite/snake-study.md) → [Centered offers](metrics/centered-offers.md) → [Desktop profile](suite/stage-12.md) |
 | How long did Stage 12 four-ply analysis take? | [Search depth](suite/depth.md) → [Checker latency](metrics/checker-latency.md) |
-| Which games can train the contact model? | [Contact 01 splits](suite/contact-study.md#which-games-can-each-stage-use) → [Experiment protocol](playbooks/experiments.md) |
+| Which games can train the contact model? | [Contact 01 splits](suite/contact-study.md#which-games-can-each-stage-use) → [Experiment protocol](playbooks/experiments.md) → [Earlier exclusions](playbooks/experiments.md#where-are-the-earlier-exclusions) |
 | Why did both Contact 01 candidates stop? | [Held-out results](suite/contact-study.md#why-did-both-candidates-stop) → [Playing strength](metrics/playing-strength.md) |
 | Why did Contact 02 stop before training? | [Review results and weight limit](suite/contact-02.md#why-did-contact-02-stop-before-training) → [Contact 03 budget](suite/contact-03.md#what-would-contact-03-test) |
 | Why did Contact 03 stop after training? | [Development games](suite/contact-03.md#why-did-contact-03-stop-after-training) → [Replay](suite/contact-03.md#what-did-the-contact-03-replay-show) |

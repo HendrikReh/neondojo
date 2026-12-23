@@ -1,19 +1,20 @@
 ---
 type: Reference
 title: "Training dashboard and resumable state"
-description: "Distinguish the model file from the optimizer state needed to resume a PureTD run."
+description: "Interpret evaluation intervals, check the shared Mac reservation and recover optimizer state."
 tags: [puretd, dashboard, training, resume]
-generated: { by: "codex/gpt-6", at: "2026-12-16T15:59:23Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-22T17:08:48Z" }
 status: stable
-stale_after: "2027-03-16T22:00:50Z"
+stale_after: "2027-03-23T15:09:41Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
+  - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
 sources:
   - id: dashboard
-    resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/dashboard.md"
-    title: "Grandmaster Control Room guide"
+    resource: "https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/docs/dashboard.md"
+    title: "Control Room pages, evaluation checks and reservation display"
     author: "human:HendrikReh"
-    last_modified: "2026-12-13T19:05:03Z"
+    last_modified: "2026-12-22T12:36:47Z"
   - id: launch
     resource: "https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/tools/training_dashboard.py"
     title: "Dashboard launcher"
@@ -44,9 +45,25 @@ sources:
     title: "Batch trainer flags and constraints"
     author: "human:HendrikReh"
     last_modified: "2026-12-08T12:26:03Z"
+  - id: v17
+    resource: "https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/CHANGELOG.md#L9-L26"
+    title: "PureTD 0.1.7 release changes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T15:00:14Z"
+  - id: server
+    resource: "https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/tools/dashboard/server.py"
+    title: "Dashboard estimate and reservation endpoints"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T12:36:47Z"
 ---
 
 The local Grandmaster Control Room shows active work, run history, model lineage and evaluation gates. Its launcher is `tools/training_dashboard.py`. The dashboard’s job manager constructs trainer commands and streams events. The [suite reservation](../playbooks/experiments.md) coordinates heavy work across repositories separately.[^dashboard][^launch][^runner][^register]
+
+# What does the dashboard check?
+
+PureTD 0.1.7 groups work under **Overview**, **Runs**, **Models**, **Roadmap**, **New run** and **System**. Read an evaluation from model A’s perspective. Positive favors A. Check the 95% interval, dice luck (`|pair_z| < 3`) and overlong games.[^dashboard][^v17]
+
+**New run** checks input files and settings before confirmation. **Overview** and the summary show the reservation owner and run ID from `/api/reservation`. A heavy launch or resume repeats the warning. The dashboard can still start a job while someone else holds the Mac. Use the [suite queue](../playbooks/experiments.md) to reserve and release it.[^dashboard][^server][^register]
 
 # After an interruption
 
@@ -56,10 +73,12 @@ The [trainer](training.md) supports `--auto-resume` with the same save path or `
 
 [PureTD](index.md) · [All topics](../index.md)
 
-[^dashboard]: PureTD · [Grandmaster Control Room guide](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/dashboard.md) · `docs/dashboard.md`
+[^dashboard]: PureTD · [Control Room pages, evaluation checks and reservation display](https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/docs/dashboard.md) · `docs/dashboard.md`
 [^launch]: PureTD · [Dashboard launcher](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/tools/training_dashboard.py) · `tools/training_dashboard.py`
 [^runner]: PureTD · [Job manager and resume options](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/tools/dashboard/runner.py#L395) · `tools/dashboard/runner.py`
 [^register]: PureTD · [NeonGammonSuite experiment register](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/experiments/suite/README.md#reserve-the-mac) · `experiments/suite/README.md`
 [^training]: PureTD · [PureTD model families and training](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/docs/training-guide.md) · `docs/training-guide.md`
 [^ptrain]: PureTD · [Prob5 trainer and resume state](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/train_prob5.py#L2023) · `train_prob5.py`
 [^batchtrain]: PureTD · [Batch trainer flags and constraints](https://github.com/HendrikReh/puretd/blob/c4da1fd12aad2108bbf1ed3f656dfff0c8f077e9/train_batch.py#L442) · `train_batch.py`
+[^v17]: PureTD · [PureTD 0.1.7 release changes](https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/CHANGELOG.md#L9-L26) · `CHANGELOG.md`
+[^server]: PureTD · [Dashboard estimate and reservation endpoints](https://github.com/HendrikReh/puretd/blob/b598e0af084bef9178af93cb4b7c61cefd6eb4c5/tools/dashboard/server.py) · `tools/dashboard/server.py`

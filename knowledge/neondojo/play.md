@@ -1,14 +1,15 @@
 ---
 type: Reference
 title: "Live feedback and rating eligibility"
-description: "Choose a Stage 13 opponent and check when a bot match contributes to the player rating."
+description: "Check PureTD feedback depth, Stage 13 opponent choices and rating eligibility."
 tags: [neondojo, playing, coach, tutor, ratings]
-generated: { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-22T17:08:48Z" }
 status: stable
-stale_after: "2027-03-20T08:45:00Z"
+stale_after: "2027-03-23T15:09:41Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
+  - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
 sources:
   - id: play
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/docs/reference/playing.md#playing-feedback-modes"
@@ -50,6 +51,11 @@ sources:
     title: "No resume of NeonGammon work saved by 2.12.0"
     author: "human:HendrikReh"
     last_modified: "2026-12-20T05:25:32Z"
+  - id: feedback
+    resource: "https://github.com/HendrikReh/neondojo/blob/093b990636e098c67d54d644abce13cc4f4594d0/backend/src/engines/puretd.rs"
+    title: "Screened analysis and full-depth live feedback in money and match play"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T13:12:35Z"
 ---
 
 A play session tracks actions, hints, feedback settings and history. Feedback analysis depth is independent of the opponent’s playing strength. **Coach** is the initial default and uses the configured Error threshold. **Tutor** can interrupt a decision, offer a retry and preserve the original choice.[^play][^sessions]
@@ -61,6 +67,10 @@ A play session tracks actions, hints, feedback settings and history. Feedback an
 Beginner, Casual and Intermediate sample 1-ply alternatives. New Full Strength games use 3-ply checker and 2-ply cube decisions.[^behavior] NeonDojo 3.0.0 cannot resume unfinished NeonGammon matches saved by 2.12.0 or earlier. Finish them in 2.12.0 before upgrading, or start them again.[^resume]
 
 Across 240 simulated five-point matches with Stage 13 at 3-ply as reference, estimated PR and 95% bootstrap intervals were 25.80 (23.45–28.12) for Beginner, 15.90 (14.46–17.29) for Casual, 7.57 (6.66–8.57) for Intermediate and 0.26 (0.04–0.62) for Full Strength. These estimates apply to that match length.[^presets]
+
+# Why can live feedback differ from a saved analysis?
+
+For PureTD 3-ply checker feedback, NeonDojo evaluates every legal play at the requested depth in both money and match play. This includes the human move even when screening would discard it. Ordinary analysis can screen candidates first. Check each move’s actual depth before comparing losses.[^feedback]
 
 # Follow a match into the player profile
 
@@ -78,3 +88,4 @@ The human side has platform `neondojo`. A real profile groups aliases by platfor
 [^behavior]: NeonDojo · [Stage 13 behavior in the desktop app](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#engine-behavior) · `docs/neongammon-native.md`
 [^presets]: NeonDojo · [Stage 13 five-point calibration](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#five-point-preset-pr-benchmark) · `docs/neongammon-native.md`
 [^resume]: NeonDojo · [No resume of NeonGammon work saved by 2.12.0](https://github.com/HendrikReh/neondojo/blob/294ba3663b176192df086a04a325c5b38b870d3e/CHANGELOG.md#L25) · `CHANGELOG.md`
+[^feedback]: NeonDojo · [Screened analysis and full-depth live feedback in money and match play](https://github.com/HendrikReh/neondojo/blob/093b990636e098c67d54d644abce13cc4f4594d0/backend/src/engines/puretd.rs) · `backend/src/engines/puretd.rs`

@@ -1,16 +1,17 @@
 ---
 type: Playbook
 title: "Choose local verification by project"
-description: "Choose local tests for each project and distinguish the read-only knowledge audit from NeonDojo’s required GitHub status."
+description: "Check engine versions, run focused tests and distinguish the knowledge audit from GitHub status."
 tags: [suite, testing, neondojo, neongammon, puretd]
-generated: { by: "codex/gpt-6", at: "2026-12-19T17:39:22Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-22T17:08:48Z" }
 status: stable
-stale_after: "2027-01-19T08:45:00Z"
+stale_after: "2027-01-22T15:09:41Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T09:34:09Z" }
   - { by: "codex/gpt-6", at: "2026-12-17T12:42:02Z" }
   - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
+  - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
 sources:
   - id: methods
     resource: "https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/development/testing.md#local-verification"
@@ -92,6 +93,16 @@ sources:
     title: "Extension ABI for v6.0.0"
     author: "human:HendrikReh"
     last_modified: "2026-12-19T10:34:56Z"
+  - id: abi5
+    resource: "https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/_native.py#L10-L14"
+    title: "Required extension ABI in the source checkout"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T06:56:38Z"
+  - id: next
+    resource: "https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/CHANGELOG.md#L20-L77"
+    title: "Unreleased Stage 13 and Stage 11R changes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T14:15:16Z"
 ---
 
 Run each command from its own repository root on the target Mac. Identify the revision, local changes and [assets](desktop-setup.md) first. A clean checkout of committed code can omit the change under investigation.[^methods][^release][^tdtests]
@@ -99,7 +110,7 @@ Run each command from its own repository root on the target Mac. Identify the re
 # Choose the check
 
 * **NeonDojo** — `tools/verify_local.sh --in-place` covers the current checkout. The default script uses committed HEAD. Use temporary libraries for persistence checks and `--neongammon` for asset-backed Stage 13 checks.[^verify][^methods]
-* **NeonGammon** — `scripts/verify_local.sh --in-place` checks local edits. For 6.0.0 check for extension ABI 4.[^abi] For extension changes, rebuild and replace the old module with a fresh file to avoid a stale macOS signature. The deterministic suite excludes external data, GNUbg, PureTD and MLX cases. Select them separately when affected.[^ngverify][^release][^gammon]
+* **NeonGammon** — `scripts/verify_local.sh --in-place` checks local edits. The released 6.0.0 wheel uses ABI 4. The unreleased [source checkout](../neongammon/analyzer.md#which-extension-should-i-load) requires ABI 5.[^abi][^abi5][^next] For extension changes, rebuild and replace the old module with a fresh file to avoid a stale macOS signature. The deterministic suite excludes external data, GNUbg, PureTD and MLX cases. Select them separately when affected.[^ngverify][^release][^gammon]
 * **PureTD** — `.venv/bin/pytest` runs the default Python tier. `cargo test --release --manifest-path rust/Cargo.toml` checks the core Rust workspace. Test the optional [Python harness](../puretd/interfaces.md) separately in its own environment.[^tdtests][^manifest][^pybind]
 
 For [Stage 13](../suite/stage-13.md), run `tools/verify_local.sh --in-place --neongammon` on M2 or later. Check that the engine tests and ignored facade cases actually ran with verified assets, including long matches and rollouts. These tests cover integration. [Strength qualification](../metrics/playing-strength.md) requires its own evidence.[^native][^verify][^register]
@@ -136,3 +147,5 @@ For an authorized merge, run `tools/merge_local_pr.sh <number>` on the verificat
 [^status]: NeonDojo · [Required GitHub status for every update to main](https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/docs/development/testing.md#required-github-status) · `docs/development/testing.md`
 [^rules]: NeonDojo · [Required status and up-to-date branch policy for main](https://github.com/HendrikReh/neondojo/blob/d687e00c38e85c12fef87d105f018dfe137c40b2/tools/github/knowledge-ruleset.json) · `tools/github/knowledge-ruleset.json`
 [^abi]: NeonGammon · [Extension ABI for v6.0.0](https://github.com/HendrikReh/neongammon/blob/e04a8e5925821bc34a56490b854765882d93bc37/CHANGELOG.md#L24-L43) · `CHANGELOG.md`
+[^abi5]: NeonGammon · [Required extension ABI in the source checkout](https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/_native.py#L10-L14) · `python/neongammon/_native.py`
+[^next]: NeonGammon · [Unreleased Stage 13 and Stage 11R changes](https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/CHANGELOG.md#L20-L77) · `CHANGELOG.md`

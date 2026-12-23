@@ -1,14 +1,15 @@
 ---
 type: Reference
 title: "Standalone analyzer and CLI"
-description: "Check the ABI, compare Stage 13 and Stage 11R and choose a model for cubeless analysis."
+description: "Match the extension ABI to the installed package or source build and choose a model for analysis."
 tags: [neongammon, python, cli, analyzer]
-generated: { by: "codex/gpt-6", at: "2026-12-19T17:39:22Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-23T15:08:10Z" }
 status: stable
-stale_after: "2027-03-20T08:45:00Z"
+stale_after: "2027-03-23T15:09:41Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
+  - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
 sources:
   - id: gammon
     resource: "https://github.com/HendrikReh/neongammon/blob/e04a8e5925821bc34a56490b854765882d93bc37/README.md"
@@ -50,11 +51,44 @@ sources:
     title: "NeonGammon 6.0.0 in NeonDojo"
     author: "human:HendrikReh"
     last_modified: "2026-12-19T13:55:02Z"
+  - id: next
+    resource: "https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/CHANGELOG.md#L20-L92"
+    title: "Unreleased Stage 13 and Stage 11R changes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-23T14:46:51Z"
+  - id: abi5
+    resource: "https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/_native.py#L10-L14"
+    title: "Required extension ABI in the source checkout"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T06:56:38Z"
+  - id: sharing
+    resource: "https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/tests/test_stage13.py#L964-L1013"
+    title: "Sharing weights and separating analyzer state"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-23T14:46:51Z"
+  - id: cache
+    resource: "https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/cpp/src/direct_cubeful.cpp#L53-L91"
+    title: "How Stage 13 looks up shared weights"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-22T21:28:02Z"
+  - id: fixed
+    resource: "https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/python/neongammon/facade.py#L597-L613"
+    title: "Engine sharing by evaluation level"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-23T14:32:24Z"
 ---
 
 NeonGammon 6.0.0 combines a C++17 core, the `bgbot_cpp` extension (ABI 4) and a Python package. `BgBotAnalyzer()` defaults to cubeful [Stage 13](../suite/stage-13.md) at 1-ply. NeonDojo embeds the C++ core directly.[^release][^analyzer][^weights][^native]
 
 Stage 13 rejects `cubeful=False`. For cubeless analysis or legacy Janowski comparisons select [Stage 11R](routing.md) with `WeightConfig.from_model("stage11r")`. The wheel includes both models and the one-sided bearoff table.[^release][^analyzer]
+
+# Which extension should I load?
+
+Use ABI 4 with the published 6.0.0 package. For the unreleased source checkout, rebuild `bgbot_cpp` for ABI 5. The native `DirectCubefulEngine` constructor and its `load` method now take just the `.dcfn` path. At truncated and rollout levels, Stage 13 analyzers can share weights while keeping cancellation, settings and search caches separate. Fixed-depth calls can share the engine itself.[^release][^next][^abi5][^sharing][^fixed]
+
+When loading weights, the engine looks up the canonical path, file size and modification time. If those three values match a copy still in use, a new engine can reuse it even after the file contents have changed. Once the last copy is released, the next load reads the file again.[^cache][^sharing]
+
+In this checkout, both models accept the case-insensitive aliases `1p` through `4p`, `1t` through `3t` and `r`. They undergo the same option checks as the long forms. For example, `2p` rejects `n_trials`. When observing thread budgets on Stage 13, look for the opponent’s cube decision after a move. During rollouts, both `post_move_analytics` and `record_paths` report `rollout_evaluate`.[^next]
 
 # Examples
 
@@ -79,3 +113,8 @@ The probe checks asset digests and finite checker and cube values. In Python, `c
 [^release]: NeonGammon · [NeonGammon 6.0.0 model, ABI and API changes](https://github.com/HendrikReh/neongammon/blob/e04a8e5925821bc34a56490b854765882d93bc37/CHANGELOG.md#L24-L43) · `CHANGELOG.md`
 [^weights]: NeonGammon · [Default model and bundled alternatives](https://github.com/HendrikReh/neongammon/blob/e04a8e5925821bc34a56490b854765882d93bc37/python/neongammon/weights.py#L22-L73) · `python/neongammon/weights.py`
 [^native]: NeonDojo · [NeonGammon 6.0.0 in NeonDojo](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#L3-L27) · `docs/neongammon-native.md`
+[^next]: NeonGammon · [Unreleased Stage 13 and Stage 11R changes](https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/CHANGELOG.md#L20-L92) · `CHANGELOG.md`
+[^abi5]: NeonGammon · [Required extension ABI in the source checkout](https://github.com/HendrikReh/neongammon/blob/307aec2b29ef056a1b3551c110504d0adc397e0c/python/neongammon/_native.py#L10-L14) · `python/neongammon/_native.py`
+[^sharing]: NeonGammon · [Sharing weights and separating analyzer state](https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/tests/test_stage13.py#L964-L1013) · `tests/test_stage13.py`
+[^cache]: NeonGammon · [How Stage 13 looks up shared weights](https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/cpp/src/direct_cubeful.cpp#L53-L91) · `cpp/src/direct_cubeful.cpp`
+[^fixed]: NeonGammon · [Engine sharing by evaluation level](https://github.com/HendrikReh/neongammon/blob/59bc5a4d763dfd50750c0198b12efb3596d06cf1/python/neongammon/facade.py#L597-L613) · `python/neongammon/facade.py`
