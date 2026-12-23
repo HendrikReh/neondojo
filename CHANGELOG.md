@@ -6,6 +6,8 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-23
+
 ### Changed
 
 - **Claude Sonnet 5.6.** The Claude quick preset under **Settings → AI provider** and the default for `ANTHROPIC_API_KEY` now use `claude-sonnet-5-6` instead of `claude-sonnet-5-5`. A saved provider keeps its model until you choose the preset again. [AI provider](docs/reference/settings.md#ai-provider)

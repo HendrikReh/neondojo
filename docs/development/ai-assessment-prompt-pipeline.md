@@ -102,7 +102,7 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 - `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v4"` (`metadata.explainer_template_version`)
 - `DEFAULT_BOARD_REP = "neondojo_facts_v1_2"` (`board_rep`)
 - `FACTS_SCHEMA_VERSION = "1.2"` (`metadata.facts_schema_version`)
-- `neondojo_version = "3.1.1"` (`CARGO_PKG_VERSION`, `metadata.neondojo_version`)
+- `neondojo_version = "3.1.2"` (`CARGO_PKG_VERSION`, `metadata.neondojo_version`)
 - Default `prompt_label`: `"neondojo-checker-explainer-v4+facts-v1.2"` (`position_explainer::default_prompt_label()`)
 
 ### Why This Split Matters
@@ -248,7 +248,7 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 | `prompt_mode` | `"engine_grounded"` or `"position_only"` |
 | `board_rep` | `"neondojo_facts_v1_1"` |
 | `framing_mode` | `"item_default"` (default), `"contrast"`, `"single_best"`, or `"choose_move"` |
-| `metadata` | `{"neondojo_version": "3.1.1", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
+| `metadata` | `{"neondojo_version": "3.1.2", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
 | `traces[]` | Per-item entries (`benchmark_item_id`, `xgid`, `sample_index`, `rendered_prompt_text`, `response_text`, `thinking_trace`, `latency_ms`, `tokens_per_sec`, `input_tokens`, `output_tokens`, `thinking_tokens`, `cost_usd`, `error_message`) |
 
 ### 4. QA Verification Checklist for Testers
