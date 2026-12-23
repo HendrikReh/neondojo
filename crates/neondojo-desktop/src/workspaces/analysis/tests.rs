@@ -3208,6 +3208,50 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
 }
 
 #[gpui_kit::test]
+fn welcome_browse_imports_the_supported_files(cx: &mut TestAppContext) {
+    use crate::events::WorkspaceEvent;
+
+    init_headless_test_env(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let [match_file, other] = ["game.xg", "notes.pdf"].map(|name| dir.path().join(name));
+    for file in [&match_file, &other] {
+        std::fs::write(file, b"content").unwrap();
+    }
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let imports = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = imports.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+            if let WorkspaceEvent::ImportMatchFiles(batch) = event {
+                seen.borrow_mut().push(batch.clone());
+            }
+        })
+    });
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("analysis-welcome-dropzone", cx);
+    })
+    .unwrap();
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && options.multiple && !options.directories);
+        Some(vec![match_file.clone(), other])
+    });
+    cx.run_until_parked();
+
+    let imports = imports.borrow();
+    assert_eq!(imports.len(), 1);
+    assert_eq!(imports[0].accepted.len(), 1);
+    assert_eq!(imports[0].accepted[0].path, match_file);
+    assert_eq!(imports[0].skipped_unsupported, 1);
+}
+
+#[gpui_kit::test]
 async fn returning_to_the_same_match_compares_newly_saved_engines(cx: &mut TestAppContext) {
     use crate::{
         app_context::DesktopAppContext,

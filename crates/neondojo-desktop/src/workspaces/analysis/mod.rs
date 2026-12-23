@@ -73,7 +73,7 @@ use crate::shell::AppNotice;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::drop_zone::MatchDropZone;
+use crate::ui::drop_zone::{MatchDropZone, collect_match_files_in_background};
 use gpui_kit::{
     App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,

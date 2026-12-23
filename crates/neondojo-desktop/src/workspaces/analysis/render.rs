@@ -123,8 +123,9 @@ impl AnalysisWorkspace {
                                 if let Ok(Ok(Some(paths))) = prompt.await
                                     && !paths.is_empty()
                                 {
-                                    let batch =
-                                        crate::ui::drop_zone::collect_dropped_match_files(&paths);
+                                    let batch = cx
+                                        .update(|cx| collect_match_files_in_background(paths, cx))
+                                        .await;
                                     ent.update(cx, |_, cx| {
                                         cx.emit(WorkspaceEvent::ImportMatchFiles(batch));
                                     });

@@ -134,7 +134,7 @@ fn strip_leading_zeros(digits: &[u8]) -> &[u8] {
 
 /// Recursively collects supported match files from dropped paths, skipping hidden
 /// segments and sorting naturally.
-pub fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
+fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
     let mut batch = DroppedMatchBatch::default();
     let mut seen = BTreeSet::<PathBuf>::new();
 
@@ -195,7 +195,7 @@ pub fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
     batch
 }
 
-/// Runs [`collect_dropped_match_files`] on the background executor, so walking a
+/// Runs `collect_dropped_match_files` on the background executor, so walking a
 /// large folder never blocks the UI thread.
 pub fn collect_match_files_in_background(paths: Vec<PathBuf>, cx: &App) -> Task<DroppedMatchBatch> {
     cx.background_executor()
