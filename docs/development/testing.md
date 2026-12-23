@@ -23,6 +23,7 @@ All crates inherit the Clippy lints in `[workspace.lints.clippy]` of the root [C
 - `unwrap_used`: return an error, or use `expect` to name the invariant that rules out the failure. `clippy.toml` exempts test functions and test modules.
 - `large_futures`: box the innermost large future, or the work passed to a shared wrapper, as `Store::read` and the engine gate do. Every caller then stays small.
 - `redundant_clone`: remove the clone. Clippy can fix these with `cargo clippy --fix`.
+- `undocumented_unsafe_blocks`: put a `// SAFETY:` comment above every unsafe block and `unsafe impl`. Name the condition the call needs and why it holds there. Prefer a safe wrapper, such as `MainThreadBound` for main-thread values.
 - `allow_attributes_without_reason`: suppress a finding on the smallest item, with `#[expect(lint, reason = "…")]`.
 
 ### Local verification

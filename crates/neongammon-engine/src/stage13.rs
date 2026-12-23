@@ -207,14 +207,16 @@ unsafe extern "C" {
 /// Active SIMD backend compiled into the Stage 13 C++ engine (e.g. `"neon_i8mm_fp16"`).
 pub fn simd_backend() -> Result<&'static str, EngineError> {
     check_cpu_support()?;
-    // SAFETY: `ng_s13_simd_backend` returns a static NUL-terminated string literal.
+    // SAFETY: the function takes no arguments and has no preconditions.
     let ptr = unsafe { ng_s13_simd_backend() };
+    // SAFETY: it returns a NUL-terminated string literal.
     let cstr = unsafe { CStr::from_ptr(ptr) };
     Ok(cstr.to_str().unwrap_or("unknown"))
 }
 
 fn read_err(buf: &[c_char]) -> String {
-    // SAFETY: `write_error` always NUL-terminates `buf`.
+    // SAFETY: every caller passes a zeroed buffer, and `write_error` NUL-terminates
+    // what it writes, so there is a NUL within `buf`.
     unsafe { CStr::from_ptr(buf.as_ptr()) }
         .to_string_lossy()
         .into_owned()
@@ -235,10 +237,22 @@ pub struct Stage13Model {
     fingerprint: String,
 }
 
-// SAFETY: `DirectCubefulEngine` weights are immutable after `load()`, search
-// caches use per-thread or atomic synchronization, and rollout cancellation is
-// serialized by `rollout_lock`.
+// Checked against `cpp/include/bgbot/direct_cubeful.h` of NeonGammon 6.0.0. Check
+// again when `tools/neongammon/revision` changes.
+//
+// SAFETY: the C++ engine belongs to no thread. `raw` owns it, and its search
+// scratch is `thread_local`, so any thread may use it and any may free it.
 unsafe impl Send for Stage13Model {}
+// SAFETY: every shared call goes through a `const` method, so the weights and
+// settings that `ng_s13_load` wrote stay unchanged. What those methods do change is
+// synchronized:
+// - `shared_tt_` and the static memo tables of the 2-ply search and the rollouts:
+//   a thread claims a slot with a compare-exchange on its `seq` before it reads or
+//   writes it, and skips the slot if another thread has it. `shared_tt_` is
+//   allocated under a `once_flag`.
+// - `cancel_flag_` and the generation counters are atomic. Only rollouts read the
+//   flag, and `rollout_lock` runs those one at a time.
+// - The worker pool's queue is guarded by a mutex.
 unsafe impl Sync for Stage13Model {}
 
 impl Drop for Stage13Model {
@@ -476,9 +490,12 @@ impl Stage13Model {
             if user_data.is_null() {
                 return;
             }
-            // SAFETY: `user_data` points to `ProgressState` alive for the FFI call.
+            // SAFETY: `user_data` points to the `ProgressState` that outlives the FFI
+            // call. Worker threads share it, and its callback and flag are `Sync`.
             let state = unsafe { &*(user_data as *const ProgressState<'_>) };
             if state.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                // SAFETY: the rollout that calls this keeps `raw` alive, and
+                // cancelling only stores to an atomic.
                 unsafe { ng_s13_cancel(state.raw) };
                 return;
             }

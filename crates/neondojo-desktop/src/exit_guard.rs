@@ -254,6 +254,7 @@ fn handle_system_terminate(cx: &mut App) {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{TERMINATION_STATE, TerminationState, handle_system_terminate};
+    use dispatch2::MainThreadBound;
     use gpui_kit::{App, AsyncApp, ForegroundExecutor};
     use objc2::runtime::{AnyObject, Imp, Sel};
     use objc2::{MainThreadMarker, sel};
@@ -267,12 +268,8 @@ mod macos {
         app: AsyncApp,
     }
 
-    // SAFETY: `HookContext` is only accessed on the macOS main thread inside
-    // `install` and `application_should_terminate`. `ForegroundExecutor` is
-    // `Send + Sync`, and `AsyncApp` is only used on its originating main thread.
-    unsafe impl Send for HookContext {}
-
-    static HOOK_CONTEXT: OnceLock<Mutex<Option<HookContext>>> = OnceLock::new();
+    /// GPUI's handles belong to the main thread, which `MainThreadBound` enforces.
+    static HOOK_CONTEXT: OnceLock<Mutex<Option<MainThreadBound<HookContext>>>> = OnceLock::new();
 
     pub(super) fn install(cx: &mut App) {
         if cx.is_test() {
@@ -282,10 +279,13 @@ mod macos {
             return;
         };
         let slot = HOOK_CONTEXT.get_or_init(|| Mutex::new(None));
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(HookContext {
-            executor: cx.foreground_executor().clone(),
-            app: cx.to_async(),
-        });
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(MainThreadBound::new(
+            HookContext {
+                executor: cx.foreground_executor().clone(),
+                app: cx.to_async(),
+            },
+            mtm,
+        ));
 
         let app = NSApplication::sharedApplication(mtm);
         let Some(delegate) = app.delegate() else {
@@ -296,13 +296,9 @@ mod macos {
         };
 
         let selector = sel!(applicationShouldTerminate:);
-        // SAFETY: `delegate` is a valid Objective-C object on the main thread.
-        let cls =
-            unsafe { objc2::ffi::object_getClass(objc2::rc::Retained::as_ptr(&delegate).cast()) };
-        let Some(cls_ref) = (unsafe { cls.as_ref() }) else {
-            return;
-        };
-        if cls_ref.instance_method(selector).is_some() {
+        let delegate: &AnyObject = (*delegate).as_ref();
+        let cls = delegate.class();
+        if cls.instance_method(selector).is_some() {
             return;
         }
 
@@ -310,16 +306,24 @@ mod macos {
         // -(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
         // On 64-bit macOS, NSApplicationTerminateReply (NSUInteger) is `Q` (unsigned long).
         const TYPES: &CStr = c"Q@:@";
-        // SAFETY: `application_should_terminate` matches the ObjC ABI for
-        // `applicationShouldTerminate:` and `cls` is GPUI's live delegate class.
+        // SAFETY: both are C function pointers of the same size. The runtime only
+        // calls `imp` through `selector`, whose signature the function matches.
         let imp: Imp = unsafe {
             std::mem::transmute::<
                 unsafe extern "C" fn(&AnyObject, Sel, &AnyObject) -> NSApplicationTerminateReply,
                 Imp,
             >(application_should_terminate)
         };
-        let added =
-            unsafe { objc2::ffi::class_addMethod(cls.cast_mut(), selector, imp, TYPES.as_ptr()) };
+        // SAFETY: `cls` is GPUI's registered delegate class, which the runtime
+        // lets us extend at any time. `TYPES` is NUL-terminated and describes `imp`.
+        let added = unsafe {
+            objc2::ffi::class_addMethod(
+                std::ptr::from_ref(cls).cast_mut(),
+                selector,
+                imp,
+                TYPES.as_ptr(),
+            )
+        };
         if !added.as_bool() {
             tracing::warn!("Failed to attach applicationShouldTerminate: to NSApplicationDelegate");
         }
@@ -356,12 +360,18 @@ mod macos {
             return NSApplicationTerminateReply::TerminateLater;
         }
 
-        let Some(ctx) = HOOK_CONTEXT.get().and_then(|slot| {
-            slot.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .map(|h| (h.executor.clone(), h.app.clone()))
-        }) else {
+        let Some(ctx) = MainThreadMarker::new()
+            .zip(HOOK_CONTEXT.get())
+            .and_then(|(mtm, slot)| {
+                slot.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map(|hook| {
+                        let hook = hook.get(mtm);
+                        (hook.executor.clone(), hook.app.clone())
+                    })
+            })
+        else {
             return NSApplicationTerminateReply::TerminateNow;
         };
 

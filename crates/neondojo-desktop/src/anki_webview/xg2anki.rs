@@ -139,10 +139,19 @@ mod macos {
         unsafe impl WKScriptMessageHandler for Xg2AnkiRevealHandler {
             #[unsafe(method(userContentController:didReceiveScriptMessage:))]
             unsafe fn on_command(&self, _: &WKUserContentController, message: &WKScriptMessage) {
+                // SAFETY: WebKit passes a live message on the main thread.
                 let frame = unsafe { message.frameInfo() };
-                if !unsafe {frame.isMainFrame()} || !unsafe { message.body() }.downcast_ref::<NSString>()
-                    .is_some_and(|s| s.to_string() == "ans") { return; }
-                let url = unsafe {frame.request()}.URL().and_then(|u| u.absoluteString());
+                // SAFETY: `frame` is retained, and this is the main thread.
+                if !unsafe { frame.isMainFrame() } {
+                    return;
+                }
+                // SAFETY: as for `frameInfo`. The body's type is checked before use.
+                let body = unsafe { message.body() };
+                if !body.downcast_ref::<NSString>().is_some_and(|s| s.to_string() == "ans") {
+                    return;
+                }
+                // SAFETY: as for `isMainFrame`.
+                let url = unsafe { frame.request() }.URL().and_then(|u| u.absoluteString());
                 if let Some(AnkiSchemeRoute::Card {card_id, side: AnkiCardSide::Front}) =
                     url.and_then(|s| parse_anki_scheme_url(&s.to_string())) {
                     let _ = self.ivars().try_send(card_id);
@@ -157,7 +166,11 @@ mod macos {
         tx: Sender<Uuid>,
     ) {
         let object = mtm.alloc::<Xg2AnkiRevealHandler>().set_ivars(tx);
+        // SAFETY: `NSObject`'s `init` has this signature, and the instance variables
+        // are set.
         let handler: Retained<Xg2AnkiRevealHandler> = unsafe { msg_send![super(object), init] };
+        // SAFETY: `mtm` proves this is the main thread. The new configuration has no
+        // handler with this name yet, and it retains this one.
         unsafe {
             config.userContentController().addScriptMessageHandler_name(
                 ProtocolObject::from_ref(&*handler),
@@ -187,6 +200,7 @@ mod macos {
         let retained = view.retain();
         let callback = RcBlock::new(move |result: *mut AnyObject, _: *mut NSError| {
             let _keep_view_alive = &retained;
+            // SAFETY: WebKit passes null or an object that lives until this returns.
             let Some(value) =
                 (unsafe { result.as_ref() }).and_then(|v| v.downcast_ref::<NSString>())
             else {
@@ -204,6 +218,8 @@ mod macos {
             "location.pathname==='/{card_id}/{}' ? document.body.dataset.settings : null",
             side.as_str()
         );
+        // SAFETY: a `WKWebView` can only be used on the main thread, where WebKit also
+        // calls the handler. The handler's type matches and WebKit copies the block.
         unsafe {
             view.evaluateJavaScript_completionHandler(
                 &NSString::from_str(&capture),
@@ -225,18 +241,23 @@ mod macos {
             if generation.get() != expected {
                 return;
             }
-            if let Some(json) =
-                unsafe { result.as_ref() }.and_then(|obj| obj.downcast_ref::<NSString>())
+            // SAFETY: WebKit passes null or an object that lives until this returns.
+            let result = unsafe { result.as_ref() };
+            if let Some(json) = result.and_then(|obj| obj.downcast_ref::<NSString>())
                 && json.length() < 64 * 1024
             {
                 state.set(card, &json.to_string());
             }
+            // SAFETY: WebKit calls completion handlers on the main thread, and the
+            // block retains `web_view`.
             unsafe { web_view.loadRequest(&request) };
         });
         let capture = format!(
             "(()=>{{if(location.pathname!=='/{card}/front'||!window.pycmd)return null;return JSON.stringify(Object.fromEntries({:?}.map(k=>[k,document.body.dataset[k]||''])));}})()",
             REVIEW_VALUES
         );
+        // SAFETY: a `WKWebView` can only be used on the main thread, where WebKit also
+        // calls the handler. The handler's type matches and WebKit copies the block.
         unsafe {
             view.evaluateJavaScript_completionHandler(
                 &NSString::from_str(&capture),

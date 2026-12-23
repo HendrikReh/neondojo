@@ -28,6 +28,8 @@ dbg_macro = "warn"
 large_futures = "warn"
 redundant_clone = "warn"
 todo = "warn"
+# State which condition makes the call sound and why it holds here.
+undocumented_unsafe_blocks = "warn"
 unimplemented = "warn"
 # Return an error, or use `expect` to name the invariant that rules out failure.
 # clippy.toml exempts tests.
