@@ -212,7 +212,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.1</li>
       </ul>
     
   </div>
@@ -429,7 +429,7 @@
     HendrikReh/neondojo
     
       <ul class="md-source__facts">
-        <li class="md-source__fact md-source__fact--version">v3.1.0</li>
+        <li class="md-source__fact md-source__fact--version">v3.1.1</li>
       </ul>
     
   </div>
@@ -2496,7 +2496,7 @@ shasum<span class="w"> </span>-a<span class="w"> </span><span class="m">256</spa
 </code></pre></div>
 <p>Launch the app bundles on the target Mac and exercise the workflows affected by the release. Publish from a repository checkout. Set the tag to the version shown in the app bundle.</p>
 <div class="highlight"><pre><span></span><code><span class="nv">assets</span><span class="o">=</span><span class="s2">"/path/to/printed-release-directory"</span>
-<span class="nv">tag</span><span class="o">=</span>v3.1.0
+<span class="nv">tag</span><span class="o">=</span>v3.1.1
 git<span class="w"> </span>tag<span class="w"> </span>-a<span class="w"> </span><span class="s2">"</span><span class="nv">$tag</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span><span class="s2">"</span><span class="nv">$assets</span><span class="s2">/COMMIT"</span><span class="k">)</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"NeonDojo </span><span class="nv">$tag</span><span class="s2">"</span>
 git<span class="w"> </span>push<span class="w"> </span>origin<span class="w"> </span><span class="s2">"refs/tags/</span><span class="nv">$tag</span><span class="s2">"</span>
 gh<span class="w"> </span>release<span class="w"> </span>create<span class="w"> </span><span class="s2">"</span><span class="nv">$tag</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$assets</span><span class="s2">"</span>/*.zip<span class="w"> </span><span class="s2">"</span><span class="nv">$assets</span><span class="s2">/COMMIT"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$assets</span><span class="s2">/SHA256SUMS"</span><span class="w"> </span>--verify-tag<span class="w"> </span>--generate-notes
