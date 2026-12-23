@@ -50,6 +50,32 @@ fn open_play(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<PlayWorkspace>
     })
 }
 
+/// Leaving Competition warns about the rating only once the player has decided
+/// something. Before that, returning to Competition keeps the match rated.
+#[gpui_kit::test]
+fn leaving_competition_warns_only_after_the_first_decision(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let mut session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+    for played in [false, true] {
+        if played {
+            let mut own_move = session.history[0].clone();
+            own_move.player = session.human_player;
+            session.history.push(own_move);
+        }
+        cx.update_window(window, |_, window, cx| {
+            play.update(cx, |ws, cx| {
+                ws.session_entity.update(cx, |se, cx| {
+                    se.set_session_for_test(session.clone(), false, cx)
+                });
+                ws.switch_mode(PlayMode::Coach, window, cx);
+            });
+        })
+        .unwrap();
+        assert_eq!(cx.has_pending_prompt(), played);
+    }
+    cx.simulate_prompt_answer("Stay in Competition");
+}
+
 fn neongammon_with_presets() -> EngineInfo {
     EngineInfo {
         id: "neongammon".into(),

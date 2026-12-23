@@ -384,6 +384,22 @@ impl PlaySession {
     pub fn supports_take_back(&self) -> bool {
         self.is_human_vs_human() || self.manual_dice
     }
+    /// Whether the player has not moved, handled the cube or asked for a hint
+    /// yet, so no learning aid can have influenced this match.
+    ///
+    /// A take-back returns to this state after a decision was already made, so
+    /// a match that supports it never qualifies.
+    pub fn is_unplayed(&self) -> bool {
+        !self.supports_take_back()
+            && self.game_no == 1
+            && self.scores == [0, 0]
+            && self.pending_decision.is_none()
+            && self.decisions.is_empty()
+            && self
+                .history
+                .iter()
+                .all(|entry| entry.player != self.human_player)
+    }
     pub(super) fn project_take_back(&mut self, undo_depth: usize) {
         let available = self.supports_take_back() && !self.paused && !self.money_session_ended;
         self.take_back_count = if available { undo_depth } else { 0 };

@@ -875,6 +875,86 @@ async fn play_sessions_sqlite_facade_scenario() {
     test_support::on_library(MISSING_GNUBG, |state| state, scenario).await;
 }
 
+/// A bot match switched to Competition before the player's first decision counts
+/// as unassisted, in the session, the match row and the rating eligibility.
+/// Once a decision was made with learning aids, the match stays assisted.
+#[tokio::test]
+async fn an_unplayed_match_switched_to_competition_is_unassisted() {
+    let app = test_support::OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &app.facade;
+    let state = facade.state();
+    let human_moved = json!([{"player": 0, "dice": [3, 1], "notation": "8/5 6/5"}]);
+    let bot_moved = json!([{"player": 1, "dice": [3, 1], "notation": "8/5 6/5"}]);
+    let cases = [
+        ("nothing played", json!({}), false),
+        ("bot opened", json!({"history": bot_moved}), false),
+        ("player moved", json!({"history": human_moved}), true),
+        ("second game", json!({"game_no": 2}), true),
+        ("game won", json!({"scores": [1, 0]}), true),
+        ("take-back possible", json!({"manual_dice": true}), true),
+    ];
+    for (case, state_overrides, assisted) in cases {
+        let id = Uuid::new_v4();
+        let mut overrides = json!({
+            "play_mode": "coach", "learning_used": true, "game_learning_used": true,
+            "version": 0, "engine": {"id": "gnubg", "version": "test", "plies": 1},
+        });
+        overrides
+            .as_object_mut()
+            .unwrap()
+            .extend(state_overrides.as_object().unwrap().clone());
+        let session: PlaySession =
+            serde_json::from_value(crate::play::test_session_json(id, overrides)).unwrap();
+        testing::insert(state, session).await.unwrap();
+
+        let switch = async |play_mode| {
+            let version = current(facade, id).await.version;
+            facade
+                .change_play_mode(
+                    id,
+                    PlayModeRequest {
+                        version,
+                        play_mode,
+                        tutor_threshold: None,
+                    },
+                )
+                .await
+                .unwrap()
+        };
+        let stored = async || {
+            state
+                .library()
+                .read(move |db| -> anyhow::Result<(String, bool)> {
+                    Ok(db.query_row(
+                        &format!(
+                            "SELECT m.play_mode, m.play_assisted FROM matches m
+                             JOIN play_sessions s ON s.library_match_id = m.id WHERE s.id = {}",
+                            lib(id)
+                        ),
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?)
+                })
+                .await
+                .unwrap()
+        };
+
+        let session = switch(PlayMode::Competition).await;
+        assert_eq!(session.learning_used, assisted, "{case}");
+        assert_eq!(session.game_learning_used, assisted, "{case}");
+        assert_eq!(stored().await, ("competition".into(), assisted), "{case}");
+
+        // A learning mode is assisted again, and leaving it still is not held
+        // against an unplayed match.
+        assert!(switch(PlayMode::Tutor).await.learning_used, "{case}");
+        assert_eq!(stored().await, ("tutor".into(), true), "{case}");
+        let session = switch(PlayMode::Competition).await;
+        assert_eq!(session.learning_used, assisted, "{case}");
+        assert_eq!(stored().await, ("competition".into(), assisted), "{case}");
+    }
+    app.close().await;
+}
+
 /// Play `actions` in session `id`, each at the version the last answer
 /// carries, and record every answer.
 async fn play(

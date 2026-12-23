@@ -111,9 +111,11 @@ how much value a decision gives up. Tutor starts with this warning level.
 Lower it to catch smaller differences or raise it for fewer interruptions.
 Coach also discusses explicit doubles, takes and passes by default.
 
-You can switch modes without losing your current steps. **Leaving unassisted
-Competition affects rating eligibility.** Switching back later cannot remove
-assistance already used. For a clean test, start a fresh Competition match.
+You can switch modes without losing your current steps. If you started in the
+wrong mode, switch to **Competition** before your first decision and the match
+still counts. **After that, leaving unassisted Competition affects rating
+eligibility.** Switching back later cannot remove assistance already used. For
+a clean test, start a fresh Competition match.
 
 ### Practise and review
 

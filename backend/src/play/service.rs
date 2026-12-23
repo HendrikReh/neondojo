@@ -97,10 +97,16 @@ pub(crate) async fn change_mode_service(
     if let Some(threshold) = validate_tutor_threshold(request.tutor_threshold)? {
         session.tutor_threshold = threshold;
     }
-    session.learning_used |=
-        session.play_mode != PlayMode::Competition || request.play_mode != PlayMode::Competition;
-    session.game_learning_used |=
-        session.play_mode != PlayMode::Competition || request.play_mode != PlayMode::Competition;
+    if session.is_unplayed() {
+        // Nothing was decided in the previous mode, so only the new one counts.
+        session.learning_used = request.play_mode != PlayMode::Competition;
+        session.game_learning_used = session.learning_used;
+    } else {
+        let learning = session.play_mode != PlayMode::Competition
+            || request.play_mode != PlayMode::Competition;
+        session.learning_used |= learning;
+        session.game_learning_used |= learning;
+    }
     session.play_mode = request.play_mode;
     if let Some(pending) = session.pending_decision.as_mut() {
         if session.play_mode == PlayMode::Coach
