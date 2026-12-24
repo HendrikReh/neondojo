@@ -2273,7 +2273,7 @@
 <p>Because <code>NeonDojo</code> never sends raw <code>absolute_board</code> arrays or raw <code>XGID=</code> strings to the LLM, models never need to mentally mirror coordinates when Black is on roll and reasoning models never waste thinking tokens decoding XGID characters.</p>
 <hr />
 <h2 id="phase-2--deterministic-facts-computation-backendsrcposition_factsrs">Phase 2 — Deterministic Facts Computation (<code>backend/src/position_facts.rs</code>)</h2>
-<p><code>position_facts.rs</code> (<code>FACTS_SCHEMA_VERSION = "1.2"</code>) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing <code>move_explanation::facts</code>, <code>game_plan::classify</code>, <code>after_checker_play</code>, and <code>cube_context::current_stake_gammon_values</code> (Kazaross-XG2 MET):</p>
+<p><code>position_facts.rs</code> (<code>FACTS_SCHEMA_VERSION = "1.3"</code>) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing <code>move_explanation::facts</code>, <code>game_plan::classify</code>, <code>after_checker_play</code>, and <code>cube_context::current_stake_gammon_values</code> (Kazaross-XG2 MET):</p>
 <h3 id="layer-1-pre-move-board-snapshot-positionsnapshotfacts">Layer 1: Pre-Move Board Snapshot (<code>PositionSnapshotFacts</code>)</h3>
 <table>
 <thead>
@@ -2355,11 +2355,11 @@
 <p><code>neonjudge_trace::build_import_request</code> records exact provenance constants in every imported run so prompt ablations stay reproducible across releases:</p>
 <ul>
 <li><code>BASE_SYSTEM_PROMPT_VERSION = "base-v1"</code> (<code>metadata.base_system_prompt_version</code>)</li>
-<li><code>EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v4"</code> (<code>metadata.explainer_template_version</code>)</li>
-<li><code>DEFAULT_BOARD_REP = "neondojo_facts_v1_2"</code> (<code>board_rep</code>)</li>
-<li><code>FACTS_SCHEMA_VERSION = "1.2"</code> (<code>metadata.facts_schema_version</code>)</li>
+<li><code>EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v5"</code> (<code>metadata.explainer_template_version</code>)</li>
+<li><code>DEFAULT_BOARD_REP = "neondojo_facts_v1_3"</code> (<code>board_rep</code>)</li>
+<li><code>FACTS_SCHEMA_VERSION = "1.3"</code> (<code>metadata.facts_schema_version</code>)</li>
 <li><code>neondojo_version = "3.1.2"</code> (<code>CARGO_PKG_VERSION</code>, <code>metadata.neondojo_version</code>)</li>
-<li>Default <code>prompt_label</code>: <code>"neondojo-checker-explainer-v4+facts-v1.2"</code> (<code>position_explainer::default_prompt_label()</code>)</li>
+<li>Default <code>prompt_label</code>: <code>"neondojo-checker-explainer-v5+facts-v1.3"</code> (<code>position_explainer::default_prompt_label()</code>)</li>
 </ul>
 <h3 id="why-this-split-matters">Why This Split Matters</h3>
 <ol>
@@ -2371,7 +2371,7 @@
 <h3 id="single-position-checkerplay-explainer-backendsrcposition_explainerrs">Single-Position Checkerplay Explainer (<code>backend/src/position_explainer.rs</code>)</h3>
 <p>The <code>user</code> message is assembled in strict order:</p>
 <ol>
-<li><strong><code>[CANONICAL_FACTS v1.2] ... [/CANONICAL_FACTS]</code></strong> (always first, non-removable, rendered by <code>CanonicalPositionFacts::render_canonical_block()</code>, including tactical deltas <code>trapping opp on [...]</code>, <code>opp_bar_entry</code>, <code>opp_home_points</code>, <code>opp_longest_prime</code>, and match-winning <code>Cube stakes</code>).</li>
+<li><strong><code>[CANONICAL_FACTS v1.3] ... [/CANONICAL_FACTS]</code></strong> (always first, non-removable, rendered by <code>CanonicalPositionFacts::render_canonical_block()</code>, including tactical deltas <code>trapping opp on [...]</code> (primes of five or six points) or <code>in front of opp on [...]</code> (two to four points), <code>opp_bar_entry</code>, <code>opp_home_points</code>, <code>opp_longest_prime</code>, and match-winning <code>Cube stakes</code>).</li>
 <li><strong>Optional <code>Output language: &lt;lang&gt;</code></strong>.</li>
 <li><strong><code>[ENGINE_EVALUATION] ... [/ENGINE_EVALUATION]</code></strong> — included <strong>only</strong> when <code>prompt_mode == engine_grounded</code>. Lists top candidate moves, equities, diffs, and win/gammon/BG percentages.</li>
 <li><strong><code>[TASK]</code></strong> — framing-specific instruction (<code>single_best</code>, <code>contrast</code>, or blind <code>choose_move</code>).</li>
@@ -2433,6 +2433,7 @@
 <li><strong>Zero-config local fallback:</strong> <code>AssessmentProvider::local_omlx_default()</code> → <code>http://127.0.0.1:8000/v1</code>, <code>Qwen4-35B-A3B-4bit</code>, empty key (still honoring <code>NEONDOJO_ASSESSMENT_MODEL</code> if set).</li>
 </ol>
 <h3 id="realistic-local-vs-cloud-role-split-neonjudge-benchmark-5-evidence">Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)</h3>
+<p>These results use <code>v4 + facts v1.2</code>. The current <code>v5 + facts v1.3</code> and the base prompt describe opponent checkers as trapped only behind primes of five or six points. This version has not been benchmarked yet.</p>
 <ul>
 <li><strong>Top Cloud Coach (<code>OpenAI gpt-6.2-sol · effort: medium</code>):</strong> With NeonDojo's deterministic <code>v4 + facts v1.2</code>, <code>gpt-6.2-sol</code> at <code>effort: medium</code> achieves <strong><code>18/18 (100%)</code></strong> code checks and <strong><code>17/18 (94.4%)</code></strong> calibrated Judge PASS (<code>11/12 = 91.7%</code> <code>dev+test</code>, <code>6/6</code> <code>test</code>) in <strong>6.3 s</strong> at <strong>~$0.0086/position</strong>—matching <code>claude-opus-5-5 · high</code> (<code>17/18</code>, <code>17.2 s</code>, <code>~$0.049/pos</code>) at 2.7× lower latency and 5.7× lower cost.</li>
 <li><strong>Recommended Anthropic Cloud Coach (<code>Claude Sonnet 5.6 · effort: medium</code>):</strong> Achieves <strong><code>18/18 (100%)</code></strong> code checks in <strong>11.2 s</strong> at <strong>~$0.0205/position</strong> and passes more positions than its predecessor under the same judge. See <a href="#cloud-models-compared-under-one-judge">Cloud models compared under one judge</a>.</li>
@@ -2551,7 +2552,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <span class="w">  </span>--inputs<span class="w"> </span>/tmp/benchmark_5_inputs.json<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--prompt-mode<span class="w"> </span>engine_grounded<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--max-repairs<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--prompt-label<span class="w"> </span>neondojo-checker-explainer-v4+facts-v1.2+repair1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prompt-label<span class="w"> </span>neondojo-checker-explainer-v5+facts-v1.3+repair1<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--out<span class="w"> </span>/tmp/neondojo_bm5_traces.json
 </code></pre></div>
 <p>With <code>--max-repairs</code>, the local verifier sends a draft that contradicts the facts back to the model, up to twice. The draft with the fewest violations is exported; a repair that is no better is discarded, but its time and tokens still count. If a repair request fails, the best draft so far is kept and the failure is listed in <code>metadata.verifier_repair_errors</code>.</p>
@@ -2587,7 +2588,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 </tr>
 <tr>
 <td style="text-align: left;"><code>prompt_label</code></td>
-<td style="text-align: left;"><code>"neondojo-checker-explainer-v3+facts-v1.1"</code> (or custom <code>--prompt-label</code>)</td>
+<td style="text-align: left;"><code>"neondojo-checker-explainer-v5+facts-v1.3"</code> (or custom <code>--prompt-label</code>)</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>prompt_mode</code></td>
@@ -2595,7 +2596,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 </tr>
 <tr>
 <td style="text-align: left;"><code>board_rep</code></td>
-<td style="text-align: left;"><code>"neondojo_facts_v1_1"</code></td>
+<td style="text-align: left;"><code>"neondojo_facts_v1_3"</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>framing_mode</code></td>
@@ -2603,7 +2604,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 </tr>
 <tr>
 <td style="text-align: left;"><code>metadata</code></td>
-<td style="text-align: left;"><code>{"neondojo_version": "3.1.2", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}</code>, plus <code>max_repairs</code>, <code>verifier_initial_flagged</code>, <code>verifier_repaired_clean</code>, <code>verifier_repair_calls</code> and <code>verifier_repair_errors</code> (<code>[{"benchmark_item_id", "sample_index", "error"}]</code>)</td>
+<td style="text-align: left;"><code>{"neondojo_version": "3.1.2", "facts_schema_version": "1.3", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v5"}</code>, plus <code>max_repairs</code>, <code>verifier_initial_flagged</code>, <code>verifier_repaired_clean</code>, <code>verifier_repair_calls</code> and <code>verifier_repair_errors</code> (<code>[{"benchmark_item_id", "sample_index", "error"}]</code>)</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>traces[]</code></td>
