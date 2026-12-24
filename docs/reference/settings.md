@@ -113,7 +113,7 @@ Thresholds belong to the active configuration profile. Applying new thresholds i
 
 ### PureTD
 
-**PureTD** (`puretd`, version `0.1.7`) is an embedded Apple Silicon self-play reinforcement-learning engine (`puretd-search` / `puretd-nn`). It reads three binary files:
+**PureTD** (`puretd`, version `0.1.8`) is an embedded Apple Silicon self-play reinforcement-learning engine (`puretd-search` / `puretd-nn`). It reads three binary files:
 
 - `cubeful_money_768_768_512_256_256.bin` (BGNV v2 5L-Wide cubeful money network)
 - `cubeless_prob5_768_768_512_256_256.bin` (BGNV v2 5L-Wide 5-outcome cubeless network)
@@ -131,7 +131,7 @@ A packaged app looks nowhere else. Debug builds and tests also use `local-data/p
 - **Capabilities.** PureTD supports 1–4 ply analysis (native 0–3 ply), 1–3 ply bot play and engine duels (`play-2ply` at 3-ply), practice grading up to 3-ply, play feedback, benchmarks, and all-core stratified variance-reduced [PureTD rollouts](analysis.md#puretd-rollouts). At 4-ply, cube decisions use the thresholds in `Analysis3PlyCube` and checker analysis stops at 3-ply.
 - **Checker depth in match play.** PureTD narrows the list of moves as it searches. Each candidate shows the depth it reached. Before grading the played move, NeonDojo searches it to the same depth as the best move, up to 3-ply. Live match feedback does this for every legal choice. To update a rating from an older analysis, run a new whole-match analysis with PureTD.
 - **Money vs match evaluation:** Cubeful money games use `cubeful_money` for equity and `cubeless_prob5` for the six outcome probabilities. Match play (up to 25-away) and cubeless games use `cubeless_prob5` with the Kazaross-XG2 match equity table and recursive match Janowski conversion.
-- **Integrity:** Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. **About NeonDojo** lists PureTD and its version when assets are available. Profiles saved with 0.1.6, 0.1.5, 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.
+- **Integrity:** Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. **About NeonDojo** lists PureTD and its version when assets are available. Profiles saved with 0.1.7, 0.1.6, 0.1.5, 0.1.4, 0.1.2 or 0.1.0 remain usable with matching assets. If an earlier job reports changed weights, restart it to use the current networks.
 
 ### Ply convention
 

@@ -20,7 +20,7 @@ Choose **NeonGammon**, **GNUbg**, or **PureTD** as the bot engine.
 | --- | --- | --- |
 | **NeonGammon** *(default)* | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)**, or 4 difficulty presets | Built into the app (6.0.0 Stage 13 assets; requires Apple Silicon M2+). Switching to NeonGammon for a single match defaults to **2-ply**. |
 | **GNUbg** | 1–3 ply (default 1-ply) | Runs its own game loop and requires embedded Python. |
-| **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.7). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules. |
+| **PureTD** | 1–3 ply (native 0–2 ply; uses `play-2ply` at 3-ply) | Embedded in process (0.1.8). Evaluates checker plays, cube actions, and resignations while NeonDojo runs the game rules. |
 
 - **2-ply + Top-2 (10 mEq):** Available for NeonGammon in **New match** (single match) or **Settings → Playing** (default for future matches, stored in the active configuration profile). In contact positions where the two leading checker plays are at most `0.010` equity apart at 2-ply, NeonGammon re-evaluates both at 3-ply and plays the better one. Races, wider gaps, and all cube decisions remain at 2-ply. Cannot be combined with a difficulty preset.
 - A paused match retains the engine, depth, preset, or Top-2 setting it started with.

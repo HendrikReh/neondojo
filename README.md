@@ -127,7 +127,7 @@ The native GPUI app runs its Rust backend and SQLite library in process.
 For a source build, install Rust and Xcode with the Metal toolchain
 (`xcrun -f metal`). From the repository root, prepare the dependencies once.
 
-1. Place [PureTD v0.1.7](https://github.com/HendrikReh/puretd/releases/tag/v0.1.7) at `../puretd` (pinned in [`tools/puretd/revision`](tools/puretd/revision)) and [NeonGammon v6.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0) at `../neongammon` or `../bgsage` (pinned in [`tools/neongammon/revision`](tools/neongammon/revision)).
+1. Place [PureTD v0.1.8](https://github.com/HendrikReh/puretd/releases/tag/v0.1.8) at `../puretd` (pinned in [`tools/puretd/revision`](tools/puretd/revision)) and [NeonGammon v6.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0) at `../neongammon` or `../bgsage` (pinned in [`tools/neongammon/revision`](tools/neongammon/revision)).
 2. [Extract the verified NeonGammon 6.0.0 wheel](docs/neongammon-native.md#download-and-extract-the-verified-wheel) under `local-data/neongammon-6.0.0/`.
 3. To include PureTD at runtime, place its [exported assets and license](docs/reference/settings.md#puretd) in `local-data/puretd/` or set `NEONDOJO_PURETD_HOME`.
 
