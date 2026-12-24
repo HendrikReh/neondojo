@@ -11,6 +11,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 - **PureTD 0.1.8.** NeonDojo builds with the PureTD 0.1.8 crates. The engine, both 5L-Wide networks and the bearoff table are unchanged from 0.1.7, so profiles saved with 0.1.7 stay usable and analysis results stay the same. [PureTD](docs/reference/settings.md#puretd)
 - **Trapped checkers in AI assessments.** The base prompt now tells the model to call opposing checkers trapped only behind a prime of five or six points. Before, it described every checker behind a block of two or more points as trapped. [Prompt pipeline](docs/development/ai-assessment-prompt-pipeline.md)
 
+### Fixed
+
+- **AI reports survive a mismatched example.** NeonDojo discarded a whole AI assessment when one topic, such as **Anchor**, cited a position that was not tagged with that topic. Now the topic only loses that reference. Reports that cite positions that do not exist are still rejected. [AI assessment](docs/reference/study.md#ai-assessment)
+
 ## [3.1.2] - 2026-12-23
 
 ### Changed

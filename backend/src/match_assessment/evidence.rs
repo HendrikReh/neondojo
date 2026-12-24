@@ -453,10 +453,29 @@ fn priority(item: &Evidence<'_>) -> f64 {
     )
 }
 
-pub(super) fn validate(report: &Assessment, input: &Value) -> bool {
-    let Some(evidence) = input["decision_evidence"].as_array() else {
-        return false;
-    };
+/// The report as it is saved, or `None` if it breaks a rule. A topic loses its
+/// references to examples that are not tagged with it: models cite positions
+/// that fit the topic but lack its tag, which is no reason to drop the report.
+pub(super) fn accept(mut report: Assessment, input: &Value) -> Option<Assessment> {
+    let evidence = input["decision_evidence"].as_array()?;
+    if !valid(&report, evidence) {
+        return None;
+    }
+    for item in &mut report.topics {
+        let topic = serde_json::to_value(item.topic).ok()?;
+        item.evidence_refs.retain(|reference| {
+            evidence.iter().any(|entry| {
+                entry["evidence_ref"].as_str() == Some(reference.as_str())
+                    && entry["topics"]
+                        .as_array()
+                        .is_some_and(|topics| topics.contains(&topic))
+            })
+        });
+    }
+    Some(report)
+}
+
+fn valid(report: &Assessment, evidence: &[Value]) -> bool {
     let valid_ref = |reference: &String| {
         evidence
             .iter()
@@ -476,15 +495,7 @@ pub(super) fn validate(report: &Assessment, input: &Value) -> bool {
         && report.topics.iter().all(|item| {
             text(&item.observation)
                 && item.evidence_refs.len() <= 3
-                && item.evidence_refs.iter().all(|reference| {
-                    evidence.iter().any(|entry| {
-                        entry["evidence_ref"].as_str() == Some(reference.as_str())
-                            && entry["topics"].as_array().is_some_and(|topics| {
-                                topics
-                                    .contains(&serde_json::to_value(item.topic).unwrap_or_default())
-                            })
-                    })
-                })
+                && item.evidence_refs.iter().all(valid_ref)
         })
         && report.key_decisions.len() <= 3
         && unique_decisions.len() == report.key_decisions.len()
@@ -507,7 +518,54 @@ pub(super) fn validate(report: &Assessment, input: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{match_analysis::decision, play::PlaySession};
+    use crate::{match_analysis::decision, match_assessment::TopicName, play::PlaySession};
+
+    #[test]
+    fn a_topic_loses_only_its_references_to_examples_of_other_topics() {
+        let input = json!({ "decision_evidence": [
+            { "evidence_ref": "3:43", "topics": ["checker", "prime"] },
+            { "evidence_ref": "3:35", "topics": ["checker", "anchor"] },
+        ]});
+        // Every topic cites `refs`, and so do the key decision and the exercise.
+        let report = |refs: &[&str]| -> Assessment {
+            let topics: Vec<_> = TopicName::ALL
+                .into_iter()
+                .map(
+                    |topic| json!({ "topic": topic, "observation": "text", "evidence_refs": refs }),
+                )
+                .collect();
+            serde_json::from_value(json!({
+                "summary": "text", "next_match_focus": "text", "topics": topics,
+                "key_decisions": [
+                    { "evidence_ref": refs[0], "explanation": "text", "next_question": "text" }
+                ],
+                "training": [{ "focus": "text", "exercise": "text",
+                    "success_criterion": "text", "evidence_refs": refs }],
+                "limitations": [],
+            }))
+            .unwrap()
+        };
+
+        let accepted = accept(report(&["3:35", "3:43"]), &input).unwrap();
+        for item in &accepted.topics {
+            let expected: &[&str] = match item.topic {
+                TopicName::Checker => &["3:35", "3:43"],
+                TopicName::Anchor => &["3:35"],
+                TopicName::Prime => &["3:43"],
+                _ => &[],
+            };
+            assert_eq!(item.evidence_refs, expected, "{:?}", item.topic);
+            assert_eq!(item.observation, "text");
+        }
+        assert_eq!(accepted.key_decisions[0].evidence_ref, "3:35");
+        assert_eq!(accepted.training[0].evidence_refs, ["3:35", "3:43"]);
+
+        // An invented example still costs the report, in a topic alone too.
+        assert!(accept(report(&["9:99"]), &input).is_none());
+        let mut invented = report(&["3:35"]);
+        invented.topics[0].evidence_refs = vec!["9:99".into()];
+        assert!(accept(invented, &input).is_none());
+    }
 
     #[test]
     fn skipped_double_keeps_pre_roll_context_and_does_not_take_a_checker_attempt() {

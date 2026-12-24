@@ -426,7 +426,5 @@ async fn execute(
     let output = provider
         .generate(&job.model, job.reasoning_effort, &full_prompt, &input)
         .await?;
-    evidence::validate(&output, &input)
-        .then_some(output)
-        .ok_or("invalid_report")
+    evidence::accept(output, &input).ok_or("invalid_report")
 }
