@@ -222,6 +222,8 @@ prompt and anonymized match data. Check your
    to your provider. You can choose another prompt while the first runs.
 3. Click a prompt name beside the button to see its progress or read its
    result. A prompt marked **Saved** in the menu already has a result.
+   **Cancel assessment** stops a queued or running one. A model on your Mac
+   can take as long as it needs; remote providers have 10 minutes.
 4. To return later, go to **Study → Reports → Assessed** and choose
    **Open report**. Reading a saved result sends no new request. Older
    results without a prompt name appear as **Earlier assessment**.

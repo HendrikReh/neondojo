@@ -31,10 +31,8 @@ const MATCH_CHAT_MAX_TOKENS: u32 = 6_144;
 /// Default token budget for single-position checkerplay explanations on oMLX/Qwen4.
 pub const POSITION_CHAT_MAX_TOKENS: u32 = 4_096;
 
-/// curl's transfer limit.
-const TRANSFER_SECONDS: u64 = 600;
-/// The overall request deadline, which must end before the job lease expires.
-pub(super) const REQUEST_DEADLINE_SECONDS: u64 = TRANSFER_SECONDS + curl::GRACE_SECONDS;
+/// curl's transfer limit. A match assessment by a local model has none.
+const TRANSFER_LIMIT: Duration = Duration::from_secs(600);
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
 /// Reasoning effort for the OpenAI Responses API. Compatible Chat Completions
@@ -375,16 +373,19 @@ impl AssessmentProvider {
             _ => (DEFAULT_ANTHROPIC_REASONING_EFFORT, MATCH_CHAT_MAX_TOKENS),
         };
         let reply = self
-            .complete(protocol::Request {
-                model,
-                effort: effort.unwrap_or(default_effort),
-                compat_effort: self.compat_reasoning_effort,
-                thinking_budget: self.thinking_budget,
-                system: prompt,
-                user: &input.to_string(),
-                max_tokens,
-                schema: Some(protocol::report_schema()),
-            })
+            .complete(
+                protocol::Request {
+                    model,
+                    effort: effort.unwrap_or(default_effort),
+                    compat_effort: self.compat_reasoning_effort,
+                    thinking_budget: self.thinking_budget,
+                    system: prompt,
+                    user: &input.to_string(),
+                    max_tokens,
+                    schema: Some(protocol::report_schema()),
+                },
+                self.assessment_limit(),
+            )
             .await
             .map_err(Failure::code)?;
         serde_json::from_str(protocol::strip_markdown_json_fence(&reply.text))
@@ -404,16 +405,19 @@ impl AssessmentProvider {
             // Reasoning counts toward the limit.
             max_tokens = max_tokens.max(POSITION_CHAT_MAX_TOKENS);
         }
-        self.complete(protocol::Request {
-            model: &self.model,
-            effort: self.reasoning_effort,
-            compat_effort: self.compat_reasoning_effort,
-            thinking_budget: self.thinking_budget,
-            system: system_prompt,
-            user: user_prompt,
-            max_tokens,
-            schema: None,
-        })
+        self.complete(
+            protocol::Request {
+                model: &self.model,
+                effort: self.reasoning_effort,
+                compat_effort: self.compat_reasoning_effort,
+                thinking_budget: self.thinking_budget,
+                system: system_prompt,
+                user: user_prompt,
+                max_tokens,
+                schema: None,
+            },
+            Some(TRANSFER_LIMIT),
+        )
         .await
         .map_err(|failure| match failure {
             Failure::NotConfigured => "AI provider is not configured".to_owned(),
@@ -423,14 +427,25 @@ impl AssessmentProvider {
         })
     }
 
-    async fn complete(&self, request: protocol::Request<'_>) -> Result<TextCompletion, Failure> {
+    /// How long a match assessment may take. A local model costs nothing while
+    /// it works and can need far longer than a remote one, so it runs until it
+    /// answers or the job is cancelled.
+    fn assessment_limit(&self) -> Option<Duration> {
+        (!curl::is_loopback_url(&self.base_url)).then_some(TRANSFER_LIMIT)
+    }
+
+    async fn complete(
+        &self,
+        request: protocol::Request<'_>,
+        max_time: Option<Duration>,
+    ) -> Result<TextCompletion, Failure> {
         let secret = self.key.as_deref().ok_or(Failure::NotConfigured)?;
         let started = Instant::now();
         let raw = curl::send(curl::Request {
             endpoint: &format!("{}/{}", self.base_url, self.kind.path()),
             headers: &self.kind.headers(secret),
             body: Some(&self.kind.body(&request).to_string()),
-            max_time: Duration::from_secs(TRANSFER_SECONDS),
+            max_time,
             max_bytes: MAX_RESPONSE_BYTES,
         })
         .await
@@ -742,6 +757,29 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn only_a_remote_match_assessment_has_a_time_limit() {
+        let limit = |url: &str| {
+            AssessmentProvider::from_settings(
+                url,
+                DEFAULT_MODEL,
+                DEFAULT_REASONING_EFFORT,
+                "key".into(),
+            )
+            .unwrap()
+            .assessment_limit()
+        };
+        assert_eq!(limit(OMLX_BASE_URL), None);
+        assert_eq!(limit("http://localhost:8000/v1"), None);
+        for url in [
+            OPENAI_BASE_URL,
+            ANTHROPIC_BASE_URL,
+            "https://other.example/v1",
+        ] {
+            assert_eq!(limit(url), Some(TRANSFER_LIMIT), "{url}");
+        }
     }
 
     #[test]

@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum AssessmentChange {
+    Start,
+    Cancel,
+}
+
 impl StudyWorkspace {
     /// Switches directly to the Reports sub-tab and opens the saved report for `match_id`.
     pub fn open_report_for_match(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
@@ -305,6 +311,23 @@ impl StudyWorkspace {
         prompt_id: Uuid,
         cx: &mut Context<Self>,
     ) {
+        self.change_assessment(AssessmentChange::Start, prompt_id, cx);
+    }
+
+    pub(super) fn cancel_assessment_for_open_report(
+        &mut self,
+        prompt_id: Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_assessment(AssessmentChange::Cancel, prompt_id, cx);
+    }
+
+    fn change_assessment(
+        &mut self,
+        change: AssessmentChange,
+        prompt_id: Uuid,
+        cx: &mut Context<Self>,
+    ) {
         if self.reports.read(cx).assessment_loading {
             return;
         }
@@ -332,9 +355,15 @@ impl StudyWorkspace {
         cx.notify();
 
         let task = TokioBridge::write(cx, move || async move {
-            facade
-                .start_match_assessment(report_id, cfg_locale, version, prompt_id)
-                .await
+            match change {
+                AssessmentChange::Start => {
+                    facade.start_match_assessment(report_id, cfg_locale, version, prompt_id)
+                }
+                AssessmentChange::Cancel => {
+                    facade.cancel_match_assessment(report_id, cfg_locale, version, prompt_id)
+                }
+            }
+            .await
         });
         self.assessment_task = Some(cx.spawn(async move |this, cx| {
             let res = format_facade_task_result(locale, task.await);

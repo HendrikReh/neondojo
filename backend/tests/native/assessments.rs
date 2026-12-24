@@ -6,7 +6,7 @@ use neondojo::{
     engine::Engine,
     facade::BackendFacade,
     library::Library,
-    match_assessment::{AssessmentPrompts, AssessmentProvider, AssessmentStatus},
+    match_assessment::{AssessmentPrompts, AssessmentProvider, AssessmentStatus, Failure},
     sqlite_store::codec::Id,
 };
 use uuid::Uuid;
@@ -64,6 +64,21 @@ async fn independent_prompt_results_survive_reopening_without_a_provider_or_prom
         ));
     }
     assert_eq!(start(prompts.entries[1].id).await?.jobs.len(), 3);
+    // Cancel one queued prompt. The others stay queued, and it can start again.
+    let unwanted = prompts.entries[2].id;
+    let cancelled = facade
+        .cancel_match_assessment(report, En, 1, unwanted)
+        .await?;
+    for job in &cancelled.jobs {
+        if job.prompt_id == unwanted {
+            assert!(matches!(job.error, Some(Failure::Cancelled)));
+        } else {
+            assert!(matches!(job.status, AssessmentStatus::Queued));
+        }
+    }
+    let restarted = start(unwanted).await?;
+    assert_eq!(restarted.jobs.len(), 3);
+    assert!(restarted.jobs.iter().all(|job| job.error.is_none()));
     assert!(
         facade
             .get_match_assessment(report, De)

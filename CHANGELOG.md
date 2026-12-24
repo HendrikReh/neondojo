@@ -6,8 +6,13 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Added
+
+- **Cancel an AI assessment.** A queued or running assessment under **Study → Reports** now has a **Cancel assessment** button. It stops the request at once, and you can start the same prompt again later. [AI assessment](docs/reference/study.md#ai-assessment)
+
 ### Changed
 
+- **Local models get the time they need.** Assessments by a model on this Mac no longer stop after 10 minutes. Remote providers keep that limit. If NeonDojo closes during an assessment, the job shows as interrupted about a minute later instead of after 11 minutes. [AI assessment](docs/reference/study.md#ai-assessment)
 - **PureTD 0.1.8.** NeonDojo builds with the PureTD 0.1.8 crates. The engine, both 5L-Wide networks and the bearoff table are unchanged from 0.1.7, so profiles saved with 0.1.7 stay usable and analysis results stay the same. [PureTD](docs/reference/settings.md#puretd)
 - **Trapped checkers in AI assessments.** The base prompt now tells the model to call opposing checkers trapped only behind a prime of five or six points. Before, it described every checker behind a block of two or more points as trapped. [Prompt pipeline](docs/development/ai-assessment-prompt-pipeline.md)
 

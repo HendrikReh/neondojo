@@ -2283,6 +2283,7 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
         window.render_frame(cx);
         assert!(window.find("assessment-active-status").visible());
         assert!(window.try_find("assessment-summary").is_none());
+        assert!(window.find("assessment-cancel-btn").visible());
         study.update(cx, |ws, cx| {
             let mut reports = ws.reports.as_mut(cx);
             let mut update = reports.assessment.take().unwrap();
@@ -2303,6 +2304,23 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
             window
                 .within("study-match-assessment-panel")
                 .find_by_label("My coach · Running")
+                .visible()
+        );
+        // A cancelled job says so and offers nothing more to cancel.
+        study.update(cx, |ws, cx| {
+            let mut reports = ws.reports.as_mut(cx);
+            let mut update = reports.assessment.take().unwrap();
+            update.jobs[1].status = AssessmentStatus::Failed;
+            update.jobs[1].error = Some(neondojo::match_assessment::Failure::Cancelled);
+            reports.set_assessments(update);
+        });
+        window.render_frame(cx);
+        assert!(window.find("assessment-failed-banner").visible());
+        assert!(window.try_find("assessment-cancel-btn").is_none());
+        assert!(
+            window
+                .within("study-match-assessment-panel")
+                .find_by_label("My coach · Cancelled")
                 .visible()
         );
         window.click("assessment-view-00000000-0000-0000-0000-000000000001", cx);

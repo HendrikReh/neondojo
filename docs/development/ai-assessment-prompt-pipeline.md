@@ -186,6 +186,7 @@ Sonnet 5.6 passed every position that either of the other two passed. Read the s
 - **Loopback security:** `http://` and empty API keys are allowed **only** for `127.0.0.1`, `localhost`, and `::1` (invoked with `curl --proto =http,https --noproxy '*'`). Any non-loopback host requires `https://` and a non-empty API key (`curl --proto =https`).
 - **DFlash2 & Thinking Budget:** NeonDojo targets `Qwen4-35B-A3B-4bit` (never the helper drafter `Qwen4-35B-A3B-Dflash2`) and sends **no per-request thinking override** so oMLX's `model_settings.json` (`external_engine: "splash"`, `thinking_budget_enabled: true`, `thinking_budget_tokens: 1536`, `reasoning_effort: "low"`) governs reasoning cleanly.
 - **Token Budgets:** `max_tokens: 4096` for single-position explanations and `max_tokens: 6144` for full match assessments (`temperature: 0.2`), leaving ample visible-output headroom above the 1,536-token thinking cap.
+- **Time limit & cancellation:** Match assessments on a loopback address have no time limit; every other request stops after 600 s. The worker renews its 60 s job lease every 10 s. Cancelling clears the lease, so the worker drops the request, curl hangs up and oMLX aborts the generation.
 - **Output Cleaning & Telemetry (`GenerationTelemetry`):**
   - `extract_think_tags` splits `message.reasoning_content` and inline `<think>...</think>` blocks into `thinking_trace`.
   - `strip_markdown_json_fence` strips optional ```` ```json ... ``` ```` wrappers before strict `serde_json::from_str` + `evidence::validate`.

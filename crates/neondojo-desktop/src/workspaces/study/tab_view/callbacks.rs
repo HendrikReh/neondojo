@@ -467,6 +467,7 @@ pub(super) fn reports_callbacks(ws: &Entity<StudyWorkspace>) -> ReportsCallbacks
             cx.notify();
         }),
         on_start_assessment: wire.call(|w, id, _, cx| w.start_assessment_for_open_report(id, cx)),
+        on_cancel_assessment: wire.call(|w, id, _, cx| w.cancel_assessment_for_open_report(id, cx)),
         on_select_assessment: wire.call(|w, id, _, cx| {
             w.reports.as_mut(cx).select_assessment(id);
             w.report_find_current = 0;

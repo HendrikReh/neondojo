@@ -387,6 +387,7 @@ pub struct ReportsCallbacks {
     pub on_close_report: UiAction,
     pub on_select_detail_tab: UiCallback<ReportDetailTab>,
     pub on_start_assessment: UiCallback<Uuid>,
+    pub on_cancel_assessment: UiCallback<Uuid>,
     pub on_select_assessment: UiCallback<Uuid>,
     pub on_retry_assessment: UiAction,
     pub on_select_ref: UiCallback<String>,
@@ -1094,11 +1095,14 @@ fn assessment_controls(
     let locale = current_locale(cx);
     let t = |key| I18n::t(locale, "match-assessment", key);
     let selected = selected_job(assessment, state.selected_prompt_id);
-    let suffix = |status: &AssessmentStatus, in_menu: bool| match status {
+    let suffix = |job: &AssessmentJob, in_menu: bool| match job.status {
         AssessmentStatus::Completed => in_menu.then(|| t("savedLabel")),
         AssessmentStatus::Queued => Some(t("queuedLabel")),
         AssessmentStatus::Running => Some(t("runningLabel")),
         AssessmentStatus::Failed if in_menu => Some(I18n::t(locale, "study", "retry")),
+        AssessmentStatus::Failed if matches!(job.error, Some(Failure::Cancelled)) => {
+            Some(t("cancelledLabel"))
+        }
         AssessmentStatus::Failed => Some(t("failedLabel")),
     };
     let mut row = div().h_flex().flex_wrap().items_center().gap(px(8.));
@@ -1114,7 +1118,7 @@ fn assessment_controls(
                     .find(|job| job.prompt_id == prompt.id);
                 let mut label = prompt.name.clone();
                 let suffix = match job {
-                    Some(job) => suffix(&job.status, true),
+                    Some(job) => suffix(job, true),
                     None => prompt.is_default.then(|| t("defaultLabel")),
                 };
                 if let Some(suffix) = suffix {
@@ -1159,7 +1163,7 @@ fn assessment_controls(
             label = format!("{name} ({})", neondojo_i18n::format_uint(locale, next));
             next += 1;
         }
-        if let Some(status) = suffix(&job.status, false) {
+        if let Some(status) = suffix(job, false) {
             label.push_str(" · ");
             label.push_str(status);
         }
@@ -1229,25 +1233,37 @@ fn render_match_assessment_panel(
     if let Some(asmt_state) = &state.assessment {
         left = left.child(assessment_controls(state, asmt_state, palette, &cb, cx));
         let job = selected_job(asmt_state, state.selected_prompt_id);
-        let active_job = job.is_some_and(|j| {
+        let active_job = job.filter(|j| {
             matches!(
                 j.status,
                 AssessmentStatus::Queued | AssessmentStatus::Running
             )
         });
-        if active_job {
-            let status_key = match job.map(|j| &j.status) {
-                Some(AssessmentStatus::Queued) => "queued",
+        if let Some(active) = active_job {
+            let status_key = match active.status {
+                AssessmentStatus::Queued => "queued",
                 _ => "running",
             };
-            left = left.child(
-                StatusBanner::new(
-                    "assessment-active-status",
-                    BannerKind::Info,
-                    I18n::t(locale, "match-assessment", status_key),
+            let cancel = cb.on_cancel_assessment.clone();
+            let prompt_id = active.prompt_id;
+            left = left
+                .child(
+                    StatusBanner::new(
+                        "assessment-active-status",
+                        BannerKind::Info,
+                        I18n::t(locale, "match-assessment", status_key),
+                    )
+                    .palette(palette),
                 )
-                .palette(palette),
-            );
+                .child(
+                    div().h_flex().child(
+                        ActionButton::new("assessment-cancel-btn")
+                            .label(I18n::t(locale, "match-assessment", "cancel"))
+                            .disabled(state.assessment_loading)
+                            .palette(palette)
+                            .on_click(move |_, window, cx| cancel(prompt_id, window, cx)),
+                    ),
+                );
         } else if let Some(output) = job.and_then(|j| j.result.as_ref()) {
             // ── Structured JSON Sections (NOT Markdown) ─────────────────────
             let basis = assessment_basis_line(
@@ -1554,17 +1570,18 @@ fn render_match_assessment_panel(
                 .filter(|j| matches!(j.status, AssessmentStatus::Failed))
                 .and_then(|j| j.error.as_ref())
             {
-                let key = match fail {
-                    Failure::InvalidReport => "invalid",
-                    Failure::Interrupted => "interrupted",
-                    Failure::SourceUnavailable => "source",
-                    Failure::NotConfigured => "configuration",
-                    Failure::Provider => "failed",
+                let (kind, key) = match fail {
+                    Failure::Cancelled => (BannerKind::Info, "cancelled"),
+                    Failure::InvalidReport => (BannerKind::Error, "invalid"),
+                    Failure::Interrupted => (BannerKind::Error, "interrupted"),
+                    Failure::SourceUnavailable => (BannerKind::Error, "source"),
+                    Failure::NotConfigured => (BannerKind::Error, "configuration"),
+                    Failure::Provider => (BannerKind::Error, "failed"),
                 };
                 left = left.child(
                     StatusBanner::new(
                         "assessment-failed-banner",
-                        BannerKind::Error,
+                        kind,
                         I18n::t(locale, "match-assessment", key),
                     )
                     .palette(palette),

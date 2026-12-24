@@ -30,6 +30,8 @@ pub struct AppState {
     pub engine: Engine,
     pub wake: Arc<Notify>,
     pub(crate) assessment_wake: Arc<Notify>,
+    /// Tells the assessment worker to check whether its job was cancelled.
+    pub(crate) assessment_cancel: Arc<Notify>,
     pub(crate) duel_wake: Arc<Notify>,
     job_notifications: Arc<crate::job_events::JobNotifications>,
     pub(crate) benchmark_updates: broadcast::Sender<Uuid>,
@@ -71,6 +73,7 @@ impl AppState {
             engine,
             wake: Arc::new(Notify::new()),
             assessment_wake: Arc::new(Notify::new()),
+            assessment_cancel: Arc::new(Notify::new()),
             duel_wake: Arc::new(Notify::new()),
             job_notifications: Arc::default(),
             benchmark_updates: broadcast::channel(128).0,
