@@ -155,28 +155,29 @@ Provider settings and requests are implemented in `backend/src/match_assessment/
 ### Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)
 
 - **Top Cloud Coach (`OpenAI gpt-6.2-sol · effort: medium`):** With NeonDojo's deterministic `v4 + facts v1.2`, `gpt-6.2-sol` at `effort: medium` achieves **`18/18 (100%)`** code checks and **`17/18 (94.4%)`** calibrated Judge PASS (`11/12 = 91.7%` `dev+test`, `6/6` `test`) in **6.3 s** at **~$0.0086/position**—matching `claude-opus-5-5 · high` (`17/18`, `17.2 s`, `~$0.049/pos`) at 2.7× lower latency and 5.7× lower cost.
-- **Recommended Anthropic Cloud Coach (`Claude Sonnet 5.6 · effort: medium`):** Achieves **`18/18 (100%)`** code checks in **11.2 s** at **~$0.0205/position** and passes more positions than its predecessor under the same judge. See [Sonnet 5.6 compared with Sonnet 5.5](#sonnet-56-compared-with-sonnet-55).
+- **Recommended Anthropic Cloud Coach (`Claude Sonnet 5.6 · effort: medium`):** Achieves **`18/18 (100%)`** code checks in **11.2 s** at **~$0.0205/position** and passes more positions than its predecessor under the same judge. See [Cloud models compared under one judge](#cloud-models-compared-under-one-judge).
 - **Local `oMLX + Qwen4-35B-A3B-4bit` (`$0` offline / experimental):** Fast and private (~15–18 s, ~125–140 tok/s, keep oMLX `model_settings.json` on `low / 1536`—raising `thinking_budget` to `6144` only moves calibrated Judge PASS from `0/18` to `1/18` while increasing latency 2.5×). Even with `v4 + facts v1.2 + repair1`, 3B active 4-bit parameters reach `17/18 (94.4%)` code checks and `3/18 (16.7%)` calibrated Judge PASS.
 
-#### Sonnet 5.6 compared with Sonnet 5.5
+#### Cloud models compared under one judge
 
-Both models answered the 18 positions of Benchmark #5 at `effort: medium` with `v4 + facts v1.2`, one answer per position and no repairs. On 2026-12-24 `claude-sonnet-5-6` (`effort: medium`) judged both sets with the same rubric.
+All three models answered the 18 positions of Benchmark #5 at `effort: medium` with `v4 + facts v1.2`, one answer per position. On 2026-12-24 `claude-sonnet-5-6` (`effort: medium`) judged the three sets with the same rubric.
 
-| | Sonnet 5.6 | Sonnet 5.5 |
-|---|---:|---:|
-| Code checks | 18/18 | 18/18 |
-| PASS, Sonnet 5.6 judge | 17/18 | 10/18 |
-| PASS, Sonnet 5.6 judge, `dev+test` | 12/12 | 8/12 |
-| PASS, calibrated Sonnet 5.5 judge | not run | 14/18 |
-| Mean time per position | 11.2 s | 6.3 s |
-| Mean cost per position | $0.0205 | $0.0140 |
+| | Sonnet 5.6 | `gpt-6.2-sol` | Sonnet 5.5 |
+|---|---:|---:|---:|
+| Code checks | 18/18 | 18/18 | 18/18 |
+| PASS, Sonnet 5.6 judge | 17/18 | 14/18 | 10/18 |
+| PASS, Sonnet 5.6 judge, `dev+test` | 12/12 | 10/12 | 8/12 |
+| PASS, calibrated Sonnet 5.5 judge | not run | 17/18 | 14/18 |
+| Mean time per position | 11.2 s | 6.3 s | 6.3 s |
+| Mean cost per position | $0.0205 | $0.0086 | $0.0140 |
 
-Seven positions passed only with Sonnet 5.6 and none only with Sonnet 5.5. Read the scores with these limits:
+Sonnet 5.6 passed every position that either of the other two passed. Read the scores with these limits:
 
-- **Compare within one judge.** The Sonnet 5.6 judge has not been validated against the human ratings. Its scores do not compare with the calibrated Judge PASS figures above, including the `17/18` for `gpt-6.2-sol`, which this judge has not scored.
-- **The judge graded its own model.** It may favour Sonnet 5.6 answers. A manual check against the boards found at least one real error behind each of the eight Sonnet 5.5 FAILs, though three of them are minor enough to dispute.
-- **The judge made mistakes.** The only Sonnet 5.6 FAIL (item 59) is wrong: the judge counted 15 hitting rolls where 13 are legal. On item 63 it failed Sonnet 5.5 partly for a claim it accepted from Sonnet 5.6. Correcting both leaves the totals at 18 to 11 or 17 to 10.
-- **One prompt differed.** The Sonnet 5.5 run predates a correction to the shot count, so its prompt for item 59 said 15/36 instead of 13/36. The other 17 prompts are identical.
+- **Compare within one judge.** The Sonnet 5.6 judge has not been validated against the human ratings. Its scores do not compare with the calibrated Judge PASS figures.
+- **The judge graded its own model.** It may favour Sonnet 5.6 answers. Every FAIL was checked by hand against the board.
+- **Sonnet 5.6 and `gpt-6.2-sol` are close.** The only Sonnet 5.6 FAIL (item 59) is wrong: the judge counted 15 hitting rolls where 13 are legal. The `gpt-6.2-sol` FAIL on item 63 is wrong too: the judge rejected the gammon-save score that the facts state correctly. On item 69 it failed `gpt-6.2-sol` for calling checkers behind a three-point prime trapped, and passed Sonnet 5.6 for saying that the prime holds them back. Its FAILs on items 59 and 70 rest on imprecise wording and are arguable. Correcting the first two gives 18 to 15. Treating item 69 alike as well gives 18 to 16 or 17 to 15. That is too small a difference to rank them on 18 positions.
+- **Sonnet 5.6 is ahead of Sonnet 5.5.** Seven positions passed only with Sonnet 5.6. Each of the eight Sonnet 5.5 FAILs has at least one real error behind it, though three are minor enough to dispute. On item 63 the judge failed Sonnet 5.5 partly for a claim it accepted from Sonnet 5.6. Correcting items 59 and 63 leaves 18 to 11 or 17 to 10.
+- **One prompt differed.** The `gpt-6.2-sol` and Sonnet 5.5 runs predate a correction to the shot count, so their prompt for item 59 said 15/36 instead of 13/36. The other 17 prompts are identical.
 
 ### Transport & Parsing Rules for oMLX + Splash + DFlash2
 
