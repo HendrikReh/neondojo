@@ -20,7 +20,10 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// Schema version emitted in `[CANONICAL_FACTS]` and NeonJudge trace metadata.
-pub const FACTS_SCHEMA_VERSION: &str = "1.2";
+pub const FACTS_SCHEMA_VERSION: &str = "1.3";
+/// Shortest prime described as trapping. From directly behind a five-point prime only a 6
+/// can jump; behind shorter ones at least two of the six numbers can.
+const TRAPPING_PRIME_MIN_LEN: i32 = 5;
 
 /// One occupied point in player-on-roll numbering (`24` = player's ace/far point,
 /// `1` = player's home 1-point; player moves `24 -> 1`, opponent moves `1 -> 24`).
@@ -125,7 +128,7 @@ pub struct MoveDeltaFacts {
     pub hit_pips_faced_after: i32,
     pub longest_prime_after: i32,
     pub after_prime_range: Option<[i32; 2]>,
-    /// Opponent positions (`0` = bar, `1..prime_lo`) trapped behind player's post-move prime.
+    /// Opponent positions (`0` = bar, `1..prime_lo`) behind the player's post-move prime.
     pub after_prime_blocks_opp_points: Vec<i32>,
     /// Exact opponent bar-entry roll math when `opponent_on_bar_after > 0`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -669,7 +672,7 @@ impl CanonicalPositionFacts {
             b.opponent_bar,
             b.opponent_borne_off
         );
-        let prime_desc = fmt_prime_with_trapped(
+        let prime_desc = fmt_prime_with_opp_behind(
             b.longest_prime,
             b.longest_prime_range,
             &b.player_prime_blocks_opp_points,
@@ -707,7 +710,7 @@ impl CanonicalPositionFacts {
             );
             for md in &self.move_deltas {
                 let d = &md.delta;
-                let prime_after = fmt_prime_with_trapped(
+                let prime_after = fmt_prime_with_opp_behind(
                     d.longest_prime_after,
                     d.after_prime_range,
                     &d.after_prime_blocks_opp_points,
@@ -808,7 +811,8 @@ fn opponent_longest_prime_span(local: &[i32; 26]) -> (i32, Option<[i32; 2]>) {
 }
 
 /// Opponent positions (`0` = bar, `1..prime_lo`) sitting behind the player's prime.
-/// Because the opponent moves `0 (bar) -> 1 -> 24`, only checkers with `q < prime_lo` are trapped behind `[prime_lo..=prime_hi]`.
+/// Because the opponent moves `0 (bar) -> 1 -> 24`, only checkers with `q < prime_lo` are behind `[prime_lo..=prime_hi]`.
+/// Being behind a short prime does not trap them, see [`TRAPPING_PRIME_MIN_LEN`].
 fn opponent_points_behind_prime(
     local: &[i32; 26],
     prime_len: i32,
@@ -820,16 +824,16 @@ fn opponent_points_behind_prime(
     if prime_len < 2 {
         return Vec::new();
     }
-    let mut trapped = Vec::new();
+    let mut behind = Vec::new();
     if local[0] < 0 {
-        trapped.push(0);
+        behind.push(0);
     }
     for (q, &count) in local.iter().enumerate().take(lo as usize).skip(1) {
         if count < 0 {
-            trapped.push(q as i32);
+            behind.push(q as i32);
         }
     }
-    trapped
+    behind
 }
 
 /// Exact bar-entry roll math when the opponent has 1+ checkers on the bar (`local[0] < 0`).
@@ -856,13 +860,13 @@ fn compute_opp_bar_entry(local: &[i32; 26]) -> Option<BarEntryFacts> {
     })
 }
 
-fn fmt_prime_with_trapped(len: i32, range: Option<[i32; 2]>, trapped: &[i32]) -> String {
+fn fmt_prime_with_opp_behind(len: i32, range: Option<[i32; 2]>, behind: &[i32]) -> String {
     match range {
         Some([lo, hi]) if len >= 2 => {
-            if trapped.is_empty() {
-                format!("{len} ({lo}-{hi}, trapping opp: none)")
+            if behind.is_empty() {
+                format!("{len} ({lo}-{hi}, no opp behind it)")
             } else {
-                let pts = trapped
+                let pts = behind
                     .iter()
                     .map(|&q| {
                         if q == 0 {
@@ -873,7 +877,12 @@ fn fmt_prime_with_trapped(len: i32, range: Option<[i32; 2]>, trapped: &[i32]) ->
                     })
                     .collect::<Vec<_>>()
                     .join(",");
-                format!("{len} ({lo}-{hi}, trapping opp on [{pts}])")
+                let relation = if len >= TRAPPING_PRIME_MIN_LEN {
+                    "trapping"
+                } else {
+                    "in front of"
+                };
+                format!("{len} ({lo}-{hi}, {relation} opp on [{pts}])")
             }
         }
         _ => len.to_string(),
@@ -1087,7 +1096,7 @@ mod tests {
         assert_eq!(d.opponent_on_bar_after, 1);
 
         let rendered = facts.render_canonical_block();
-        assert!(rendered.contains("[CANONICAL_FACTS v1.2]"));
+        assert!(rendered.contains("[CANONICAL_FACTS v1.3]"));
         assert!(rendered.contains("Player is ahead by"));
         assert!(rendered.contains("`7/4* 6/4`"));
         assert!(rendered.contains("after_player_points=["));
@@ -1204,7 +1213,7 @@ mod tests {
     }
 
     #[test]
-    fn facts_v1_2_computes_prime_trapping_bar_entry_cube_stakes_and_opp_prime() {
+    fn facts_compute_prime_bar_entry_cube_stakes_and_opp_prime() {
         // Pos 17-like prime + opp prime with blot hole on 21 + 8-cube match-winning gammon.
         let mut local = [0i32; 26];
         local[16] = 3;
@@ -1248,7 +1257,7 @@ mod tests {
         assert!(facts.match_context.cube_gammon_wins_match_opponent);
         assert!(!facts.match_context.cube_single_wins_match_player);
 
-        // After 13/9(2) 11/7(2), player builds 4-prime (6-9) trapping opp on bar (0), 3, 5 (NOT 12 or 19+)
+        // After 13/9(2) 11/7(2), player builds 4-prime (6-9) in front of opp on bar (0), 3, 5 (NOT 12 or 19+)
         let d = &facts.move_deltas[0].delta;
         assert_eq!(d.after_prime_range, Some([6, 9]));
         assert_eq!(d.after_prime_blocks_opp_points, vec![0, 3, 5]);
@@ -1265,8 +1274,30 @@ mod tests {
         assert!(rendered.contains("Cube stakes: 8-cube gammon (16 pts) WINS MATCH for player"));
         assert!(rendered.contains("opp_home_points=3 of 6 ([19, 20, 22])"));
         assert!(rendered.contains("opp_longest_prime=2 (19-20)"));
-        assert!(rendered.contains("prime=4 (6-9, trapping opp on [bar,3,5])"));
+        assert!(rendered.contains("prime=4 (6-9, in front of opp on [bar,3,5])"));
         assert!(rendered.contains("opp_bar_entry=32/36 (dance 4/36, open home pts [1, 2, 3, 5])"));
+    }
+
+    #[test]
+    fn only_long_primes_are_described_as_trapping() {
+        let behind = [0, 5];
+        assert_eq!(fmt_prime_with_opp_behind(1, Some([6, 6]), &behind), "1");
+        for (hi, expected) in [
+            (7, "2 (6-7, in front of opp on [bar,5])"),
+            (8, "3 (6-8, in front of opp on [bar,5])"),
+            (9, "4 (6-9, in front of opp on [bar,5])"),
+            (10, "5 (6-10, trapping opp on [bar,5])"),
+            (11, "6 (6-11, trapping opp on [bar,5])"),
+        ] {
+            assert_eq!(
+                fmt_prime_with_opp_behind(hi - 5, Some([6, hi]), &behind),
+                expected
+            );
+        }
+        assert_eq!(
+            fmt_prime_with_opp_behind(5, Some([6, 10]), &[]),
+            "5 (6-10, no opp behind it)"
+        );
     }
 
     #[test]

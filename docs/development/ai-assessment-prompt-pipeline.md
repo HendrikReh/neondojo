@@ -48,7 +48,7 @@ Because `NeonDojo` never sends raw `absolute_board` arrays or raw `XGID=` string
 
 ## Phase 2 — Deterministic Facts Computation (`backend/src/position_facts.rs`)
 
-`position_facts.rs` (`FACTS_SCHEMA_VERSION = "1.2"`) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing `move_explanation::facts`, `game_plan::classify`, `after_checker_play`, and `cube_context::current_stake_gammon_values` (Kazaross-XG2 MET):
+`position_facts.rs` (`FACTS_SCHEMA_VERSION = "1.3"`) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing `move_explanation::facts`, `game_plan::classify`, `after_checker_play`, and `cube_context::current_stake_gammon_values` (Kazaross-XG2 MET):
 
 ### Layer 1: Pre-Move Board Snapshot (`PositionSnapshotFacts`)
 
@@ -99,11 +99,11 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 `neonjudge_trace::build_import_request` records exact provenance constants in every imported run so prompt ablations stay reproducible across releases:
 
 - `BASE_SYSTEM_PROMPT_VERSION = "base-v1"` (`metadata.base_system_prompt_version`)
-- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v4"` (`metadata.explainer_template_version`)
-- `DEFAULT_BOARD_REP = "neondojo_facts_v1_2"` (`board_rep`)
-- `FACTS_SCHEMA_VERSION = "1.2"` (`metadata.facts_schema_version`)
+- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v5"` (`metadata.explainer_template_version`)
+- `DEFAULT_BOARD_REP = "neondojo_facts_v1_3"` (`board_rep`)
+- `FACTS_SCHEMA_VERSION = "1.3"` (`metadata.facts_schema_version`)
 - `neondojo_version = "3.1.2"` (`CARGO_PKG_VERSION`, `metadata.neondojo_version`)
-- Default `prompt_label`: `"neondojo-checker-explainer-v4+facts-v1.2"` (`position_explainer::default_prompt_label()`)
+- Default `prompt_label`: `"neondojo-checker-explainer-v5+facts-v1.3"` (`position_explainer::default_prompt_label()`)
 
 ### Why This Split Matters
 
@@ -118,7 +118,7 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 
 The `user` message is assembled in strict order:
 
-1. **`[CANONICAL_FACTS v1.2] ... [/CANONICAL_FACTS]`** (always first, non-removable, rendered by `CanonicalPositionFacts::render_canonical_block()`, including tactical deltas `trapping opp on [...]`, `opp_bar_entry`, `opp_home_points`, `opp_longest_prime`, and match-winning `Cube stakes`).
+1. **`[CANONICAL_FACTS v1.3] ... [/CANONICAL_FACTS]`** (always first, non-removable, rendered by `CanonicalPositionFacts::render_canonical_block()`, including tactical deltas `trapping opp on [...]` (primes of five or six points) or `in front of opp on [...]` (two to four points), `opp_bar_entry`, `opp_home_points`, `opp_longest_prime`, and match-winning `Cube stakes`).
 2. **Optional `Output language: <lang>`**.
 3. **`[ENGINE_EVALUATION] ... [/ENGINE_EVALUATION]`** — included **only** when `prompt_mode == engine_grounded`. Lists top candidate moves, equities, diffs, and win/gammon/BG percentages.
 4. **`[TASK]`** — framing-specific instruction (`single_best`, `contrast`, or blind `choose_move`).
@@ -153,6 +153,8 @@ Provider settings and requests are implemented in `backend/src/match_assessment/
 5. **Zero-config local fallback:** `AssessmentProvider::local_omlx_default()` → `http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`, empty key (still honoring `NEONDOJO_ASSESSMENT_MODEL` if set).
 
 ### Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)
+
+These results use `v4 + facts v1.2`. The current `v5 + facts v1.3` and the base prompt describe opponent checkers as trapped only behind primes of five or six points. This version has not been benchmarked yet.
 
 - **Top Cloud Coach (`OpenAI gpt-6.2-sol · effort: medium`):** With NeonDojo's deterministic `v4 + facts v1.2`, `gpt-6.2-sol` at `effort: medium` achieves **`18/18 (100%)`** code checks and **`17/18 (94.4%)`** calibrated Judge PASS (`11/12 = 91.7%` `dev+test`, `6/6` `test`) in **6.3 s** at **~$0.0086/position**—matching `claude-opus-5-5 · high` (`17/18`, `17.2 s`, `~$0.049/pos`) at 2.7× lower latency and 5.7× lower cost.
 - **Recommended Anthropic Cloud Coach (`Claude Sonnet 5.6 · effort: medium`):** Achieves **`18/18 (100%)`** code checks in **11.2 s** at **~$0.0205/position** and passes more positions than its predecessor under the same judge. See [Cloud models compared under one judge](#cloud-models-compared-under-one-judge).
@@ -248,7 +250,7 @@ cargo run --locked -p neondojo --bin neonjudge_eval -- \
   --inputs /tmp/benchmark_5_inputs.json \
   --prompt-mode engine_grounded \
   --max-repairs 1 \
-  --prompt-label neondojo-checker-explainer-v4+facts-v1.2+repair1 \
+  --prompt-label neondojo-checker-explainer-v5+facts-v1.3+repair1 \
   --out /tmp/neondojo_bm5_traces.json
 ```
 
@@ -265,11 +267,11 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 | `model_provider` | `"omlx"`, `"openai"`, or `"openai_compatible"` |
 | `model_id` | e.g. `"Qwen4-35B-A3B-4bit"` |
 | `effort` | Omitted / `null` for local oMLX (server-side `model_settings.json` applies); string effort for OpenAI |
-| `prompt_label` | `"neondojo-checker-explainer-v3+facts-v1.1"` (or custom `--prompt-label`) |
+| `prompt_label` | `"neondojo-checker-explainer-v5+facts-v1.3"` (or custom `--prompt-label`) |
 | `prompt_mode` | `"engine_grounded"` or `"position_only"` |
-| `board_rep` | `"neondojo_facts_v1_1"` |
+| `board_rep` | `"neondojo_facts_v1_3"` |
 | `framing_mode` | `"item_default"` (default), `"contrast"`, `"single_best"`, or `"choose_move"` |
-| `metadata` | `{"neondojo_version": "3.1.2", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
+| `metadata` | `{"neondojo_version": "3.1.2", "facts_schema_version": "1.3", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v5"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
 | `traces[]` | Per-item entries (`benchmark_item_id`, `xgid`, `sample_index`, `rendered_prompt_text`, `response_text`, `thinking_trace`, `latency_ms`, `tokens_per_sec`, `input_tokens`, `output_tokens`, `thinking_tokens`, `cost_usd`, `error_message`) |
 
 ### 4. QA Verification Checklist for Testers
