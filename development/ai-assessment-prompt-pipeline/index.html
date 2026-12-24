@@ -1479,6 +1479,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cloud-models-compared-under-one-judge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cloud models compared under one judge
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -2070,6 +2087,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cloud-models-compared-under-one-judge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cloud models compared under one judge
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -2401,8 +2435,66 @@
 <h3 id="realistic-local-vs-cloud-role-split-neonjudge-benchmark-5-evidence">Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)</h3>
 <ul>
 <li><strong>Top Cloud Coach (<code>OpenAI gpt-6.2-sol · effort: medium</code>):</strong> With NeonDojo's deterministic <code>v4 + facts v1.2</code>, <code>gpt-6.2-sol</code> at <code>effort: medium</code> achieves <strong><code>18/18 (100%)</code></strong> code checks and <strong><code>17/18 (94.4%)</code></strong> calibrated Judge PASS (<code>11/12 = 91.7%</code> <code>dev+test</code>, <code>6/6</code> <code>test</code>) in <strong>6.3 s</strong> at <strong>~$0.0086/position</strong>—matching <code>claude-opus-5-5 · high</code> (<code>17/18</code>, <code>17.2 s</code>, <code>~$0.049/pos</code>) at 2.7× lower latency and 5.7× lower cost.</li>
-<li><strong>Recommended Anthropic Cloud Coach (<code>Claude Sonnet 5.6 · effort: medium</code>):</strong> Not benchmarked yet. Its predecessor <code>Claude Sonnet 5.5 · effort: medium</code> achieved <strong><code>18/18 (100%)</code></strong> code checks and <strong><code>14/18 (77.8%)</code></strong> calibrated Judge PASS (<code>75.0%</code> <code>dev+test</code>) in <strong>6.3 s</strong> at <strong>~$0.014/position</strong>.</li>
+<li><strong>Recommended Anthropic Cloud Coach (<code>Claude Sonnet 5.6 · effort: medium</code>):</strong> Achieves <strong><code>18/18 (100%)</code></strong> code checks in <strong>11.2 s</strong> at <strong>~$0.0205/position</strong> and passes more positions than its predecessor under the same judge. See <a href="#cloud-models-compared-under-one-judge">Cloud models compared under one judge</a>.</li>
 <li><strong>Local <code>oMLX + Qwen4-35B-A3B-4bit</code> (<code>$0</code> offline / experimental):</strong> Fast and private (~15–18 s, ~125–140 tok/s, keep oMLX <code>model_settings.json</code> on <code>low / 1536</code>—raising <code>thinking_budget</code> to <code>6144</code> only moves calibrated Judge PASS from <code>0/18</code> to <code>1/18</code> while increasing latency 2.5×). Even with <code>v4 + facts v1.2 + repair1</code>, 3B active 4-bit parameters reach <code>17/18 (94.4%)</code> code checks and <code>3/18 (16.7%)</code> calibrated Judge PASS.</li>
+</ul>
+<h4 id="cloud-models-compared-under-one-judge">Cloud models compared under one judge</h4>
+<p>All three models answered the 18 positions of Benchmark #5 at <code>effort: medium</code> with <code>v4 + facts v1.2</code>, one answer per position. On 2026-12-24 <code>claude-sonnet-5-6</code> (<code>effort: medium</code>) judged the three sets with the same rubric.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align: right;">Sonnet 5.6</th>
+<th style="text-align: right;"><code>gpt-6.2-sol</code></th>
+<th style="text-align: right;">Sonnet 5.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Code checks</td>
+<td style="text-align: right;">18/18</td>
+<td style="text-align: right;">18/18</td>
+<td style="text-align: right;">18/18</td>
+</tr>
+<tr>
+<td>PASS, Sonnet 5.6 judge</td>
+<td style="text-align: right;">17/18</td>
+<td style="text-align: right;">14/18</td>
+<td style="text-align: right;">10/18</td>
+</tr>
+<tr>
+<td>PASS, Sonnet 5.6 judge, <code>dev+test</code></td>
+<td style="text-align: right;">12/12</td>
+<td style="text-align: right;">10/12</td>
+<td style="text-align: right;">8/12</td>
+</tr>
+<tr>
+<td>PASS, calibrated Sonnet 5.5 judge</td>
+<td style="text-align: right;">not run</td>
+<td style="text-align: right;">17/18</td>
+<td style="text-align: right;">14/18</td>
+</tr>
+<tr>
+<td>Mean time per position</td>
+<td style="text-align: right;">11.2 s</td>
+<td style="text-align: right;">6.3 s</td>
+<td style="text-align: right;">6.3 s</td>
+</tr>
+<tr>
+<td>Mean cost per position</td>
+<td style="text-align: right;">$0.0205</td>
+<td style="text-align: right;">$0.0086</td>
+<td style="text-align: right;">$0.0140</td>
+</tr>
+</tbody>
+</table>
+<p>Sonnet 5.6 passed every position that either of the other two passed. Read the scores with these limits:</p>
+<ul>
+<li><strong>Compare within one judge.</strong> The Sonnet 5.6 judge has not been validated against the human ratings. Its scores do not compare with the calibrated Judge PASS figures.</li>
+<li><strong>The judge graded its own model.</strong> It may favour Sonnet 5.6 answers. Every FAIL was checked by hand against the board.</li>
+<li><strong>Sonnet 5.6 and <code>gpt-6.2-sol</code> are close.</strong> The only Sonnet 5.6 FAIL (item 59) is wrong: the judge counted 15 hitting rolls where 13 are legal. The <code>gpt-6.2-sol</code> FAIL on item 63 is wrong too: the judge rejected the gammon-save score that the facts state correctly. On item 69 it failed <code>gpt-6.2-sol</code> for calling checkers behind a three-point prime trapped, and passed Sonnet 5.6 for saying that the prime holds them back. Its FAILs on items 59 and 70 rest on imprecise wording and are arguable. Correcting the first two gives 18 to 15. Treating item 69 alike as well gives 18 to 16 or 17 to 15. That is too small a difference to rank them on 18 positions.</li>
+<li><strong>Sonnet 5.6 is ahead of Sonnet 5.5.</strong> Seven positions passed only with Sonnet 5.6. Each of the eight Sonnet 5.5 FAILs has at least one real error behind it, though three are minor enough to dispute. On item 63 the judge failed Sonnet 5.5 partly for a claim it accepted from Sonnet 5.6. Correcting items 59 and 63 leaves 18 to 11 or 17 to 10.</li>
+<li><strong>One prompt differed.</strong> The <code>gpt-6.2-sol</code> and Sonnet 5.5 runs predate a correction to the shot count, so their prompt for item 59 said 15/36 instead of 13/36. The other 17 prompts are identical.</li>
 </ul>
 <h3 id="transport--parsing-rules-for-omlx--splash--dflash2">Transport &amp; Parsing Rules for oMLX + Splash + DFlash2</h3>
 <ul>

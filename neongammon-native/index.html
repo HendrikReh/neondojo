@@ -3437,7 +3437,7 @@
 <ul>
 <li><strong>Apple Silicon M2 or later</strong> (<code>ARMv8.6-A i8mm</code>, macOS 14+).</li>
 <li>A sibling NeonGammon checkout (<code>../neongammon</code> or <code>../bgsage</code>, or <code>NEONDOJO_NEONGAMMON_SRC</code>) at the commit pinned in <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/revision"><code>tools/neongammon/revision</code></a> (<code>912ddcd09910e435c551923c7634f79216aeca1e</code>, tag <code>v6.0.0</code>). <code>crates/neongammon-engine/build.rs</code> compiles the required C++17 sources directly into the Rust binary via <code>cc</code>.</li>
-<li>A sibling <code>../puretd</code> checkout at the commit pinned in <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision"><code>tools/puretd/revision</code></a> (v0.1.7) for the embedded PureTD crates.</li>
+<li>A sibling <code>../puretd</code> checkout at the commit pinned in <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/puretd/revision"><code>tools/puretd/revision</code></a> (v0.1.8) for the embedded PureTD crates.</li>
 <li>The verified <code>models/sl_s13_cubeful.dcfn</code> model extracted from the pinned NeonGammon 6.0.0 wheel (cp312 wheel SHA-256 <code>38d753f6d5b7b59f435d9b4ca3bb26b1a5c699622c0b6642b5322834908e4b11</code>) under <code>local-data/neongammon-6.0.0/assets/</code>.</li>
 </ul>
 <p>NeonDojo does not need a Python virtual environment, <code>pip</code>, or NumPy at runtime. Run the commands below from the repository root.</p>
