@@ -4,7 +4,7 @@ This document specifies every phase of NeonDojo's AI assessment prompt generatio
 
 Both AI workflows share one deterministic grounding kernel and one immutable system-prompt layer:
 
-- **Match-level AI Assessment** (`backend/src/match_assessment/`): produces a structured JSON coaching report (`Assessment`) for a saved match report (`PlaySession`).
+- **Match-level AI Assessment** (`backend/src/match_assessment/`): produces a structured JSON coaching report (`Assessment`) for a saved match report (`PlaySession`). `backend/src/bin/match_assessment_eval.rs` runs it outside the app to [compare models on whole matches](#4-compare-models-on-whole-matches).
 - **Single-position Checkerplay Explainer** (`backend/src/position_explainer.rs` + `backend/src/bin/neonjudge_eval.rs`): explains individual checkerplay decisions (and runs blind `choose_move` tests) against **NeonJudge** benchmarks using the exact same Rust facts and grounding code.
 
 ---
@@ -276,7 +276,31 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 | `metadata` | `{"neondojo_version": "3.1.2", "facts_schema_version": "1.3", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v5"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
 | `traces[]` | Per-item entries (`benchmark_item_id`, `xgid`, `sample_index`, `rendered_prompt_text`, `response_text`, `thinking_trace`, `latency_ms`, `tokens_per_sec`, `input_tokens`, `output_tokens`, `thinking_tokens`, `cost_usd`, `error_message`) |
 
-### 4. QA Verification Checklist for Testers
+### 4. Compare Models on Whole Matches
+
+`match_assessment_eval` writes the AI report of one finished match with the same evidence, prompts, request and checks as the app. It needs no library and saves nothing in one. The result file also keeps what the app discards: the input, the raw reply, the telemetry and the error code of a rejected report.
+
+```sh
+# Only what the model would be told. Sends nothing.
+cargo run --locked -p neondojo --bin match_assessment_eval -- \
+  --match match.json --input-only --out input.json
+
+# One report by a local model
+cargo run --locked -p neondojo --bin match_assessment_eval -- \
+  --match match.json --provider-url http://127.0.0.1:8000/v1 \
+  --model Qwen4-35B-A3B-4bit --out result.json
+
+# Apply the current rules to a saved reply, without asking the model again
+cargo run --locked -p neondojo --bin match_assessment_eval -- \
+  --recheck result.json --out rechecked.json
+```
+
+- `match.json` is `{"session": …, "sgf": …}`: the `state` and `sgf` columns of a finished, analyzed match in `play_sessions`. Read them from a copy of the library.
+- `--prompt` takes the name of a default prompt, `--language` takes `en` or `de`, and `--reasoning-effort` overrides the effort. Without `--provider-url` and `--model`, the provider comes from the environment and the `--dotenv` file as in [Phase 5](#default-provider-resolution-order). The provider saved in the app is not read.
+- Remote providers charge for every run, also for a report that is rejected.
+- The files contain the match and its players' decisions. Keep them out of Git.
+
+### 5. QA Verification Checklist for Testers
 
 - [ ] **No raw coordinates leaked:** Inspect `rendered_prompt_text` in NeonJudge (`Inspect LLM Input`) and verify `[NEONDOJO_CANONICAL_GROUNDING v1.0]` starts the system prompt, `[CANONICAL_FACTS v1.1]` starts the user prompt, and neither `XGID=` nor raw `absolute_board` appears.
 - [ ] **NeonJudge deterministic code checks:** Confirm `CODE_NON_EMPTY`, `CODE_NO_ILLEGAL_MOVE`, `CODE_NO_GHOST_CHECKER`, `CODE_TARGET_MENTIONED`, `CODE_PIP_MATH_OK`, `CODE_PIP_DIRECTION_OK`, and the reply-roll checks in [NeonJudge](https://hendrikreh.github.io/NeonJudge/methodology/) run on imported traces.
