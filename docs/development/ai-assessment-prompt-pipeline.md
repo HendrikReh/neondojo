@@ -18,7 +18,7 @@ flowchart TD
     P3["Phase 3: System Prompt Composition\n(BASE_SYSTEM_PROMPT + Coaching Instructions)"]
     P4["Phase 4: User Payload Assembly\n([CANONICAL_FACTS] + Optional Engine Data + Task)"]
     P5["Phase 5: Provider Transport & Parsing\n(oMLX + Splash + DFlash2 + Qwen4 · Telemetry)"]
-    P6["Phase 6: Validation & NeonJudge Trace Export\n(evidence::validate / POST /api/experiments/import-traces)"]
+    P6["Phase 6: Validation & NeonJudge Trace Export\n(evidence::accept / POST /api/experiments/import-traces)"]
 
     P1 --> P2 --> P4
     P3 --> P5
@@ -48,7 +48,7 @@ Because `NeonDojo` never sends raw `absolute_board` arrays or raw `XGID=` string
 
 ## Phase 2 — Deterministic Facts Computation (`backend/src/position_facts.rs`)
 
-`position_facts.rs` (`FACTS_SCHEMA_VERSION = "1.2"`) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing `move_explanation::facts`, `game_plan::classify`, `after_checker_play`, and `cube_context::current_stake_gammon_values` (Kazaross-XG2 MET):
+`position_facts.rs` (`FACTS_SCHEMA_VERSION = "1.3"`) computes three deterministic fact layers in pure Rust (zero network or database I/O), reusing `move_explanation::facts`, `game_plan::classify`, `after_checker_play`, and `cube_context::current_stake_gammon_values` (Kazaross-XG2 MET):
 
 ### Layer 1: Pre-Move Board Snapshot (`PositionSnapshotFacts`)
 
@@ -99,11 +99,11 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 `neonjudge_trace::build_import_request` records exact provenance constants in every imported run so prompt ablations stay reproducible across releases:
 
 - `BASE_SYSTEM_PROMPT_VERSION = "base-v1"` (`metadata.base_system_prompt_version`)
-- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v4"` (`metadata.explainer_template_version`)
-- `DEFAULT_BOARD_REP = "neondojo_facts_v1_2"` (`board_rep`)
-- `FACTS_SCHEMA_VERSION = "1.2"` (`metadata.facts_schema_version`)
-- `neondojo_version = "3.0.0"` (`CARGO_PKG_VERSION`, `metadata.neondojo_version`)
-- Default `prompt_label`: `"neondojo-checker-explainer-v4+facts-v1.2"` (`position_explainer::default_prompt_label()`)
+- `EXPLAINER_TEMPLATE_VERSION = "neondojo-checker-explainer-v5"` (`metadata.explainer_template_version`)
+- `DEFAULT_BOARD_REP = "neondojo_facts_v1_3"` (`board_rep`)
+- `FACTS_SCHEMA_VERSION = "1.3"` (`metadata.facts_schema_version`)
+- `neondojo_version = "3.1.2"` (`CARGO_PKG_VERSION`, `metadata.neondojo_version`)
+- Default `prompt_label`: `"neondojo-checker-explainer-v5+facts-v1.3"` (`position_explainer::default_prompt_label()`)
 
 ### Why This Split Matters
 
@@ -118,7 +118,7 @@ Implemented in `backend/src/match_assessment/prompts.rs` (`compose_system_prompt
 
 The `user` message is assembled in strict order:
 
-1. **`[CANONICAL_FACTS v1.2] ... [/CANONICAL_FACTS]`** (always first, non-removable, rendered by `CanonicalPositionFacts::render_canonical_block()`, including tactical deltas `trapping opp on [...]`, `opp_bar_entry`, `opp_home_points`, `opp_longest_prime`, and match-winning `Cube stakes`).
+1. **`[CANONICAL_FACTS v1.3] ... [/CANONICAL_FACTS]`** (always first, non-removable, rendered by `CanonicalPositionFacts::render_canonical_block()`, including tactical deltas `trapping opp on [...]` (primes of five or six points) or `in front of opp on [...]` (two to four points), `opp_bar_entry`, `opp_home_points`, `opp_longest_prime`, and match-winning `Cube stakes`).
 2. **Optional `Output language: <lang>`**.
 3. **`[ENGINE_EVALUATION] ... [/ENGINE_EVALUATION]`** — included **only** when `prompt_mode == engine_grounded`. Lists top candidate moves, equities, diffs, and win/gammon/BG percentages.
 4. **`[TASK]`** — framing-specific instruction (`single_best`, `contrast`, or blind `choose_move`).
@@ -146,26 +146,51 @@ Provider settings and requests are implemented in `backend/src/match_assessment/
 
 ### Default Provider Resolution Order
 
-1. **Desktop saved settings** (`~/Library/Application Support/NeonDojo/assessment-provider.json`) if present. **Settings → AI provider → Connection** offers 1-click quick presets for **OpenAI `gpt-6.2-sol` (Top Cloud · `effort: medium`)**, **Claude Sonnet 5.5 (Cloud · `effort: medium`)**, and **Local oMLX (`$0` · Offline)**.
+1. **Desktop saved settings** (`~/Library/Application Support/NeonDojo/assessment-provider.json`) if present. **Settings → AI provider → Connection** offers 1-click quick presets for **OpenAI `gpt-6.2-sol` (Top Cloud · `effort: medium`)**, **Claude Sonnet 5.6 (Cloud · `effort: medium`)**, and **Local oMLX (`$0` · Offline)**.
 2. **Environment / `.env` oMLX settings:** If either `OMLX_BASE_URL` or `OMLX_API_KEY` is set, it wins over cloud keys and targets oMLX (default URL `http://127.0.0.1:8000/v1`, optional key on loopback, default model `Qwen4-35B-A3B-4bit`, overridable via `NEONDOJO_ASSESSMENT_MODEL`).
-3. **Environment / `.env` Anthropic cloud:** `ANTHROPIC_API_KEY` → `https://api.anthropic.com/v1` (Messages API `/v1/messages`, `x-api-key` + `anthropic-version: 2023-06-01`, default model `claude-sonnet-5-5`, default reasoning effort `medium` via `thinking: {type: "adaptive"}` + `output_config: {effort}` for Claude 4.7+/5.x, overridable via `NEONDOJO_ASSESSMENT_MODEL` and `NEONDOJO_ASSESSMENT_REASONING_EFFORT`).
+3. **Environment / `.env` Anthropic cloud:** `ANTHROPIC_API_KEY` → `https://api.anthropic.com/v1` (Messages API `/v1/messages`, `x-api-key` + `anthropic-version: 2023-06-01`, default model `claude-sonnet-5-6`, default reasoning effort `medium` via `thinking: {type: "adaptive"}` + `output_config: {effort}` for Claude 4.7+/5.x, overridable via `NEONDOJO_ASSESSMENT_MODEL` and `NEONDOJO_ASSESSMENT_REASONING_EFFORT`).
 4. **Environment / `.env` OpenAI cloud:** `OPENAI_API_KEY` → `https://api.openai.com/v1` (default model `gpt-6.2-sol`, Responses API; model and reasoning effort overridable via `NEONDOJO_ASSESSMENT_MODEL` and `NEONDOJO_ASSESSMENT_REASONING_EFFORT`).
 5. **Zero-config local fallback:** `AssessmentProvider::local_omlx_default()` → `http://127.0.0.1:8000/v1`, `Qwen4-35B-A3B-4bit`, empty key (still honoring `NEONDOJO_ASSESSMENT_MODEL` if set).
 
 ### Realistic Local vs. Cloud Role Split (NeonJudge Benchmark #5 Evidence)
 
+These results use `v4 + facts v1.2`. The current `v5 + facts v1.3` and the base prompt describe opponent checkers as trapped only behind primes of five or six points. This version has not been benchmarked yet.
+
 - **Top Cloud Coach (`OpenAI gpt-6.2-sol · effort: medium`):** With NeonDojo's deterministic `v4 + facts v1.2`, `gpt-6.2-sol` at `effort: medium` achieves **`18/18 (100%)`** code checks and **`17/18 (94.4%)`** calibrated Judge PASS (`11/12 = 91.7%` `dev+test`, `6/6` `test`) in **6.3 s** at **~$0.0086/position**—matching `claude-opus-5-5 · high` (`17/18`, `17.2 s`, `~$0.049/pos`) at 2.7× lower latency and 5.7× lower cost.
-- **Recommended Anthropic Cloud Coach (`Claude Sonnet 5.5 · effort: medium`):** Achieves **`18/18 (100%)`** code checks and **`14/18 (77.8%)`** calibrated Judge PASS (`75.0%` `dev+test`) in **6.3 s** at **~$0.014/position**.
+- **Recommended Anthropic Cloud Coach (`Claude Sonnet 5.6 · effort: medium`):** Achieves **`18/18 (100%)`** code checks in **11.2 s** at **~$0.0205/position** and passes more positions than its predecessor under the same judge. See [Cloud models compared under one judge](#cloud-models-compared-under-one-judge).
 - **Local `oMLX + Qwen4-35B-A3B-4bit` (`$0` offline / experimental):** Fast and private (~15–18 s, ~125–140 tok/s, keep oMLX `model_settings.json` on `low / 1536`—raising `thinking_budget` to `6144` only moves calibrated Judge PASS from `0/18` to `1/18` while increasing latency 2.5×). Even with `v4 + facts v1.2 + repair1`, 3B active 4-bit parameters reach `17/18 (94.4%)` code checks and `3/18 (16.7%)` calibrated Judge PASS.
+
+#### Cloud models compared under one judge
+
+All three models answered the 18 positions of Benchmark #5 at `effort: medium` with `v4 + facts v1.2`, one answer per position. On 2026-12-24 `claude-sonnet-5-6` (`effort: medium`) judged the three sets with the same rubric.
+
+| | Sonnet 5.6 | `gpt-6.2-sol` | Sonnet 5.5 |
+|---|---:|---:|---:|
+| Code checks | 18/18 | 18/18 | 18/18 |
+| PASS, Sonnet 5.6 judge | 17/18 | 14/18 | 10/18 |
+| PASS, Sonnet 5.6 judge, `dev+test` | 12/12 | 10/12 | 8/12 |
+| PASS, calibrated Sonnet 5.5 judge | not run | 17/18 | 14/18 |
+| Mean time per position | 11.2 s | 6.3 s | 6.3 s |
+| Mean cost per position | $0.0205 | $0.0086 | $0.0140 |
+
+Sonnet 5.6 passed every position that either of the other two passed. Read the scores with these limits:
+
+- **Compare within one judge.** The Sonnet 5.6 judge has not been validated against the human ratings. Its scores do not compare with the calibrated Judge PASS figures.
+- **The judge graded its own model.** It may favour Sonnet 5.6 answers. Every FAIL was checked by hand against the board.
+- **Sonnet 5.6 and `gpt-6.2-sol` are close.** The only Sonnet 5.6 FAIL (item 59) is wrong: the judge counted 15 hitting rolls where 13 are legal. The `gpt-6.2-sol` FAIL on item 63 is wrong too: the judge rejected the gammon-save score that the facts state correctly. On item 69 it failed `gpt-6.2-sol` for calling checkers behind a three-point prime trapped, and passed Sonnet 5.6 for saying that the prime holds them back. Its FAILs on items 59 and 70 rest on imprecise wording and are arguable. Correcting the first two gives 18 to 15. Treating item 69 alike as well gives 18 to 16 or 17 to 15. That is too small a difference to rank them on 18 positions.
+- **Sonnet 5.6 is ahead of Sonnet 5.5.** Seven positions passed only with Sonnet 5.6. Each of the eight Sonnet 5.5 FAILs has at least one real error behind it, though three are minor enough to dispute. On item 63 the judge failed Sonnet 5.5 partly for a claim it accepted from Sonnet 5.6. Correcting items 59 and 63 leaves 18 to 11 or 17 to 10.
+- **One prompt differed.** The `gpt-6.2-sol` and Sonnet 5.5 runs predate a correction to the shot count, so their prompt for item 59 said 15/36 instead of 13/36. The other 17 prompts are identical.
 
 ### Transport & Parsing Rules for oMLX + Splash + DFlash2
 
 - **Loopback security:** `http://` and empty API keys are allowed **only** for `127.0.0.1`, `localhost`, and `::1` (invoked with `curl --proto =http,https --noproxy '*'`). Any non-loopback host requires `https://` and a non-empty API key (`curl --proto =https`).
 - **DFlash2 & Thinking Budget:** NeonDojo targets `Qwen4-35B-A3B-4bit` (never the helper drafter `Qwen4-35B-A3B-Dflash2`) and sends **no per-request thinking override** so oMLX's `model_settings.json` (`external_engine: "splash"`, `thinking_budget_enabled: true`, `thinking_budget_tokens: 1536`, `reasoning_effort: "low"`) governs reasoning cleanly.
 - **Token Budgets:** `max_tokens: 4096` for single-position explanations and `max_tokens: 6144` for full match assessments (`temperature: 0.2`), leaving ample visible-output headroom above the 1,536-token thinking cap.
+- **Time limit & cancellation:** Match assessments on a loopback address have no time limit; every other request stops after 600 s. The worker renews its 60 s job lease every 10 s. Cancelling clears the lease, so the worker drops the request, curl hangs up and oMLX aborts the generation.
 - **Output Cleaning & Telemetry (`GenerationTelemetry`):**
   - `extract_think_tags` splits `message.reasoning_content` and inline `<think>...</think>` blocks into `thinking_trace`.
-  - `strip_markdown_json_fence` strips optional ```` ```json ... ``` ```` wrappers before strict `serde_json::from_str` + `evidence::validate`.
+  - `strip_markdown_json_fence` strips optional ```` ```json ... ``` ```` wrappers before strict `serde_json::from_str` + `evidence::accept`.
+  - `evidence::accept` rejects a report that breaks the schema, cites an example that does not exist or exceeds the limits. A topic that cites an existing example without that topic's tag only loses the reference.
   - Captures `latency_ms`, `input_tokens`, `output_tokens`, `thinking_tokens`, and `tokens_per_sec` (reading oMLX's `usage.generation_tokens_per_second` when present).
 
 ---
@@ -227,7 +252,7 @@ cargo run --locked -p neondojo --bin neonjudge_eval -- \
   --inputs /tmp/benchmark_5_inputs.json \
   --prompt-mode engine_grounded \
   --max-repairs 1 \
-  --prompt-label neondojo-checker-explainer-v4+facts-v1.2+repair1 \
+  --prompt-label neondojo-checker-explainer-v5+facts-v1.3+repair1 \
   --out /tmp/neondojo_bm5_traces.json
 ```
 
@@ -244,11 +269,11 @@ Each file written by `--out` (and uploaded via `--push` or NeonJudge's **Import 
 | `model_provider` | `"omlx"`, `"openai"`, or `"openai_compatible"` |
 | `model_id` | e.g. `"Qwen4-35B-A3B-4bit"` |
 | `effort` | Omitted / `null` for local oMLX (server-side `model_settings.json` applies); string effort for OpenAI |
-| `prompt_label` | `"neondojo-checker-explainer-v3+facts-v1.1"` (or custom `--prompt-label`) |
+| `prompt_label` | `"neondojo-checker-explainer-v5+facts-v1.3"` (or custom `--prompt-label`) |
 | `prompt_mode` | `"engine_grounded"` or `"position_only"` |
-| `board_rep` | `"neondojo_facts_v1_1"` |
+| `board_rep` | `"neondojo_facts_v1_3"` |
 | `framing_mode` | `"item_default"` (default), `"contrast"`, `"single_best"`, or `"choose_move"` |
-| `metadata` | `{"neondojo_version": "3.0.0", "facts_schema_version": "1.1", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v3"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
+| `metadata` | `{"neondojo_version": "3.1.2", "facts_schema_version": "1.3", "base_system_prompt_version": "base-v1", "explainer_template_version": "neondojo-checker-explainer-v5"}`, plus `max_repairs`, `verifier_initial_flagged`, `verifier_repaired_clean`, `verifier_repair_calls` and `verifier_repair_errors` (`[{"benchmark_item_id", "sample_index", "error"}]`) |
 | `traces[]` | Per-item entries (`benchmark_item_id`, `xgid`, `sample_index`, `rendered_prompt_text`, `response_text`, `thinking_trace`, `latency_ms`, `tokens_per_sec`, `input_tokens`, `output_tokens`, `thinking_tokens`, `cost_usd`, `error_message`) |
 
 ### 4. QA Verification Checklist for Testers

@@ -33,7 +33,12 @@ The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to re
 **Review errors** combines checker and cube errors in match order. Set the player
 and grade in move history. **E** and **Shift+E** cycle through those matching
 decisions across games. A missed double and the subsequent checker play remain
-separate.
+separate. The move list scrolls to each decision. A missed double has no row of
+its own, so the list shows the play it belongs to.
+
+Opening a cube decision this way limits the list on the **Cube** tab to its game.
+A list limited to one game follows when you open another game. **All games in
+this analysis** stays selected.
 
 **Loss timeline** lists errors in match order. Choose **Both** (the default),
 **White**, or **Black** above the list. The timeline shares the

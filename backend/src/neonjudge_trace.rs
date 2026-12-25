@@ -258,7 +258,7 @@ async fn curl_json_request(endpoint: &str, body: Option<&str>) -> Result<Vec<u8>
         endpoint,
         headers: &[],
         body,
-        max_time: Duration::from_secs(120),
+        max_time: Some(Duration::from_secs(120)),
         max_bytes: MAX_RESPONSE_BYTES,
     };
     curl::send(request).await.map_err(|error| match error {

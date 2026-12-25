@@ -151,6 +151,50 @@ pub(super) async fn claim(library: &Store, token: Uuid) -> Result<Option<Claimed
         .await
 }
 
+/// Extend the lease of the job `id` claimed with `token`, even one that ran
+/// out while the renewal waited. Returns `false` if the claim is gone.
+pub(super) async fn renew(library: &Store, id: Uuid, token: Uuid) -> Result<bool> {
+    library
+        .write(move |tx| {
+            let until = tx.now() + chrono::Duration::seconds(LEASE_SECONDS.into());
+            Ok(tx.execute(
+                "UPDATE match_assessments SET lease_until = ?3
+                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
+                params![Id(id), Id(token), Micros(until)],
+            )? == 1)
+        })
+        .await
+}
+
+/// Cancel the queued or running job of a prompt. Returns `false` without one.
+/// The worker's token goes with it, so a result that still arrives is dropped.
+pub(super) async fn cancel(
+    library: &Store,
+    report_id: Uuid,
+    report_version: i64,
+    language: String,
+    prompt_id: Uuid,
+) -> Result<bool> {
+    library
+        .write(move |tx| {
+            Ok(tx.execute(
+                "UPDATE match_assessments SET status = 'failed', error_code = 'cancelled',
+                     prompt_text = NULL, lease_token = NULL, lease_until = NULL
+                 WHERE report_id = ?1 AND report_version = ?2 AND language = ?3
+                   AND prompt_version = ?4 AND prompt_id = ?5
+                   AND status IN ('queued', 'running')",
+                params![
+                    Id(report_id),
+                    report_version,
+                    language,
+                    PROMPT_VERSION,
+                    Id(prompt_id)
+                ],
+            )? == 1)
+        })
+        .await
+}
+
 /// Record the outcome of the job `id` claimed with `token`. Returns `false`
 /// if the claim was lost; as on PostgreSQL, a result that arrives after the
 /// lease ran out is still saved until another worker acts on the job.
@@ -315,6 +359,60 @@ mod tests {
         assert_eq!(
             status(store, swept.id).await,
             ("failed".into(), Some("interrupted".into()), false, false)
+        );
+        library.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_job_loses_its_claim_and_can_be_queued_again() {
+        let (library, _folder) = library().await;
+        let store = library.store();
+        let report = Uuid::new_v4();
+        let prompt = request(report).prompt.id;
+        let stop = || cancel(store, report, 1, "en".into(), prompt);
+        assert!(!stop().await.unwrap());
+
+        // A queued job never reaches the worker.
+        queue(store, request(report)).await.unwrap();
+        assert!(stop().await.unwrap());
+        assert!(!stop().await.unwrap());
+        let token = Uuid::new_v4();
+        assert!(claim(store, token).await.unwrap().is_none());
+
+        // A running job keeps its claim even after the lease ran out, until
+        // it is cancelled. Then its late result is dropped.
+        queue(store, request(report)).await.unwrap();
+        let job = claim(store, token).await.unwrap().unwrap();
+        expire(store, job.id).await;
+        assert!(renew(store, job.id, token).await.unwrap());
+        assert!(claim(store, Uuid::new_v4()).await.unwrap().is_none());
+        assert!(!renew(store, job.id, Uuid::new_v4()).await.unwrap());
+        assert!(!cancel(store, report, 1, "de".into(), prompt).await.unwrap());
+        assert!(stop().await.unwrap());
+        assert!(!renew(store, job.id, token).await.unwrap());
+        let output = assessment();
+        assert!(
+            !save(store, job.id, token, "completed", Some(&output), None)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            status(store, job.id).await,
+            ("failed".into(), Some("cancelled".into()), false, false)
+        );
+
+        // A finished job keeps its result.
+        queue(store, request(report)).await.unwrap();
+        let job = claim(store, token).await.unwrap().unwrap();
+        assert!(
+            save(store, job.id, token, "completed", Some(&output), None)
+                .await
+                .unwrap()
+        );
+        assert!(!stop().await.unwrap());
+        assert_eq!(
+            status(store, job.id).await,
+            ("completed".into(), None, false, true)
         );
         library.close().await.unwrap();
     }

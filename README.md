@@ -2,7 +2,7 @@
   <img src="assets/neondojo-banner.svg" alt="NeonDojo — Backgammon study + play" width="100%">
 </h1>
 
-**[Download NeonDojo 3.0.0](https://github.com/HendrikReh/neondojo/releases/tag/v3.0.0)** ·
+**[Download NeonDojo 3.1.2](https://github.com/HendrikReh/neondojo/releases/tag/v3.1.2)** ·
 [Player handbook](https://hendrikreh.github.io/neondojo/) ·
 [Try the opening 3–1](#analyze-your-first-match) ·
 [What’s new](CHANGELOG.md) ·
@@ -23,9 +23,9 @@ two moves side by side and give your opponent the same roll on both boards.
 
 ## Quick start
 
-[Download the Apple Silicon M2+ ZIP](https://github.com/HendrikReh/neondojo/releases/tag/v3.0.0) · [SHA-256 checksums](https://github.com/HendrikReh/neondojo/releases/download/v3.0.0/SHA256SUMS)
+[Download the Apple Silicon M2+ ZIP](https://github.com/HendrikReh/neondojo/releases/tag/v3.1.2) · [SHA-256 checksums](https://github.com/HendrikReh/neondojo/releases/download/v3.1.2/SHA256SUMS)
 
-NeonDojo 3.0.0 is signed with Developer ID and notarized by Apple.
+NeonDojo 3.1.2 is signed with Developer ID and notarized by Apple.
 Unzip it and move **NeonDojo.app** to **Applications** before opening it.
 On first launch, keep **Standard** selected and click **Continue**.
 The app includes NeonGammon and PureTD. You can play and analyze locally
@@ -127,7 +127,7 @@ The native GPUI app runs its Rust backend and SQLite library in process.
 For a source build, install Rust and Xcode with the Metal toolchain
 (`xcrun -f metal`). From the repository root, prepare the dependencies once.
 
-1. Place [PureTD v0.1.7](https://github.com/HendrikReh/puretd/releases/tag/v0.1.7) at `../puretd` (pinned in [`tools/puretd/revision`](tools/puretd/revision)) and [NeonGammon v6.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0) at `../neongammon` or `../bgsage` (pinned in [`tools/neongammon/revision`](tools/neongammon/revision)).
+1. Place [PureTD v0.1.8](https://github.com/HendrikReh/puretd/releases/tag/v0.1.8) at `../puretd` (pinned in [`tools/puretd/revision`](tools/puretd/revision)) and [NeonGammon v6.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v6.0.0) at `../neongammon` or `../bgsage` (pinned in [`tools/neongammon/revision`](tools/neongammon/revision)).
 2. [Extract the verified NeonGammon 6.0.0 wheel](docs/neongammon-native.md#download-and-extract-the-verified-wheel) under `local-data/neongammon-6.0.0/`.
 3. To include PureTD at runtime, place its [exported assets and license](docs/reference/settings.md#puretd) in `local-data/puretd/` or set `NEONDOJO_PURETD_HOME`.
 

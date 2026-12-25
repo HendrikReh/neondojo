@@ -893,6 +893,9 @@ async fn history_review_and_mode_edit_preserve_uncommitted_steps_and_animation_i
     use std::sync::atomic::{AtomicUsize, Ordering};
     let ws_notifies = Arc::new(AtomicUsize::new(0));
     let stage_notifies = Arc::new(AtomicUsize::new(0));
+    // Taken before the flight starts, so a stalled machine cannot push the
+    // samples below past its end.
+    let t0 = Instant::now();
     let (anim, stage_ent) = cx.update(|cx| {
         let ws_flag = Arc::clone(&ws_notifies);
         let stage_flag = Arc::clone(&stage_notifies);
@@ -927,7 +930,6 @@ async fn history_review_and_mode_edit_preserve_uncommitted_steps_and_animation_i
     );
     ws_notifies.store(0, Ordering::SeqCst);
 
-    let t0 = Instant::now();
     for step in 1..=30 {
         cx.update(|cx| {
             anim.update(cx, |a, cx| {
@@ -950,7 +952,7 @@ async fn history_review_and_mode_edit_preserve_uncommitted_steps_and_animation_i
     // PlayWorkspace + PlayBoardStage once (total PlayBoardStage notifies <= 2).
     cx.update(|cx| {
         anim.update(cx, |a, cx| {
-            assert!(!a.sample_at(t0 + Duration::from_millis(1_000), cx));
+            assert!(!a.sample_at(Instant::now() + Duration::from_secs(1), cx));
             assert!(!a.is_animating());
         });
     });

@@ -97,6 +97,26 @@ impl BackendFacade {
         })
     }
 
+    pub fn cancel_match_assessment(
+        &self,
+        report_id: Uuid,
+        language: ConfigurationLocale,
+        report_version: i64,
+        prompt_id: Uuid,
+    ) -> FacadeFuture<'_, AssessmentState> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            match_assessment::cancel_assessment_service(
+                &self.state,
+                report_id,
+                language,
+                report_version,
+                prompt_id,
+            )
+            .await
+        })
+    }
+
     pub fn list_recurring_mistakes(&self, query: MistakesQuery) -> FacadeFuture<'_, Mistakes> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;

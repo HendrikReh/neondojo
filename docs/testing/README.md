@@ -40,7 +40,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 
 - [ ] Open **NeonDojo → About NeonDojo** and expand **Technical details**. Confirm the release version, full commit SHA, and availability/versions of:
   - **NeonGammon** (6.0.0 Stage 13, bundled `models/sl_s13_cubeful.dcfn`; requires Apple Silicon M2+)
-  - **PureTD** (0.1.7, both bundled 5L-Wide networks and `bg_bearoff_c.bin`)
+  - **PureTD** (0.1.8, both bundled 5L-Wide networks and `bg_bearoff_c.bin`)
   - **GNU Backgammon** (1.08.003 via **Settings → Engines → Check installation**)
 - [ ] Click **Copy version information** and confirm the clipboard contains the full report.
 - [ ] Close the window with **⌘W**, choose **File → New Window** and confirm the footer shows only the engines marked available in **About NeonDojo** after the checks finish.

@@ -51,7 +51,7 @@ const PROB5_MODEL_FILE: &str = "cubeless_prob5_768_768_512_256_256.bin";
 const BEAROFF_FILE: &str = "bg_bearoff_c.bin";
 
 /// PureTD package version pinned in the workspace lockfile and recorded in new snapshots.
-pub(crate) const ENGINE_VERSION: &str = "0.1.7";
+pub(crate) const ENGINE_VERSION: &str = "0.1.8";
 const DEFAULT_CACHE_MB: usize = 32;
 const MAX_AWAY: i32 = 25;
 
@@ -222,12 +222,12 @@ fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
 /// `fingerprint_verified`: the caller computed `snapshot.weights_fingerprint`
 /// from these files itself, so a cache miss need not hash them again.
 fn load_with(snapshot: &PureTdSnapshot, fingerprint_verified: bool) -> Result<Arc<LoadedPureTd>> {
-    // 0.1.7 keeps the weights and scores of 0.1.6. Older profiles still
+    // 0.1.8 keeps the weights and scores of 0.1.6 and 0.1.7. Older profiles still
     // require the same network and bearoff fingerprint below.
     ensure!(
         matches!(
             snapshot.engine_version.as_str(),
-            ENGINE_VERSION | "0.1.6" | "0.1.5" | "0.1.4" | "0.1.2" | "0.1.0"
+            ENGINE_VERSION | "0.1.7" | "0.1.6" | "0.1.5" | "0.1.4" | "0.1.2" | "0.1.0"
         ),
         "This PureTD profile was saved by engine version {}, not {}",
         snapshot.engine_version,
@@ -1746,13 +1746,13 @@ mod tests {
             return;
         };
         let snapshot = PureTdSnapshot::probe(2).await.unwrap();
-        assert_eq!(snapshot.name(), "PureTD (0.1.7)");
+        assert_eq!(snapshot.name(), "PureTD (0.1.8)");
         assert_eq!(
             PureTdSnapshot::installed().await.unwrap().1,
             snapshot.name()
         );
 
-        for version in ["0.1.0", "0.1.2", "0.1.4", "0.1.5", "0.1.6"] {
+        for version in ["0.1.0", "0.1.2", "0.1.4", "0.1.5", "0.1.6", "0.1.7"] {
             let mut legacy = snapshot.clone();
             legacy.engine_version = version.into();
             assert!(Arc::ptr_eq(
@@ -1761,7 +1761,7 @@ mod tests {
             ));
         }
         let mut stale = snapshot.clone();
-        stale.engine_version = "0.1.6".into();
+        stale.engine_version = "0.1.7".into();
         stale.weights_fingerprint = "0".repeat(64);
         assert!(load(&stale).err().unwrap().to_string().contains("changed"));
 
@@ -1770,7 +1770,7 @@ mod tests {
         assert!(load(&unknown).is_err());
 
         let engine = PureTdEngine::new(snapshot);
-        assert_eq!(engine.verify().await.unwrap(), "PureTD (0.1.7)");
+        assert_eq!(engine.verify().await.unwrap(), "PureTD (0.1.8)");
 
         // Opening 3-1 in money play at 1..=4 ply: best move is 8/5 6/5.
         // At 4-ply (PureTD Analysis3PlyCube), checker plays cap at 3-ply (native 2-ply).

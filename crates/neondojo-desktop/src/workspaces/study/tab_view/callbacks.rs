@@ -223,20 +223,7 @@ pub(super) fn flashcards_callbacks(ws: &Entity<StudyWorkspace>) -> FlashcardsCal
     let wire = Wire(ws);
     FlashcardsCallbacks {
         on_select_deck: wire.call(|w, deck_id: String, _, cx| {
-            {
-                let mut flashcards = w.flashcards.as_mut(cx);
-                flashcards.selected_deck = deck_id.clone();
-                flashcards.deck_auto_sync = None;
-                flashcards.page = 1;
-                flashcards.preview_card_id = None;
-                flashcards.preview_answer = None;
-            }
-            update_local_ui_state(cx, |s| s.study.deck_id = deck_id);
-            w.load_cards_only(cx);
-            let deck = w.flashcards.read(cx).selected_deck_uuid();
-            if let Some(id) = deck {
-                w.load_deck_auto_sync(id, cx);
-            }
+            w.select_flashcard_deck(deck_id, cx);
             cx.notify();
         }),
         on_toggle_create_deck: wire.action(|w, _, cx| {
@@ -467,6 +454,7 @@ pub(super) fn reports_callbacks(ws: &Entity<StudyWorkspace>) -> ReportsCallbacks
             cx.notify();
         }),
         on_start_assessment: wire.call(|w, id, _, cx| w.start_assessment_for_open_report(id, cx)),
+        on_cancel_assessment: wire.call(|w, id, _, cx| w.cancel_assessment_for_open_report(id, cx)),
         on_select_assessment: wire.call(|w, id, _, cx| {
             w.reports.as_mut(cx).select_assessment(id);
             w.report_find_current = 0;

@@ -97,6 +97,7 @@ const RAW_FIELD_LABELS: &[&str] = &[
     "after_stacks_4plus=",
     "hitting_rolls_after=",
     "trapping opp on [",
+    "in front of opp on [",
     "player_anchors_in_opp_home=",
     "opp_anchors_in_your_home=",
 ];

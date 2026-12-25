@@ -302,19 +302,45 @@ impl StudyWorkspace {
         .detach();
     }
 
-    pub(super) fn load_decks_and_cards(&mut self, cx: &mut Context<Self>) {
-        let Some(facade) = Self::facade(cx) else {
-            return;
-        };
-        self.flashcards.as_mut(cx).decks_loading = true;
+    pub(super) fn select_flashcard_deck(&mut self, deck_id: String, cx: &mut Context<Self>) {
+        {
+            let mut cards = self.flashcards.as_mut(cx);
+            cards.selected_deck = deck_id.clone();
+            cards.deck_auto_sync = None;
+            cards.page = 1;
+            cards.preview_card_id = None;
+            cards.preview_answer = None;
+        }
+        update_local_ui_state(cx, |s| s.study.deck_id = deck_id);
+        self.load_selected_deck(cx);
+    }
+
+    fn load_selected_deck(&mut self, cx: &mut Context<Self>) {
         self.load_cards_only(cx);
-        let deck_id = self.flashcards.read(cx).selected_deck_uuid();
+        let deck_id = self
+            .flashcards
+            .read(cx)
+            .selected_deck_record()
+            .map(|deck| deck.id);
         if let Some(deck_id) = deck_id {
             self.load_deck_auto_sync(deck_id, cx);
         } else {
             self.auto_sync_task = None;
             self.flashcards.as_mut(cx).deck_auto_sync = None;
         }
+    }
+
+    pub(super) fn load_decks_and_cards(&mut self, cx: &mut Context<Self>) {
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        self.flashcards.as_mut(cx).decks_loading = true;
+        // The saved deck can come from another library. Until the list confirms
+        // it belongs to this one, its cards and Anki settings wait.
+        let cards = self.flashcards.read(cx);
+        let selected = cards.selected_deck_uuid();
+        let pending = cards.needs_deck_lookup();
+        self.load_selected_deck(cx);
         let locale = current_locale(cx);
         let read = TokioBridge::read(cx, move || async move {
             let decks = facade.list_decks().await;
@@ -343,12 +369,23 @@ impl StudyWorkspace {
                 let mut keep = |err: DomainError| {
                     first_error.get_or_insert_with(|| format_domain_error(locale, &err));
                 };
+                match decks {
+                    Ok(list) => {
+                        ws.flashcards.as_mut(cx).decks = list;
+                        let cards = ws.flashcards.read(cx);
+                        // A newer selection owns its own page request.
+                        if cards.selected_deck_uuid() == selected {
+                            if cards.needs_deck_lookup() {
+                                ws.select_flashcard_deck(ALL_CARDS_DECK.into(), cx);
+                            } else if pending {
+                                ws.load_selected_deck(cx);
+                            }
+                        }
+                    }
+                    Err(err) => keep(err),
+                }
                 {
                     let mut flashcards = ws.flashcards.as_mut(cx);
-                    match decks {
-                        Ok(list) => flashcards.decks = list,
-                        Err(err) => keep(err),
-                    }
                     match topics {
                         Ok(list) => flashcards.saved_topics = list,
                         Err(err) => keep(err),
@@ -376,13 +413,21 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
+        let waiting;
         {
             let mut flashcards = self.flashcards.as_mut(cx);
-            flashcards.cards_loading = true;
+            // The deck list callback loads the page with the filters set by then.
+            waiting = flashcards.decks_loading && flashcards.needs_deck_lookup();
+            flashcards.cards_loading = !waiting;
             flashcards.cards_error = None;
         }
         self.card_count_task = None;
+        // Also while waiting: an earlier page belongs to another selection.
         self.cards_load_gen = self.cards_load_gen.wrapping_add(1);
+        if waiting {
+            self.flashcards.as_mut(cx).counting = false;
+            return;
+        }
         let seq = self.cards_load_gen;
         let locale = current_locale(cx);
         let cards = self.flashcards.read(cx);

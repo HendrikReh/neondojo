@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "neondojo"
-version = "3.0.0"
+version = "3.1.2"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -4757,7 +4757,7 @@ dependencies = [
 
 [[package]]
 name = "neondojo-board"
-version = "3.0.0"
+version = "3.1.2"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -4775,7 +4775,7 @@ dependencies = [
 
 [[package]]
 name = "neondojo-desktop"
-version = "3.0.0"
+version = "3.1.2"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -4809,7 +4809,7 @@ dependencies = [
 
 [[package]]
 name = "neondojo-i18n"
-version = "3.0.0"
+version = "3.1.2"
 dependencies = [
  "chrono",
  "serde",
@@ -4818,7 +4818,7 @@ dependencies = [
 
 [[package]]
 name = "neondojo-rules"
-version = "3.0.0"
+version = "3.1.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -6124,7 +6124,7 @@ dependencies = [
 
 [[package]]
 name = "puretd-nn"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "cc",
  "libc",
@@ -6132,7 +6132,7 @@ dependencies = [
 
 [[package]]
 name = "puretd-search"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "libc",
  "puretd-nn",
@@ -6142,7 +6142,7 @@ dependencies = [
 
 [[package]]
 name = "puretd-sys"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "cc",
  "libc",

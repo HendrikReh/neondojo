@@ -29,7 +29,8 @@ pub(crate) struct Request<'a> {
     pub(crate) headers: &'a [String],
     /// Sent with POST. A request without a body is a GET.
     pub(crate) body: Option<&'a str>,
-    pub(crate) max_time: Duration,
+    /// Without a limit the request runs until it ends or its future is dropped.
+    pub(crate) max_time: Option<Duration>,
     pub(crate) max_bytes: usize,
 }
 
@@ -73,10 +74,15 @@ impl fmt::Display for Error {
 /// Send `request` and return the body of a successful response. Dropping the
 /// future stops curl.
 pub(crate) async fn send(request: Request<'_>) -> Result<Vec<u8>, Error> {
-    let deadline = request.max_time + Duration::from_secs(GRACE_SECONDS);
-    tokio::time::timeout(deadline, exchange(request))
-        .await
-        .unwrap_or(Err(Error::TimedOut))
+    let Some(limit) = request.max_time else {
+        return exchange(request).await;
+    };
+    tokio::time::timeout(
+        limit + Duration::from_secs(GRACE_SECONDS),
+        exchange(request),
+    )
+    .await
+    .unwrap_or(Err(Error::TimedOut))
 }
 
 async fn exchange(request: Request<'_>) -> Result<Vec<u8>, Error> {
@@ -84,12 +90,14 @@ async fn exchange(request: Request<'_>) -> Result<Vec<u8>, Error> {
     let mut command = tokio::process::Command::new("/usr/bin/curl");
     command
         .args(["-q", "--silent", "--show-error", "--fail-with-body"])
-        .args(["--max-time", &request.max_time.as_secs_f64().to_string()])
         .args(["--connect-timeout", "10"])
         .args(["--proto", if loopback { "=http,https" } else { "=https" }])
         .args(["--max-filesize", &request.max_bytes.to_string()])
         .args(["--header", "Content-Type: application/json"])
         .args(["--write-out", "\n%{http_code}", "--globoff"]);
+    if let Some(limit) = request.max_time {
+        command.args(["--max-time", &limit.as_secs_f64().to_string()]);
+    }
     if loopback {
         command.args(["--noproxy", "*"]);
     }
@@ -181,7 +189,7 @@ mod tests {
         reply: Option<String>,
         headers: &[String],
         body: Option<&str>,
-        max_time: Duration,
+        max_time: impl Into<Option<Duration>>,
     ) -> (String, Result<Vec<u8>, Error>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let endpoint = format!("http://{}/path", listener.local_addr().unwrap());
@@ -208,7 +216,7 @@ mod tests {
             endpoint: &endpoint,
             headers,
             body,
-            max_time,
+            max_time: max_time.into(),
             max_bytes: 1000,
         })
         .await;
@@ -228,6 +236,12 @@ mod tests {
     }
 
     const TIME: Duration = Duration::from_secs(20);
+
+    #[tokio::test]
+    async fn a_request_without_a_limit_brings_its_reply() {
+        let (_, result) = exchange_with(reply("200 OK", "{}"), &[], Some("{}"), None).await;
+        assert!(result.is_ok_and(|body| body == b"{}"));
+    }
 
     #[tokio::test]
     async fn sends_the_body_unchanged_with_and_without_headers() {
@@ -282,7 +296,7 @@ mod tests {
             endpoint: "http://example.invalid/",
             headers: &[],
             body: None,
-            max_time: TIME,
+            max_time: Some(TIME),
             max_bytes: 1000,
         })
         .await;
