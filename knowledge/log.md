@@ -1,5 +1,34 @@
 # Bundle history
 
+## 2026-12-25
+
+### Assessment cancellation and standalone Stage 13 changes
+
+* Check the [saved deck selection](neondojo/study.md) when switching libraries.
+* Follow [report cancellation and evidence checks](neondojo/assessments.md) and compare the time limit for [checker explanations](neondojo/checker-explanations.md).
+* Distinguish the [embedded model](suite/stage-13.md) from the [standalone extension](neongammon/analyzer.md). Check [free doubles and reply limits](neongammon/search.md), [Full Strength depths](neongammon/simulation.md) and [rollout branches](neongammon/rollouts.md).
+* Separate the [held-out rollout comparison](metrics/stage-13-rollouts.md) from tuning on close decisions and the ungraded fresh matches.
+
+### Source snapshots
+
+* [NeonDojo at `3c4553c37d99`](https://github.com/HendrikReh/neondojo/tree/3c4553c37d9954e85e3d9f98d52088ac096d5fb4)
+* [NeonGammon at `e9584e0042d6`](https://github.com/HendrikReh/neongammon/tree/e9584e0042d6f3471ee863dcc72670d704395e9d)
+* [PureTD at `5e4d5014ba67`](https://github.com/HendrikReh/puretd/tree/5e4d5014ba672d94aabfea722fe0b217a409e03a)
+
+## 2026-12-24
+
+### NeonDojo 3.1.2 and subsequent source changes
+
+* Follow a [cube decision](neondojo/analysis.md) back to its play and check the [saved Claude model](neondojo/assessments.md). The [cloud comparison](metrics/cloud-coaching.md) predates the new [prime descriptions](neondojo/checker-explanations.md).
+* Compare the [PureTD 0.1.8 build pin](playbooks/desktop-setup.md), [saved profiles](puretd/interfaces.md), [standalone timings](puretd/search.md) and [Control Room version](puretd/control-room.md).
+* Check the standalone NeonGammon [filter threads](neongammon/search.md), [GNUbg sessions](neongammon/simulation.md) and [historical Benchmark PR sample](metrics/benchmark-pr.md).
+
+### Source snapshots
+
+* [NeonDojo at `c2402ebcb697`](https://github.com/HendrikReh/neondojo/tree/c2402ebcb697be0745b69bad20118e1df94757c3)
+* [NeonGammon at `bc24d76a84b6`](https://github.com/HendrikReh/neongammon/tree/bc24d76a84b6df038fc696065d7eb380cbd9002f)
+* [PureTD at `5e4d5014ba67`](https://github.com/HendrikReh/puretd/tree/5e4d5014ba672d94aabfea722fe0b217a409e03a)
+
 ## 2026-12-23
 
 ### PureTD 0.1.7 and NeonGammon source checks

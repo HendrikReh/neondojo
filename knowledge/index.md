@@ -11,6 +11,14 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 
 | Question | Follow the evidence |
 | --- | --- |
+| Why did my deck switch to All flashcards? | [Saved deck and library identity](neondojo/study.md#why-did-the-deck-selection-change) |
+| Can I cancel an AI report or retry a failed prompt? | [Report controls and time limits](neondojo/assessments.md#how-do-i-cancel-or-retry-an-assessment) |
+| Why do two Stage 13 builds show different gammon chances? | [Race probabilities](suite/stage-13.md#why-can-race-probabilities-differ-between-builds) → [Matching extension](neongammon/analyzer.md#which-extension-should-i-load) |
+| When is doubling free in match play? | [Score, cube and playing on](neongammon/search.md#when-is-a-double-free) |
+| Did the new Stage 13 rollout beat 0.2 PR in matches? | [Held-out scores and unfinished test](metrics/stage-13-rollouts.md) → [Candidate filters and trial lengths](neongammon/rollouts.md#which-stage-13-moves-get-a-rollout) |
+| When does an AI explanation call a checker trapped? | [Prime length and opposing points](neondojo/checker-explanations.md#when-is-a-checker-trapped) → [Cloud benchmark limitations](metrics/cloud-coaching.md) |
+| Why does a cube decision return to an earlier play? | [Move list and Cube scope](neondojo/analysis.md#how-do-i-find-a-missing-decision) |
+| Did the benchmark count decisions after a win? | [Archived sample and generator fixes](metrics/benchmark-pr.md) → [Search filters](neongammon/search.md) |
 | Why is a move missing from review? | [Review filters](neondojo/analysis.md#how-do-i-find-a-missing-decision) → [Player selection](neondojo/positions.md#whose-decisions-am-i-searching) |
 | Why does a source build require a newer extension? | [Extension ABI](neongammon/analyzer.md#which-extension-should-i-load) → [Rollout stopping](neongammon/rollouts.md#when-does-the-next-batch-run) |
 | Does the desktop include the faster PureTD money search? | [Embedded version](puretd/interfaces.md#which-version-am-i-running) → [Measurement](puretd/search.md) |
