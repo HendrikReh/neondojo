@@ -104,7 +104,16 @@ impl ProviderKind {
         match self {
             Self::OpenAi => responses_body(request),
             Self::Anthropic => anthropic_body(request),
-            Self::Omlx | Self::OpenAiCompatible => chat_body(request),
+            Self::Omlx => {
+                let mut body = chat_body(request);
+                if let Some(schema) = &request.schema {
+                    body["response_format"] =
+                        json!({"type": "json_schema", "json_schema": report_format(schema)});
+                }
+                body
+            }
+            // Some of these servers refuse a request that names a schema.
+            Self::OpenAiCompatible => chat_body(request),
         }
     }
 
@@ -156,15 +165,20 @@ fn responses_body(request: &Request<'_>) -> Value {
         "input": request.user,
     });
     if let Some(schema) = &request.schema {
-        body["text"] = json!({"format":{
-            "type":"json_schema","name":"neondojo_match_assessment","strict":true,
-            "schema": schema
-        }});
+        let mut format = report_format(schema);
+        format["type"] = json!("json_schema");
+        body["text"] = json!({ "format": format });
     }
     body
 }
 
-/// The system prompt for APIs whose requests here enforce no schema.
+/// A schema that the server holds the model to while it writes.
+fn report_format(schema: &Value) -> Value {
+    json!({"name": "neondojo_match_assessment", "strict": true, "schema": schema})
+}
+
+/// The system prompt with the schema, for APIs whose requests here enforce none,
+/// and for local servers, which may not enforce it for every model.
 fn system_with_schema(request: &Request<'_>) -> String {
     match &request.schema {
         Some(schema) => format!(
@@ -639,6 +653,21 @@ mod tests {
                 .contains(&responses["text"]["format"]["schema"].to_string())
         );
         assert_eq!(chat["messages"][1]["content"], input.to_string());
+        // Only a local server is asked to enforce the schema. The rest is the same.
+        assert!(chat.get("response_format").is_none());
+        let mut local = ProviderKind::Omlx.body(&request);
+        let format = local
+            .as_object_mut()
+            .unwrap()
+            .remove("response_format")
+            .unwrap();
+        assert_eq!(format["type"], "json_schema");
+        assert_eq!(format["json_schema"]["strict"], true);
+        assert_eq!(
+            format["json_schema"]["schema"],
+            responses["text"]["format"]["schema"]
+        );
+        assert_eq!(local, chat);
 
         let report = json!({"summary":"Summary","next_match_focus":"Focus","topics":[],"key_decisions":[],"training":[],"limitations":[]});
         let wrapped = format!("<think>checking pips</think>\n```json\n{report}\n```");

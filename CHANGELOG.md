@@ -18,6 +18,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ### Fixed
 
+- **Report format for local models.** NeonDojo only described the format of an AI assessment to a model on this Mac, and reports by Qwen4 often failed with broken JSON. Now it also asks the local server to enforce the format. oMLX does so for Qwen4; other models such as Gemma need its grammar extra. [Prompt pipeline](docs/development/ai-assessment-prompt-pipeline.md#transport--parsing-rules-for-omlx--splash--dflash2)
 - **AI reports survive a mismatched example.** NeonDojo discarded a whole AI assessment when one topic, such as **Anchor**, cited a position that was not tagged with that topic. Now the topic only loses that reference. Reports that cite positions that do not exist are still rejected. [AI assessment](docs/reference/study.md#ai-assessment)
 
 ## [3.1.2] - 2026-12-23
