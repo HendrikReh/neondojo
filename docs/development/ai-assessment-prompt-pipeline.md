@@ -18,7 +18,7 @@ flowchart TD
     P3["Phase 3: System Prompt Composition\n(BASE_SYSTEM_PROMPT + Coaching Instructions)"]
     P4["Phase 4: User Payload Assembly\n([CANONICAL_FACTS] + Optional Engine Data + Task)"]
     P5["Phase 5: Provider Transport & Parsing\n(oMLX + Splash + DFlash2 + Qwen4 · Telemetry)"]
-    P6["Phase 6: Validation & NeonJudge Trace Export\n(evidence::validate / POST /api/experiments/import-traces)"]
+    P6["Phase 6: Validation & NeonJudge Trace Export\n(evidence::accept / POST /api/experiments/import-traces)"]
 
     P1 --> P2 --> P4
     P3 --> P5
@@ -189,7 +189,8 @@ Sonnet 5.6 passed every position that either of the other two passed. Read the s
 - **Time limit & cancellation:** Match assessments on a loopback address have no time limit; every other request stops after 600 s. The worker renews its 60 s job lease every 10 s. Cancelling clears the lease, so the worker drops the request, curl hangs up and oMLX aborts the generation.
 - **Output Cleaning & Telemetry (`GenerationTelemetry`):**
   - `extract_think_tags` splits `message.reasoning_content` and inline `<think>...</think>` blocks into `thinking_trace`.
-  - `strip_markdown_json_fence` strips optional ```` ```json ... ``` ```` wrappers before strict `serde_json::from_str` + `evidence::validate`.
+  - `strip_markdown_json_fence` strips optional ```` ```json ... ``` ```` wrappers before strict `serde_json::from_str` + `evidence::accept`.
+  - `evidence::accept` rejects a report that breaks the schema, cites an example that does not exist or exceeds the limits. A topic that cites an existing example without that topic's tag only loses the reference.
   - Captures `latency_ms`, `input_tokens`, `output_tokens`, `thinking_tokens`, and `tokens_per_sec` (reading oMLX's `usage.generation_tokens_per_second` when present).
 
 ---
