@@ -1251,7 +1251,7 @@ impl Browser<'_> {
                         }),
                 )
                 .into_any_element()
-        } else if state.cards_loading && state.card_page.is_none() {
+        } else if (state.cards_loading || state.decks_loading) && state.card_page.is_none() {
             card_status()
                 .p(px(20.0))
                 .text_body()

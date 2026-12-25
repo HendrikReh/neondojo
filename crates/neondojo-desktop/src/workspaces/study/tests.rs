@@ -33,8 +33,9 @@ use self::reports::{
     StudyReportGroup, format_evidence_ref_chip, group_study_report_refs, parse_evidence_ref,
 };
 
-// The closed pool makes the real facade finish every read/write with a database
-// error. The GPUI test decides exactly when each completion reaches the workspace.
+// Most tests use a closed pool, so the real facade finishes every read/write with
+// a database error. The GPUI test decides exactly when each completion reaches the
+// workspace. Tests that need stored data supply a disposable library.
 pub(super) struct TestStudyBackend(pub(super) BackendFacade);
 impl gpui_kit::Global for TestStudyBackend {}
 
@@ -71,6 +72,61 @@ fn finder_waits_until_the_active_deck_transfer_releases_the_picker(
         });
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn restored_deck_must_belong_to_the_open_library(cx: &mut gpui_kit::TestAppContext) {
+    use neondojo::runtime::{CoreConfig, CoreRuntime};
+
+    let dir = tempfile::tempdir().unwrap();
+    let handle = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        TokioBridge::init(cx).unwrap();
+        cx.background_executor().allow_parking();
+        TokioBridge::handle(cx)
+    });
+    let (library, previous, current) = handle.block_on(async {
+        let open = |name| CoreRuntime::start(CoreConfig::on_library(dir.path().join(name)));
+        let first = open("A.sqlite3").await.unwrap();
+        let previous = first.facade().create_deck("Alpha".into()).await.unwrap();
+        first.shutdown().await.unwrap();
+
+        let second = open("B.sqlite3").await.unwrap();
+        let current = second.facade().create_deck("Alpha".into()).await.unwrap();
+        (second, previous.id.to_string(), current.id.to_string())
+    });
+    cx.update(|cx| cx.set_global(TestStudyBackend(library.facade())));
+
+    // Deck names can match across libraries. Only the ID establishes membership.
+    for (saved, expected) in [
+        (previous.as_str(), ALL_CARDS_DECK),
+        (current.as_str(), current.as_str()),
+        (WITHOUT_DECK_ID, WITHOUT_DECK_ID),
+    ] {
+        let (_, study) = cx.update(|cx| {
+            update_local_ui_state(cx, |s| s.study.deck_id = saved.into());
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        study
+            .update(cx, |ws, _| ws.decks_load_task.take().unwrap())
+            .await;
+        study
+            .update(cx, |ws, _| ws.cards_load_task.take().unwrap())
+            .await;
+        study.read_with(cx, |ws, cx| {
+            let cards = ws.flashcards.read(cx);
+            assert_eq!(cards.selected_deck, expected);
+            assert_eq!(cx.global::<LocalUiState>().study.deck_id, expected);
+            assert_eq!(cards.decks_error, None);
+            assert_eq!(cards.cards_error, None);
+            assert_eq!(cards.card_page.as_ref().unwrap().total, 0);
+        });
+    }
+    handle.block_on(library.shutdown()).unwrap();
 }
 
 #[gpui_kit::test]
@@ -3362,9 +3418,12 @@ async fn failed_study_loads_report_errors_and_keep_what_was_shown(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(|cx| cx.background_executor().allow_parking());
+    let saved_deck = Uuid::new_v4().to_string();
     let (window, study) = cx.update(|cx| {
         gpui_kit::init(cx);
-        configure_app(LocalUiState::default(), false, cx);
+        let mut local = LocalUiState::default();
+        local.study.deck_id = saved_deck.clone();
+        configure_app(local, false, cx);
         TokioBridge::init(cx).unwrap();
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| StudyWorkspace::new(window, cx))
@@ -3400,6 +3459,10 @@ async fn failed_study_loads_report_errors_and_keep_what_was_shown(
         // Saved topics and tags that fail to reload stay visible instead of vanishing.
         assert!(cards.decks_error.is_some());
         assert_eq!(cards.saved_topics.len(), 1);
+        // Without a deck list nothing proves the saved deck is missing.
+        assert_eq!(cards.selected_deck, saved_deck);
+        assert_eq!(cx.global::<LocalUiState>().study.deck_id, saved_deck);
+        assert!(!cards.cards_loading && !cards.decks_loading);
         assert_eq!(cards.suggested_tags, vec!["blitz".to_string()]);
         let history = ws.history.read(cx);
         assert!(!history.loading && history.error.is_some());

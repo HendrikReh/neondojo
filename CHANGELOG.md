@@ -19,6 +19,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 ### Fixed
 
 - **AI reports survive a mismatched example.** NeonDojo discarded a whole AI assessment when one topic, such as **Anchor**, cited a position that was not tagged with that topic. Now the topic only loses that reference. Reports that cite positions that do not exist are still rejected. [AI assessment](docs/reference/study.md#ai-assessment)
+- **Flashcards after switching libraries.** If the deck you last selected is not in the library you open, **Flashcards & Anki** now shows **All flashcards**. Before, the card list only showed **Not found**. [Find and preview cards](docs/reference/study.md#find-and-preview-cards)
 
 ## [3.1.2] - 2026-12-23
 

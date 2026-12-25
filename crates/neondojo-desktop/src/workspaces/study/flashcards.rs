@@ -442,6 +442,12 @@ impl FlashcardsState {
         self.decks.iter().find(|d| d.id == id)
     }
 
+    /// The selected deck isn't in the loaded list. It may be new, deleted, or
+    /// remembered from another library.
+    pub(super) fn needs_deck_lookup(&self) -> bool {
+        self.selected_deck_uuid().is_some() && self.selected_deck_record().is_none()
+    }
+
     pub fn preview_item(&self) -> Option<&CardBrowseItem> {
         let id = self.preview_card_id?;
         self.card_page
