@@ -4,6 +4,7 @@ mod prompts;
 mod protocol;
 mod provider;
 mod sqlite;
+mod trial;
 pub use prompts::{
     AssessmentPrompt, AssessmentPrompts, BASE_SYSTEM_PROMPT, BASE_SYSTEM_PROMPT_VERSION,
     compose_system_prompt,
@@ -14,6 +15,7 @@ pub use provider::{
     DEFAULT_ANTHROPIC_REASONING_EFFORT, DEFAULT_MODEL, DEFAULT_OPENAI_MODEL,
     DEFAULT_REASONING_EFFORT, OMLX_BASE_URL, OPENAI_BASE_URL, ReasoningEffort,
 };
+pub use trial::{Trial, TrialMatch, check_reply, run_trial, trial_input};
 
 pub use crate::curl::is_loopback_url;
 
@@ -505,6 +507,30 @@ mod tests {
 
     const PATIENCE: Duration = Duration::from_secs(20);
 
+    pub(super) const FINISHED_SGF: &str = "(;GM[6]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
+
+    /// A finished match of one analyzed opening move, played as in [`FINISHED_SGF`].
+    pub(super) fn finished_match(report: Uuid) -> serde_json::Value {
+        let mut opening = decision(0, "checker", "8/5 6/5", "8/5 6/5", Some((0.1, 0.1)));
+        opening.decision_no = 1;
+        opening.checker_no = Some(1);
+        opening.dice = Some([3, 1]);
+        crate::play::test_session_json(
+            report,
+            json!({
+                "human_player":0, "match_length":7, "phase":"match_over", "scores":[7,0],
+                "game_no":1, "winner":0,
+                "history":[{"player":0,"dice":[3,1],"notation":"8/5 6/5"}],
+                "review":{"analysis_plies":1,"assisted":false,"first_attempt_loss":0.0,
+                    "final_choice_loss":0.0,"first_attempt_count":1,"retry_count":0,
+                    "first_attempt_rating_decisions":0,"first_attempt_rating_method":"test",
+                    "first_attempt_rating_profile":"test","independent_first_attempt_count":1,
+                    "assisted_first_attempt_count":0,
+                    "games":[{"engine":"test","game_no":1,"decisions":[opening]}]}
+            }),
+        )
+    }
+
     #[tokio::test]
     async fn cancelling_drops_the_request_of_a_running_job() {
         // A local model that takes the request and never answers.
@@ -521,24 +547,7 @@ mod tests {
         })
         .await;
         let report = Uuid::new_v4();
-        let mut opening = decision(0, "checker", "8/5 6/5", "8/5 6/5", Some((0.1, 0.1)));
-        opening.decision_no = 1;
-        opening.checker_no = Some(1);
-        opening.dice = Some([3, 1]);
-        let session = crate::play::test_session_json(
-            report,
-            json!({
-                "human_player":0, "match_length":7, "phase":"match_over", "scores":[7,0],
-                "game_no":1, "winner":0,
-                "history":[{"player":0,"dice":[3,1],"notation":"8/5 6/5"}],
-                "review":{"analysis_plies":1,"assisted":false,"first_attempt_loss":0.0,
-                    "final_choice_loss":0.0,"first_attempt_count":1,"retry_count":0,
-                    "first_attempt_rating_decisions":0,"first_attempt_rating_method":"test",
-                    "first_attempt_rating_profile":"test","independent_first_attempt_count":1,
-                    "assisted_first_attempt_count":0,
-                    "games":[{"engine":"test","game_no":1,"decisions":[opening]}]}
-            }),
-        );
+        let session = finished_match(report);
         library
             .store()
             .write(move |tx| -> anyhow::Result<()> {
@@ -548,7 +557,7 @@ mod tests {
                     rusqlite::params![
                         Id(report),
                         Json(&session),
-                        "(;GM[6]MI[length:7][game:0][ws:0][bs:0];W[31hefe])"
+                        FINISHED_SGF
                     ],
                 )?;
                 Ok(())

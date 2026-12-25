@@ -368,28 +368,36 @@ impl AssessmentProvider {
         prompt: &str,
         input: &Value,
     ) -> Result<Assessment, &'static str> {
+        parse_report(&self.report_reply(model, effort, prompt, input).await?.text)
+    }
+
+    /// The unparsed reply to a match assessment, with telemetry.
+    pub(super) async fn report_reply(
+        &self,
+        model: &str,
+        effort: Option<ReasoningEffort>,
+        prompt: &str,
+        input: &Value,
+    ) -> Result<TextCompletion, &'static str> {
         let (default_effort, max_tokens) = match self.kind {
             ProviderKind::OpenAi => (ReasoningEffort::Low, MAX_OUTPUT_TOKENS),
             _ => (DEFAULT_ANTHROPIC_REASONING_EFFORT, MATCH_CHAT_MAX_TOKENS),
         };
-        let reply = self
-            .complete(
-                protocol::Request {
-                    model,
-                    effort: effort.unwrap_or(default_effort),
-                    compat_effort: self.compat_reasoning_effort,
-                    thinking_budget: self.thinking_budget,
-                    system: prompt,
-                    user: &input.to_string(),
-                    max_tokens,
-                    schema: Some(protocol::report_schema()),
-                },
-                self.assessment_limit(),
-            )
-            .await
-            .map_err(Failure::code)?;
-        serde_json::from_str(protocol::strip_markdown_json_fence(&reply.text))
-            .map_err(|_| "invalid_report")
+        self.complete(
+            protocol::Request {
+                model,
+                effort: effort.unwrap_or(default_effort),
+                compat_effort: self.compat_reasoning_effort,
+                thinking_budget: self.thinking_budget,
+                system: prompt,
+                user: &input.to_string(),
+                max_tokens,
+                schema: Some(protocol::report_schema()),
+            },
+            self.assessment_limit(),
+        )
+        .await
+        .map_err(Failure::code)
     }
 
     /// Generate a plain text / Markdown completion (used by the single-position
@@ -453,6 +461,10 @@ impl AssessmentProvider {
         let latency_ms = started.elapsed().as_millis() as u64;
         self.kind.parse(&raw, latency_ms).map_err(Failure::Reply)
     }
+}
+
+pub(super) fn parse_report(reply: &str) -> Result<Assessment, &'static str> {
+    serde_json::from_str(protocol::strip_markdown_json_fence(reply)).map_err(|_| "invalid_report")
 }
 
 /// Why a provider returned no usable reply.
