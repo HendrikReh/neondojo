@@ -13,6 +13,7 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | --- | --- |
 | Why did my deck switch to All flashcards? | [Saved deck and library identity](neondojo/study.md#why-did-the-deck-selection-change) |
 | Can I cancel an AI report or retry a failed prompt? | [Report controls and time limits](neondojo/assessments.md#how-do-i-cancel-or-retry-an-assessment) |
+| Which NeonGammon version does NeonDojo 3.1.2 use? | [Stage 13 and the pinned engine](suite/stage-13.md) |
 | Why do two Stage 13 builds show different gammon chances? | [Race probabilities](suite/stage-13.md#why-can-race-probabilities-differ-between-builds) → [Matching extension](neongammon/analyzer.md#which-extension-should-i-load) |
 | When is doubling free in match play? | [Score, cube and playing on](neongammon/search.md#when-is-a-double-free) |
 | Did the new Stage 13 rollout beat 0.2 PR in matches? | [Held-out scores and unfinished test](metrics/stage-13-rollouts.md) → [Candidate filters and trial lengths](neongammon/rollouts.md#which-stage-13-moves-get-a-rollout) |

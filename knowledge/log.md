@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+### Stage 13 in NeonDojo 3.1.2
+
+* [NeonDojo 3.1.2 still uses NeonGammon 6.0.0](suite/stage-13.md). The release pins the same engine introduced in 3.0.0, before the standalone race correction.
+
 ### Assessment cancellation and standalone Stage 13 changes
 
 * Check the [saved deck selection](neondojo/study.md) when switching libraries.
