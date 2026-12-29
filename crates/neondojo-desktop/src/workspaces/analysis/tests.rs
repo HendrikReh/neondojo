@@ -3,22 +3,22 @@
 //! Verifies all critical invariants:
 //! - `DiceTabState` state machine (auto-start, failure non-retry loop, explicit
 //!   delete silence across revisits, manual retry, position/engine change auto-start)
-//! - 5-tab board width clamping (`320..=1680`), keyboard splitter undo/reset,
+//! - Board width clamping for every tab (`320..=1680`), keyboard splitter undo/reset,
 //!   and `LocalUiState` atomic persistence
 //! - Cube-only (`position_count == 0`) games in move list, selector, and rendering
 //! - Persistent notes drafts surviving navigation + conflict preservation
 //! - 3-engine candidate alignment & `|Δ|` sorting, monotonic 1s ETA timer,
-//!   once-per-tab-visit Cube auto-select, responsive ≥1050px Statistics layout
-//! - Headless GPUI rendering of Welcome Drop, 3-pane Analysis, all 5 tabs,
+//!   responsive ≥1050px Statistics layout
+//! - Headless GPUI rendering of Welcome Drop, 3-pane Analysis, all tabs,
 //!   Dice 6×6 cell click projection, `set_visible` persistence, and `invalidate_match`.
 
 use super::AnalysisWorkspace;
 use super::cube_stats::stats_uses_two_columns;
 use super::mistakes::{MistakeCoverage, MistakeKind, MistakeOrder, Narrowing};
 use super::state::{
-    ActiveBoardTarget, AnalysisDetailTab, BoardWidthController, CubeAutoSelectState,
-    DiceDistributionSnapshot, DiceTabState, DiceTransitionAction, InterleavedMoveRow,
-    MAX_ANNOTATION_TAGS, MonotonicRemainingTimer, NoteTargetKey, NotesDraftCache,
+    ActiveBoardTarget, AnalysisDetailTab, BoardWidthController, DiceDistributionSnapshot,
+    DiceTabState, DiceTransitionAction, EngineView, InterleavedMoveRow, MAX_ANNOTATION_TAGS,
+    MonotonicRemainingTimer, NoteTargetKey, NotesDraftCache, ReviewView,
     build_interleaved_move_rows, is_cube_only_game,
 };
 use crate::configure_app;
@@ -493,11 +493,11 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
     assert!(state.should_auto_start(pos_b, gnubg));
 }
 
-// ── 2. 5-Tab Board Width Clamping & Persistence ──────────────────────────────
+// ── 2. Board Width Clamping & Persistence ──────────────────────────────
 
 #[test]
 fn board_splitter_reserves_the_inspector_and_restores_a_wide_preference() {
-    let tab = AnalysisDetailTab::Overview;
+    let tab = AnalysisDetailTab::Review;
     let mut ctrl = BoardWidthController::from_persisted(crate::local_state::AnalysisBoardWidths {
         overview: Some(1200),
         ..Default::default()
@@ -512,27 +512,22 @@ fn board_splitter_reserves_the_inspector_and_restores_a_wide_preference() {
 }
 
 #[test]
-fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
+fn board_widths_clamp_independently_undo_on_escape_and_persist() {
     let mut ctrl = BoardWidthController::default();
 
     // Clamp below 320 and above 1680 independently per tab.
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Review, 120, 2560.0), 320);
     assert_eq!(
-        ctrl.set_width(AnalysisDetailTab::Overview, 120, 2560.0),
-        320
-    );
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cube, 2500, 2560.0), 1680);
-    assert_eq!(
-        ctrl.set_width(AnalysisDetailTab::Statistics, 740, 2560.0),
-        740
+        ctrl.set_width(AnalysisDetailTab::Statistics, 2500, 2560.0),
+        1680
     );
     assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620, 2560.0), 620);
     assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510, 2560.0), 510);
 
-    assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Overview), Some(320));
-    assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cube), Some(1680));
+    assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Review), Some(320));
     assert_eq!(
         ctrl.stored_for_tab(AnalysisDetailTab::Statistics),
-        Some(740)
+        Some(1680)
     );
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Notes), Some(620));
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cards), Some(510));
@@ -560,7 +555,7 @@ fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
     state.save_atomic(&path).expect("save atomic");
     let reloaded = LocalUiState::load_or_default(&path);
     assert_eq!(reloaded.analysis_board_widths.overview, Some(320));
-    assert_eq!(reloaded.analysis_board_widths.errors, Some(1680));
+
     assert_eq!(reloaded.analysis_board_widths.statistics, None);
     assert_eq!(reloaded.analysis_board_widths.notes, Some(620));
     assert_eq!(reloaded.analysis_board_widths.default_width, Some(510));
@@ -705,7 +700,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
 
     // Another occurrence on the same board is not a review of this move.
     cube_review.move_id = Some(Uuid::new_v4());
-    let build_rows = |reviews: &[&ReviewDecision]| {
+    let build_rows = |reviews: &[ReviewDecision]| {
         build_interleaved_move_rows(
             &[],
             std::slice::from_ref(&stored_cube),
@@ -714,12 +709,12 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
             None,
         )
     };
-    let unrelated = build_rows(&[&cube_review]);
+    let unrelated = build_rows(std::slice::from_ref(&cube_review));
     assert!(
         matches!(unrelated[0].board_target(), Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == cube_move_id)
     );
     cube_review.move_id = Some(cube_move_id);
-    let rows = build_rows(&[&cube_review]);
+    let rows = build_rows(std::slice::from_ref(&cube_review));
     assert_eq!(rows.len(), 1);
     match &rows[0] {
         InterleavedMoveRow::CubeAction {
@@ -750,7 +745,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         ..cube_review.decision
     };
     assert!(super::state::review_unavailable(&cube_review));
-    let rows = build_rows(&[&cube_review]);
+    let rows = build_rows(std::slice::from_ref(&cube_review));
     assert!(matches!(
         &rows[0],
         InterleavedMoveRow::CubeAction {
@@ -1075,7 +1070,7 @@ fn candidate_comparison_preserves_missing_values_and_incompatible_units() {
 }
 
 #[test]
-fn compare_matrix_monotonic_eta_cube_auto_select_and_responsive_stats_work() {
+fn compare_matrix_monotonic_eta_and_responsive_stats_work() {
     use super::candidate_data::{CheckerCandidate, build_candidate_compare_rows};
     use super::state::CompareEngineSlot;
     let match_id = Uuid::new_v4();
@@ -1184,49 +1179,6 @@ fn compare_matrix_monotonic_eta_cube_auto_select_and_responsive_stats_work() {
         attempt: 1,
     });
     assert_eq!(timer.display_remaining_ms, Some(5_000.0));
-
-    // Cube auto-select triggers only once per tab visit.
-    let mut auto = CubeAutoSelectState::default();
-    auto.on_enter_cube_tab();
-    let dummy_cube = ReviewDecision {
-        imported_rollout_id: None,
-        id: "native:1".into(),
-        position_uuid: None,
-        move_id: None,
-        review_position: None,
-        next_checker_no: None,
-        game_no: 1,
-        decision: Decision {
-            decision_no: 1,
-            checker_no: None,
-            player: 0,
-            kind: "cube".into(),
-            played: "no double".into(),
-            best: "double".into(),
-            played_equity: Some(0.4),
-            best_equity: Some(0.5),
-            equity_loss: 0.1,
-            severity: "blunder".into(),
-            dice: None,
-            evaluation_status: "evaluated".into(),
-            checker_candidates: vec![],
-            cube_evaluation: None,
-        },
-        source: AssessmentSource::Native,
-        engine: "GNUbg".into(),
-        depth: None,
-        depth_plies: None,
-        job_id: None,
-    };
-    let dummy_cubes = vec![dummy_cube];
-    assert!(
-        auto.next_auto_selection(None, &dummy_cubes, Some(1))
-            .is_some()
-    );
-    assert!(
-        auto.next_auto_selection(None, &dummy_cubes, Some(1))
-            .is_none()
-    );
 
     use neondojo_i18n::Locale;
     assert_eq!(
@@ -1355,6 +1307,7 @@ fn opening_book_status_offers_management_only_when_unavailable(cx: &mut TestAppC
             let position_id = position.id;
             *ws.positions = vec![position];
             ws.select_checker_position(position_id, window, cx);
+            ws.show_review(ReviewView::Engine(EngineView::Evaluation), window, cx);
         });
         let toggle = "analysis-opening-book-toggle";
         let shortcut = "analysis-manage-opening-books";
@@ -1768,15 +1721,15 @@ async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
                 .read(cx)
                 .last_hitboxes()
                 .board_bounds;
-            let ids = window.find("analysis-board-ids").bounds();
+            let score = window.find("analysis-board-score-strip").bounds();
             assert!(history.right() <= pane.left() && pane.right() <= inspector.left());
             assert!(inspector.right() <= px(width) + px(1.));
             assert!(
                 board.size.width >= pane.size.width * 0.84,
                 "{width}×{height}: painted board {board:?} in {pane:?}"
             );
-            assert!(pane.contains(&board.origin) && board.bottom() <= ids.top());
-            assert!(ids.bottom() <= pane.bottom());
+            assert!(pane.contains(&board.origin) && board.bottom() <= score.top());
+            assert!(score.bottom() <= pane.bottom());
         })
         .unwrap();
     }
@@ -1988,135 +1941,6 @@ async fn game_picker_searches_and_steps_through_match_order(cx: &mut TestAppCont
         window.render_frame(cx);
         window.click("game-next-btn", cx);
         assert_eq!(asked(cx), Some(12));
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-async fn cube_filters_select_directly_and_reset_together(cx: &mut TestAppContext) {
-    use neondojo_i18n::Locale;
-    init_headless_test_env(cx);
-    let (window, workspace) = cx
-        .update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| AnalysisWorkspace::new(window, cx))
-            })
-        })
-        .unwrap();
-    cx.simulate_window_resize(
-        window,
-        gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(900.)),
-    );
-    let picker = "cube-filter-game";
-    cx.update_window(window, |_, window, cx| {
-        workspace.update(cx, |ws, cx| {
-            ws.welcome_mode = false;
-            ws.match_id = Some(Uuid::new_v4());
-            ws.active_tab = AnalysisDetailTab::Cube;
-            ws.cube_filter.player = Some(1);
-            cx.notify();
-        });
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(picker).value(),
-            Some("All games in this analysis (0)")
-        );
-        workspace.update(cx, |ws, cx| {
-            ws.games = [2, 7, 12]
-                .into_iter()
-                .map(|game_no| MatchGame {
-                    game_no,
-                    cube_enabled: Some(true),
-                    result: None,
-                    position_count: 0,
-                    white_score: 0,
-                    black_score: 0,
-                    crawford: false,
-                })
-                .collect();
-            cx.notify();
-        });
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(picker).value(),
-            Some("All games in this analysis (3)")
-        );
-        window.click(picker, cx);
-        assert_eq!(window.find(picker).expanded(), Some(true));
-        for _ in 0..3 {
-            window.press("down", cx);
-        }
-        assert_eq!(workspace.read(cx).cube_filter.game_no, None);
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        assert_eq!(workspace.read(cx).cube_filter.game_no, Some(12));
-        assert_eq!(workspace.read(cx).cube_filter.player, Some(1));
-        let player = "cube-filter-player";
-        let severity = "cube-filter-severity";
-        let errors = "cube-filter-errors-only";
-        assert_eq!(
-            window.within(player).find_by_label("Black").checked(),
-            Some(true)
-        );
-        assert_eq!(window.find(errors).checked(), Some(true));
-        window.within(severity).click(4usize, cx);
-        window.within(player).click(1usize, cx);
-        window.click(errors, cx);
-        window.render_frame(cx);
-        let filter = &workspace.read(cx).cube_filter;
-        assert_eq!(filter.game_no, Some(12));
-        assert_eq!(filter.player, Some(0));
-        assert_eq!(filter.severity, Some(MoveSeverity::VeryBad));
-        assert!(!filter.errors_only);
-        assert_eq!(
-            window
-                .within(severity)
-                .find_by_label("Large Blunder (???)")
-                .checked(),
-            Some(true)
-        );
-        assert_eq!(
-            window.within(player).find_by_label("White").checked(),
-            Some(true)
-        );
-        crate::i18n::set_locale(Locale::De, cx);
-        window.render_frame(cx);
-        assert_eq!(window.find(picker).value(), Some("Spiel 12"));
-        window.click(picker, cx);
-        for _ in 0..3 {
-            window.press("up", cx);
-        }
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(workspace.read(cx).cube_filter.game_no, None);
-        assert_eq!(workspace.read(cx).cube_filter.player, Some(0));
-        assert_eq!(
-            window.find(picker).value(),
-            Some("Alle Spiele dieser Analyse (3)")
-        );
-        window.click("cube-filter-reset", cx);
-        window.render_frame(cx);
-        assert!(!workspace.read(cx).cube_filter.has_active_filters());
-        assert_eq!(
-            window.within("cube-filter-player").find(0usize).checked(),
-            Some(true)
-        );
-        assert_eq!(
-            window.within("cube-filter-severity").find(0usize).checked(),
-            Some(true)
-        );
-        assert_eq!(
-            window.find("cube-filter-errors-only").checked(),
-            Some(false)
-        );
-        assert!(window.try_find("cube-filter-reset").is_none());
     })
     .unwrap();
 }
@@ -2677,7 +2501,15 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-workspace").visible());
         assert!(window.find("analysis-move-history-pane").visible());
         assert!(window.find("analysis-board-pane").visible());
+        assert!(window.find("analysis-reasons").visible());
+        window.click("answer-engine-data", cx);
+        window.render_frame(cx);
         assert!(window.find("analysis-game-plan-panel").visible());
+        assert!(window.find("analysis-position-ids").visible());
+        window.click("answer-back", cx);
+        window.render_frame(cx);
+        window.click("answer-all-moves", cx);
+        window.render_frame(cx);
         assert!(
             window.try_find("move-history-player-name").is_none(),
             "checker rows show the player marker without repeating the name",
@@ -2934,7 +2766,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         entity.update(cx, |ws, cx| ws.select_checker_position(pos1_id, window, cx));
 
         // Switch to Dice Equity 6x6 tab and click cell (6, 1) -> projects hypothetical dice preview!
-        window.click("checker-subtab-dice", cx);
+        window.render_frame(cx);
+        window.click("answer-engine-data", cx);
+        window.render_frame(cx);
+        window.click("engine-view-dice", cx);
         window.render_frame(cx);
         assert!(window.find("dice-equity-6x6-grid").visible());
         assert!(window.find("dice-equity-heatmap-scale").visible());
@@ -3019,11 +2854,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             neondojo_board::MovePreview::Ok { forced: true, .. }
         ));
 
-        // Switch to Cube, Statistics, Notes (with 409 conflict banner!), and Cards tabs.
-        window.click("analysis-tab-errors", cx);
-        window.render_frame(cx);
-        assert!(window.find("analysis-cube-inspector").visible());
-
+        // Switch to Statistics, Notes (with 409 conflict banner!), and Cards tabs.
         window.click("analysis-tab-statistics", cx);
         window.render_frame(cx);
         assert!(window.find("analysis-stats-empty").visible());
@@ -3123,10 +2954,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-notes-inspector").visible());
         assert!(window.find("notes-conflict-banner").visible());
         window.click("note-add-tag-btn", cx);
-        for (locale, checker, statistics, warning, load, overwrite, empty_tag) in [
+        for (locale, review, statistics, warning, load, overwrite, empty_tag) in [
             (
                 neondojo_i18n::Locale::De,
-                "Checkerzug",
+                "Auswertung",
                 "Statistik",
                 "Diese Notizen wurden an anderer Stelle geändert. Dein Entwurf bleibt erhalten.",
                 "Neueste Version laden und Entwurf verwerfen",
@@ -3135,7 +2966,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             ),
             (
                 neondojo_i18n::Locale::En,
-                "Checker",
+                "Review",
                 "Statistics",
                 "These notes were changed elsewhere. Your draft has been preserved.",
                 "Load latest and discard draft",
@@ -3145,7 +2976,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
-            assert_eq!(window.find("analysis-tab-overview").label(), Some(checker));
+            assert_eq!(window.find("analysis-tab-review").label(), Some(review));
             assert_eq!(
                 window.find("analysis-tab-statistics").label(),
                 Some(statistics)
@@ -3227,7 +3058,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             ws.positions.clear();
             ws.source_moves.clear();
             ws.active_target = None;
-            ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+            ws.select_detail_tab(AnalysisDetailTab::Review, window, cx);
             cx.notify();
         });
         window.render_frame(cx);
@@ -3249,7 +3080,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.render_frame(cx);
         window.click("stats-open-game-2", cx);
         assert_eq!(entity.read(cx).current_game_no, Some(2));
-        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Review);
 
         // The game that is open stays, with the error and a way to try again.
         window.render_frame(cx);
@@ -3411,7 +3242,7 @@ async fn returning_to_the_same_match_compares_newly_saved_engines(cx: &mut TestA
                     *ws.positions = vec![position];
                     ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
                     assert!(ws.apply_catalog_page(ws.catalog_epoch, cached, false));
-                    ws.checker_subtab = super::CheckerSubTab::Compare;
+                    ws.review_view = ReviewView::Engine(EngineView::Compare);
                     ws.load_visible_comparison(window, cx);
                 });
                 shell.select_workspace(WorkspaceId::Library, window, cx);
@@ -3611,8 +3442,10 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         window.click("board-search-pos-btn", cx);
         window.render_frame(cx);
 
-        // Switch to Compare moves & Observed rolls sub-tabs.
-        window.click("checker-subtab-compare", cx);
+        // Open Compare moves and Game rolls in the engine data.
+        window.click("answer-engine-data", cx);
+        window.render_frame(cx);
+        window.click("engine-view-compare", cx);
         window.render_frame(cx);
     })
     .unwrap();
@@ -3713,7 +3546,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 assert!(window.find("rollout-checker").visible());
                 let header = window.find("compare-move-header").bounds();
                 let played = window.find("compare-move-0").bounds();
-                let inspector = window.find("analysis-checker-inspector").bounds();
+                let inspector = window.find("analysis-engine-data").bounds();
                 assert_eq!(
                     window.find("analysis-compare-matrix").role(),
                     Some(gpui_kit::Role::Table)
@@ -3772,7 +3605,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         .unwrap();
     }
     cx.update_window(window, |_, window, cx| {
-        window.click("checker-subtab-observed", cx);
+        window.click("engine-view-rolls", cx);
         window.render_frame(cx);
         assert!(window.find("analysis-observed-rolls-bars").visible());
         let scope = "observed-roll-scope";
@@ -3809,14 +3642,14 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
             Some(true)
         );
         assert_eq!(
-            window.find("checker-subtab-observed").label(),
+            window.find("engine-view-rolls").label(),
             Some("Match rolls")
         );
 
-        // Adjust board width on Overview tab and verify LocalUiState persistence.
+        // Adjust board width on the Review tab and verify LocalUiState persistence.
         entity.update(cx, |ws, cx| {
             ws.board_widths
-                .set_width(AnalysisDetailTab::Overview, 780, 2560.0);
+                .set_width(AnalysisDetailTab::Review, 780, 2560.0);
             ws.board_widths
                 .set_width(AnalysisDetailTab::Notes, 540, 2560.0);
             ws.board_widths
@@ -4389,8 +4222,8 @@ async fn cube_outcomes_caption_wraps_in_the_smallest_window(cx: &mut TestAppCont
             });
             *ws.positions = vec![pos.clone()];
             *ws.cube_decisions = vec![review.clone()];
-            ws.active_tab = AnalysisDetailTab::Cube;
             ws.select_cube_decision(review.id.clone(), 1, Some(pos.id), window, cx);
+            ws.show_review(ReviewView::Engine(EngineView::Evaluation), window, cx);
         });
         for locale in [neondojo_i18n::Locale::De, neondojo_i18n::Locale::En] {
             crate::i18n::set_locale(locale, cx);
@@ -4517,52 +4350,6 @@ async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
                 ))
                 .visible()
         );
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestAppContext) {
-    use neondojo::move_assessments::{GameMoveAssessments, MoveAssessment};
-    init_headless_test_env(cx);
-    let (window, workspace) = cx
-        .update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| AnalysisWorkspace::new(window, cx))
-            })
-        })
-        .unwrap();
-    cx.update_window(window, |_, window, cx| {
-        workspace.update(cx, |ws, cx| {
-            let mid = Uuid::new_v4();
-            let first = sample_position(mid, 8, 1);
-            let pid = first.id;
-            ws.match_id = Some(mid);
-            ws.current_game_no = Some(8);
-            *ws.positions = vec![first];
-            ws.select_checker_position(pid, window, cx);
-            let epoch = ws.game_epoch;
-            let assessed = GameMoveAssessments {
-                match_id: mid,
-                game_no: 8,
-                analysis_id: None,
-                items: vec![MoveAssessment {
-                    position_id: pid,
-                    severity: MoveSeverity::Blunder,
-                    equity_loss: 0.15,
-                    best_move: None,
-                    source: AssessmentSource::Imported,
-                    engine: "XG".into(),
-                    depth: None,
-                    depth_plies: None,
-                    job_id: None,
-                }],
-            };
-            assert!(ws.apply_game_assessments(epoch, Some(assessed)));
-            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
-            assert_eq!(ws.assessments[&pid].severity, MoveSeverity::Blunder);
-            assert_eq!(ws.active_checker_position_id(), Some(pid));
-        });
     })
     .unwrap();
 }
@@ -6009,8 +5796,7 @@ fn check_library_note_opens_recorded_take(
         let ready = shell.read_with(cx, |shell, cx| {
             shell.analysis_workspace().is_some_and(|analysis| {
                 let ws = analysis.read(cx);
-                matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, unavailable, .. }) if move_id == take.id && unavailable != has_review)
-                    && ws.active_cube_decision().is_some() == has_review
+                ws.active_cube_decision().is_some() == has_review
                     && ws.comment_input.read(cx).value().as_ref() == comment
             })
         });
@@ -6022,14 +5808,13 @@ fn check_library_note_opens_recorded_take(
     shell.read_with(cx, |shell, cx| {
         let analysis = shell.analysis_workspace().expect("Analysis opened");
         let ws = analysis.read(cx);
-        assert!(matches!(
-            ws.active_target,
-            Some(ActiveBoardTarget::RecordedCube { move_id, unavailable, .. }) if move_id == take.id && unavailable != has_review
-        ), "selected {:?}", ws.active_target);
-        assert_eq!(ws.active_cube_decision().map(|review| review.move_id), has_review.then_some(Some(take.id)));
-        let recorded = ws.active_recorded_move().unwrap();
-        assert_eq!(recorded.board, take.board);
-        assert_eq!(recorded.gnubg_match_id, take.gnubg_match_id);
+        assert_eq!(
+            ws.active_cube_decision().map(|review| review.move_id),
+            has_review.then_some(Some(take.id))
+        );
+        let board = ws.board_view.read(cx).position();
+        assert_eq!(board.board.as_slice(), take.board.as_slice());
+        assert_eq!(board.gnubg_match_id, take.gnubg_match_id);
         assert_eq!(ws.current_note_target_key().unwrap().target_id, take.id);
         assert_eq!(ws.current_game_no, Some(take.game_no));
         assert_eq!(ws.active_tab, AnalysisDetailTab::Notes);
@@ -6037,12 +5822,21 @@ fn check_library_note_opens_recorded_take(
     });
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let banner = if has_review {
-            "analysis-cube-comparison-banner"
-        } else {
-            "analysis-recorded-cube-unavailable"
-        };
-        assert!(window.find(banner).visible());
+        let caption = window.find("analysis-cube-caption");
+        let place = caption.label().unwrap();
+        assert!(
+            place.starts_with("Game 9, move ") && place.ends_with(" · Take"),
+            "{place}"
+        );
+        window.click("analysis-tab-review", cx);
+        window.render_frame(cx);
+        let headline = window.find("answer-headline");
+        let headline = headline.label().unwrap();
+        assert_eq!(headline == "Not evaluated", !has_review, "{headline}");
+        // The way back to the play is the same with and without an evaluation.
+        window.click("cube-banner-back", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("analysis-cube-caption").is_none());
     })
     .unwrap();
     cx.update(|cx| {
@@ -6128,7 +5922,6 @@ async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback
             *ws.positions = vec![position];
             *ws.source_moves = game.items;
             ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
-            ws.cube_filter.errors_only = false;
             ws.catalog_initialized = true;
             let vanished = format!("job:{}", Uuid::new_v4());
             ws.catalog_selected_id = Some(vanished.clone());
@@ -6362,7 +6155,7 @@ fn move_history_player_filter_filters_checker_and_cube_rows() {
 }
 
 #[gpui_kit::test]
-async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decisions_and_paginates(
+async fn pre_double_cube_does_not_double_displayed_cube_and_number_keys_switch_tabs(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     init_headless_test_env(cx);
@@ -6440,8 +6233,6 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decis
             ws.current_game_no = Some(1);
             *ws.positions = vec![pos1.clone(), pos2.clone()];
             *ws.cube_decisions = vec![cube_offer.clone(), cube_take.clone()];
-            ws.cube_total = Some(150);
-            ws.active_tab = AnalysisDetailTab::Cube;
             ws.select_cube_decision("cube-1".into(), 1, None, window, cx);
             ws.focus_handle.focus(window, cx);
         });
@@ -6452,9 +6243,6 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decis
             !entity.read(cx).board_view.read(cx).cube_offer_pending(),
             "pre-double offer should display pre-offer cube value"
         );
-        // Cube list pagination footer renders Showing 2 of 150 + Load more button.
-        assert!(window.find("analysis-cube-list-count").visible());
-        assert!(window.find("cube-load-more-btn").visible());
 
         // The answer to the double.
         entity.update(cx, |ws, cx| {
@@ -6466,19 +6254,19 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decis
             "take/drop response must display pending offered cube"
         );
 
-        // Tab shortcuts 1..5 switch Analysis detail tabs cleanly.
-        window.press("3", cx);
+        // Tab shortcuts 1..4 switch Analysis detail tabs cleanly.
+        window.press("2", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Statistics);
-        window.press("4", cx);
+        window.press("3", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Notes);
-        window.press("5", cx);
+        window.press("4", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Cards);
         window.press("1", cx);
         window.render_frame(cx);
-        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Review);
 
         // Select checker position 0 and verify left/right step decisions rather than hijacking
         // board view mode, while `v` / `[` / `]` control Before/Arrows/After.
@@ -6658,6 +6446,8 @@ async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestA
             cx.notify();
         });
         window.render_frame(cx);
+        window.click("answer-all-moves", cx);
+        window.render_frame(cx);
         for (index, (term, scale)) in [
             ("Equivalent Money Game", "cube"),
             ("Match Winning Chance", "percentage point"),
@@ -6688,13 +6478,24 @@ async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestA
         window.render_frame(cx);
         assert!(window.find("analysis-blind").visible());
         assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Before);
+        // Every play has a name of its own, from the highest point down.
+        let choices = entity.read(cx).session.choices.clone();
+        let names: Vec<_> = choices.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(
+            names.iter().collect::<std::collections::HashSet<_>>().len(),
+            names.len(),
+            "{names:?}"
+        );
+        assert!(names[0].starts_with("24/"), "{names:?}");
+        assert_eq!(window.find("attempt-0").label(), Some(names[0]));
         window.click("attempt-0", cx);
         window.render_frame(cx);
         let ws = entity.read(cx);
         assert!(!ws.session.testing);
         assert_eq!(ws.selected_checker_decision(), Some(pos.id));
         assert_eq!(ws.active_position().unwrap().board, pos.board);
-        assert!(window.find("analysis-review-card").visible());
+        assert!(window.find("analysis-own-choice").visible());
+        assert!(window.find("answer-headline").visible());
     })
     .unwrap();
 }
@@ -6760,27 +6561,15 @@ fn failed_catalog_and_card_suggestion_loads_show_an_error(cx: &mut TestAppContex
 /// The move list must follow even when no frame was drawn in between.
 #[gpui_kit::test]
 fn move_list_follows_a_switched_analysis_without_a_render_in_between(cx: &mut TestAppContext) {
-    use neondojo::move_assessments::{AssessmentSource, GameMoveAssessments, MoveAssessment};
-
     let (_window, workspace) = open_analysis_with_position(cx);
-    workspace.update(cx, |ws, cx| {
-        let match_id = ws.match_id.unwrap();
+    workspace.update(cx, |ws, _| {
         let position_id = ws.positions[0].id;
-        let marks = |severity| GameMoveAssessments {
-            match_id,
-            game_no: 1,
-            analysis_id: None,
-            items: vec![MoveAssessment {
-                position_id,
-                severity,
-                equity_loss: 0.1,
-                best_move: None,
-                source: AssessmentSource::Imported,
-                engine: "XG".into(),
-                depth: None,
-                depth_plies: None,
-                job_id: None,
-            }],
+        let mark = |severity| super::state::MoveAssessmentSnapshot {
+            severity,
+            equity_loss: 0.1,
+            imported: true,
+            engine: "XG".into(),
+            depth: None,
         };
         let shown = |ws: &AnalysisWorkspace| match &ws.interleaved_rows()[..] {
             [InterleavedMoveRow::Checker { assessment, .. }] => {
@@ -6789,13 +6578,11 @@ fn move_list_follows_a_switched_analysis_without_a_render_in_between(cx: &mut Te
             rows => panic!("expected one checker row, got {}", rows.len()),
         };
         for severity in [MoveSeverity::Blunder, MoveSeverity::None] {
-            ws.load_game_assessments(match_id, 1, cx);
-            assert!(ws.apply_game_assessments(ws.game_epoch, Some(marks(severity))));
+            *ws.assessments = [(position_id, mark(severity))].into();
             assert_eq!(shown(ws), Some(severity));
         }
-        // Rows are still shared while nothing changes, including when an empty value is cleared.
+        // Rows are still shared while nothing changes.
         let rows = ws.interleaved_rows();
-        ws.history_cube_review.clear();
         assert!(std::rc::Rc::ptr_eq(&rows, &ws.interleaved_rows()));
     });
 }
@@ -6879,7 +6666,6 @@ impl ImportedMatch {
             workspace,
         };
         this.update(cx, |ws, window, cx| {
-            ws.cube_filter.errors_only = false;
             ws.open_match(match_id, Some(1), None, None, window, cx);
         });
         this
@@ -6913,7 +6699,6 @@ impl ImportedMatch {
                     && !ws.catalog_loading
                     && !ws.position_result_loading
                     && !ws.opening_book_loading
-                    && !ws.cube_loading
                     && ready(ws)
             }) {
                 return;
@@ -7090,76 +6875,42 @@ async fn the_mistake_list_scrolls_to_the_decision_that_is_opened(cx: &mut TestAp
     open.close(cx);
 }
 
-/// A link limits the Cube tab to the game of the decision it opens. That
-/// limit has to follow to the next game instead of showing the previous one.
+/// The cube decisions belong to the game on screen, and only the list of mistakes covers
+/// the whole match.
 #[gpui_kit::test]
-async fn the_cube_list_follows_to_the_game_that_is_opened(cx: &mut TestAppContext) {
+async fn the_cube_decisions_follow_to_the_game_that_is_opened(cx: &mut TestAppContext) {
     let open = ImportedMatch::open(cx);
-    let games = |ws: &AnalysisWorkspace| {
-        ws.cube_decisions
-            .iter()
-            .map(|row| row.game_no)
-            .collect::<std::collections::BTreeSet<_>>()
+    let games = |cx: &mut TestAppContext| {
+        open.workspace.read_with(cx, |ws, _| {
+            ws.cube_decisions
+                .iter()
+                .map(|row| row.game_no)
+                .collect::<std::collections::BTreeSet<_>>()
+        })
     };
-    let first = open
-        .workspace
-        .read_with(cx, |ws, _| ws.cube_decisions[0].decision.decision_no);
-    let pin_to_game_1 = |cx: &mut TestAppContext| {
-        open.update(cx, |ws, window, cx| {
-            ws.open_match(open.match_id, Some(1), None, Some(first), window, cx)
-        });
-        open.settle(cx, |ws| {
-            ws.active_cube_decision().is_some() && ws.cube_filter.game_no == Some(1)
-        });
-    };
+    assert_eq!(games(cx), [1].into());
+    let last = open.workspace.read_with(cx, |ws, _| {
+        ws.cube_decisions.last().unwrap().decision.decision_no
+    });
+    open.update(cx, |ws, window, cx| ws.select_game(2, None, window, cx));
+    open.settle(cx, |ws| ws.current_game_no == Some(2));
+    assert_eq!(games(cx), [2].into());
 
-    // From the Checker tab: the Cube tab then opens a decision of the new game.
-    pin_to_game_1(cx);
+    // A link opens a decision of another game by its number.
     open.update(cx, |ws, window, cx| {
-        ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
-        ws.select_game(2, None, window, cx);
-    });
-    open.settle(cx, |ws| ws.position_result.is_some());
-    open.workspace.read_with(cx, |ws, _| {
-        assert_eq!(ws.cube_filter.game_no, Some(2));
-        assert_eq!(games(ws), [2].into());
-    });
-    open.update(cx, |ws, window, cx| {
-        ws.select_detail_tab(AnalysisDetailTab::Cube, window, cx)
+        ws.open_match(open.match_id, Some(1), None, Some(last), window, cx)
     });
     open.settle(cx, |ws| ws.active_cube_decision().is_some());
+    assert_eq!(games(cx), [1].into());
     open.workspace.read_with(cx, |ws, _| {
-        assert_eq!(ws.active_cube_decision().unwrap().game_no, 2);
-    });
-
-    // With the Cube tab open.
-    pin_to_game_1(cx);
-    open.update(cx, |ws, window, cx| {
-        assert_eq!(ws.active_tab, AnalysisDetailTab::Cube);
-        ws.select_game(2, None, window, cx);
-    });
-    open.settle(cx, |ws| ws.position_result.is_some());
-    open.workspace.read_with(cx, |ws, _| {
-        assert_eq!(ws.cube_filter.game_no, Some(2));
-        assert_eq!(games(ws), [2].into());
-    });
-
-    // A list of all games stays one.
-    open.update(cx, |ws, window, cx| {
-        ws.cube_filter.reset();
-        ws.load_cube_decisions(open.match_id, window, cx);
-        ws.select_game(1, None, window, cx);
-    });
-    open.settle(cx, |ws| ws.position_result.is_some());
-    open.workspace.read_with(cx, |ws, _| {
-        assert_eq!(ws.cube_filter.game_no, None);
-        assert!(games(ws).len() > 1);
+        let review = ws.active_cube_decision().unwrap();
+        assert_eq!((review.game_no, review.decision.decision_no), (1, last));
     });
     open.close(cx);
 }
 
-/// A cube decision shows the checker position it returns to. The Checker tab must
-/// list that position's candidates, also when it draws before they are loaded.
+/// A cube decision returns to its checker position. **All moves** must then list that
+/// position's candidates, also when it draws before they are loaded.
 #[gpui_kit::test]
 async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_to(
     cx: &mut TestAppContext,
@@ -7205,6 +6956,9 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
 
     let shown = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.show_review(ReviewView::AllMoves, window, cx)
+            });
             window.render_frame(cx);
             let mut routes = workspace.read(cx).candidate_panel.routes();
             routes.sort();
@@ -7225,7 +6979,6 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
         (
             ActiveBoardTarget::RecordedCube {
                 move_id: Uuid::new_v4(),
-                unavailable: false,
                 return_position_id: Some(recorded.0),
             },
             &recorded,
@@ -7234,7 +6987,6 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
         let position_id = *position_id;
         cx.update_window(window, |_, window, cx| {
             workspace.update(cx, |ws, cx| {
-                ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
                 ws.select_checker_position(first.0, window, cx);
             });
         })
@@ -7245,7 +6997,8 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
         cx.update_window(window, |_, window, cx| {
             workspace.update(cx, |ws, cx| {
                 ws.select_history_target(target, window, cx);
-                ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+                assert_eq!(ws.active_checker_position_id(), Some(position_id));
+                ws.select_checker_position(position_id, window, cx);
             });
         })
         .unwrap();
@@ -7255,23 +7008,7 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
             "no candidates before the position's own result is loaded"
         );
         settle(cx, &|ws| ws.position_result.is_some());
-        assert_eq!(shown(cx), *routes, "after selecting the cube decision");
-        workspace.read_with(cx, |ws, _| {
-            assert_eq!(ws.active_checker_position_id(), Some(position_id));
-            assert_eq!(
-                ws.position_result.as_ref().unwrap().position_id,
-                position_id
-            );
-        });
-
-        cx.update_window(window, |_, window, cx| {
-            workspace.update(cx, |ws, cx| {
-                ws.select_checker_position(position_id, window, cx)
-            });
-        })
-        .unwrap();
-        settle(cx, &|ws| ws.position_result.is_some());
-        assert_eq!(shown(cx), *routes, "after selecting the play itself");
+        assert_eq!(shown(cx), *routes, "after returning to the play");
     }
 
     // Continue analysis and the list of mistakes open a decision by its number, without
@@ -7321,7 +7058,7 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
             window.click("cube-banner-back", cx);
             window.render_frame(cx);
             let ws = workspace.read(cx);
-            assert_eq!(ws.active_tab, AnalysisDetailTab::Overview, "{played}");
+            assert_eq!(ws.active_tab, AnalysisDetailTab::Review, "{played}");
             assert!(
                 matches!(ws.active_target, Some(ActiveBoardTarget::Checker { position_id: id }) if id == position_id),
                 "{played}"
@@ -7333,12 +7070,12 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
     open.close(cx);
 }
 
-/// The Dice equity tab must not keep the dice of the play selected before a cube
-/// decision, and has to start the missing calculation once it is shown again.
+/// Dice equity must not keep the dice of the play selected before a cube decision, and
+/// has to start the missing calculation once it is shown again.
 #[gpui_kit::test]
 fn cube_decisions_replace_the_dice_of_the_play_selected_before(cx: &mut TestAppContext) {
-    use super::state::CheckerSubTab;
     let (window, workspace) = open_analysis_with_position(cx);
+    let dice = ReviewView::Engine(EngineView::Dice);
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
             let first = ws.active_checker_position_id().unwrap();
@@ -7346,155 +7083,110 @@ fn cube_decisions_replace_the_dice_of_the_play_selected_before(cx: &mut TestAppC
             let next_id = next.id;
             ws.positions.push(next);
             let engine = ws.calculation_engine(cx);
-            ws.checker_subtab = CheckerSubTab::Dice;
+            ws.show_review(dice, window, cx);
             ws.dice_state
                 .on_failed(first, engine, "dice of the first play");
 
-            ws.active_tab = AnalysisDetailTab::Cube;
             ws.select_cube_decision("review".into(), 3, Some(next_id), window, cx);
+            assert_eq!(ws.review_view, ReviewView::Reasons);
             assert!(matches!(ws.dice_state, DiceTabState::Idle));
 
-            ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
-            assert!(
-                matches!(
-                    ws.dice_state,
-                    DiceTabState::Submitting { position_id, .. } if position_id == next_id
-                ),
-                "{:?}",
-                ws.dice_state
-            );
-
-            // Opening a play from the Cube tab calculates its dice, not those of the decision.
-            ws.active_tab = AnalysisDetailTab::Cube;
-            ws.dice_state = DiceTabState::Idle;
-            let target = ActiveBoardTarget::Checker { position_id: first };
-            ws.select_history_target(target, window, cx);
-            assert_eq!(ws.active_tab, AnalysisDetailTab::Overview);
-            assert!(
-                matches!(
-                    ws.dice_state,
-                    DiceTabState::Submitting { position_id, .. } if position_id == first
-                ),
-                "{:?}",
-                ws.dice_state
-            );
+            for play in [next_id, first] {
+                ws.select_checker_position(play, window, cx);
+                assert!(matches!(ws.dice_state, DiceTabState::Idle));
+                ws.show_review(dice, window, cx);
+                assert!(
+                    matches!(
+                        ws.dice_state,
+                        DiceTabState::Submitting { position_id, .. } if position_id == play
+                    ),
+                    "{:?}",
+                    ws.dice_state
+                );
+            }
         });
     })
     .unwrap();
 }
 
-/// The Checker tab rates a play, so the board, the move list and the candidates have to
-/// show that play after a visit to the Cube tab.
+/// The decision not to double has no row of its own. The play it belongs to links to it,
+/// and it leads back to that play.
 #[gpui_kit::test]
-async fn the_checker_tab_returns_the_board_from_a_cube_decision(cx: &mut TestAppContext) {
+async fn a_play_links_to_the_cube_decision_before_its_roll(cx: &mut TestAppContext) {
     let open = ImportedMatch::open(cx);
-    let on_play = |ws: &AnalysisWorkspace, id: Uuid| matches!(ws.active_target, Some(ActiveBoardTarget::Checker { position_id }) if position_id == id);
-
-    // Move 6 of game 1 has no cube decision of its own, move 6 of game 2 has one.
-    for game in [1, 2] {
-        open.update(cx, |ws, window, cx| ws.select_game(game, None, window, cx));
-        open.settle(cx, |ws| ws.position_result.is_some());
-        let play = open.workspace.read_with(cx, |ws, _| {
-            ws.positions
-                .iter()
-                .find(|pos| pos.ply == 6)
-                .unwrap()
-                .clone()
-        });
-        open.update(cx, |ws, window, cx| {
-            ws.select_checker_position(play.id, window, cx)
-        });
-        open.settle(cx, |ws| ws.position_result.is_some());
-
-        let click = |id: &'static str, cx: &mut TestAppContext| {
-            cx.update_window(open.window, |_, window, cx| {
-                window.render_frame(cx);
-                window.click(id, cx);
-                window.render_frame(cx);
-            })
-            .unwrap();
-        };
-        click("analysis-tab-errors", cx);
-        open.settle(cx, |ws| ws.active_cube_decision().is_some());
-        let cube = open
-            .workspace
-            .read_with(cx, |ws, _| ws.active_cube_decision().unwrap().id.clone());
-
-        click("analysis-tab-overview", cx);
-        open.settle(cx, |ws| ws.position_result.is_some());
+    let click = |id: &'static str, cx: &mut TestAppContext| {
         cx.update_window(open.window, |_, window, cx| {
             window.render_frame(cx);
-            let ws = open.workspace.read(cx);
-            assert!(on_play(ws, play.id), "game {game}: {:?}", ws.active_target);
-            assert_eq!(
-                ws.board_view.read(cx).position().board.as_slice(),
-                play.board.as_slice(),
-                "game {game}"
-            );
-            assert_eq!(
-                ws.position_result.as_ref().unwrap().position_id,
-                play.id,
-                "game {game}"
-            );
+            window.click(id, cx);
+            window.render_frame(cx);
         })
         .unwrap();
-
-        // Going back and forth keeps the cube decision, also by keyboard and through a
-        // tab that belongs to no decision.
-        open.update(cx, |ws, window, cx| {
-            ws.select_detail_tab(AnalysisDetailTab::Cube, window, cx);
-            assert_eq!(ws.active_cube_decision().unwrap().id, cube, "game {game}");
-        });
         open.settle(cx, |_| true);
-        open.update(cx, |ws, window, cx| {
-            assert_eq!(ws.active_cube_decision().unwrap().id, cube, "game {game}");
-            ws.select_detail_tab(AnalysisDetailTab::Statistics, window, cx);
-            assert_eq!(ws.active_cube_decision().unwrap().id, cube, "game {game}");
-            ws.focus_handle.focus(window, cx);
-        });
+    };
+    let link = |cx: &mut TestAppContext| {
         cx.update_window(open.window, |_, window, cx| {
             window.render_frame(cx);
-            window.press("1", cx);
-            let ws = open.workspace.read(cx);
-            assert_eq!(ws.active_tab, AnalysisDetailTab::Overview);
-            assert!(on_play(ws, play.id), "game {game}: {:?}", ws.active_target);
+            window.try_find("answer-cube-before-roll").is_some()
         })
-        .unwrap();
-        open.settle(cx, |ws| ws.position_result.is_some());
-    }
-
-    // Another play has its own cube decision, not the one visited before.
-    let (first, other) = open
-        .workspace
-        .read_with(cx, |ws, _| (ws.positions[0].id, ws.positions[8].id));
-    open.update(cx, |ws, window, cx| {
-        ws.select_checker_position(first, window, cx);
-        let review = ws.cube_decisions.last().unwrap().clone();
-        ws.select_cube_decision(review.id, review.decision.decision_no, None, window, cx);
-        ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
-        assert!(on_play(ws, first));
-        ws.select_checker_position(other, window, cx);
-        ws.select_detail_tab(AnalysisDetailTab::Cube, window, cx);
-        assert!(on_play(ws, other), "the list picks the decision");
-    });
-    open.settle(cx, |ws| ws.active_cube_decision().is_some());
-
-    // A recorded cube action keeps the board while its review is read.
-    let recorded = open.workspace.read_with(cx, |ws, _| {
-        ws.source_moves
+        .unwrap()
+    };
+    let (with, without) = open.workspace.read_with(cx, |ws, _| {
+        let skipped = |pos: &Position| {
+            let mv = ws
+                .source_moves
+                .iter()
+                .find(|mv| mv.position_uuid == Some(pos.id))
+                .unwrap();
+            ws.cube_decisions
+                .iter()
+                .find(|row| row.move_id == Some(mv.id))
+                .cloned()
+        };
+        let with = ws
+            .positions
             .iter()
-            .find(|mv| mv.position_uuid.is_none())
-            .unwrap()
-            .id
+            .find_map(|pos| Some((pos.clone(), skipped(pos)?)))
+            .expect("a skipped double");
+        let without = ws.positions.iter().find(|pos| skipped(pos).is_none());
+        (with, without.expect("a play without the cube").id)
     });
+    let (play, review) = with;
+    assert_eq!(review.decision.played, "no double");
+
     open.update(cx, |ws, window, cx| {
-        assert_eq!(ws.active_tab, AnalysisDetailTab::Cube);
-        ws.select_recorded_move(recorded, false, window, cx);
-        assert!(
-            matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == recorded),
-            "{:?}",
-            ws.active_target
+        ws.select_checker_position(without, window, cx)
+    });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    assert!(!link(cx), "the player could not double");
+    open.update(cx, |ws, window, cx| {
+        ws.select_checker_position(play.id, window, cx)
+    });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    assert!(link(cx));
+
+    click("answer-cube-before-roll", cx);
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.active_cube_decision().unwrap().id, review.id);
+        assert_eq!(ws.active_tab, AnalysisDetailTab::Review);
+    });
+    assert!(!link(cx), "this is the decision itself");
+
+    // Another tab leaves the decision as it is.
+    for tab in ["analysis-tab-statistics", "analysis-tab-review"] {
+        click(tab, cx);
+        open.workspace.read_with(cx, |ws, _| {
+            assert_eq!(ws.active_cube_decision().unwrap().id, review.id, "{tab}");
+        });
+    }
+    click("cube-banner-back", cx);
+    open.settle(cx, |ws| ws.position_result.is_some());
+    open.workspace.read_with(cx, |ws, cx| {
+        assert_eq!(ws.selected_checker_decision(), Some(play.id));
+        assert_eq!(
+            ws.board_view.read(cx).position().board.as_slice(),
+            play.board.as_slice()
         );
+        assert_eq!(ws.position_result.as_ref().unwrap().position_id, play.id);
     });
     open.close(cx);
 }
@@ -7804,7 +7496,7 @@ async fn the_keys_keep_working_when_the_focused_control_goes_away(cx: &mut TestA
     let number = "stats-grade-1-blunder-total";
     open.update(cx, |ws, window, cx| ws.focus_handle.focus(window, cx));
     for first in ["e", "1"] {
-        press(cx, "3");
+        press(cx, "2");
         open.settle(cx, |ws| ws.statistics.is_some());
         cx.update_window(open.window, |_, window, cx| {
             window.render_frame(cx);
@@ -7835,7 +7527,7 @@ async fn a_match_starts_at_its_costliest_mistake(cx: &mut TestAppContext) {
     let reopen = |target: Option<(i32, Option<Uuid>)>, cx: &mut TestAppContext| {
         open.update(cx, |ws, window, cx| {
             ws.invalidate_match(open.match_id, cx);
-            ws.active_tab = AnalysisDetailTab::Overview;
+            ws.active_tab = AnalysisDetailTab::Review;
             let (game, position) = target.unzip();
             ws.open_match(open.match_id, game, position.flatten(), None, window, cx);
         });
@@ -7872,11 +7564,11 @@ async fn a_match_starts_at_its_costliest_mistake(cx: &mut TestAppContext) {
     });
     open.close(cx);
 
-    // Without an analysis it opens at the first play, also after a cube decision.
+    // Without an analysis it opens at the first play.
     let open = ImportedMatch::open_file("WC2014.mat", cx);
     open.update(cx, |ws, window, cx| {
         ws.invalidate_match(open.match_id, cx);
-        ws.active_tab = AnalysisDetailTab::Cube;
+        ws.active_tab = AnalysisDetailTab::Statistics;
         ws.open_match(open.match_id, None, None, None, window, cx);
     });
     open.settle(cx, |ws| ws.active_target.is_some());
@@ -7886,7 +7578,6 @@ async fn a_match_starts_at_its_costliest_mistake(cx: &mut TestAppContext) {
             ws.games.first().map(|game| game.game_no)
         );
         assert_eq!(ws.selected_checker_decision(), Some(ws.positions[0].id));
-        assert_eq!(ws.active_tab, AnalysisDetailTab::Overview);
     });
     open.close(cx);
 }
@@ -8014,4 +7705,712 @@ async fn saved_notes_mark_the_row_of_their_decision(cx: &mut TestAppContext) {
         .unwrap();
     }
     open.close(cx);
+}
+
+// ── The answer in **Review** ─────────────────────────────────────────────────
+
+/// The opening 3-1 with three analyzed plays, the first one best.
+fn analyzed_opening(match_id: Uuid) -> (Position, SelectedPositionAnalysis) {
+    let position = sample_position(match_id, 1, 1);
+    let candidate = |rank, notation: &str, equity, chances: [f64; 6]| Candidate {
+        rank,
+        notation: notation.into(),
+        path: None,
+        equity,
+        probabilities: chances.to_vec(),
+        plies: Some(3),
+    };
+    let result = SelectedPositionAnalysis {
+        analysis_id: "job:opening".into(),
+        position_id: position.id,
+        engine: "GNUbg".into(),
+        depth: Some("3-ply".into()),
+        native_checker_equity_kind: Some(
+            neondojo::analysis_catalog::NativeCheckerEquityKind::Cubeful,
+        ),
+        records: vec![],
+        decision: None,
+        analysis: Some(Analysis {
+            engine: "GNUbg".into(),
+            cube_enabled: Some(true),
+            plies: 3,
+            candidates: vec![
+                candidate(1, "8/5 6/5", 0.22, [0.56, 0.16, 0.01, 0.44, 0.11, 0.01]),
+                candidate(2, "13/10 6/5", 0.10, [0.53, 0.14, 0.01, 0.47, 0.15, 0.01]),
+                candidate(3, "24/23 13/10", 0.05, [0.52, 0.14, 0.01, 0.48, 0.12, 0.01]),
+                candidate(4, "24/20", 0.04, [0.52, 0.14, 0.01, 0.48, 0.12, 0.01]),
+            ],
+        }),
+    };
+    (position, result)
+}
+
+#[test]
+fn the_answer_names_the_better_play_its_cost_and_the_reasons() {
+    use super::{answer::Answer, candidates::Prepared};
+    use neondojo_i18n::Locale;
+    let (mut pos, result) = analyzed_opening(Uuid::new_v4());
+    let thresholds = neondojo::configuration::ErrorThresholds::default();
+    let answer = |pos: &Position, result: Option<&_>, locale| {
+        let prepared = Prepared::new(pos, result, 0, locale);
+        Answer::play(locale, pos, &prepared, None, &thresholds)
+    };
+
+    // The best play says so and compares nothing.
+    pos.notation = "6/5 8/5".into();
+    let right = answer(&pos, Some(&result), Locale::En);
+    assert_eq!(right.headline, "8/5 6/5 was the best move");
+    assert_eq!(right.note.as_deref(), Some("Nothing lost."));
+    assert_eq!((&right.cost, &right.numbers), (&None, &None));
+    assert!(right.reasons.is_none() && !right.compares);
+    assert_eq!(right.others, [1, 2]);
+
+    pos.notation = "13/10 6/5".into();
+    let wrong = answer(&pos, Some(&result), Locale::En);
+    assert_eq!(wrong.headline, "8/5 6/5 was better");
+    let cost = wrong.cost.unwrap();
+    assert_eq!(
+        (cost.text.as_str(), cost.loss.as_str(), cost.severity),
+        ("13/10 6/5 cost 0.120", "0.120", thresholds.classify(0.12))
+    );
+    // Losing gammons changes more than winning them.
+    let numbers = wrong.numbers.unwrap();
+    assert_eq!(numbers.columns, ["Played", "Better"]);
+    assert_eq!(
+        numbers.rows,
+        [
+            ("Wins", vec!["53.0%".to_owned(), "56.0%".to_owned()]),
+            (
+                "Loses a gammon",
+                vec!["15.0%".to_owned(), "11.0%".to_owned()]
+            ),
+        ]
+    );
+    let reasons = wrong.reasons.unwrap();
+    assert_eq!(reasons.title, "On the board, 8/5 6/5");
+    assert!((1..=2).contains(&reasons.facts.len()), "{reasons:?}");
+    assert!(
+        reasons
+            .facts
+            .iter()
+            .any(|fact| fact == "It holds the 5 point. The other move does not."),
+        "{reasons:?}"
+    );
+    // Chances only appear in the table.
+    assert!(
+        reasons.facts.iter().all(|fact| !fact.contains('%')),
+        "{reasons:?}"
+    );
+    assert_eq!(wrong.others, [2, 3]);
+
+    let german = answer(&pos, Some(&result), Locale::De);
+    assert_eq!(german.headline, "8/5 6/5 war besser");
+    assert_eq!(german.cost.unwrap().text, "13/10 6/5 kostete 0,120");
+
+    // The list and the panel take the loss and the grade from the same place.
+    let prepared = Prepared::new(&pos, Some(&result), 0, Locale::En);
+    let row = super::MoveAssessmentSnapshot {
+        severity: MoveSeverity::Bad,
+        equity_loss: 0.047,
+        imported: true,
+        engine: "XG".into(),
+        depth: None,
+    };
+    let cost = Answer::play(Locale::En, &pos, &prepared, Some(&row), &thresholds)
+        .cost
+        .unwrap();
+    assert_eq!(
+        (cost.loss.as_str(), cost.severity),
+        ("0.047", MoveSeverity::Bad)
+    );
+    let row = super::MoveAssessmentSnapshot {
+        severity: MoveSeverity::None,
+        equity_loss: 0.0,
+        ..row
+    };
+    let equal = Answer::play(Locale::En, &pos, &prepared, Some(&row), &thresholds);
+    assert_eq!(equal.headline, "13/10 6/5 was as good as 8/5 6/5");
+    assert_eq!(
+        (equal.cost, equal.note.as_deref()),
+        (None, Some("Nothing lost."))
+    );
+
+    // Without an evaluation nothing is claimed, but it can be calculated.
+    let missing = answer(&pos, None, Locale::En);
+    assert_eq!(missing.headline, "Not analyzed");
+    assert!(missing.can_analyze && missing.cost.is_none());
+
+    // A saved position has no play to judge.
+    pos.notation.clear();
+    let saved = answer(&pos, Some(&result), Locale::En);
+    assert_eq!(saved.headline, "8/5 6/5 is the best move");
+    assert_eq!((saved.cost, saved.note), (None, None));
+
+    // Closed out on the bar.
+    pos.board = {
+        let mut closed = [0; 26];
+        closed[25] = 1;
+        closed[19..=24].fill(-2);
+        closed.to_vec()
+    };
+    pos.notation = "Cannot move".into();
+    let forced = answer(&pos, None, Locale::En);
+    assert_eq!(forced.headline, "No legal move");
+    assert!(!forced.can_analyze);
+}
+
+#[test]
+fn the_answer_to_a_cube_decision_names_the_better_action() {
+    use super::answer::Answer;
+    use neondojo_i18n::Locale;
+    let review =
+        |played: &str, best: &str, loss: f64, [wait, take, pass]: [f64; 3]| ReviewDecision {
+            imported_rollout_id: None,
+            id: "native:1".into(),
+            position_uuid: None,
+            move_id: None,
+            review_position: None,
+            next_checker_no: None,
+            game_no: 1,
+            decision: Decision {
+                decision_no: 1,
+                checker_no: None,
+                player: i32::from(matches!(played, "take" | "drop")),
+                kind: "cube".into(),
+                played: played.into(),
+                best: best.into(),
+                played_equity: None,
+                best_equity: None,
+                equity_loss: loss,
+                severity: if loss > 0.0 { "blunder" } else { "none" }.into(),
+                dice: None,
+                evaluation_status: "evaluated".into(),
+                checker_candidates: vec![],
+                cube_evaluation: Some(CubeEvaluation {
+                    jacoby_cash: None,
+                    unit: CubeEquityUnit::Cubeful,
+                    no_double: wait,
+                    double_take: take,
+                    double_pass: pass,
+                    probabilities: Some([0.70, 0.20, 0.01, 0.30, 0.08, 0.01]),
+                }),
+            },
+            source: AssessmentSource::Native,
+            engine: "GNUbg".into(),
+            depth: None,
+            depth_plies: None,
+            job_id: None,
+        };
+    let players = ["Alice".into(), "Bob".into()];
+    let double = [0.60, 0.70, 1.0];
+    let cash = [0.80, 1.20, 1.0];
+    let early = [0.50, 0.30, 1.0];
+    let gammonish = [1.10, 1.40, 1.0];
+    for (played, best, loss, values, headline, cost, last_fact) in [
+        (
+            "double",
+            "double",
+            0.0,
+            double,
+            "Doubling was right",
+            None,
+            "Bob should take.",
+        ),
+        (
+            "double",
+            "double",
+            0.0,
+            cash,
+            "Doubling was right",
+            None,
+            "Bob should pass.",
+        ),
+        (
+            "double",
+            "no double",
+            0.2,
+            early,
+            "Waiting was better",
+            Some("Doubling cost 0.200"),
+            "Bob would have a take.",
+        ),
+        (
+            "double",
+            "no double",
+            0.1,
+            gammonish,
+            "Playing on was better",
+            Some("Doubling cost 0.100"),
+            "The gammons are worth more than the pass.",
+        ),
+        (
+            "no double",
+            "double",
+            0.1,
+            double,
+            "Doubling was better",
+            Some("Rolling without doubling cost 0.100"),
+            "Bob should take.",
+        ),
+        (
+            "no double",
+            "no double",
+            0.0,
+            early,
+            "Not doubling was right",
+            None,
+            "Bob would have a take.",
+        ),
+        (
+            "no double",
+            "no double",
+            0.0,
+            gammonish,
+            "Playing on was right",
+            None,
+            "The gammons are worth more than the pass.",
+        ),
+    ] {
+        let answer = Answer::cube(
+            Locale::En,
+            &review(played, best, loss, values),
+            None,
+            &players,
+        );
+        assert_eq!(answer.headline, headline);
+        assert_eq!(answer.cost.as_ref().map(|cost| cost.text.as_str()), cost);
+        assert_eq!(answer.note.is_some(), cost.is_none(), "{headline}");
+        let facts = answer.reasons.unwrap().facts;
+        assert_eq!(facts.len(), 2, "{facts:?}");
+        assert_eq!(facts[1], last_fact, "{headline}");
+        let rows = answer.numbers.unwrap().rows;
+        assert_eq!(rows[1], ("Wins a gammon", vec!["20.0%".to_owned()]));
+    }
+    // Take and pass are judged from the side that answers the double.
+    for (played, best, loss, headline, cost) in [
+        ("take", "take", 0.0, "Taking was right", None),
+        (
+            "take",
+            "drop",
+            0.2,
+            "Passing was better",
+            Some("Taking cost 0.200"),
+        ),
+        ("drop", "drop", 0.0, "Passing was right", None),
+        (
+            "drop",
+            "take",
+            0.3,
+            "Taking was better",
+            Some("Passing cost 0.300"),
+        ),
+    ] {
+        let values = [0.0, if best == "take" { -0.70 } else { -1.20 }, -1.0];
+        let answer = Answer::cube(
+            Locale::En,
+            &review(played, best, loss, values),
+            None,
+            &players,
+        );
+        assert_eq!(answer.headline, headline);
+        assert_eq!(answer.cost.map(|cost| cost.text).as_deref(), cost);
+        let reasons = answer.reasons.unwrap().facts;
+        assert_eq!(
+            reasons[1],
+            if best == "take" {
+                "The position is worth playing on."
+            } else {
+                "The position is worse than passing."
+            }
+        );
+        assert_eq!(answer.numbers.unwrap().rows[1].0, "Loses a gammon");
+    }
+    let german = Answer::cube(
+        Locale::De,
+        &review("no double", "double", 0.1, double),
+        None,
+        &players,
+    );
+    assert_eq!(german.headline, "Doppeln war besser");
+    assert_eq!(
+        german.cost.unwrap().text,
+        "Ohne Doppel zu würfeln kostete 0,100"
+    );
+}
+
+#[test]
+fn a_play_is_written_from_the_highest_point_down() {
+    use super::candidate_data::in_order;
+    use neondojo_i18n::Locale;
+    for (written, expected) in [
+        ("6/4* 6/5", "6/5 6/4*"),
+        ("13/9 24/21", "24/21 13/9"),
+        ("6/3(2) bar/22*/16", "bar/22*/16 6/3(2)"),
+        ("2/off 6/5", "6/5 2/off"),
+        ("6/4 16/14 6/4 16/14", "16/14(2) 6/4(2)"),
+        ("8/2* 8/2 7/1", "8/2*(2) 7/1"),
+        ("6/4(2) 6/4 13/11", "13/11 6/4(3)"),
+        ("", ""),
+        ("Cannot move", "Cannot move"),
+    ] {
+        assert_eq!(in_order(written), expected);
+    }
+    // XG leaves out the star of a hit.
+    let (mut pos, _) = analyzed_opening(Uuid::new_v4());
+    pos.dice = vec![6, 1];
+    pos.board[7] = -1;
+    pos.board[5] = -1;
+    let name = |play| super::candidate_data::candidate_notation(Locale::En, &pos, play);
+    assert_eq!(name("6/5 13/7"), "13/7* 6/5*");
+    assert_eq!(name("8/7 13/7"), "13/7* 8/7");
+    // Two steps of one checker are one move, in any order.
+    assert_eq!(
+        super::candidate_data::play_label(Locale::En, "6/2 8/6"),
+        "8/2"
+    );
+}
+
+/// The board, the row in the list and the answer belong to one decision, for every play
+/// and every cube decision of a match.
+#[gpui_kit::test]
+async fn every_decision_shows_the_same_on_the_board_in_the_list_and_in_the_answer(
+    cx: &mut TestAppContext,
+) {
+    use super::candidate_data::play_label;
+    use neondojo_i18n::{Locale, format_decimal};
+    let open = ImportedMatch::open(cx);
+    let games = open.workspace.read_with(cx, |ws, _| {
+        ws.games.iter().map(|game| game.game_no).collect::<Vec<_>>()
+    });
+    let mistakes: HashMap<String, (f64, MoveSeverity, String)> =
+        open.workspace.read_with(cx, |ws, _| {
+            ws.mistakes
+                .rows
+                .iter()
+                .map(|row| {
+                    let key = match row
+                        .review
+                        .position_uuid
+                        .filter(|_| row.review.decision.kind == "checker")
+                    {
+                        Some(play) => play.to_string(),
+                        None => row.review.id.clone(),
+                    };
+                    let decision = &row.review.decision;
+                    let name = play_label(Locale::En, &decision.played);
+                    (key, (decision.equity_loss, row.severity, name))
+                })
+                .collect()
+        });
+    let (mut plays, mut cubes, mut found) = (0, 0, 0);
+    for game in games {
+        open.update(cx, |ws, window, cx| ws.select_game(game, None, window, cx));
+        open.settle(cx, |ws| ws.current_game_no == Some(game));
+        let targets = open.workspace.read_with(cx, |ws, _| {
+            let plays = ws.positions.iter().map(|pos| ActiveBoardTarget::Checker {
+                position_id: pos.id,
+            });
+            let cubes = ws.cube_decisions.iter().map(|row| ActiveBoardTarget::Cube {
+                review_id: row.id.clone(),
+                decision_no: row.decision.decision_no,
+                return_position_id: None,
+            });
+            plays.chain(cubes).collect::<Vec<_>>()
+        });
+        for target in targets {
+            open.update(cx, |ws, window, cx| {
+                ws.select_history_target(target.clone(), window, cx)
+            });
+            open.settle(cx, |ws| {
+                ws.active_cube_decision().is_some() || ws.position_result.is_some()
+            });
+            open.workspace.read_with(cx, |ws, cx| {
+                let answer = ws.answer(cx).expect("an answer");
+                let (key, board, played, evaluated) = match ws.active_cube_decision() {
+                    Some(row) => {
+                        cubes += 1;
+                        let position = row.review_position.as_ref().unwrap();
+                        let evaluated = !super::state::review_unavailable(row);
+                        let played = row.decision.played.clone();
+                        (row.id.clone(), &position.board, played, evaluated)
+                    }
+                    None => {
+                        plays += 1;
+                        let pos = ws.active_position().unwrap();
+                        let result = ws.active_position_result().expect("its own candidates");
+                        assert_eq!(result.position_id, pos.id);
+                        (pos.id.to_string(), &pos.board, pos.notation.clone(), true)
+                    }
+                };
+                let context = format!("game {game}, {played}: {answer:?}");
+                assert_eq!(
+                    ws.board_view.read(cx).position().board.as_slice(),
+                    board.as_slice(),
+                    "{context}"
+                );
+                // The list of all moves selects the same decision; only a skipped double
+                // has no row.
+                let selected = ws
+                    .interleaved_rows()
+                    .iter()
+                    .filter(|row| row.is_selected(ws.active_target.as_ref()))
+                    .count();
+                assert_eq!(selected, usize::from(played != "no double"), "{context}");
+                match mistakes.get(&key) {
+                    Some((loss, severity, name)) => {
+                        found += 1;
+                        let cost = answer.cost.as_ref().expect(&context);
+                        if ws.active_cube_decision().is_none() {
+                            // The same play is written the same way everywhere.
+                            assert!(cost.text.starts_with(name), "{name}: {context}");
+                            assert_eq!(ws.shown_move_name(cx).as_ref(), Some(name));
+                        }
+                        assert_eq!(cost.loss, format_decimal(Locale::En, *loss, 3, 3));
+                        assert_eq!(cost.severity, *severity, "{context}");
+                        assert!(answer.headline.ends_with(" was better"), "{context}");
+                    }
+                    None if evaluated => {
+                        assert!(
+                            answer.cost.as_ref().is_none_or(|cost| !matches!(
+                                cost.severity,
+                                MoveSeverity::Bad | MoveSeverity::Blunder | MoveSeverity::VeryBad
+                            )),
+                            "{context}"
+                        );
+                    }
+                    None => assert_eq!(answer.headline, "Not evaluated"),
+                }
+            });
+        }
+    }
+    assert_eq!(found, mistakes.len(), "of {plays} plays and {cubes} cubes");
+    assert!(plays > 300 && cubes > 100, "{plays} plays, {cubes} cubes");
+    open.close(cx);
+}
+
+/// Acts on the window as drawn, and lets the next frame settle.
+fn act(
+    window: gpui_kit::AnyWindowHandle,
+    cx: &mut TestAppContext,
+    act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        act(window, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+}
+
+/// The opening 3-1 played as 13/10 6/5, which cost 0.120.
+fn open_analyzed_mistake(
+    cx: &mut TestAppContext,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<AnalysisWorkspace>,
+    Uuid,
+) {
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(
+        window,
+        gpui_kit::size(gpui_kit::px(1440.), gpui_kit::px(900.)),
+    );
+    let play = cx
+        .update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                let (mut pos, mut result) = analyzed_opening(ws.match_id.unwrap());
+                pos.notation = "13/10 6/5".into();
+                pos.id = ws.positions[0].id;
+                result.position_id = pos.id;
+                let play = pos.id;
+                *ws.positions = vec![pos];
+                ws.position_result = Some(result);
+                ws.focus_handle.focus(window, cx);
+                cx.notify();
+                play
+            })
+        })
+        .unwrap();
+    (window, workspace, play)
+}
+
+/// Every view of **Review** opens from the answer, and one key leads back.
+#[gpui_kit::test]
+fn the_answer_opens_every_view_and_escape_leads_back(cx: &mut TestAppContext) {
+    let (window, workspace, _) = open_analyzed_mistake(cx);
+    act(window, cx, |window, _| {
+        assert_eq!(
+            window.find("answer-headline").label(),
+            Some("8/5 6/5 was better")
+        );
+        let cost = window.find("answer-cost");
+        assert!(
+            cost.label().unwrap().starts_with("13/10 6/5 cost 0.120 · "),
+            "{:?}",
+            cost.label()
+        );
+        for id in ["answer-numbers", "answer-reasons", "answer-other-moves"] {
+            assert!(window.find(id).visible(), "{id}");
+        }
+        // The rest waits behind its link.
+        for id in [
+            "analysis-candidate-table",
+            "candidates-unit-toggle",
+            "recalculate-position-btn",
+            "analysis-game-plan-panel",
+            "analysis-position-ids",
+        ] {
+            assert!(window.try_find(id).is_none(), "{id}");
+        }
+    });
+
+    // Another move goes on the board and comes off again.
+    let route = |cx: &TestAppContext| {
+        workspace.read_with(cx, |ws, _| {
+            let shown = ws.preview.candidate.as_ref();
+            shown.map(|shown| shown.route.clone())
+        })
+    };
+    let other = ("answer-other-move", 2usize);
+    act(window, cx, |window, cx| window.click(other, cx));
+    assert_eq!(route(cx).as_deref(), Some("24/23 13/10"));
+    act(window, cx, |window, cx| {
+        assert_eq!(window.find(other).selected(), Some(true));
+        window.click(other, cx);
+    });
+    assert_eq!(route(cx), None);
+    act(window, cx, |window, cx| window.press("alt-b", cx));
+    assert_eq!(route(cx).as_deref(), Some("8/5 6/5"));
+    act(window, cx, |window, cx| window.click("pin-played", cx));
+
+    act(window, cx, |window, _| {
+        assert_eq!(
+            window.find("answer-all-moves").label(),
+            Some("Best 4 of 16 moves")
+        );
+    });
+    for (link, view) in [
+        ("answer-all-moves", "analysis-candidate-table"),
+        ("answer-engine-data", "recalculate-position-btn"),
+    ] {
+        for back in ["escape", "answer-back"] {
+            act(window, cx, |window, cx| window.click(link, cx));
+            act(window, cx, |window, cx| {
+                assert!(window.find(view).visible(), "{view}");
+                assert!(window.try_find("analysis-reasons").is_none(), "{link}");
+                assert!(window.find("answer-headline").visible(), "{link}");
+                if back == "escape" {
+                    window.press(back, cx);
+                } else {
+                    window.click(back, cx);
+                }
+            });
+            act(window, cx, |window, _| {
+                assert!(window.find("analysis-reasons").visible(), "{link}, {back}");
+            });
+        }
+    }
+
+    act(window, cx, |window, cx| {
+        window.click("answer-engine-data", cx)
+    });
+    act(window, cx, |window, _| {
+        for id in ["analysis-game-plan-panel", "analysis-position-ids"] {
+            assert!(window.try_find(id).is_some(), "{id}");
+        }
+    });
+    for view in EngineView::ALL {
+        act(window, cx, |window, cx| {
+            window.click(format!("engine-view-{}", view.id()), cx)
+        });
+        workspace.read_with(cx, |ws, _| {
+            assert_eq!(ws.review_view, ReviewView::Engine(view));
+        });
+    }
+
+    // Another decision starts with its answer.
+    act(window, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let next = sample_position(ws.match_id.unwrap(), 1, 2);
+            let id = next.id;
+            ws.positions.push(next);
+            ws.select_checker_position(id, window, cx);
+            assert_eq!(ws.review_view, ReviewView::Reasons);
+        });
+    });
+}
+
+/// A test hides the answer wherever it is written, and any way out of it shows it again.
+#[gpui_kit::test]
+fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
+    let (window, workspace, play) = open_analyzed_mistake(cx);
+    let row = format!("move-row-{play}");
+    let row_names_the_play = |window: &mut gpui_kit::Window| {
+        let row = window.find(row.clone());
+        row.label().unwrap().contains("13/10 6/5")
+    };
+    act(window, cx, |window, _| assert!(row_names_the_play(window)));
+
+    for way in ["escape", "exit", "reveal", "choice", "tab"] {
+        act(window, cx, |window, cx| window.click("analysis-test", cx));
+        act(window, cx, |window, cx| {
+            assert!(window.find("analysis-blind").visible(), "{way}");
+            for id in [
+                "answer-headline",
+                "answer-cost",
+                "analysis-preview-controls",
+                "candidate-add-card",
+                "analysis-test",
+            ] {
+                assert!(window.try_find(id).is_none(), "{way}: {id}");
+            }
+            assert!(!row_names_the_play(window), "{way}");
+            // The keys that show a move on the board must not tell it either.
+            for key in ["v", "]", "alt-b", "alt-down"] {
+                window.press(key, cx);
+            }
+            let ws = workspace.read(cx);
+            assert!(ws.session.testing, "{way}");
+            assert_eq!(ws.preview.mode, BoardViewMode::Before, "{way}");
+            assert!(ws.preview.candidate.is_none(), "{way}");
+        });
+        act(window, cx, |window, cx| match way {
+            "escape" => {
+                window.press("escape", cx);
+            }
+            "exit" => window.click("analysis-test-exit", cx),
+            "reveal" => window.click("analysis-reveal", cx),
+            "choice" => window.click("attempt-0", cx),
+            _ => {
+                window.click("analysis-tab-notes", cx);
+                window.render_frame(cx);
+                window.click("analysis-tab-review", cx);
+            }
+        });
+        act(window, cx, |window, cx| {
+            assert!(!workspace.read(cx).session.testing, "{way}");
+            assert!(window.find("answer-headline").visible(), "{way}");
+            assert!(row_names_the_play(window), "{way}");
+            assert_eq!(
+                window.try_find("analysis-own-choice").is_some(),
+                way == "choice"
+            );
+        });
+    }
+
+    // Another decision ends it as well.
+    act(window, cx, |window, cx| window.click("analysis-test", cx));
+    act(window, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let next = sample_position(ws.match_id.unwrap(), 1, 2);
+            let id = next.id;
+            ws.positions.push(next);
+            ws.select_checker_position(id, window, cx);
+            assert!(!ws.session.testing);
+        });
+    });
 }

@@ -377,6 +377,59 @@ pub fn route_label(locale: Locale, route: &str) -> String {
     }
 }
 
+/// The checkers of a play from the highest point down, with equal ones counted. Match
+/// files and engines order and count them differently.
+pub fn in_order(play: &str) -> String {
+    let mut checkers: Vec<(String, usize)> = Vec::new();
+    for checker in play.split_whitespace() {
+        if !checker.contains('/') {
+            return play.to_owned();
+        }
+        let (path, copies) = checker
+            .strip_suffix(')')
+            .and_then(|checker| checker.split_once('('))
+            .and_then(|(path, copies)| Some((path, copies.parse().ok()?)))
+            .unwrap_or((checker, 1));
+        let route = |path: &str| path.replace('*', "");
+        match checkers.iter_mut().find(|(p, _)| route(p) == route(path)) {
+            Some((known, count)) => {
+                // Only the first of two checkers hits.
+                if path.contains('*') {
+                    *known = path.to_owned();
+                }
+                *count += copies;
+            }
+            None => checkers.push((path.to_owned(), copies)),
+        }
+    }
+    checkers.sort_by_cached_key(|(path, _)| std::cmp::Reverse(points(path)));
+    let checkers = checkers.into_iter().map(|(path, count)| match count {
+        1 => path,
+        count => format!("{path}({count})"),
+    });
+    checkers.collect::<Vec<_>>().join(" ")
+}
+
+/// The points that the checkers of a play touch, for sorting. The bar is 25 and off is 0.
+pub fn points(play: &str) -> Vec<u8> {
+    let paths = play.split_whitespace().map(|checker| {
+        let (path, _) = checker.split_once('(').unwrap_or((checker, ""));
+        path
+    });
+    paths
+        .flat_map(|path| path.split('/'))
+        .map(|point| match point.trim_end_matches('*') {
+            "bar" => 25,
+            point => point.parse().unwrap_or(0),
+        })
+        .collect()
+}
+
+/// A play or cube action as the lists write it, without its position.
+pub fn play_label(locale: Locale, notation: &str) -> String {
+    in_order(&localize_decision(locale, &in_order(notation)))
+}
+
 /// Format the label with the original position so intermediate hits survive compaction.
 pub fn candidate_notation(locale: Locale, pos: &Position, notation: &str) -> String {
     let board = <[i32; 26]>::try_from(pos.board.as_slice())
@@ -393,7 +446,45 @@ pub fn candidate_notation(locale: Locale, pos: &Position, notation: &str) -> Str
             dice: [u8::try_from(*first).ok()?, u8::try_from(*second).ok()?],
         })
     };
-    localize_decision_in_position(locale, notation, context())
+    let play = localize_decision_in_position(locale, &in_order(notation), context());
+    with_hits(pos, &in_order(&play))
+}
+
+/// Marks the hits that a source leaves out, so that a play reads the same everywhere.
+fn with_hits(pos: &Position, play: &str) -> String {
+    let blot = |point: &str| {
+        let point: usize = point
+            .parse()
+            .ok()
+            .filter(|point| (1..=24).contains(point))?;
+        let (index, blot) = if pos.player == 0 {
+            (point, -1)
+        } else {
+            (25 - point, 1)
+        };
+        (pos.board.get(index) == Some(&blot)).then_some(point)
+    };
+    if !play.contains('/') {
+        return play.to_owned();
+    }
+    let mut hit = Vec::new();
+    let checkers = play.split_whitespace().map(|checker| {
+        let (path, copies) = checker
+            .find('(')
+            .map_or((checker, ""), |at| checker.split_at(at));
+        let points = path.split('/').enumerate().map(|(i, point)| {
+            let marked = point.trim_end_matches('*');
+            match blot(marked).filter(|blot| i > 0 && !hit.contains(blot)) {
+                Some(blot) => {
+                    hit.push(blot);
+                    format!("{marked}*")
+                }
+                None => marked.to_owned(),
+            }
+        });
+        points.collect::<Vec<_>>().join("/") + copies
+    });
+    checkers.collect::<Vec<_>>().join(" ")
 }
 
 pub fn board_key(pos: &Position, notation: &str) -> String {

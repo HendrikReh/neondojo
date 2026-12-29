@@ -118,44 +118,25 @@ pub(super) fn board_callbacks(
             ws.mark_copied_feedback(cx);
         }),
         on_return_to_checker: wire.click(|ws, w, cx| {
-            if ws.active_checker_position_id().is_some() {
-                ws.select_detail_tab(AnalysisDetailTab::Overview, w, cx);
+            if let Some(play) = ws.active_checker_position_id() {
+                ws.select_checker_position(play, w, cx);
             }
         }),
         on_open_move_notes: wire.click(|ws, w, cx| ws.open_move_notes(w, cx)),
     }
 }
 
-/// The checker play inspector.
+/// The views of a checker play below its answer.
 pub(super) fn checker_callbacks(workspace: &Entity<AnalysisWorkspace>) -> CheckerCallbacks {
     let wire = Wire(workspace);
     CheckerCallbacks {
-        on_select_subtab: wire.call(|ws, st, window, cx| {
-            ws.checker_subtab = st;
-            match st {
-                CheckerSubTab::Compare => ws.load_visible_comparison(window, cx),
-                CheckerSubTab::Dice => ws.handle_dice_tab_selected(cx),
-                CheckerSubTab::Observed => {
-                    if let Some(mid) = ws.match_id {
-                        ws.load_observed_rolls(mid, cx);
-                    }
-                }
-                _ => {}
-            }
-            cx.notify();
-        }),
+        on_select_engine_view: wire
+            .call(|ws, view, window, cx| ws.show_review(ReviewView::Engine(view), window, cx)),
         on_preview_candidate: wire.call(|ws, notation, _, cx| {
             ws.preview_candidate(CandidatePreview::move_only(notation), cx)
         }),
         on_compare_preview: wire.call(|ws, preview, _, cx| ws.preview_candidate(preview, cx)),
-        on_recalculate_position: wire.click(|ws, w, cx| {
-            if let Some(pid) = ws.active_checker_position_id() {
-                let eng = ws.calculation_engine(cx);
-                ws.job_controller.update(cx, |jc, cx| {
-                    jc.open_recalculate_dialog(pid, PositionJobKind::Analysis, eng, w, cx);
-                });
-            }
-        }),
+        on_recalculate_position: wire.click(|ws, w, cx| ws.open_recalculation(w, cx)),
         on_toggle_opening_book: wire.click(|ws, _, cx| {
             ws.opening_book_expanded = !ws.opening_book_expanded;
             cx.notify();
@@ -257,18 +238,11 @@ pub(super) fn checker_callbacks(workspace: &Entity<AnalysisWorkspace>) -> Checke
     }
 }
 
-/// The cube inspector.
+/// The engine data of a cube decision.
 pub(super) fn cube_callbacks(workspace: &Entity<AnalysisWorkspace>) -> CubeCallbacks {
     let wire = Wire(workspace);
     CubeCallbacks {
-        on_select_decision: wire
-            .call2(|ws, rid, dno, w, cx| ws.select_cube_decision(rid, dno, None, w, cx)),
         on_calculate_chances: wire.call(|ws, rid, _, cx| ws.calculate_cube_chances(rid, cx)),
-        on_load_more: wire.click(|ws, w, cx| {
-            if let Some(mid) = ws.match_id {
-                ws.load_more_cube_decisions(mid, w, cx);
-            }
-        }),
         on_select_equity_display: wire.call(|ws, mode, _, cx| {
             ws.equity_display_mode = Some(mode);
             cx.notify();
@@ -281,7 +255,7 @@ pub(super) fn stats_callbacks(workspace: &Entity<AnalysisWorkspace>) -> StatsCal
     let wire = Wire(workspace);
     StatsCallbacks {
         on_open_game: wire.call(|ws, gno, w, cx| {
-            ws.active_tab = AnalysisDetailTab::Overview;
+            ws.active_tab = AnalysisDetailTab::Review;
             ws.select_game(gno, None, w, cx);
         }),
         on_narrow: wire.call2(|ws, player, narrowing, _, cx| {
@@ -361,7 +335,7 @@ pub(super) fn cards_callbacks(workspace: &Entity<AnalysisWorkspace>) -> CardsCal
                 return;
             };
             if mistake_kind == neondojo::recurring_mistakes::MistakeKind::Checker {
-                ws.active_tab = AnalysisDetailTab::Overview;
+                ws.active_tab = AnalysisDetailTab::Review;
                 ws.open_match(
                     match_id,
                     Some(reference.game_no),

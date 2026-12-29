@@ -8,14 +8,14 @@ use neondojo::{
     position_rollouts::RolloutSummary,
 };
 
-/// Who asked for a decision, which determines the tab that shows it.
+/// Who asked for a decision, which determines whether **Review** opens with it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Origin {
     /// A game from the picker, a link or the restored selection.
     Open,
     /// The first decision of a match that was opened without one.
     Start,
-    /// The list of mistakes. The tab follows the decision, except notes and cards.
+    /// The list of mistakes. From Statistics it leads to **Review**.
     Mistake,
     /// The decision on screen, with evaluations that changed.
     Reload,
@@ -34,11 +34,11 @@ struct LoadedGame {
     positions: Vec<Position>,
     decisions: GameDecisions,
     assessments: Option<GameMoveAssessments>,
+    cubes: Vec<ReviewDecision>,
 }
 
 struct LoadedDecision {
     game: Option<LoadedGame>,
-    cube: Option<ReviewDecision>,
     details: Option<LoadedDetails>,
 }
 
@@ -76,6 +76,7 @@ async fn read_game(
     match_id: Uuid,
     game_no: i32,
     analysis_id: Option<String>,
+    needs_cubes: bool,
 ) -> Result<LoadedGame, DomainError> {
     let positions = async {
         let mut positions = Vec::new();
@@ -98,32 +99,40 @@ async fn read_game(
             }
         }
     };
-    let (positions, decisions, assessments) = tokio::join!(
+    let (positions, decisions, assessments, cubes) = tokio::join!(
         positions,
         facade.get_move_catalog(match_id, game_no),
         facade.get_move_assessments(
             match_id,
             MoveAssessmentQuery {
                 game_no,
-                analysis_id,
+                analysis_id: analysis_id.clone(),
             },
         ),
+        read_cubes(facade, match_id, game_no, analysis_id),
     );
+    // Without evaluations the game is still worth showing, but not a cube decision that
+    // was asked for.
+    let cubes = match cubes {
+        Err(error) if needs_cubes => return Err(error),
+        cubes => cubes.unwrap_or_default(),
+    };
     Ok(LoadedGame {
         positions: positions?,
         decisions: decisions?,
         assessments: assessments.ok(),
+        cubes,
     })
 }
 
-/// Finds one cube decision of a game, whatever the list on the Cube tab is limited to.
-pub(super) async fn find_cube(
+/// Every cube decision of a game, whether it was right or wrong.
+async fn read_cubes(
     facade: &BackendFacade,
     match_id: Uuid,
-    game_no: Option<i32>,
+    game_no: i32,
     analysis_id: Option<String>,
-    wanted: impl Fn(&ReviewDecision) -> bool,
-) -> Result<Option<ReviewDecision>, DomainError> {
+) -> Result<Vec<ReviewDecision>, DomainError> {
+    let mut cubes = Vec::new();
     let mut after = None;
     loop {
         let page = facade
@@ -131,7 +140,7 @@ pub(super) async fn find_cube(
                 match_id,
                 ReviewQuery {
                     analysis_id: analysis_id.clone(),
-                    game_no,
+                    game_no: Some(game_no),
                     player: None,
                     kind: Some("cube".to_string()),
                     severity: None,
@@ -142,12 +151,10 @@ pub(super) async fn find_cube(
                 },
             )
             .await?;
-        if let Some(row) = page.items.into_iter().find(&wanted) {
-            return Ok(Some(row));
-        }
+        cubes.extend(page.items);
         after = page.next_cursor;
         if after.is_none() {
-            return Ok(None);
+            return Ok(cubes);
         }
     }
 }
@@ -211,6 +218,7 @@ impl AnalysisWorkspace {
 
     /// Reads the decision on screen again after its evaluations changed.
     pub(super) fn reload_decision(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.game_outdated = true;
         // A decision that is being read replaces the one on screen anyway.
         if self.loading_game || (self.current_game_id.is_none() && self.game_navigation.is_some()) {
             return self.read_navigation(window, cx);
@@ -252,21 +260,16 @@ impl AnalysisWorkspace {
 
     /// Empties everything that belongs to one game before another one is shown.
     fn clear_game(&mut self, game_no: i32) {
-        // A Cube list limited to one game follows to the game that is opened.
-        if self.current_game_no != Some(game_no) && self.cube_filter.game_no.is_some() {
-            self.cube_filter.game_no = Some(game_no);
-        }
         self.current_game_no = Some(game_no);
         self.game_epoch = self.game_epoch.wrapping_add(1);
         self.position_epoch = self.position_epoch.wrapping_add(1);
         self.position_load_task = None;
-        self.assessment_load_task = None;
         self.comparison = Default::default();
         self.current_game_id = None;
         self.positions.clear();
         self.source_moves.clear();
         self.assessments.clear();
-        self.history_cube_review.clear();
+        self.cube_decisions.clear();
         self.active_target = None;
         self.position_error = None;
         self.position_result = None;
@@ -312,20 +315,23 @@ impl AnalysisWorkspace {
         self.loading_game = true;
         self.game_error = None;
         let GameNavigation {
-            game_no,
-            target,
-            origin,
+            game_no, target, ..
         } = navigation;
         let other_game = self.current_game_no != Some(game_no) || self.current_game_id.is_none();
-        let shown = (!other_game && origin != Origin::Reload)
-            .then(|| (self.positions.to_vec(), self.source_moves.to_vec()));
-        // The list of mistakes already holds the evaluation. A reload replaces it.
-        let known_cube = match target {
-            Some(AnalysisTarget::ReviewDecision(no)) if origin != Origin::Reload => {
-                self.known_cube(game_no, no)
-            }
+        let wanted_cube = match target {
+            Some(AnalysisTarget::ReviewDecision(no)) => Some(no),
             _ => None,
         };
+        let on_screen = !other_game
+            && !self.game_outdated
+            && wanted_cube.is_none_or(|no| self.cube_numbered(no).is_some());
+        let shown = on_screen.then(|| {
+            (
+                self.positions.to_vec(),
+                self.source_moves.to_vec(),
+                self.cube_decisions.to_vec(),
+            )
+        });
         // The first read of a match does not know yet which analysis it displays.
         let details = self
             .catalog_initialized
@@ -335,24 +341,19 @@ impl AnalysisWorkspace {
         let read = TokioBridge::read(cx, move || async move {
             let game = match &shown {
                 Some(_) => None,
-                None => Some(read_game(&facade, match_id, game_no, analysis_id.clone()).await?),
+                None => {
+                    let cubes = wanted_cube.is_some();
+                    Some(read_game(&facade, match_id, game_no, analysis_id, cubes).await?)
+                }
             };
-            let (positions, moves) = match (&game, &shown) {
-                (Some(game), _) => (&game.positions, &game.decisions.items),
-                (None, Some((positions, moves))) => (positions, moves),
+            let (positions, moves, cubes) = match (&game, &shown) {
+                (Some(game), _) => (&game.positions, &game.decisions.items, &game.cubes),
+                (None, Some((positions, moves, cubes))) => (positions, moves, cubes),
                 (None, None) => unreachable!("either the game was read or it is on screen"),
             };
-            let cube = match target {
-                Some(AnalysisTarget::ReviewDecision(_)) if known_cube.is_some() => known_cube,
-                Some(AnalysisTarget::ReviewDecision(no)) => {
-                    find_cube(&facade, match_id, Some(game_no), analysis_id, |row| {
-                        row.decision.decision_no == no
-                    })
-                    .await?
-                }
-                _ => None,
-            };
-            let play = match (target, &cube) {
+            let cube =
+                wanted_cube.and_then(|no| cubes.iter().find(|row| row.decision.decision_no == no));
+            let play = match (target, cube) {
                 (Some(AnalysisTarget::ReviewDecision(_)), Some(cube)) => {
                     cube.move_id.and_then(|id| linked_play(moves, id))
                 }
@@ -385,11 +386,7 @@ impl AnalysisWorkspace {
                 }
                 _ => None,
             };
-            Ok::<_, DomainError>(LoadedDecision {
-                game,
-                cube,
-                details,
-            })
+            Ok::<_, DomainError>(LoadedDecision { game, details })
         });
         self.game_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
@@ -418,19 +415,11 @@ impl AnalysisWorkspace {
         }));
     }
 
-    /// The evaluation of a cube decision that a loaded list already holds.
-    fn known_cube(&self, game_no: i32, decision_no: i32) -> Option<ReviewDecision> {
-        self.mistakes
-            .rows
+    /// The cube decision of the game on screen with this number.
+    fn cube_numbered(&self, decision_no: i32) -> Option<&ReviewDecision> {
+        self.cube_decisions
             .iter()
-            .map(|row| &row.review)
-            .chain(self.cube_decisions.iter())
-            .find(|row| {
-                row.decision.kind == "cube"
-                    && row.game_no == game_no
-                    && row.decision.decision_no == decision_no
-            })
-            .cloned()
+            .find(|row| row.decision.decision_no == decision_no)
     }
 
     /// Replaces the decision on screen in one go.
@@ -449,6 +438,8 @@ impl AnalysisWorkspace {
         } = navigation;
         let next = self.queued_navigation.take();
         self.cancel_navigation();
+        // An analysis without this cube decision still has the move it belongs to.
+        let cube_move = self.active_cube_decision().and_then(|row| row.move_id);
 
         let reread = loaded.game.is_some();
         if let Some(game) = loaded.game {
@@ -458,41 +449,45 @@ impl AnalysisWorkspace {
                 self.clear_game(game_no);
             } else {
                 self.game_epoch = self.game_epoch.wrapping_add(1);
-                self.assessment_load_task = None;
-                self.history_cube_review.clear();
             }
+            self.game_outdated = false;
             *self.positions = game.positions;
             self.current_game_id = Some(game.decisions.game_id);
             *self.source_moves = game.decisions.items;
+            *self.cube_decisions = game.cubes;
             self.show_assessments(game.assessments);
-            if other_game && self.checker_subtab == CheckerSubTab::Observed {
-                self.load_observed_rolls(match_id, cx);
-            }
         }
 
+        if origin == Origin::Mistake && self.active_tab == AnalysisDetailTab::Statistics {
+            self.active_tab = AnalysisDetailTab::Review;
+        }
         self.ready_details = loaded.details;
-        match (target, loaded.cube) {
-            (Some(AnalysisTarget::ReviewDecision(_)), Some(cube)) => {
-                self.show_cube(match_id, origin, cube, window, cx);
+        match target {
+            Some(AnalysisTarget::ReviewDecision(no)) => {
+                if let Some((id, play)) = self.cube_numbered(no).map(|row| {
+                    let play = row
+                        .move_id
+                        .and_then(|id| linked_play(&self.source_moves, id));
+                    (row.id.clone(), play)
+                }) {
+                    if origin == Origin::Open {
+                        self.active_tab = AnalysisDetailTab::Review;
+                    }
+                    self.select_cube_decision(id, no, play, window, cx);
+                } else if origin == Origin::Reload
+                    && let Some(id) = cube_move
+                {
+                    self.select_recorded_move(id, false, window, cx);
+                } else {
+                    self.show_missing_cube(window, cx);
+                }
             }
-            (Some(AnalysisTarget::ReviewDecision(_)), None) => {
-                self.show_missing_cube(origin, window, cx);
-            }
-            (Some(AnalysisTarget::RecordedMove { .. }), _) if origin == Origin::Reload => {
-                self.refresh_recorded_review(false, window, cx);
-                self.sync_board(cx);
-            }
-            (Some(AnalysisTarget::RecordedMove { id, show_note }), _) => {
+            Some(AnalysisTarget::RecordedMove { id, show_note }) => {
                 self.select_recorded_move(id, show_note, window, cx);
             }
-            (Some(AnalysisTarget::Checker(id)), _)
+            Some(AnalysisTarget::Checker(id))
                 if self.positions.iter().any(|position| position.id == id) =>
             {
-                if self.active_tab == AnalysisDetailTab::Cube && origin != Origin::Reload
-                    || self.active_tab == AnalysisDetailTab::Statistics && origin == Origin::Mistake
-                {
-                    self.enter_tab(AnalysisDetailTab::Overview);
-                }
                 self.select_checker_position(id, window, cx);
             }
             _ => self.show_first_decision(window, cx),
@@ -506,13 +501,6 @@ impl AnalysisWorkspace {
         }
         self.ready_details = None;
 
-        // A cube decision opened by its number loads the list itself.
-        if reread
-            && self.cube_filter.game_no.is_some()
-            && !matches!(target, Some(AnalysisTarget::ReviewDecision(_)))
-        {
-            self.load_cube_decisions(match_id, window, cx);
-        }
         if reread && self.active_checker_position_id().is_none() {
             self.refresh_catalog(match_id, None, window, cx);
             self.persist_workspace_selection(cx);
@@ -531,11 +519,9 @@ impl AnalysisWorkspace {
             return self.select_checker_position(play, window, cx);
         }
         // A game without checker plays (`position_count == 0`).
-        let game_no = self.current_game_no;
         if let Some((id, no)) = self
             .cube_decisions
-            .iter()
-            .find(|row| Some(row.game_no) == game_no)
+            .first()
             .map(|row| (row.id.clone(), row.decision.decision_no))
         {
             self.select_cube_decision(id, no, None, window, cx);
@@ -545,51 +531,8 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn show_cube(
-        &mut self,
-        match_id: Uuid,
-        origin: Origin,
-        cube: ReviewDecision,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let follow = match self.active_tab {
-            _ if origin == Origin::Open => true,
-            AnalysisDetailTab::Overview => origin != Origin::Reload,
-            AnalysisDetailTab::Statistics => origin == Origin::Mistake,
-            _ => false,
-        };
-        if follow {
-            self.enter_tab(AnalysisDetailTab::Cube);
-        }
-        // The list on the Cube tab has to contain the decision that is open.
-        let listed = self.cube_decisions.iter().any(|row| row.id == cube.id);
-        if origin == Origin::Open || (!listed && !self.cube_loading) {
-            if origin != Origin::Reload {
-                self.cube_filter.reset();
-                self.cube_filter.game_no = Some(cube.game_no);
-            }
-            self.load_cube_decisions(match_id, window, cx);
-        }
-        let play = cube
-            .move_id
-            .and_then(|id| linked_play(&self.source_moves, id));
-        let (id, decision_no) = (cube.id.clone(), cube.decision.decision_no);
-        if play.is_none() {
-            // Without its own play it must not borrow the one shown before.
-            self.active_target = None;
-        }
-        *self.history_cube_review = Some(cube);
-        self.select_cube_decision(id, decision_no, play, window, cx);
-    }
-
     /// The displayed analysis does not hold the cube decision that was asked for.
-    fn show_missing_cube(&mut self, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
-        if origin == Origin::Reload {
-            self.history_cube_review.clear();
-            self.sync_board(cx);
-            return;
-        }
+    fn show_missing_cube(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.emit(WorkspaceEvent::ShowNotice(make_notice(
             "cube-target-missing",
             BannerKind::Error,
@@ -598,16 +541,5 @@ impl AnalysisWorkspace {
         if self.active_target.is_none() {
             self.show_first_decision(window, cx);
         }
-    }
-
-    /// Shows a tab whose content the opened decision brings along.
-    pub(super) fn enter_tab(&mut self, tab: AnalysisDetailTab) {
-        if self.active_tab == AnalysisDetailTab::Cube && tab != AnalysisDetailTab::Cube {
-            self.cube_auto_select.on_leave_cube_tab();
-        }
-        if self.active_tab != AnalysisDetailTab::Cube && tab == AnalysisDetailTab::Cube {
-            self.cube_auto_select.on_enter_cube_tab();
-        }
-        self.active_tab = tab;
     }
 }

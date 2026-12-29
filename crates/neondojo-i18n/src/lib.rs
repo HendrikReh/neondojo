@@ -205,13 +205,13 @@ mod tests {
     fn catalogs_have_matching_groups_and_keys() {
         let en = catalog(Locale::En);
         let de = catalog(Locale::De);
-        assert_eq!(en.len(), 52);
-        assert_eq!(de.len(), 52);
+        assert_eq!(en.len(), 53);
+        assert_eq!(de.len(), 53);
         assert_eq!(group_names(Locale::En), group_names(Locale::De));
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 3078);
+        assert_eq!(en_total, 3129);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {

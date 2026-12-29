@@ -1,5 +1,6 @@
 //! The mistakes of the match: the list on the left, its order and stepping through it.
 
+use super::candidate_data::play_label;
 use super::opening::{GameNavigation, Origin};
 use super::*;
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
 };
 use gpui_kit::{FontWeight, component::tooltip::Tooltip};
 use neondojo::move_catalog::HistoryMarks;
-use neondojo_i18n::{I18n, Locale, Param, format_decimal, localize_decision};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal};
 
 /// Every row of the left pane has this height.
 pub(super) const ROW_HEIGHT: f32 = 48.0;
@@ -111,6 +112,39 @@ pub(super) fn mark_texts(locale: Locale, marks: &HistoryMarks) -> Option<RowMark
     })
 }
 
+/// The number of the checker move a decision belongs to.
+fn move_number(review: &ReviewDecision, games: &[MatchGame]) -> i32 {
+    // A cube action after the last checker move belongs to the one that never came.
+    review
+        .decision
+        .checker_no
+        .or(review.next_checker_no)
+        .or_else(|| {
+            let game = games.iter().find(|game| game.game_no == review.game_no)?;
+            game.position_count.checked_add(1)
+        })
+        .unwrap_or(review.decision.decision_no)
+}
+
+fn place(
+    locale: Locale,
+    game_no: i32,
+    move_no: i32,
+    player: i32,
+    players: &[SharedString; 2],
+) -> String {
+    I18n::format(
+        locale,
+        "candidate",
+        "mistakePlace",
+        &[
+            ("game", game_no.into()),
+            ("move", move_no.into()),
+            ("player", players[usize::from(player != 0)].as_ref().into()),
+        ],
+    )
+}
+
 impl Mistake {
     pub(super) fn from_review(review: ReviewDecision, games: &[MatchGame]) -> Option<Self> {
         let decision = &review.decision;
@@ -121,15 +155,7 @@ impl Mistake {
             "cube" => AnalysisTarget::ReviewDecision(decision.decision_no),
             _ => return None,
         };
-        // A cube action after the last checker move belongs to the one that never came.
-        let move_no = decision
-            .checker_no
-            .or(review.next_checker_no)
-            .or_else(|| {
-                let game = games.iter().find(|game| game.game_no == review.game_no)?;
-                game.position_count.checked_add(1)
-            })
-            .unwrap_or(decision.decision_no);
+        let move_no = move_number(&review, games);
         Some(Self {
             severity,
             move_no,
@@ -184,8 +210,6 @@ impl AnalysisWorkspace {
             self.mistakes.rows.clear();
         }
         self.mistakes.analysis_id.clone_from(&analysis_id);
-        // Its evaluation belongs to the analysis and thresholds shown before.
-        self.cube_return = None;
         let read = TokioBridge::read(cx, move || async move {
             let statistics = facade.get_match_statistics(
                 match_id,
@@ -277,11 +301,7 @@ impl AnalysisWorkspace {
         if let Some(start) = costliest.map(|row| row.navigation(Origin::Start)) {
             self.navigate(start, window, cx);
         } else if let Some(game) = self.games.first() {
-            let (game_no, plays) = (game.game_no, game.position_count);
-            if plays > 0 && self.active_tab == AnalysisDetailTab::Cube {
-                self.enter_tab(AnalysisDetailTab::Overview);
-            }
-            self.select_game(game_no, None, window, cx);
+            self.select_game(game.game_no, None, window, cx);
         }
     }
 
@@ -444,6 +464,36 @@ impl AnalysisWorkspace {
                 .rposition(|row| place(row) < shown)
                 .unwrap_or(last)
         }
+    }
+
+    /// Where the cube action on the board happened, named the way the list of mistakes
+    /// does, and what was played.
+    pub(super) fn cube_caption(
+        &self,
+        players: &[SharedString; 2],
+        cx: &App,
+    ) -> Option<(String, String)> {
+        let locale = current_locale(cx);
+        if let Some(review) = self.active_cube_decision() {
+            let move_no = move_number(review, &self.games);
+            let player = review.decision.player;
+            return Some((
+                place(locale, review.game_no, move_no, player, players),
+                review.decision.played.clone(),
+            ));
+        }
+        let mv = self.active_recorded_move()?;
+        // It has the number of the checker move that follows it.
+        let before = opening::linked_play(&self.source_moves, mv.id);
+        let move_no = self
+            .positions
+            .iter()
+            .find(|pos| Some(pos.id) == before)
+            .map_or(1, |pos| pos.ply + 1);
+        Some((
+            place(locale, mv.game_no, move_no, mv.player, players),
+            mv.notation.clone(),
+        ))
     }
 
     /// Game, move and whether the play itself is shown rather than the double before it.
@@ -831,6 +881,7 @@ impl AnalysisWorkspace {
         }
         self.mistakes.scrolled_to = place;
 
+        let testing = self.session.testing;
         let workspace = cx.weak_entity();
         let marks = self.marks();
         let scroll = self.mistakes.scroll.clone();
@@ -842,6 +893,8 @@ impl AnalysisWorkspace {
                     mistake_row(
                         row,
                         Some(index) == shown,
+                        // The reply next to a double would give the double away.
+                        testing && (Some(index) == shown || row.kind() == MistakeKind::Cube),
                         &players,
                         &marks,
                         workspace.clone(),
@@ -894,6 +947,8 @@ fn narrowing_label(
 fn mistake_row(
     row: &Rc<Mistake>,
     shown: bool,
+    // A test asks for this decision.
+    hidden: bool,
     players: &[SharedString; 2],
     marks: &HashMap<Uuid, HistoryMarks>,
     workspace: gpui_kit::WeakEntity<AnalysisWorkspace>,
@@ -902,19 +957,17 @@ fn mistake_row(
 ) -> gpui_kit::AnyElement {
     let decision = &row.review.decision;
     let style = SeverityStyle::resolve(row.severity, &p);
-    let played = localize_decision(locale, &decision.played);
-    let place = I18n::format(
+    let played = if hidden {
+        "?".to_owned()
+    } else {
+        play_label(locale, &decision.played)
+    };
+    let place = place(
         locale,
-        "candidate",
-        "mistakePlace",
-        &[
-            ("game", row.review.game_no.into()),
-            ("move", row.move_no.into()),
-            (
-                "player",
-                players[usize::from(decision.player != 0)].as_ref().into(),
-            ),
-        ],
+        row.review.game_no,
+        row.move_no,
+        decision.player,
+        players,
     );
     let marks = row
         .review
@@ -928,11 +981,14 @@ fn mistake_row(
         if decision.best.is_empty() {
             "—".to_owned()
         } else {
-            localize_decision(locale, &decision.best)
+            play_label(locale, &decision.best)
         },
         style.label(locale),
         format_decimal(locale, -decision.equity_loss, 3, 6),
     );
+    if hidden {
+        name = format!("{played} · {place}");
+    }
     if let Some(marks) = &marks {
         name.push_str(" · ");
         name.push_str(&marks.words);
@@ -993,7 +1049,7 @@ fn mistake_row(
                                 .text_color(p.text)
                                 .child(played),
                         )
-                        .child(
+                        .children((!hidden).then(|| {
                             div()
                                 .flex_shrink_0()
                                 .tabular_nums()
@@ -1001,8 +1057,8 @@ fn mistake_row(
                                 .child(format!(
                                     "-{}",
                                     format_decimal(locale, decision.equity_loss, 3, 3)
-                                )),
-                        ),
+                                ))
+                        })),
                 )
                 .child(
                     div()

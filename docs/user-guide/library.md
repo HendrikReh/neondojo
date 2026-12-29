@@ -132,7 +132,7 @@ enlarge the preview.
 
 ### Saved positions
 
-1. In **Analysis → Checker**, select the 3–1 and click the bookmark above
+1. In **Analysis**, select the 3–1 and click the bookmark above
    the board or press **B**. If already highlighted, leave it on.
 2. Open **Positions → Saved positions** and select `first-game.sgf`.
    Check the dice, deck and any notes in the preview.
@@ -161,8 +161,8 @@ retains its position details and notes if you later remove the source match.
 2. To reproduce the exercise, choose **Money**, scores 0–0, cube enabled
    at 1 and centered, with Jacoby on. For a position from a book, copy its
    actual scores, cube owner and dice. Leave dice blank for a pre-roll board.
-3. Name the position and choose **Save and open**. In **Analysis → Checker**
-   use **Recalculate position**. Look for `8/5 6/5` in the results. Since
+3. Name the position and choose **Save and open**. In **Analysis**
+   choose **Analyze position** on the right. Look for `8/5 6/5` in the results. Since
    you created a position, there is no recorded opponent reply.
 4. To keep the original and change just the score, choose **Edit position**
    in the preview or the pencil in Analysis. Use **Save variant and open**.

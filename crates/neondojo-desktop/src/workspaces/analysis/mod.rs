@@ -1,12 +1,13 @@
 //! Complete native GPUI Analysis workspace (`AnalysisWorkspace`).
 //!
 //! Owns the 3-pane resizable desktop layout (`MoveHistoryView` +
-//! `AnalysisBoardPane` + 5-tab Inspector), persistent `MatchAnalysisJobEntity`
-//! surviving tab/workspace switches, 5 independent per-tab board widths stored
+//! `AnalysisBoardPane` + right pane), persistent `MatchAnalysisJobEntity`
+//! surviving tab/workspace switches, independent per-tab board widths stored
 //! in `LocalUiState::analysis_board_widths`, keyboard-adjustable splitter,
 //! `DiceTabState` state machine, persistent `NotesDraftCache`, and epoch-guarded
 //! async `BackendFacade` loading.
 
+mod answer;
 pub mod board_pane;
 mod callbacks;
 mod candidate_data;
@@ -36,10 +37,9 @@ use self::board_pane::{
 use self::candidate_data::{
     CandidatePreview, CheckerCandidate, comparison_options, extract_candidates,
 };
-use self::candidates::{CheckerCallbacks, CheckerViewProps, render_checker_inspector};
+use self::candidates::{CheckerCallbacks, CheckerViewProps};
 use self::cube_stats::{
-    CubeCallbacks, CubeViewProps, StatsCallbacks, StatsViewProps, render_cube_inspector,
-    render_statistics_inspector,
+    CubeCallbacks, CubeViewProps, StatsCallbacks, StatsViewProps, render_statistics_inspector,
 };
 use self::header::{HeaderCallbacks, HeaderProps, render_analysis_header};
 use self::jobs::{AnalysisJobEvent, MatchAnalysisJobEntity};
@@ -51,10 +51,9 @@ use self::notes_cards::{
 };
 use self::state::{
     ActiveBoardTarget, AnalysisDetailTab, BOARD_SPLITTER_WIDTH, BoardWidthController,
-    CheckerSubTab, CompareEngineSlot, CubeAutoSelectState, CubeFilterState, DiceTabState,
-    DiceTransitionAction, EquityDisplayMode, InterleavedMoveRow, MOVE_LIST_PANE_WIDTH,
-    MoveAssessmentSnapshot, NoteDraft, NoteTargetKey, NotesDraftCache, Tracked,
-    build_interleaved_move_rows,
+    CompareEngineSlot, DiceTabState, DiceTransitionAction, EngineView, EquityDisplayMode,
+    InterleavedMoveRow, MOVE_LIST_PANE_WIDTH, MoveAssessmentSnapshot, NoteDraft, NoteTargetKey,
+    NotesDraftCache, ReviewView, Tracked, build_interleaved_move_rows,
 };
 use crate::app_context::DesktopAppContext;
 use crate::events::{ChangedMatches, WorkspaceEvent};
@@ -62,11 +61,11 @@ use crate::i18n::{
     UiText, current_locale, format_facade_task_result, format_task_interruption, localized_input,
 };
 use crate::keybindings::{
-    AnalysisTabCards, AnalysisTabChecker, AnalysisTabCube, AnalysisTabNotes, AnalysisTabStatistics,
-    AnalyzeGame, AnalyzeMatch, CTX_ANALYSIS, CopyPositionId, CycleBoardViewMode, NextError,
-    NextPosition, PrevError, PrevPosition, ResetPaneWidths, SaveNote, ShowFinalBoard,
-    ShowInitialBoard, SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset,
-    SplitterShrink, SplitterShrinkFast, ToggleBookmark, ToggleDiceEquity,
+    AnalysisTabCards, AnalysisTabNotes, AnalysisTabReview, AnalysisTabStatistics, AnalyzeGame,
+    AnalyzeMatch, CTX_ANALYSIS, CopyPositionId, CycleBoardViewMode, NextError, NextPosition,
+    PrevError, PrevPosition, ResetPaneWidths, SaveNote, ShowFinalBoard, ShowInitialBoard,
+    SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
+    SplitterShrinkFast, ToggleBookmark, ToggleDiceEquity,
 };
 use crate::local_state::{LocalUiState, WorkspaceSelection};
 use crate::review::preview_controls::{cycle_preview_mode, step_preview_mode};
@@ -120,13 +119,6 @@ enum AnalysisTarget {
     RecordedMove { id: Uuid, show_note: bool },
 }
 
-/// The cube decision the board left for its play. The Cube tab opens it again while that
-/// play is still selected.
-struct CubeReturn {
-    position_id: Uuid,
-    review: ReviewDecision,
-}
-
 #[derive(Default)]
 struct ComparisonStatistics {
     analysis_id: Option<String>,
@@ -145,7 +137,6 @@ struct MatchLoadFailure {
 
 /// Top-level native GPUI Analysis workspace entity.
 pub struct AnalysisWorkspace {
-    recorded_reply: Option<(Uuid, &'static str)>,
     game_error: Option<String>,
     dice_delay: Option<gpui_kit::Task<()>>,
     position_error: Option<String>,
@@ -198,18 +189,19 @@ pub struct AnalysisWorkspace {
     pub(crate) move_player_filter: Option<i32>,
     mistakes: mistakes::Mistakes,
     mistakes_task: Option<gpui_kit::Task<()>>,
-    cube_return: Option<CubeReturn>,
     pub(crate) loading_game: bool,
     game_navigation: Option<opening::GameNavigation>,
     /// The mistake to open after the one that is being read.
     queued_navigation: Option<opening::GameNavigation>,
+    /// The displayed analysis changed after the game on screen was read.
+    game_outdated: bool,
     ready_details: Option<opening::LoadedDetails>,
     /// What the shown position result was read for.
     position_request: Option<opening::DetailsRequest>,
     /// The match was opened without a decision and waits for its mistakes.
     start_pending: bool,
 
-    // Layout & 5-tab persisted board widths
+    // Layout & persisted board widths per tab
     pub(crate) active_tab: AnalysisDetailTab,
     pub(crate) board_widths: BoardWidthController,
     pub(crate) dragging_splitter: bool,
@@ -230,8 +222,9 @@ pub struct AnalysisWorkspace {
     catalog_task: Option<gpui_kit::Task<()>>,
     catalog_initialized: bool,
 
-    // Overview / Checker sub-tabs
-    pub(crate) checker_subtab: CheckerSubTab,
+    // Review: the answer for the selected decision and the views below it
+    pub(crate) review_view: ReviewView,
+    review_scroll: gpui_kit::ScrollHandle,
     pub(crate) position_result: Option<SelectedPositionAnalysis>,
     pub(crate) position_result_loading: bool,
     pub(crate) opening_book: Option<BookLookup>,
@@ -250,19 +243,10 @@ pub struct AnalysisWorkspace {
     pub(crate) observed_rolls_game_only: bool,
     pub(crate) observed_rolls_error: Option<String>,
 
-    // Cube tab
-    pub(crate) cube_filter: CubeFilterState,
+    /// Every cube decision of the game on screen, whether it was right or wrong.
     pub(crate) cube_decisions: Tracked<Vec<ReviewDecision>>,
-    pub(crate) cube_page: i64,
-    pub(crate) cube_next_cursor: Option<String>,
-    pub(crate) cube_total: Option<i64>,
-    pub(crate) cube_loading_more: bool,
     pub(crate) cube_rollout_count: usize,
     cube_rollout_task: Option<gpui_kit::Task<()>>,
-    // History can select a saved review outside the Cube inspector’s list filters.
-    history_cube_review: Tracked<Option<ReviewDecision>>,
-    pub(crate) cube_loading: bool,
-    pub(crate) cube_auto_select: CubeAutoSelectState,
     pub(crate) calculating_chances_for: Option<String>,
     pub(crate) calculated_chances: HashMap<String, ([f64; 6], String, i32)>,
 
@@ -303,12 +287,9 @@ pub struct AnalysisWorkspace {
     match_load_task: Option<gpui_kit::Task<()>>,
     match_load_failure: Option<MatchLoadFailure>,
     game_load_task: Option<gpui_kit::Task<()>>,
-    assessment_load_task: Option<gpui_kit::Task<()>>,
     position_load_task: Option<gpui_kit::Task<()>>,
     comparison: comparison_load::ComparisonLoad,
     stats_load_task: Option<gpui_kit::Task<()>>,
-    cube_load_task: Option<gpui_kit::Task<()>>,
-    history_cube_load_task: Option<gpui_kit::Task<()>>,
     rolls_load_task: Option<gpui_kit::Task<()>>,
     last_emitted_job_status: HashMap<Uuid, String>,
     interleaved_rows_cache:
@@ -324,7 +305,6 @@ struct InterleavedRowsKey {
     source_moves: u64,
     assessments: u64,
     cube_decisions: u64,
-    history_cube_review: u64,
 }
 
 impl EventEmitter<WorkspaceEvent> for AnalysisWorkspace {}
@@ -383,12 +363,9 @@ impl AnalysisWorkspace {
             window,
             |ws: &mut Self, window, cx| {
                 if let Some(mid) = ws.match_id {
-                    if let Some(game) = ws.current_game_no {
-                        ws.load_game_assessments(mid, game, cx);
-                    }
+                    ws.reload_decision(window, cx);
                     ws.load_mistakes(mid, window, cx);
                     ws.load_statistics(mid, cx);
-                    ws.load_cube_decisions(mid, window, cx);
                     cx.notify();
                 }
             },
@@ -486,7 +463,6 @@ impl AnalysisWorkspace {
             current_game_no: None,
             current_game_id: None,
             positions: Tracked::default(),
-            recorded_reply: None,
             game_error: None,
             dice_delay: None,
             position_error: None,
@@ -502,14 +478,14 @@ impl AnalysisWorkspace {
             move_player_filter: None,
             mistakes: Default::default(),
             mistakes_task: None,
-            cube_return: None,
             loading_game: false,
             game_navigation: None,
             queued_navigation: None,
+            game_outdated: false,
             ready_details: None,
             position_request: None,
             start_pending: false,
-            active_tab: AnalysisDetailTab::Overview,
+            active_tab: AnalysisDetailTab::Review,
             board_widths: BoardWidthController::from_persisted(persisted_widths),
             dragging_splitter: false,
             drag_start_x: 0.0,
@@ -526,7 +502,8 @@ impl AnalysisWorkspace {
             catalog_epoch: 0,
             catalog_task: None,
             catalog_initialized: false,
-            checker_subtab: CheckerSubTab::Candidates,
+            review_view: ReviewView::Reasons,
+            review_scroll: gpui_kit::ScrollHandle::new(),
             position_result: None,
             position_result_loading: false,
             opening_book: None,
@@ -544,17 +521,9 @@ impl AnalysisWorkspace {
             observed_rolls: None,
             observed_rolls_game_only: true,
             observed_rolls_error: None,
-            cube_filter: CubeFilterState::default(),
             cube_decisions: Tracked::default(),
-            cube_page: 1,
-            cube_next_cursor: None,
-            cube_total: None,
-            cube_loading_more: false,
             cube_rollout_count: 0,
             cube_rollout_task: None,
-            history_cube_review: Tracked::default(),
-            cube_loading: false,
-            cube_auto_select: CubeAutoSelectState::default(),
             calculating_chances_for: None,
             calculated_chances: HashMap::new(),
             statistics: None,
@@ -587,12 +556,9 @@ impl AnalysisWorkspace {
             match_load_task: None,
             match_load_failure: None,
             game_load_task: None,
-            assessment_load_task: None,
             position_load_task: None,
             comparison: Default::default(),
             stats_load_task: None,
-            cube_load_task: None,
-            history_cube_load_task: None,
             rolls_load_task: None,
             last_emitted_job_status: HashMap::new(),
             interleaved_rows_cache: std::cell::RefCell::new(None),
@@ -729,25 +695,16 @@ impl AnalysisWorkspace {
             self.match_load_task = None;
             self.match_load_failure = None;
             self.cancel_navigation();
-            self.assessment_load_task = None;
             self.position_load_task = None;
             self.comparison = Default::default();
             self.stats_load_task = None;
             self.compare_stats = Default::default();
-            self.cube_load_task = None;
-            self.history_cube_load_task = None;
             self.rolls_load_task = None;
 
-            if matches!(target, Some(AnalysisTarget::Checker(_)))
-                && self.active_tab == AnalysisDetailTab::Cube
-            {
-                self.active_tab = AnalysisDetailTab::Overview;
-            }
             self.match_id = Some(match_id);
             self.match_summary = None;
             self.match_meta = None;
             self.games.clear();
-            self.cube_filter.game_no = None;
             self.current_game_no = game_no;
             self.current_game_id = None;
             self.positions.clear();
@@ -778,13 +735,8 @@ impl AnalysisWorkspace {
             self.observed_rolls = None;
             self.observed_rolls_error = None;
             self.cube_decisions.clear();
-            self.cube_page = 1;
-            self.cube_next_cursor = None;
-            self.cube_total = None;
-            self.cube_loading_more = false;
             self.cube_rollout_count = 0;
             self.cube_rollout_task = None;
-            self.history_cube_review.clear();
             self.calculated_chances.clear();
             self.statistics = None;
             self.match_luck = None;
@@ -793,6 +745,7 @@ impl AnalysisWorkspace {
             self.match_luck_error = None;
             self.match_luck_task = None;
             self.session = Default::default();
+            self.review_view = ReviewView::Reasons;
             self.variations = Default::default();
             self.mistakes.clear_match();
             self.mistakes_task = None;
@@ -817,12 +770,7 @@ impl AnalysisWorkspace {
             self.select_game(gno, target, window, cx);
         } else {
             match target {
-                Some(AnalysisTarget::Checker(id)) => {
-                    if self.active_tab == AnalysisDetailTab::Cube {
-                        self.enter_tab(AnalysisDetailTab::Overview);
-                    }
-                    self.select_checker_position(id, window, cx);
-                }
+                Some(AnalysisTarget::Checker(id)) => self.select_checker_position(id, window, cx),
                 Some(AnalysisTarget::RecordedMove { id, show_note }) => {
                     self.select_recorded_move(id, show_note, window, cx)
                 }
@@ -850,13 +798,10 @@ impl AnalysisWorkspace {
         self.match_load_task = None;
         self.match_load_failure = None;
         self.cancel_navigation();
-        self.assessment_load_task = None;
         self.position_load_task = None;
         self.comparison = Default::default();
         self.stats_load_task = None;
         self.compare_stats = Default::default();
-        self.cube_load_task = None;
-        self.history_cube_load_task = None;
         self.rolls_load_task = None;
 
         self.match_id = None;
@@ -882,13 +827,8 @@ impl AnalysisWorkspace {
         self.selected_dice_cell = None;
         self.observed_rolls = None;
         self.cube_decisions.clear();
-        self.cube_page = 1;
-        self.cube_next_cursor = None;
-        self.cube_total = None;
-        self.cube_loading_more = false;
         self.cube_rollout_count = 0;
         self.cube_rollout_task = None;
-        self.history_cube_review.clear();
         self.statistics = None;
         self.match_luck = None;
         self.match_luck_loading = false;
@@ -1032,9 +972,6 @@ impl AnalysisWorkspace {
                     if self.active_tab == AnalysisDetailTab::Statistics {
                         self.load_statistics(*match_id, cx);
                     }
-                    if self.active_tab == AnalysisDetailTab::Cube {
-                        self.load_cube_decisions(*match_id, window, cx);
-                    }
                 }
             }
             AnalysisJobEvent::PositionAnalysisJobUpdated { position_id, job } => {
@@ -1149,17 +1086,31 @@ impl AnalysisWorkspace {
 
     pub(crate) fn active_cube_decision(&self) -> Option<&ReviewDecision> {
         match self.active_target.as_ref()? {
-            ActiveBoardTarget::Cube { review_id, .. } => self
-                .history_cube_review
-                .iter()
-                .chain(self.cube_decisions.iter())
-                .find(|d| &d.id == review_id),
+            ActiveBoardTarget::Cube { review_id, .. } => {
+                self.cube_decisions.iter().find(|d| &d.id == review_id)
+            }
             ActiveBoardTarget::RecordedCube { move_id, .. } => self
-                .history_cube_review
-                .as_ref()
-                .filter(|review| review.move_id == Some(*move_id)),
+                .cube_decisions
+                .iter()
+                .find(|d| d.move_id == Some(*move_id)),
             ActiveBoardTarget::Checker { .. } => None,
         }
+    }
+
+    /// The evaluated decision not to double before the selected play was rolled. The list
+    /// of all moves has no row for it.
+    fn cube_before_roll(&self) -> Option<&ReviewDecision> {
+        let play = self.selected_checker_decision()?;
+        let move_id = self
+            .source_moves
+            .iter()
+            .find(|mv| mv.position_uuid == Some(play))?
+            .id;
+        self.cube_decisions.iter().find(|row| {
+            row.move_id == Some(move_id)
+                && row.review_position.is_some()
+                && !state::review_unavailable(row)
+        })
     }
 
     pub(crate) fn current_game(&self) -> Option<&MatchGame> {
@@ -1205,28 +1156,17 @@ impl AnalysisWorkspace {
             source_moves: self.source_moves.revision(),
             assessments: self.assessments.revision(),
             cube_decisions: self.cube_decisions.revision(),
-            history_cube_review: self.history_cube_review.revision(),
         };
         if let Some((cached_key, cached_rows)) = self.interleaved_rows_cache.borrow().as_ref()
             && *cached_key == key
         {
             return std::rc::Rc::clone(cached_rows);
         }
-        let mut current_game_cubes: Vec<&ReviewDecision> = self
-            .cube_decisions
-            .iter()
-            .filter(|c| self.current_game_no.is_none_or(|g| c.game_no == g))
-            .collect();
-        if let Some(row) = self.history_cube_review.as_ref()
-            && !current_game_cubes.iter().any(|d| d.id == row.id)
-        {
-            current_game_cubes.push(row);
-        }
         let rows: std::rc::Rc<[InterleavedMoveRow]> = build_interleaved_move_rows(
             &self.positions,
             &self.source_moves,
             &self.assessments,
-            &current_game_cubes,
+            &self.cube_decisions,
             self.move_player_filter,
         )
         .into();
@@ -1423,7 +1363,7 @@ impl AnalysisWorkspace {
         self.match_summary = Some(summary);
         cx.emit(WorkspaceEvent::AnalysisMatchChanged);
         if retained && !self.active_tab.available_when_retained() {
-            self.active_tab = AnalysisDetailTab::Overview;
+            self.active_tab = AnalysisDetailTab::Review;
         }
         self.games = games;
 
@@ -1443,7 +1383,6 @@ impl AnalysisWorkspace {
                 self.load_single_retained_position(pid, window, cx);
             }
         }
-        self.load_cube_decisions(match_id, window, cx);
         self.load_mistakes(match_id, window, cx);
         self.load_marks(cx);
         self.load_match_luck(match_id, cx);
@@ -1514,46 +1453,6 @@ impl AnalysisWorkspace {
         .detach();
     }
 
-    /// The catalog controls the assessments. Navigation and assessment reads can finish independently.
-    fn load_game_assessments(&mut self, match_id: Uuid, game_no: i32, cx: &mut Context<Self>) {
-        self.assessment_load_task = None;
-        let Some(facade) = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-        else {
-            self.assessments.clear();
-            return;
-        };
-        let epoch = self.game_epoch;
-        let query = MoveAssessmentQuery {
-            game_no,
-            analysis_id: self.catalog_selected_id.clone(),
-        };
-        let assessments = TokioBridge::read(cx, move || async move {
-            facade.get_move_assessments(match_id, query).await
-        });
-        self.assessment_load_task = Some(cx.spawn(async move |this, cx| {
-            let result = assessments.await.ok().and_then(Result::ok);
-            let _ = this.update(cx, |ws, cx| {
-                if ws.apply_game_assessments(epoch, result) {
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
-    fn apply_game_assessments(
-        &mut self,
-        epoch: u64,
-        assessments: Option<neondojo::move_assessments::GameMoveAssessments>,
-    ) -> bool {
-        if self.game_epoch != epoch {
-            return false;
-        }
-        self.show_assessments(assessments);
-        true
-    }
-
     fn show_assessments(
         &mut self,
         assessments: Option<neondojo::move_assessments::GameMoveAssessments>,
@@ -1598,9 +1497,8 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let return_position_id = return_position_id
-            .or_else(|| self.active_checker_position_id())
-            .or_else(|| self.linked_checker_position(&review_id));
+        let return_position_id =
+            return_position_id.or_else(|| self.linked_checker_position(&review_id));
         let target = ActiveBoardTarget::Cube {
             review_id,
             decision_no,
@@ -1626,12 +1524,8 @@ impl AnalysisWorkspace {
     /// The play a cube decision belongs to in the loaded game: the one before a double,
     /// take or pass. A skipped double is recorded on its own play.
     fn linked_checker_position(&self, review_id: &str) -> Option<Uuid> {
-        let move_id = self
-            .history_cube_review
-            .iter()
-            .chain(self.cube_decisions.iter())
-            .find(|row| row.id == review_id)?
-            .move_id?;
+        let mut rows = self.cube_decisions.iter();
+        let move_id = rows.find(|row| row.id == review_id)?.move_id?;
         opening::linked_play(&self.source_moves, move_id)
     }
 
@@ -1664,9 +1558,15 @@ impl AnalysisWorkspace {
         // The decision chosen last wins over one that is still being read.
         self.cancel_navigation();
         let previous_position = self.active_checker_position_id();
-        if !matches!(&target, Some(ActiveBoardTarget::Cube { review_id, .. }) if self.history_cube_review.as_ref().is_some_and(|d| &d.id == review_id))
-        {
-            self.history_cube_review.clear();
+        let same_decision = match (&self.active_target, &target) {
+            (Some(shown), Some(next)) => shown.is_same_decision(next),
+            (shown, next) => shown == next,
+        };
+        if !same_decision {
+            // The panel starts with the answer again, and a test ends unanswered.
+            self.session = Default::default();
+            self.review_view = ReviewView::Reasons;
+            self.scroll_review_to_top();
         }
         self.active_target = target;
         self.scroll_to_selected_move();
@@ -1862,10 +1762,7 @@ impl AnalysisWorkspace {
                     jc.track_dice_job(position_id, engine, job, cx);
                 });
             }
-        } else if self.catalog_initialized
-            && self.active_tab == AnalysisDetailTab::Overview
-            && self.checker_subtab == CheckerSubTab::Dice
-        {
+        } else if self.catalog_initialized && self.shows_dice() {
             // Debounce only automatic work. Never claim a job in the state
             // machine until the selection has actually settled.
             let epoch = self.position_epoch;
@@ -1877,8 +1774,7 @@ impl AnalysisWorkspace {
                 let _ = this.update(cx, |ws, cx| {
                     if !ws.accepts_position_result(epoch, position_id, analysis_id.as_deref())
                         || ws.calculation_engine(cx) != engine
-                        || ws.active_tab != AnalysisDetailTab::Overview
-                        || ws.checker_subtab != CheckerSubTab::Dice
+                        || !ws.shows_dice()
                     {
                         return;
                     }
@@ -2044,12 +1940,7 @@ impl AnalysisWorkspace {
                     || previous_selection.as_deref()
                         != ws.catalog_selected.as_ref().map(|entry| entry.id.as_str());
                 if selection_changed {
-                    if let Some(game) = ws.current_game_no {
-                        ws.load_game_assessments(match_id, game, cx);
-                    }
-                    ws.load_cube_decisions(match_id, window, cx);
                     ws.load_mistakes(match_id, window, cx);
-                    ws.refresh_recorded_review(false, window, cx);
                     if ws.active_tab == AnalysisDetailTab::Statistics {
                         ws.load_statistics(match_id, cx);
                     }
@@ -2060,16 +1951,16 @@ impl AnalysisWorkspace {
                 if analysis_changed && ws.active_tab == AnalysisDetailTab::Cards {
                     ws.refresh_card_suggestions(cx);
                 }
-                if analysis_changed && let Some(id) = ws.active_checker_position_id() {
+                // The first page names the analysis that the game was read with.
+                let other_analysis = previous_requested_id != ws.catalog_selected_id
+                    || (selection_changed && !first_page);
+                if other_analysis && ws.current_game_id.is_some() {
+                    // The list, the board and the panel change together once it was read.
+                    ws.reload_decision(window, cx);
+                } else if analysis_changed && let Some(id) = ws.active_checker_position_id() {
                     ws.load_position_details(id, window, cx);
                 } else {
                     ws.load_visible_comparison(window, cx);
-                }
-                // The open cube decision still shows its evaluation from before.
-                if selection_changed
-                    && matches!(ws.active_target, Some(ActiveBoardTarget::Cube { .. }))
-                {
-                    ws.reload_decision(window, cx);
                 }
                 ws.open_start(window, cx);
                 cx.notify();
@@ -2211,81 +2102,6 @@ impl AnalysisWorkspace {
         .detach();
     }
 
-    pub(crate) fn load_more_cube_decisions(
-        &mut self,
-        match_id: Uuid,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.cube_loading || self.cube_loading_more {
-            return;
-        }
-        let has_more = self.cube_next_cursor.is_some()
-            || self
-                .cube_total
-                .is_some_and(|total| (self.cube_decisions.len() as i64) < total);
-        if !has_more {
-            return;
-        }
-        let Some(facade) = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-        else {
-            return;
-        };
-        self.cube_loading_more = true;
-        let next_page = self.cube_page + 1;
-        let after = self.cube_next_cursor.clone();
-        let query = ReviewQuery {
-            analysis_id: self.catalog_selected_id.clone(),
-            game_no: self.cube_filter.game_no,
-            player: self.cube_filter.player,
-            kind: Some("cube".to_string()),
-            severity: self.cube_filter.severity,
-            errors_only: self.cube_filter.errors_only,
-            limit: Some(100),
-            page: after.is_none().then_some(next_page),
-            after,
-        };
-        let filter_snapshot = self.cube_filter.clone();
-        let analysis_snapshot = self.catalog_selected_id.clone();
-        cx.notify();
-        let read = TokioBridge::read(cx, move || async move {
-            facade.list_review_decisions(match_id, query).await
-        });
-        self.cube_load_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = read.await;
-            let _ = this.update_in(cx, |ws, _, cx| {
-                ws.cube_loading_more = false;
-                if ws.match_id != Some(match_id)
-                    || ws.cube_filter != filter_snapshot
-                    || ws.catalog_selected_id != analysis_snapshot
-                {
-                    return;
-                }
-                let result = format_facade_task_result(current_locale(cx), result);
-                if let Ok(page) = result {
-                    ws.cube_page = next_page;
-                    ws.cube_next_cursor = page.next_cursor;
-                    if let Some(total) = page.total {
-                        ws.cube_total = Some(total);
-                    }
-                    let mut seen: BTreeSet<_> =
-                        ws.cube_decisions.iter().map(|d| d.id.clone()).collect();
-                    ws.cube_decisions
-                        .extend(page.items.into_iter().filter(|d| seen.insert(d.id.clone())));
-                } else if let Err(message) = result {
-                    cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                        "cube-load",
-                        BannerKind::Error,
-                        message,
-                    )));
-                }
-                cx.notify();
-            });
-        }));
-    }
-
     fn load_cube_rollout_count(&mut self, move_id: Uuid, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
@@ -2293,33 +2109,17 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        let remote_game = self
-            .active_cube_decision()
-            .filter(|dec| {
-                dec.decision.played == "double" && self.current_game_no != Some(dec.game_no)
-            })
-            .and_then(|dec| Some((self.match_id?, dec.game_no)));
         let read = TokioBridge::read(cx, move || async move {
-            let count = facade
+            facade
                 .rollout_summary(RolloutTargetQuery {
                     position_id: None,
                     move_id: Some(move_id),
                     subject: Some(RolloutSubject::Cube),
                 })
-                .await;
-            let reply = if let Some((id, game)) = remote_game {
-                facade
-                    .get_move_catalog(id, game)
-                    .await
-                    .ok()
-                    .and_then(|catalog| cube_stats::recorded_reply(&catalog.items, move_id))
-            } else {
-                None
-            };
-            (count, reply)
+                .await
         });
         self.cube_rollout_task = Some(cx.spawn(async move |this, cx| {
-            let Ok((count, reply)) = read.await else {
+            let Ok(count) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
@@ -2327,7 +2127,6 @@ impl AnalysisWorkspace {
                     return;
                 }
                 ws.cube_rollout_count = count.unwrap_or_default().count;
-                ws.recorded_reply = reply.map(|action| (move_id, action));
                 cx.notify();
             });
         }));
@@ -2400,181 +2199,6 @@ impl AnalysisWorkspace {
                 cx.notify();
             });
         }));
-    }
-
-    /// Looks up the evaluation of the recorded cube action on the board.
-    fn refresh_recorded_review(
-        &mut self,
-        activate_tab: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (
-            Some(match_id),
-            Some(ActiveBoardTarget::RecordedCube {
-                move_id,
-                unavailable,
-                ..
-            }),
-        ) = (self.match_id, self.active_target.as_mut())
-        else {
-            return;
-        };
-        *unavailable = false;
-        let move_id = *move_id;
-        self.history_cube_review.clear();
-        let Some(facade) = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-        else {
-            return;
-        };
-        let (game_no, analysis_id) = (self.current_game_no, self.catalog_selected_id.clone());
-        let (starting_tab, epoch) = (self.active_tab, self.game_epoch);
-        let read = TokioBridge::read(cx, move || async move {
-            opening::find_cube(&facade, match_id, game_no, analysis_id, |row| {
-                row.move_id == Some(move_id)
-            })
-            .await
-        });
-        self.history_cube_load_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = read.await;
-            let _ = this.update_in(cx, |ws, window, cx| {
-                if ws.match_id != Some(match_id) || ws.game_epoch != epoch {
-                    return;
-                }
-                let Some(ActiveBoardTarget::RecordedCube {
-                    move_id: shown,
-                    unavailable,
-                    ..
-                }) = ws.active_target.as_mut()
-                else {
-                    return;
-                };
-                if *shown != move_id {
-                    return;
-                }
-                match format_facade_task_result(current_locale(cx), result) {
-                    Ok(Some(review)) => {
-                        *ws.history_cube_review = Some(review);
-                        if activate_tab
-                            && ws.active_tab == starting_tab
-                            && starting_tab != AnalysisDetailTab::Notes
-                        {
-                            ws.active_tab = AnalysisDetailTab::Cube;
-                            ws.load_cube_decisions(match_id, window, cx);
-                        }
-                    }
-                    Ok(None) => *unavailable = true,
-                    Err(message) => cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                        "cube-load",
-                        BannerKind::Error,
-                        message,
-                    ))),
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    fn load_cube_decisions(&mut self, match_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        self.cube_page = 1;
-        self.cube_next_cursor = None;
-        self.cube_total = None;
-        self.cube_loading_more = false;
-        let Some(facade) = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-        else {
-            return;
-        };
-        self.cube_loading = true;
-        let query = ReviewQuery {
-            analysis_id: self.catalog_selected_id.clone(),
-            game_no: self.cube_filter.game_no,
-            player: self.cube_filter.player,
-            kind: Some("cube".to_string()),
-            severity: self.cube_filter.severity,
-            errors_only: self.cube_filter.errors_only,
-            limit: Some(100),
-            after: None,
-            page: Some(1),
-        };
-        let read = TokioBridge::read(cx, move || async move {
-            facade.list_review_decisions(match_id, query).await
-        });
-        self.cube_load_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = read.await;
-            let _ = this.update_in(cx, |ws, window, cx| {
-                ws.cube_loading = false;
-                if ws.match_id != Some(match_id) {
-                    return;
-                }
-                let page = match format_facade_task_result(current_locale(cx), result) {
-                    Ok(page) => page,
-                    Err(message) => {
-                        if ws.active_tab == AnalysisDetailTab::Cube {
-                            cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                                "cube-load",
-                                BannerKind::Error,
-                                message,
-                            )));
-                        }
-                        cx.notify();
-                        return;
-                    }
-                };
-                *ws.cube_decisions = page.items;
-                ws.cube_next_cursor = page.next_cursor;
-                ws.cube_total = page.total;
-                // Another analysis can drop the selected review, which moves the note target.
-                if ws.active_tab == AnalysisDetailTab::Notes {
-                    ws.load_current_note(window, cx);
-                }
-                ws.select_listed_cube(window, cx);
-                cx.notify();
-            });
-        }));
-    }
-
-    /// Opens a decision of the loaded cube list when nothing else decides what to show.
-    fn select_listed_cube(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.game_navigation.is_some() || self.start_pending {
-            return;
-        }
-        if self.active_target.is_none()
-            && self.positions.is_empty()
-            && let Some(game) = self
-                .current_game()
-                .filter(|game| game.position_count == 0)
-                .map(|game| game.game_no)
-            && let Some((id, no)) = self
-                .cube_decisions
-                .iter()
-                .find(|row| row.game_no == game)
-                .map(|row| (row.id.clone(), row.decision.decision_no))
-        {
-            self.select_cube_decision(id, no, None, window, cx);
-        }
-        if self.history_cube_review.is_none()
-            && !matches!(
-                self.active_target,
-                Some(ActiveBoardTarget::RecordedCube { .. })
-            )
-            && self.active_tab == AnalysisDetailTab::Cube
-        {
-            let current = match &self.active_target {
-                Some(ActiveBoardTarget::Cube { review_id, .. }) => Some(review_id.as_str()),
-                _ => None,
-            };
-            if let Some((id, no)) = self
-                .cube_auto_select
-                .next_auto_selection(current, &self.cube_decisions, self.current_game_no)
-                .map(|row| (row.id.clone(), row.decision.decision_no))
-            {
-                self.select_cube_decision(id, no, None, window, cx);
-            }
-        }
     }
 
     fn load_statistics(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
@@ -3410,14 +3034,24 @@ impl AnalysisWorkspace {
         }
         let target = match self.source_moves[index].position_uuid {
             Some(position_id) => ActiveBoardTarget::Checker { position_id },
-            None => ActiveBoardTarget::RecordedCube {
-                move_id,
-                unavailable: false,
-                return_position_id: self.source_moves[..index]
+            None => {
+                let play = opening::linked_play(&self.source_moves, move_id);
+                match self
+                    .cube_decisions
                     .iter()
-                    .rev()
-                    .find_map(|mv| mv.position_uuid),
-            },
+                    .find(|row| row.move_id == Some(move_id) && row.review_position.is_some())
+                {
+                    Some(row) => ActiveBoardTarget::Cube {
+                        review_id: row.id.clone(),
+                        decision_no: row.decision.decision_no,
+                        return_position_id: play,
+                    },
+                    None => ActiveBoardTarget::RecordedCube {
+                        move_id,
+                        return_position_id: play,
+                    },
+                }
+            }
         };
         self.select_history_target(target, window, cx);
     }
@@ -3431,45 +3065,27 @@ impl AnalysisWorkspace {
         match target {
             ActiveBoardTarget::Checker { position_id } => {
                 self.select_checker_position(position_id, window, cx);
-                if self.active_tab == AnalysisDetailTab::Cube {
-                    self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
-                }
             }
             ActiveBoardTarget::Cube {
                 review_id,
                 decision_no,
                 return_position_id,
             } => {
-                if let Some(review) = self.cube_decisions.iter().find(|row| row.id == review_id) {
-                    *self.history_cube_review = Some(review.clone());
-                }
-                self.active_tab = AnalysisDetailTab::Cube;
                 self.select_cube_decision(review_id, decision_no, return_position_id, window, cx);
             }
             ActiveBoardTarget::RecordedCube {
                 move_id,
                 return_position_id,
-                ..
             } => {
-                // Anchor navigation immediately, including while the saved review is loading.
-                let return_position_id =
-                    return_position_id.or_else(|| self.active_checker_position_id());
                 self.preview.reset();
                 self.set_board_target(
                     Some(ActiveBoardTarget::RecordedCube {
                         move_id,
-                        unavailable: false,
                         return_position_id,
                     }),
                     window,
                     cx,
                 );
-                // The review below opens the Cube tab again unless the tab changes meanwhile.
-                // Until then the board keeps the recorded action.
-                if self.active_tab == AnalysisDetailTab::Cube {
-                    self.show_detail_tab(AnalysisDetailTab::Overview, window, cx);
-                }
-                self.refresh_recorded_review(true, window, cx);
                 self.sync_board(cx);
                 if self.active_tab == AnalysisDetailTab::Notes {
                     self.load_current_note(window, cx);
@@ -3766,45 +3382,8 @@ impl AnalysisWorkspace {
         }));
     }
 
-    /// Opens `tab` with a decision it can rate. The Checker tab returns the board from a
-    /// cube decision to its play, and the Cube tab goes back to that decision. The other
-    /// tabs keep the selected decision.
+    /// Switches to `tab` and loads what it shows. The selected decision stays.
     pub(crate) fn select_detail_tab(
-        &mut self,
-        tab: AnalysisDetailTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // The play first: showing the Checker tab starts the calculations it lacks.
-        if tab == AnalysisDetailTab::Overview
-            && self.selected_checker_decision().is_none()
-            && let Some(position_id) = self.active_checker_position_id()
-        {
-            self.cube_return = self
-                .active_cube_decision()
-                .cloned()
-                .map(|review| CubeReturn {
-                    position_id,
-                    review,
-                });
-            self.select_checker_position(position_id, window, cx);
-        }
-        self.show_detail_tab(tab, window, cx);
-        if self.active_tab == AnalysisDetailTab::Cube
-            && let Some(CubeReturn {
-                position_id,
-                review,
-            }) = self.cube_return.take()
-            && self.selected_checker_decision() == Some(position_id)
-        {
-            let (id, decision_no) = (review.id.clone(), review.decision.decision_no);
-            *self.history_cube_review = Some(review);
-            self.select_cube_decision(id, decision_no, Some(position_id), window, cx);
-        }
-    }
-
-    /// Switches to `tab` and loads what it shows, without touching the selected decision.
-    fn show_detail_tab(
         &mut self,
         tab: AnalysisDetailTab,
         window: &mut Window,
@@ -3817,19 +3396,17 @@ impl AnalysisWorkspace {
         if !source_available && !tab.available_when_retained() {
             return;
         }
-        let prev = self.active_tab;
-        if prev == AnalysisDetailTab::Cube && tab != AnalysisDetailTab::Cube {
-            self.cube_auto_select.on_leave_cube_tab();
-        }
-        if prev != AnalysisDetailTab::Cube && tab == AnalysisDetailTab::Cube {
-            self.cube_auto_select.on_enter_cube_tab();
-        }
         self.active_tab = tab;
+        if tab != AnalysisDetailTab::Review {
+            self.end_test(cx);
+        }
 
         match tab {
-            AnalysisDetailTab::Cube => {
-                if let Some(mid) = self.match_id {
-                    self.load_cube_decisions(mid, window, cx);
+            AnalysisDetailTab::Review => {
+                self.load_visible_comparison(window, cx);
+                // Dice loaded behind another tab wait for the tab before they calculate.
+                if self.shows_dice() && matches!(self.dice_state, DiceTabState::Idle) {
+                    self.handle_dice_tab_selected(cx);
                 }
             }
             AnalysisDetailTab::Statistics => {
@@ -3848,17 +3425,66 @@ impl AnalysisWorkspace {
                     self.refresh_card_suggestions(cx);
                 }
             }
-            AnalysisDetailTab::Overview => {
-                self.load_visible_comparison(window, cx);
-                // Dice loaded behind another tab wait for the tab before they calculate.
-                if self.checker_subtab == CheckerSubTab::Dice
-                    && matches!(self.dice_state, DiceTabState::Idle)
-                {
-                    self.handle_dice_tab_selected(cx);
-                }
-            }
         }
         cx.notify();
+    }
+
+    /// Opens the reasons, all moves or the engine data below the answer.
+    pub(super) fn show_review(
+        &mut self,
+        view: ReviewView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_test(cx);
+        if self.review_view != view && self.preview.is_custom_preview() {
+            // A play or roll picked in one view has no meaning in the next.
+            self.show_played(cx);
+        }
+        self.review_view = view;
+        self.scroll_review_to_top();
+        match view {
+            // Alt+↑/↓ follows the engine's order again, not the sorted table.
+            ReviewView::Reasons => self.candidate_panel.reset(),
+            ReviewView::Engine(EngineView::Compare) => self.load_visible_comparison(window, cx),
+            ReviewView::Engine(EngineView::Dice) => self.handle_dice_tab_selected(cx),
+            ReviewView::Engine(EngineView::Rolls) => {
+                if let Some(mid) = self.match_id {
+                    self.load_observed_rolls(mid, cx);
+                }
+            }
+            ReviewView::AllMoves | ReviewView::Engine(EngineView::Evaluation) => {}
+        }
+        cx.notify();
+    }
+
+    /// Offers to analyze the selected play with other settings.
+    pub(super) fn open_recalculation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(position_id) = self.selected_checker_decision() {
+            let engine = self.calculation_engine(cx);
+            self.job_controller.update(cx, |jobs, cx| {
+                let kind = PositionJobKind::Analysis;
+                jobs.open_recalculate_dialog(position_id, kind, engine, window, cx);
+            });
+        }
+    }
+
+    fn scroll_review_to_top(&self) {
+        self.review_scroll.set_offset(Default::default());
+    }
+
+    fn shows_dice(&self) -> bool {
+        self.active_tab == AnalysisDetailTab::Review
+            && self.review_view == ReviewView::Engine(EngineView::Dice)
+            && self.selected_checker_decision().is_some()
+    }
+
+    /// Returns the board from a previewed play or roll to the recorded play.
+    fn show_played(&mut self, cx: &mut Context<Self>) {
+        self.preview.reset();
+        self.preview.mode = self.preferred_mode;
+        self.selected_dice_cell = None;
+        self.sync_board(cx);
     }
 
     // ── Keyboard Action Handlers ─────────────────────────────────────────────
@@ -3905,6 +3531,9 @@ impl AnalysisWorkspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.session.testing {
+            return;
+        }
         self.preview.mode = step_preview_mode(false);
         self.preferred_mode = self.preview.mode;
         self.sync_board(cx);
@@ -3917,6 +3546,9 @@ impl AnalysisWorkspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.session.testing {
+            return;
+        }
         self.preview.mode = step_preview_mode(true);
         self.preferred_mode = self.preview.mode;
         self.sync_board(cx);
@@ -3929,7 +3561,7 @@ impl AnalysisWorkspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_cube_decision().is_some() {
+        if self.active_cube_decision().is_some() || self.session.testing {
             return;
         }
         self.preview.mode = cycle_preview_mode(self.preview.mode);
@@ -3953,17 +3585,13 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn on_tab_checker(
+    fn on_tab_review(
         &mut self,
-        _: &AnalysisTabChecker,
+        _: &AnalysisTabReview,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
-    }
-
-    fn on_tab_cube(&mut self, _: &AnalysisTabCube, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_detail_tab(AnalysisDetailTab::Cube, window, cx);
+        self.select_detail_tab(AnalysisDetailTab::Review, window, cx);
     }
 
     fn on_tab_statistics(
@@ -4006,16 +3634,19 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.checker_subtab = if self.checker_subtab == CheckerSubTab::Dice {
-            CheckerSubTab::Candidates
+        let view = if self.shows_dice() {
+            ReviewView::Reasons
         } else {
-            CheckerSubTab::Dice
+            ReviewView::Engine(EngineView::Dice)
         };
-        self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
-        if self.checker_subtab == CheckerSubTab::Dice {
-            self.handle_dice_tab_selected(cx);
+        // Dice belong to a play. From a cube decision this is the one next to it.
+        if self.selected_checker_decision().is_none()
+            && let Some(play) = self.active_checker_position_id()
+        {
+            self.select_checker_position(play, window, cx);
         }
-        cx.notify();
+        self.active_tab = AnalysisDetailTab::Review;
+        self.show_review(view, window, cx);
     }
 
     pub(crate) fn on_rollout_checker(

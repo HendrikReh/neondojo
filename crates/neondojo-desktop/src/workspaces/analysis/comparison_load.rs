@@ -1,6 +1,6 @@
 use super::{
-    AnalysisDetailTab, AnalysisWorkspace, CheckerCandidate, CheckerSubTab, CompareEngineSlot,
-    DesktopAppContext, TokioBridge, extract_candidates,
+    AnalysisDetailTab, AnalysisWorkspace, CheckerCandidate, CompareEngineSlot, DesktopAppContext,
+    EngineView, ReviewView, TokioBridge, extract_candidates,
 };
 use crate::i18n::{current_locale, format_domain_error, format_task_interruption};
 use gpui_kit::{Context, Task, Window};
@@ -15,8 +15,8 @@ pub(super) struct ComparisonLoad {
 
 impl AnalysisWorkspace {
     pub(super) fn load_visible_comparison(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab != AnalysisDetailTab::Overview
-            || self.checker_subtab != CheckerSubTab::Compare
+        if self.active_tab != AnalysisDetailTab::Review
+            || self.review_view != ReviewView::Engine(EngineView::Compare)
             || self.position_result_loading
             || self.catalog_loading
         {

@@ -1,7 +1,6 @@
-//! Cube and Statistics Inspector sub-views:
-//! - **Cube tab**: `crate::review::CubeDecisionDetailsView`, filter bar
-//!   (`Inaccuracies only`, Player, Severity, Game scope, `Reset filters`),
-//!   clickable cube decision list, and on-demand `Calculate winning chances`.
+//! Engine data of a cube decision, and the Statistics tab:
+//! - **Engine data**: `crate::review::CubeDecisionDetailsView` with the recorded reply,
+//!   on-demand `Calculate winning chances` and rollouts.
 //! - **Statistics tab**: Per-player cards, Total / Checker / Cube grade matrix
 //!   whose numbers limit the list of mistakes on the left, per-game breakdown table (`Open game`, `needs_cube_rule_reanalysis`),
 //!   `MatchAnalysisComparison` side-by-side comparison of 2 catalog entries, and
@@ -9,16 +8,12 @@
 
 use super::AnalysisWorkspace;
 use super::mistakes::{MistakeKind, Narrowing};
-use super::state::{
-    Action2Cb, ActionCb, ClickCb, EquityDisplayMode, STATS_TWO_COLUMN_MIN_WIDTH, parse_severity,
-};
+use super::state::{Action2Cb, ActionCb, ClickCb, EquityDisplayMode, STATS_TWO_COLUMN_MIN_WIDTH};
 use crate::i18n::current_locale;
 use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData};
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
-use crate::ui::choice::{Choice, ChoiceGroup};
-use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
@@ -26,17 +21,8 @@ use crate::ui::table::{
 };
 use gpui_kit::{
     App, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    base::StyledExt,
-    component::{
-        searchable_list::SearchableListItem,
-        select::{Select, SelectEvent, SelectState},
-        switch::Switch,
-        tooltip::Tooltip,
-    },
-    div,
-    prelude::FluentBuilder,
-    px, uniform_list,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt,
+    component::tooltip::Tooltip, div, prelude::FluentBuilder, px,
 };
 use neondojo::{
     analysis_catalog::AnalysisCatalogEntry,
@@ -53,224 +39,24 @@ use neondojo_i18n::{
     I18n, Locale, Param, format_decimal, format_pr, format_signed_decimal, localize_decision,
 };
 
-// ── Cube Inspector Tab ───────────────────────────────────────────────────────
+// ── Engine data of a cube decision ───────────────────────────────────────────────────────
 
 #[derive(Clone)]
 pub struct CubeCallbacks {
-    pub on_select_decision: Action2Cb<String, i32>,
     pub on_calculate_chances: ActionCb<String>,
-    pub on_load_more: ClickCb,
     pub on_select_equity_display: ActionCb<EquityDisplayMode>,
 }
 
 pub struct CubeViewProps<'a> {
+    pub decision: &'a ReviewDecision,
     pub recorded_reply: Option<&'static str>,
-    pub decisions: &'a [ReviewDecision],
-    pub total_count: Option<i64>,
-    pub has_more: bool,
-    pub loading_more: bool,
-    pub selected: Option<&'a ReviewDecision>,
-    pub filter_bar: gpui_kit::AnyElement,
     pub players: [SharedString; 2],
-    pub loading: bool,
     pub calculating_chances_for: Option<&'a str>,
     pub override_chances: Option<([f64; 6], String, i32)>,
     pub equity_display_mode: Option<EquityDisplayMode>,
     pub cube_rollout_count: usize,
     pub callbacks: CubeCallbacks,
     pub palette: NeonPalette,
-}
-
-#[derive(Clone)]
-struct CubeGameOption {
-    number: Option<i32>,
-    label: SharedString,
-}
-
-impl SearchableListItem for CubeGameOption {
-    type Value = Option<i32>;
-
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        &self.number
-    }
-}
-
-impl AnalysisWorkspace {
-    fn refresh_cube_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(match_id) = self.match_id {
-            self.load_cube_decisions(match_id, window, cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn render_cube_filters(
-        &self,
-        players: &[SharedString; 2],
-        p: NeonPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let locale = current_locale(cx);
-        let player = filter_radios(
-            "cube-filter-player",
-            &[0, 1],
-            self.cube_filter.player,
-            I18n::t(locale, "workspace", "all"),
-            |side| players[side as usize].clone(),
-            cx.listener(|ws, &side, window, cx| {
-                ws.cube_filter.player = side;
-                ws.refresh_cube_filters(window, cx);
-            }),
-        );
-        let severity_choices: [Option<MoveSeverity>; 5] = [
-            None,
-            Some(MoveSeverity::Doubtful),
-            Some(MoveSeverity::Bad),
-            Some(MoveSeverity::Blunder),
-            Some(MoveSeverity::VeryBad),
-        ];
-        let severity = ChoiceGroup::new("cube-filter-severity")
-            .flex_none()
-            .selected_index(
-                severity_choices
-                    .iter()
-                    .position(|&choice| choice == self.cube_filter.severity),
-            )
-            .children(severity_choices.iter().map(|choice| match choice {
-                None => {
-                    let any = I18n::t(locale, "review-statistics", "allSeverities");
-                    Choice::new(any)
-                }
-                Some(sev) => {
-                    let style = SeverityStyle::resolve(*sev, &p);
-                    let full = format!("{} ({})", style.label(locale), style.symbol);
-                    Choice::new(style.symbol)
-                        .accessibility_label(full.clone())
-                        .tooltip(full)
-                }
-            }))
-            .on_change(cx.listener(move |ws, &index: &usize, window, cx| {
-                ws.cube_filter.severity = severity_choices[index];
-                ws.refresh_cube_filters(window, cx);
-            }));
-        div()
-            .id("analysis-cube-filter-bar")
-            .test_support()
-            .v_flex()
-            .w_full()
-            .gap(px(5.))
-            .pb(px(6.))
-            .border_b_1()
-            .border_color(p.border)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(
-                        Switch::new("cube-filter-errors-only")
-                            .label(I18n::t(locale, "review-statistics", "inaccuracies"))
-                            .checked(self.cube_filter.errors_only)
-                            .on_change(cx.listener(|ws, &checked, window, cx| {
-                                ws.cube_filter.errors_only = checked;
-                                ws.refresh_cube_filters(window, cx);
-                            })),
-                    )
-                    .child(self.render_cube_game_filter(window, cx))
-                    .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
-                    .child(player)
-                    .when(self.cube_filter.has_active_filters(), |row| {
-                        row.child(
-                            ActionButton::new("cube-filter-reset")
-                                .label(I18n::t(locale, "review-statistics", "resetFilters"))
-                                .ghost()
-                                .palette(p)
-                                .on_click(cx.listener(|ws, _, window, cx| {
-                                    ws.cube_filter.reset();
-                                    ws.refresh_cube_filters(window, cx);
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(div().text_micro().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "review-statistics",
-                        "filterSeverity",
-                    )))
-                    .child(severity),
-            )
-    }
-
-    fn render_cube_game_filter(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let locale = current_locale(cx);
-        // Games arrive together after opening a match. Rebuild the menu when they arrive
-        // or when the match or language changes, preserving keyboard focus on ordinary renders.
-        let key = SharedString::from(format!(
-            "cube-games-{}-{}-{}",
-            self.match_epoch,
-            self.games.len(),
-            locale.code()
-        ));
-        let workspace = cx.weak_entity();
-        let select = window.use_keyed_state(key, cx, |window, cx| {
-            let mut items = vec![CubeGameOption {
-                number: None,
-                label: format!(
-                    "{} ({})",
-                    I18n::t(locale, "review-statistics", "allGames"),
-                    self.games.len(),
-                )
-                .into(),
-            }];
-            items.extend(self.games.iter().map(|game| {
-                CubeGameOption {
-                    number: Some(game.game_no),
-                    label: I18n::format(
-                        locale,
-                        "review-statistics",
-                        "game",
-                        &[("game", game.game_no.into())],
-                    )
-                    .into(),
-                }
-            }));
-            window
-                .subscribe(&cx.entity(), cx, move |_, event, window, cx| {
-                    if let SelectEvent::Confirm(Some(number)) = event {
-                        let _ = workspace.update(cx, |ws, cx| {
-                            if ws.cube_filter.game_no != *number {
-                                ws.cube_filter.game_no = *number;
-                                ws.refresh_cube_filters(window, cx);
-                            }
-                        });
-                    }
-                })
-                .detach();
-            SelectState::new(items, None, window, cx)
-        });
-        if select.read(cx).selected_value() != Some(&self.cube_filter.game_no) {
-            select.update(cx, |state, cx| {
-                state.set_selected_value(&self.cube_filter.game_no, window, cx);
-            });
-        }
-        div().w(px(224.)).max_w_full().h_8().child(
-            Select::new(&select)
-                .id("cube-filter-game")
-                .accessibility_label(I18n::t(locale, "review-statistics", "filterGame"))
-                .disabled(self.games.is_empty()),
-        )
-    }
 }
 
 /// Converts a backend `ReviewDecision` cube evaluation into `CubeEvaluationData`.
@@ -319,330 +105,135 @@ pub(super) fn recorded_reply(
     }
 }
 
-/// Renders the Cube review inspector tab.
-pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoElement {
+/// Every value the analysis saved for a cube decision, with its rollouts.
+pub fn render_cube_details(props: CubeViewProps<'_>, cx: &App) -> impl IntoElement + use<> {
     let locale = current_locale(cx);
     let p = props.palette;
-
-    let details_panel = if let Some(dec) = props.selected {
-        let response = matches!(dec.decision.played.as_str(), "take" | "drop" | "pass");
-        let offered = dec.decision.played == "double";
-        let player_idx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
-        let override_probs = props.override_chances.as_ref().map(|(probs, _, _)| *probs);
-        let eval_data = to_cube_evaluation_data(dec, override_probs);
-        let sequence = offered.then(|| {
-            let actual = props
-                .recorded_reply
-                .map(|reply| localize_decision(locale, reply))
-                .unwrap_or_else(|| "—".into());
-            let optimal = eval_data
-                .as_ref()
-                .map(|ev| {
-                    localize_decision(
-                        locale,
-                        if ev.double_take <= ev.double_pass {
-                            "take"
-                        } else {
-                            "drop"
-                        },
-                    )
-                })
-                .unwrap_or_else(|| "—".into());
-            format!(
-                "{} · {} → {}    {} · {}",
-                I18n::t(locale, "candidate", "played"),
-                localize_decision(locale, "double"),
-                actual,
-                I18n::t(locale, "candidate", "preferredReply"),
-                optimal
-            )
-        });
-        let match_id_str = dec
-            .review_position
+    let dec = props.decision;
+    let response = matches!(dec.decision.played.as_str(), "take" | "drop" | "pass");
+    let offered = dec.decision.played == "double";
+    let player_idx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
+    let override_probs = props.override_chances.as_ref().map(|(probs, _, _)| *probs);
+    let eval_data = to_cube_evaluation_data(dec, override_probs);
+    let sequence = offered.then(|| {
+        let actual = props
+            .recorded_reply
+            .map(|reply| localize_decision(locale, reply))
+            .unwrap_or_else(|| "—".into());
+        let optimal = eval_data
             .as_ref()
-            .map(|rp| rp.gnubg_match_id.clone());
-        let dec_id = dec.id.clone();
-        let calc_cb = props.callbacks.on_calculate_chances.clone();
-        let calculating = props.calculating_chances_for == Some(dec.id.as_str());
-
-        let display_unit = props.equity_display_mode.map(|mode| match mode {
-            EquityDisplayMode::Emg => CubeEquityUnit::NormalizedCubeful,
-            EquityDisplayMode::Mwc => CubeEquityUnit::MatchWinningChance,
-        });
-        let on_unit = props.callbacks.on_select_equity_display.clone();
-
-        let mut view = CubeDecisionDetailsView::new(
-            "analysis-cube-details",
-            player_idx,
-            response,
-            props.players.clone(),
-        )
-        .played_action(match (offered, props.recorded_reply) {
-            (true, Some("take")) => "double_take",
-            (true, Some("drop")) => "double_pass",
-            _ => &dec.decision.played,
-        })
-        .evaluation(eval_data)
-        .display_unit(display_unit)
-        .calculating_chances(calculating)
-        .palette(p)
-        .on_calculate_chances(move |_, w, cx| calc_cb(dec_id.clone(), w, cx))
-        .on_display_unit(move |unit, w, cx| {
-            on_unit(
-                match unit {
-                    CubeEquityUnit::NormalizedCubeful => EquityDisplayMode::Emg,
-                    CubeEquityUnit::MatchWinningChance => EquityDisplayMode::Mwc,
-                },
-                w,
-                cx,
-            )
-        });
-
-        if let Some(mid) = match_id_str {
-            view = view.match_id(mid);
-        }
-
-        let has_actions = dec.imported_rollout_id.is_some() || dec.move_id.is_some();
-        div()
-            .v_flex()
-            .gap(px(8.0))
-            .p(px(10.0))
-            .rounded(px(6.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .when_some(sequence, |el, text| {
-                el.child(
-                    div()
-                        .id("recorded-cube-sequence")
-                        .test_support()
-                        .text_meta()
-                        .text_color(p.text)
-                        .child(text),
-                )
-            })
-            .child(view)
-            .when(has_actions, |el| {
-                let mut actions = div().h_flex().flex_wrap().items_center().gap(px(6.0));
-                if let Some(id) = dec.imported_rollout_id {
-                    actions = actions.child(super::rollouts::imported_button(
-                        id,
-                        None,
-                        localize_decision(locale, &dec.decision.played),
-                        locale,
-                    ));
-                }
-                if let Some(id) = dec.move_id {
-                    let mut btn = super::rollouts::cube_button(
-                        id,
-                        super::rollouts::cube_context(dec),
-                        locale,
-                    );
-                    if props.cube_rollout_count > 0 {
-                        btn = btn
-                            .label(I18n::format(
-                                locale,
-                                "rollouts",
-                                "savedCount",
-                                &[("count", Param::from(props.cube_rollout_count as i64))],
-                            ))
-                            .active(true);
-                    }
-                    actions = actions.child(btn);
-                }
-                el.child(actions)
-            })
-            .into_any_element()
-    } else {
-        div()
-            .p(px(10.0))
-            .rounded(px(6.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .text_meta()
-            .text_color(p.muted)
-            .child(I18n::t(locale, "board-review", "cubeUnselected"))
-            .into_any_element()
-    };
-
-    let list_section = if props.loading && props.decisions.is_empty() {
-        div()
-            .text_meta()
-            .text_color(p.muted)
-            .child(I18n::t(locale, "library", "loading"))
-            .into_any_element()
-    } else if props.decisions.is_empty() {
-        div()
-            .id("analysis-cube-empty")
-            .test_support()
-            .p(px(12.0))
-            .rounded(px(6.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .text_meta()
-            .text_color(p.muted)
-            .child(I18n::t(locale, "review-statistics", "missing"))
-            .into_any_element()
-    } else {
-        let decision_count = props.decisions.len();
-        let decisions = std::sync::Arc::new(props.decisions.to_vec());
-        let selected_id = props.selected.map(|selected| selected.id.clone());
-        let players = [props.players[0].to_string(), props.players[1].to_string()];
-        let on_pick_cb = props.callbacks.on_select_decision.clone();
-        let list_height = px((decision_count as f32 * 38.0).clamp(76.0, 460.0));
-        let on_load_more = props.callbacks.on_load_more.clone();
-        let total_shown = props.total_count.unwrap_or(decision_count as i64);
-        let show_footer =
-            props.has_more || total_shown > decision_count as i64 || decision_count > 0;
-        let count_caption = I18n::format(
-            locale,
-            "review-statistics",
-            "showingOf",
-            &[
-                ("shown", Param::from(decision_count as i64)),
-                ("total", Param::from(total_shown.max(decision_count as i64))),
-            ],
-        );
-
-        div()
-            .id("analysis-cube-list")
-            .test_support()
-            .v_flex()
-            .gap(px(6.0))
-            .w_full()
-            .child(
-                uniform_list(
-                    "analysis-cube-virtual-list",
-                    decision_count,
-                    move |range, _window, _cx| {
-                        let mut out = Vec::with_capacity(range.len());
-                        for ix in range {
-                            let Some(dec) = decisions.get(ix) else {
-                                continue;
-                            };
-                            let is_sel = selected_id.as_deref() == Some(dec.id.as_str());
-                            let pidx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
-                            let sev = parse_severity(&dec.decision.severity)
-                                .unwrap_or(MoveSeverity::None);
-                            let st = SeverityStyle::resolve(sev, &p);
-                            let on_pick = on_pick_cb.clone();
-                            let rid = dec.id.clone();
-                            let dno = dec.decision.decision_no;
-                            // An unevaluated decision has no best action and
-                            // no loss to show.
-                            let unavailable = super::state::review_unavailable(dec);
-                            let outcome = if unavailable {
-                                format!("· {}", I18n::t(locale, "app", "matchAnalysis.unavailable"))
-                            } else {
-                                format!(
-                                    "({}: {})",
-                                    I18n::t(locale, "cube-context", "best"),
-                                    localize_decision(locale, &dec.decision.best),
-                                )
-                            };
-
-                            out.push(
-                                gpui_kit::base::Button::new(SharedString::from(format!(
-                                    "cube-list-row-{ix}"
-                                )))
-                                .aria_selected(is_sel)
-                                .w_full()
-                                .h_flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .px(px(8.0))
-                                .py(px(6.0))
-                                .mb(px(4.0))
-                                .rounded(px(5.0))
-                                .bg(if is_sel { p.selected } else { p.surface })
-                                .border_1()
-                                .border_color(if is_sel { p.accent } else { p.border })
-                                .cursor_pointer()
-                                .on_click(move |_, w, cx| on_pick(rid.clone(), dno, w, cx))
-                                .child(div().text_table().text_color(p.text).child(format!(
-                                    "G{} #{} · {} · {} {outcome}",
-                                    dec.game_no,
-                                    dec.decision.decision_no,
-                                    players[pidx],
-                                    localize_decision(locale, &dec.decision.played),
-                                )))
-                                .when(!unavailable, |row| {
-                                    row.child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(2.0))
-                                            .rounded(px(4.0))
-                                            .bg(st.bg)
-                                            .text_micro()
-                                            .tabular_nums()
-                                            .text_color(st.fg)
-                                            .child(format!(
-                                                "-{}",
-                                                format_decimal(
-                                                    locale,
-                                                    dec.decision.equity_loss,
-                                                    3,
-                                                    3
-                                                )
-                                            )),
-                                    )
-                                }),
-                            );
-                        }
-                        out
+            .map(|ev| {
+                localize_decision(
+                    locale,
+                    if ev.double_take <= ev.double_pass {
+                        "take"
+                    } else {
+                        "drop"
                     },
                 )
-                .w_full()
-                .h(list_height),
-            )
-            .when(show_footer, |el| {
-                el.child(
-                    div()
-                        .id("analysis-cube-list-footer")
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .pt(px(2.0))
-                        .child(
-                            div()
-                                .id("analysis-cube-list-count")
-                                .test_support()
-                                .text_micro()
-                                .tabular_nums()
-                                .text_color(p.muted)
-                                .child(count_caption),
-                        )
-                        .when(props.has_more, |row| {
-                            row.child(
-                                ActionButton::new("cube-load-more-btn")
-                                    .label(if props.loading_more {
-                                        I18n::t(locale, "analysis-catalog", "loading")
-                                    } else {
-                                        I18n::t(locale, "analysis-catalog", "more")
-                                    })
-                                    .disabled(props.loading_more)
-                                    .palette(p)
-                                    .on_click(move |ev, w, cx| on_load_more(ev, w, cx)),
-                            )
-                        }),
-                )
             })
-            .into_any_element()
-    };
+            .unwrap_or_else(|| "—".into());
+        format!(
+            "{} · {} → {}    {} · {}",
+            I18n::t(locale, "candidate", "played"),
+            localize_decision(locale, "double"),
+            actual,
+            I18n::t(locale, "candidate", "preferredReply"),
+            optimal
+        )
+    });
+    let match_id_str = dec
+        .review_position
+        .as_ref()
+        .map(|rp| rp.gnubg_match_id.clone());
+    let dec_id = dec.id.clone();
+    let calc_cb = props.callbacks.on_calculate_chances.clone();
+    let calculating = props.calculating_chances_for == Some(dec.id.as_str());
 
+    let display_unit = props.equity_display_mode.map(|mode| match mode {
+        EquityDisplayMode::Emg => CubeEquityUnit::NormalizedCubeful,
+        EquityDisplayMode::Mwc => CubeEquityUnit::MatchWinningChance,
+    });
+    let on_unit = props.callbacks.on_select_equity_display.clone();
+
+    let mut view = CubeDecisionDetailsView::new(
+        "analysis-cube-details",
+        player_idx,
+        response,
+        props.players.clone(),
+    )
+    .played_action(match (offered, props.recorded_reply) {
+        (true, Some("take")) => "double_take",
+        (true, Some("drop")) => "double_pass",
+        _ => &dec.decision.played,
+    })
+    .evaluation(eval_data)
+    .display_unit(display_unit)
+    .calculating_chances(calculating)
+    .palette(p)
+    .on_calculate_chances(move |_, w, cx| calc_cb(dec_id.clone(), w, cx))
+    .on_display_unit(move |unit, w, cx| {
+        on_unit(
+            match unit {
+                CubeEquityUnit::NormalizedCubeful => EquityDisplayMode::Emg,
+                CubeEquityUnit::MatchWinningChance => EquityDisplayMode::Mwc,
+            },
+            w,
+            cx,
+        )
+    });
+
+    if let Some(mid) = match_id_str {
+        view = view.match_id(mid);
+    }
+
+    let has_actions = dec.imported_rollout_id.is_some() || dec.move_id.is_some();
     div()
-        .id("analysis-cube-inspector")
-        .test_support()
         .v_flex()
-        .gap(px(10.0))
-        .child(props.filter_bar)
-        .child(details_panel)
-        .child(list_section)
+        .gap(px(8.0))
+        .p(px(10.0))
+        .rounded(px(6.0))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .when_some(sequence, |el, text| {
+            el.child(
+                div()
+                    .id("recorded-cube-sequence")
+                    .test_support()
+                    .text_meta()
+                    .text_color(p.text)
+                    .child(text),
+            )
+        })
+        .child(view)
+        .when(has_actions, |el| {
+            let mut actions = div().h_flex().flex_wrap().items_center().gap(px(6.0));
+            if let Some(id) = dec.imported_rollout_id {
+                actions = actions.child(super::rollouts::imported_button(
+                    id,
+                    None,
+                    localize_decision(locale, &dec.decision.played),
+                    locale,
+                ));
+            }
+            if let Some(id) = dec.move_id {
+                let mut btn =
+                    super::rollouts::cube_button(id, super::rollouts::cube_context(dec), locale);
+                if props.cube_rollout_count > 0 {
+                    btn = btn
+                        .label(I18n::format(
+                            locale,
+                            "rollouts",
+                            "savedCount",
+                            &[("count", Param::from(props.cube_rollout_count as i64))],
+                        ))
+                        .active(true);
+                }
+                actions = actions.child(btn);
+            }
+            el.child(actions)
+        })
 }
 
 // ── Statistics Inspector Tab ─────────────────────────────────────────────────

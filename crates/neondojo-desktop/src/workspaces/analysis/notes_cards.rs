@@ -1241,9 +1241,6 @@ impl super::AnalysisWorkspace {
         &self,
         cx: &gpui_kit::Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        if self.checker_subtab != super::state::CheckerSubTab::Candidates {
-            return None;
-        }
         let position_id = self.selected_checker_decision()?;
         let entity = cx.entity();
         let open_cards = entity.clone();

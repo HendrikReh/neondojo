@@ -1,6 +1,7 @@
 //! Every move of one game for the left pane: a virtualized `uniform_list` of cube
 //! actions and checker moves (`crate::review::MoveHistoryRow`) and its result.
 
+use super::candidate_data::in_order;
 use super::state::{ActionCb, ActiveBoardTarget, InterleavedMoveRow};
 use crate::i18n::current_locale;
 use crate::review::move_history_row::{AssessmentSource, MoveAssessmentBadge, MoveHistoryRow};
@@ -28,6 +29,8 @@ pub(super) struct MoveHistoryInputs {
     pub active_target: Option<ActiveBoardTarget>,
     pub game: Option<MatchGame>,
     pub players: [SharedString; 2],
+    /// A test asks for the selected decision, so its row must not tell it.
+    pub hides_answer: bool,
 }
 
 pub(super) struct AnalysisMoveHistoryView {
@@ -106,6 +109,7 @@ fn render_move_history(
     let current_game = inputs.game.as_ref();
     let active_target = inputs.active_target.clone();
     let list_players = inputs.players.clone();
+    let hides_answer = inputs.hides_answer;
     let marks_of = move |id: Option<Uuid>| {
         id.and_then(|id| marks.get(&id))
             .and_then(|marks| super::mistakes::mark_texts(locale, marks))
@@ -146,16 +150,20 @@ fn render_move_history(
                                 .iter()
                                 .filter_map(|&d| u8::try_from(d).ok())
                                 .collect();
-                            let badge = assessment.as_ref().map(|a| MoveAssessmentBadge {
-                                equity_loss: a.equity_loss,
-                                severity: a.severity,
-                                source: if a.imported {
-                                    AssessmentSource::Imported
-                                } else {
-                                    AssessmentSource::Engine
-                                },
-                                engine: SharedString::from(a.engine.clone()),
-                                depth: a.depth.clone().map(SharedString::from),
+                            let is_selected = row.is_selected(active_target.as_ref());
+                            let hidden = hides_answer && is_selected;
+                            let badge = assessment.as_ref().filter(|_| !hidden).map(|a| {
+                                MoveAssessmentBadge {
+                                    equity_loss: a.equity_loss,
+                                    severity: a.severity,
+                                    source: if a.imported {
+                                        AssessmentSource::Imported
+                                    } else {
+                                        AssessmentSource::Engine
+                                    },
+                                    engine: SharedString::from(a.engine.clone()),
+                                    depth: a.depth.clone().map(SharedString::from),
+                                }
                             });
                             let on_click = callbacks.on_select_row.clone();
                             let mut elem = MoveHistoryRow::new(
@@ -163,13 +171,17 @@ fn render_move_history(
                                 format!("{}", position.ply),
                                 player,
                                 list_players[usize::from(player)].clone(),
-                                position.notation.clone(),
+                                if hidden {
+                                    "?".to_owned()
+                                } else {
+                                    in_order(&position.notation)
+                                },
                             )
                             .show_player_name(false)
                             .marks(marks_of(Some(pid)))
                             .dice(dice)
                             .assessment(badge)
-                            .selected(row.is_selected(active_target.as_ref()))
+                            .selected(is_selected)
                             .palette(p)
                             .on_click(move |_, window, cx| {
                                 on_click(
@@ -207,19 +219,16 @@ fn render_move_history(
                             let is_selected = row.is_selected(active_target.as_ref());
                             // The analysis holds this action without an
                             // evaluation. The row shows the dash of a move
-                            // without one; the decision below the board says
-                            // so in words.
+                            // without one; the answer says so in words.
                             let not_evaluated = review_id.is_some() && !*evaluated;
-                            let unavailable = is_selected
-                                && matches!(
-                                    active_target,
-                                    Some(ActiveBoardTarget::RecordedCube {
-                                        unavailable: true,
-                                        ..
-                                    })
-                                );
                             let sev_style = severity.map(|s| SeverityStyle::resolve(s, &p));
-                            let action_label = localize_decision(locale, notation);
+                            // The reply next to a double would give the double away.
+                            let evaluated = *evaluated && !hides_answer;
+                            let action_label = if hides_answer {
+                                "?".to_owned()
+                            } else {
+                                localize_decision(locale, notation)
+                            };
                             let select = callbacks.on_select_row.clone();
                             let target = row.board_target();
 
@@ -308,7 +317,7 @@ fn render_move_history(
                                             .text_color(p.muted)
                                             .child(marks.signs)
                                     }))
-                                    .child(if *evaluated {
+                                    .child(if evaluated {
                                         let loss_text = equity_loss
                                             .filter(|l| *l > 0.0005)
                                             .map(|l| {
@@ -356,13 +365,6 @@ fn render_move_history(
                                             .text_micro()
                                             .text_color(p.muted)
                                             .when(not_evaluated, |el| el.child("—"))
-                                            .when(unavailable, |el| {
-                                                el.child(I18n::t(
-                                                    locale,
-                                                    "app",
-                                                    "matchAnalysis.unavailable",
-                                                ))
-                                            })
                                             .into_any_element()
                                     }),
                                 )

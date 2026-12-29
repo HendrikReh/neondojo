@@ -4,7 +4,7 @@
 try a different move and give the opponent the same dice on both boards.
 You can then save a question for your next study session.
 
-[Open a game](#opening-a-match) · [Read a move](#candidate-moves) · [Pin A, Pin B and Explore](#trying-two-lines) · [Review a double](#cube) · [Make a card](#study-cards)
+[Open a game](#opening-a-match) · [Read the answer](#review) · [Pin A, Pin B and Explore](#trying-two-lines) · [Review a double](#cube) · [Make a card](#study-cards)
 
 ## Opening a match
 
@@ -23,11 +23,11 @@ You can then save a question for your next study session.
 ## Screen layout
 
 Read from left to right. **What went wrong?** lists the mistakes of the match,
-the costliest first. The **board** shows the selected decision. **Candidate
-moves** lists the ways the engine considered playing it. The top row lets you
-run an analysis.
+the costliest first. The **board** shows the selected decision. **Review** on
+the right names the better move, what the played one cost and why. The top row
+lets you run an analysis.
 
-[![White’s 3–1 selected on the left, its arrows on the board and ranked alternatives on the right](images/analysis-checker.webp)](images/analysis-checker.webp)
+[![White’s 3–1 selected on the left, its arrows on the board and the better move with its cost and reasons on the right](images/analysis-checker.webp)](images/analysis-checker.webp)
 
 ### Navigating and resizing
 
@@ -47,10 +47,9 @@ run an analysis.
 
 ## Starting new analyses
 
-Can you already see ranked moves? An imported file may include an evaluation.
-You can [read those moves now](#candidate-moves). If the right side says
-**No candidate values recorded** and the left side says **Not analyzed**, the game
-is open and still needs an evaluation.
+Can you already see a better move on the right? An imported file may include an
+evaluation. You can [read the answer now](#review). If both sides say
+**Not analyzed**, the game is open and still needs an evaluation.
 
 [![White’s roll is present but the right panel has no evaluation yet](images/analysis-empty.webp)](images/analysis-empty.webp)
 
@@ -65,7 +64,8 @@ is open and still needs an evaluation.
 
 [![Analysis options with 2-ply and Entire match selected, the time estimate and Start](images/analysis-options.webp)](images/analysis-options.webp)
 
-For just one roll, use **Checker → Candidate moves → Recalculate position**.
+For just one roll, use **Engine data → Recalculate position** on the right. If the
+roll has no evaluation yet, **Analyze position** is right there.
 For a folder of games, use [bulk analysis](library.md#bulk-actions).
 **Cancel** beside a running analysis keeps completed games. The remaining coverage may be partial.
 
@@ -81,7 +81,7 @@ time. **Analyze** starts a calculation.
 **Automatic** prefers a complete current whole-match result, then useful
 imported results, then a completed partial result. A specific choice stays
 selected across visits. If a new run seems to have made no difference, choose
-it explicitly and check the label above the candidates.
+it explicitly and check the engine and depth under **Engine data**.
 
 A dash or **Not evaluated** means this source has no value here. It never means
 zero loss. Use **Load more analyses** for older runs. **Delete analysis** permanently
@@ -89,28 +89,43 @@ removes the selected result. You can switch results without deleting any of them
 
 [How NeonDojo chooses a saved result](../reference/analysis.md#displayed-analysis)
 
-## Checker
+## Review
+
+**Review** answers the decision you selected, from top to bottom: the better move,
+what the played one cost, the chances of both, and what the better move does on the
+board. There is nothing to choose first. Whether it is a checker move, a double or a
+reply to one, the panel follows your selection.
 
 A **checker decision** asks how to use the dice already rolled. In the example
 select the row with **3–1**. The rows for **Double** and **Pass** ask different
 questions, covered under [Cube](#cube).
 
-### Candidate moves
-
-1. Choose **Played** to see the recording. Read `13/10 6/5` as “move one
-   checker from 13 to 10 and another from 6 to 5.” An asterisk marks a hit.
-2. Choose **Best**. With the opening 3–1, `8/5 6/5` brings both checkers to
+1. Read the first two lines. `8/5 6/5` **was better**, and `13/10 6/5` cost 0.255.
+   Read `13/10 6/5` as “move one checker from 13 to 10 and another from 6 to 5.”
+   An asterisk marks a hit.
+2. Click **Best**. With the opening 3–1, `8/5 6/5` brings both checkers to
    the same point. Press **⌥B** to switch back and forth. With **Final**
    selected, look for a point you now block or a lone checker you now expose.
-3. Return to **Played** and read **What the plays do differently** when available.
-   Pick one line you can verify on the board. In this example, how many opposing
+3. Under **What changes** compare the chances of both moves. Under **On the board**
+   pick one line you can check yourself. In this example, how many opposing
    rolls could hit a single checker?
+4. Click a move under **Other moves** to see it on the board. A second click
+   returns to the recorded move.
 
-[![Candidate moves for 3–1 with the two plays, equity gap, winning chances and the count of hitting rolls](images/analysis-candidates.webp)](images/analysis-candidates.webp)
+[![The answer for 3–1 with its cost, the winning chances of both moves and the count of hitting rolls](images/analysis-candidates.webp)](images/analysis-candidates.webp)
 
 In the pictured run, **18 of 36** opposing rolls can hit after White’s play.
-After the recommended move the count is **0 of 36**. These are opportunities
+After the recommended move **no roll** can. These are opportunities
 to hit. Black can still choose a different legal move.
+
+If the played move was right, the panel says so. If no single fact on the board
+explains the difference, it says that too, and the difference is in the numbers.
+
+### Candidate moves
+
+Click **All … moves** at the bottom to see every move the engine considered. Two
+links at the bottom open the rest of the panel, **All … moves** and **Engine data**.
+**Back to the reasons** or **Escape** returns to the answer.
 
 #### Read the numbers
 
@@ -123,7 +138,7 @@ to hit. Black can still choose a different legal move.
 | **MWC** | Chance of winning the whole match. Falling from 55% to 54% costs one percentage point. Compare differences in the same unit. |
 
 Select any row to preview another route. **Hover preview** follows the pointer.
-**Expand** shows up to fourteen rows, **Probabilities** separates the outcomes
+**Probabilities** separates the outcomes
 and **Reset preview** returns to the recording. Use **⌥↑** and **⌥↓** to
 step through the current sort order.
 
@@ -142,12 +157,12 @@ another way to use the current roll.
 #### Pin A, Pin B and Explore
 
 1. Select the [practice game](README.md#your-first-decision), White’s **3–1**
-   and **Checker → Candidate moves**. Choose **Arrows** under the board.
-2. Click **Played** (`13/10 6/5`), then **Pin A** above the history and board.
+   and **All … moves**. Choose **Arrows** under the board.
+2. Click **Played** (`13/10 6/5`), then **Pin A** above the table.
 3. Click **Best** (`8/5 6/5`), then **Pin B**. Click **Explore**, which appears
    beside the pins after the first pin is set.
 
-[![The toolbar with Pin A and Pin B active and Explore immediately to their right](images/analysis-pins.webp)](images/analysis-pins.webp)
+[![Pin A and Pin B are active above the table, with Explore immediately to their right](images/analysis-pins.webp)](images/analysis-pins.webp)
 
 **Check the view before pinning.** With **Initial**, you keep the position
 *before* the move, with the original dice. With **Arrows** or **Final**,
@@ -217,7 +232,7 @@ and flashcards unchanged. Keep your conclusion in [Notes](#notes) or save a
 
 ### Dice equity
 
-**Which rolls would have helped the player about to move?** Open **Checker →
+**Which rolls would have helped the player about to move?** Open **Engine data →
 Dice equity**. The app looks for a saved calculation from the configured engine
 and starts one if needed. This grid uses the position before the selected move.
 For the opponent’s replies after a move, use [Explore](#trying-two-lines).
@@ -241,8 +256,8 @@ returns to the recorded dice. **Recalculate dice equity** runs a new calculation
 
 ### Game rolls
 
-**What did we actually roll?** Choose **Game rolls** for this game or
-**Match rolls** for the whole recording. Compare each player’s counts with
+**What did we actually roll?** Open **Engine data → Game rolls**. Choose **Game
+rolls** for this game or **Match rolls** for the whole recording. Compare each player’s counts with
 the expected marks. A short game can show very uneven counts. To investigate
 whether a particular roll helped, return to **Dice equity**.
 
@@ -250,7 +265,7 @@ whether a particular roll helped, return to **Dice equity**.
 
 ### Opening book
 
-Expand **Opening book** to compare early moves with a published table.
+Expand **Opening book** under **Engine data** to compare early moves with a published table.
 **Available** means the book recognizes this board and context.
 **No book entry** means it has no answer for this case. If the panel says
 **Off** or **Book unavailable**, open **Settings → Analysis → Manage opening books**
@@ -263,7 +278,7 @@ A book result leaves your performance rating alone.
 
 **Do two engines prefer the same resulting board?** Choose a match that
 already has an analysis, then [run another](#starting-new-analyses) with a
-different engine. Open **Checker → Compare moves**. Choose the saved result
+different engine. Open **Engine data → Compare moves**. Choose the saved result
 at the top of each column and read across the first row.
 
 [![Compare moves lines up the same resulting board across saved engine columns](images/analysis-compare.webp)](images/analysis-compare.webp)
@@ -280,9 +295,9 @@ Check the gap before spending time on a rollout.
 A rollout plays out a position many times with different dice. Try one when
 two moves look close and you want to test how often each succeeds.
 
-1. In **Candidate moves** or **Compare moves**, click **Roll out selected moves**.
-   Choose two different legal plays. For a cube question, start with
-   **Roll out cube decision** on the **Cube** tab.
+1. In **All … moves** or **Compare moves**, click **Roll out selected moves**.
+   Choose two different legal plays. For a cube question, select the double or
+   the reply and start with **Engine data → Roll out cube decision**.
 2. Select **NeonGammon** or **PureTD**. For a first run leave
    the proposed settings alone. Checker trials normally play to the end.
    A truncated trial stops early and evaluates the remaining position.
@@ -311,10 +326,11 @@ is often enough: take the three costliest mistakes and ask what they have in com
 **Partial** after the number means that some decisions are not evaluated yet. If
 the list says **Not analyzed**, click **Analyze** right there.
 
-**Test yourself** hides the recording and rankings. Choose a legal play or
-a cube action, or **Reveal** if you are stuck. A legal move absent from the
-saved results may have no grade. To schedule another attempt,
-[make a card](#study-cards).
+**Test yourself** beside the tabs hides the answer and asks for it in its place.
+Choose a legal play or a cube action, or **Reveal** if you are stuck. The panel then
+shows your choice above the answer. A legal move absent from the saved results may
+have no grade. **Exit test** or **Escape** stops without an answer. To schedule another
+attempt, [make a card](#study-cards).
 
 ## Statistics
 
@@ -345,28 +361,30 @@ A double creates **two decisions**. Should the player offer it? If offered,
 should the opponent accept it? The [practice game](first-game.sgf) shows
 why both players can make a mistake even when one wins.
 
-[![Black doubled and White passed. The best offer decision was No double and the best response was Take](images/analysis-cube.webp)](images/analysis-cube.webp)
+[![Black’s double is selected. The answer says that waiting was better, what doubling cost and that White would have a take](images/analysis-cube.webp)](images/analysis-cube.webp)
 
-1. Click **Double** by **Lesson Black** in the list on the left. Check the named perspective
-   and the cube value. **No double** keeps play going at the current stakes.
-   **Double / take** continues at twice the stakes. **Double / pass** ends
-   the game at the old value.
-2. Compare **Played** with **Best**. Black won a point because White passed.
-   The engine evaluates Black’s offer assuming White chooses the best reply.
-   In this example it recommends **No double**.
-3. Select White’s **Pass** separately. White could have chosen **Take**.
-   The cost of the pass belongs to White. Use **Back to the checker move**
-   to revisit the board.
+1. Click **Double** by **Lesson Black** in the list on the left. **Review** says
+   **Waiting was better** and what doubling cost. Black won a point because White
+   passed. The engine judges Black’s offer assuming White chooses the best reply.
+2. Under **Why**, read what doubling and waiting are worth and how the opponent
+   should answer.
+3. Select White’s **Pass** separately. **Taking was better**. The cost of the pass
+   belongs to White. Use **Back to the checker move** below the board to
+   revisit the move.
+4. **Engine data** shows all three outcomes. **No double** keeps play going at the
+   current stakes. **Double / take** continues at twice the stakes. **Double / pass**
+   ends the game at the old value. Check the named perspective and the cube value.
 
-For another match, turn off **Inaccuracies** to include good decisions.
-Use the player, game and grade filters, **Load more** or **Reset filters** to
-work through the list on this tab.
+Not doubling is a decision too, and it has no row in the moves of a game. Select the
+checker move and click **Cube decision before this roll** at the bottom of the panel. The
+link appears when the player could have doubled and the decision was evaluated.
+A missed double also has its own row in the list of mistakes.
 
 The **take point** is a break-even guide. In a simple money game with no
 gammons or further doubles, winning one game in four suffices. Match score,
 gammons and the chance to double again change the decision. Check the engine
 outcomes as well as the raw winning chances. **Calculate winning chances**
-fills in missing probabilities on demand. **Too good to double** means
+under **Engine data** fills in missing probabilities on demand. **Too good to double** means
 playing on is worth more than cashing in a pass.
 
 [Why Black’s double cost 0.351 despite winning](reading-results.md#a-double-and-a-reply) · [Score and cube calculations](../reference/analysis.md#cube-context-take-point-and-move-explanations)
@@ -391,7 +409,7 @@ Drafts survive tab switches. Save before changing libraries or quitting.
 
 A bookmark takes you back to a position. A card asks you to solve it again.
 
-1. In **Checker**, select the recorded 3–1 again. Open **Study cards**.
+1. Select the recorded 3–1 again. Open **Study cards**.
    For a cube card, select the evaluated offer or reply you want to practice first.
 2. Type `Openings` into **New deck name** and click **Create deck**, or select
    an existing deck. Check the game, move and dice above **Choose deck**.

@@ -56,14 +56,14 @@ The recording is deliberately imperfect.
 1. In NeonDojo, press **⌘O** and choose `first-game.sgf`. **Analysis** opens.
    Look for **Lesson White** and **Lesson Black**. Importing the same file
    again into the same collection opens the existing copy.
-2. White’s opening **3–1** is on the board. Under **Checker**, choose
+2. White’s opening **3–1** is on the board. Under the board, choose
    **Initial** to see the board before White moved. Which two checkers would
    you move to put a pair on point 5?
 3. Click the **Analysis options** gear beside **Analyze**. Choose **NeonGammon**,
    **2-ply** and **Entire match**, then **Start**. The depth controls how far
    the engine looks ahead. This shallow search is enough for the exercise.
 4. When the job finishes, choose its result in **Displayed analysis**.
-   In **Checker → Candidate moves**, select **Played**, then **Best**.
+   On the right, select **Played**, then **Best**.
    Use **Final** to count White’s checkers on point 5 after each play.
 
 **Check your answer.** White played `13/10 6/5`. The 3 moved a checker
@@ -90,8 +90,8 @@ candidates without a recording.
 [![The workspace tabs on the left and Help, the active profile and Settings on the right](images/header.webp)](images/header.webp)
 
 To match the screenshots, choose **English** under **Settings → General →
-Language**. **Analysis → Checker** means open Analysis, then select its
-Checker tab. The pictures use **Ocean** in **Dark** mode with the **Pelagic**
+Language**. **Analysis → Notes** means open Analysis, then select its
+Notes tab. The pictures use **Ocean** in **Dark** mode with the **Pelagic**
 board. A different theme keeps the same controls.
 Click any screenshot to view it at full size. Use your browser’s Back button
 to return to the instructions.

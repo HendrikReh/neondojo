@@ -7,10 +7,10 @@ the calculations until you need them.
 
 | My question | Where to look | Read first |
 | --- | --- | --- |
-| Why does the computer prefer that move? | Analysis → Checker | [Win, equity and loss](#one-move) |
+| Why does the computer prefer that move? | Analysis → Review | [Win, equity and loss](#one-move) |
 | Could my opponent punish it? | Analysis → Explore | [One reply or all rolls](#one-reply-or-all-rolls) |
 | How good were my dice? | Dice equity, Game rolls or Stats | [Possible rolls](#dice-equity) or [actual rolls and luck](#luck-and-the-dice-chart) |
-| Should I double or take? | Analysis → Cube | [Three outcomes and a take point](#a-double-and-a-reply) |
+| Should I double or take? | Analysis → Review | [Three outcomes and a take point](#a-double-and-a-reply) |
 | Do two evaluations disagree? | Compare moves, Statistics or Rollout | [Rank, difference and uncertainty](#comparing-analyses-and-rollouts) |
 | Which matches count in this search? | Match database and Positions | [Coverage, patterns and distance](#comparing-groups-of-matches) |
 | What did my biggest mistake cost? | Analysis → Statistics | [Counts and total loss](#one-match) |

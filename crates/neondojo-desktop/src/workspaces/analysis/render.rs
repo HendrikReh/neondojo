@@ -1,4 +1,4 @@
-//! The Analysis page: header, move history, board and the inspector of the selected tab.
+//! The Analysis page: header, the list on the left, board and the pane of the selected tab.
 
 use super::*;
 use crate::theme::NeonPalette;
@@ -21,9 +21,6 @@ impl Render for AnalysisWorkspace {
         if self.variations.visible && self.shows_match() {
             return self.variation_view(p, cx);
         }
-        if self.session.testing && self.shows_match() {
-            return self.test_view(p, cx);
-        }
         let viewport_w = f32::from(window.viewport_size().width);
         self.last_viewport_width = viewport_w;
 
@@ -38,16 +35,8 @@ impl Render for AnalysisWorkspace {
             return self.load_failure(failure, p, cx);
         }
 
-        let decision_tab = matches!(
-            self.active_tab,
-            AnalysisDetailTab::Overview | AnalysisDetailTab::Cube
-        );
-        let review_tools = decision_tab.then(|| self.review_tools(p, cx).into_any_element());
-        let review_panel = if decision_tab {
-            self.review_panel(p, cx)
-        } else {
-            None
-        };
+        let review_tools = (self.active_tab == AnalysisDetailTab::Review)
+            .then(|| self.review_tools(p, cx).into_any_element());
         let header = self.header(review_tools, p, cx);
         // Another decision only replaces the one on screen once it was read.
         if self.current_game_id.is_none()
@@ -69,7 +58,6 @@ impl Render for AnalysisWorkspace {
 
         self.frame(p, cx)
             .child(header)
-            .children(review_panel)
             .children(self.read_error(p, cx))
             .child(
                 div()
@@ -289,6 +277,7 @@ impl AnalysisWorkspace {
             active_target: self.active_target.clone(),
             game: self.current_game().cloned(),
             players,
+            hides_answer: self.session.testing,
         };
         if self.move_history_view.as_ref().is_none_or(|view| {
             let view = view.read(cx);
@@ -312,7 +301,7 @@ impl AnalysisWorkspace {
     }
 
     /// The position on the board, unless a recorded cube action is shown instead.
-    fn shown_position(&self) -> Option<&Position> {
+    pub(super) fn shown_position(&self) -> Option<&Position> {
         self.active_position()
             .filter(|_| self.active_recorded_move().is_none())
     }
@@ -331,10 +320,12 @@ impl AnalysisWorkspace {
             BoardPaneProps {
                 width_px: board_width,
                 board_view: self.board_view.clone(),
-                active_target: self.active_target.as_ref(),
                 position: current_pos,
                 recorded_move,
                 cube_decision: active_cube,
+                cube_caption: self.cube_caption(&players, cx),
+                hides_answer: self.session.testing,
+                move_name: self.shown_move_name(cx),
                 preview: &self.preview,
                 players,
                 bookmarked: self.bookmarked,
@@ -342,7 +333,6 @@ impl AnalysisWorkspace {
                 can_prev_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 can_next_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 copied_feedback: self.copied_feedback,
-                game_plans: self.game_plans(cx),
                 callbacks: board_callbacks(&cx.entity(), current_pos.map(|position| position.id)),
                 palette: p,
             },
@@ -352,7 +342,7 @@ impl AnalysisWorkspace {
     }
 
     /// The game plans of the checkers as the board shows them.
-    fn game_plans(&self, cx: &App) -> Option<GamePlans> {
+    pub(super) fn game_plans(&self, cx: &App) -> Option<GamePlans> {
         let recorded_move = self.active_recorded_move();
         let current_pos = self.shown_position();
         let active_cube = self.active_cube_decision();
@@ -412,6 +402,7 @@ impl AnalysisWorkspace {
                     if ev.keystroke.key == "escape" && ws.board_widths.cancel_edit(ws.active_tab) {
                         ws.dragging_splitter = false;
                         ws.persist_board_widths(cx);
+                        cx.stop_propagation();
                         cx.notify();
                     }
                 }))
@@ -441,9 +432,10 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // Review scrolls above its links.
+        let review = self.active_tab == AnalysisDetailTab::Review;
         let body = match self.active_tab {
-            AnalysisDetailTab::Overview => self.checker_inspector(players, p, window, cx),
-            AnalysisDetailTab::Cube => self.cube_inspector(players, p, window, cx),
+            AnalysisDetailTab::Review => self.review_inspector(players, p, window, cx),
             AnalysisDetailTab::Statistics => {
                 self.statistics_inspector(players, width, p, window, cx)
             }
@@ -456,113 +448,54 @@ impl AnalysisWorkspace {
             .flex_1()
             .min_w(px(300.0))
             .h_full()
-            .p(px(10.0))
             .bg(p.bg)
-            .overflow_y_scroll()
+            .when(!review, |el| el.p(px(10.0)).overflow_y_scroll())
             .test_support()
             .child(body)
     }
 
-    fn checker_inspector(
+    pub(super) fn checker_props(
         &self,
         players: Players,
         p: NeonPalette,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        render_checker_inspector(
-            CheckerViewProps {
-                panel: &self.candidate_panel,
-                revision: self.catalog_source_revision,
-                committed: self.preview.candidate.as_ref(),
-                active_subtab: self.checker_subtab,
-                card_action: self.candidate_card_action(cx),
-                card_feedback: self.checker_card_feedback(),
-                position: self.shown_position(),
-                position_result: self.active_position_result(),
-                position_result_loading: self.position_result_loading,
-                preview: self.preview.effective_candidate().as_ref(),
-                active_engine: self.calculation_engine(cx),
-                opening_book: self.opening_book.as_ref(),
-                opening_book_expanded: self.opening_book_expanded,
-                opening_book_loading: self.opening_book_loading,
-                compare_slots: self.compare_slots.each_ref().map(Vec::as_slice),
-                compare_slot_ids: self.compare_slot_ids.each_ref(),
-                catalog_items: &self.catalog_items,
-                catalog_selected: self.catalog_selected.as_ref(),
-                compare_sort_delta: self.compare_sort_delta,
-                compare_full_precision: self.compare_full_precision,
-                equity_display_mode: self.equity_display_mode,
-                hover_preview_enabled: self.hover_preview_enabled,
-                checker_rollout_count: self.checker_rollouts.count,
-                latest_gap: self.checker_rollouts.latest.as_ref(),
-                comparison_loading: self.position_result_loading
-                    || self.catalog_loading
-                    || self.comparison.task.is_some(),
-                comparison_error: self.comparison.error.as_deref(),
-                dice_state: &self.dice_state,
-                selected_dice_cell: self.selected_dice_cell,
-                observed_rolls: self.observed_rolls.as_ref(),
-                observed_rolls_game_only: self.observed_rolls_game_no().is_some(),
-                has_current_game: self.current_game_no.is_some(),
-                observed_rolls_error: self.observed_rolls_error.as_deref(),
-                players,
-                callbacks: checker_callbacks(&cx.entity()),
-                palette: p,
-            },
-            window,
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn cube_inspector(
-        &self,
-        players: Players,
-        p: NeonPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        let override_chances = self
-            .active_cube_decision()
-            .and_then(|review| self.calculated_chances.get(review.id.as_str()))
-            .cloned();
-        let cube_has_more = self.cube_next_cursor.is_some()
-            || self
-                .cube_total
-                .is_some_and(|total| (self.cube_decisions.len() as i64) < total);
-        render_cube_inspector(
-            CubeViewProps {
-                recorded_reply: self
-                    .active_cube_decision()
-                    .and_then(|d| d.move_id)
-                    .and_then(|id| {
-                        cube_stats::recorded_reply(&self.source_moves, id).or_else(|| {
-                            self.recorded_reply
-                                .filter(|(offer, _)| *offer == id)
-                                .map(|(_, action)| action)
-                        })
-                    }),
-                decisions: &self.cube_decisions,
-                total_count: self.cube_total,
-                has_more: cube_has_more,
-                loading_more: self.cube_loading_more,
-                selected: self.active_cube_decision(),
-                filter_bar: self
-                    .render_cube_filters(&players, p, window, cx)
-                    .into_any_element(),
-                players,
-                loading: self.cube_loading,
-                calculating_chances_for: self.calculating_chances_for.as_deref(),
-                override_chances,
-                equity_display_mode: self.equity_display_mode,
-                cube_rollout_count: self.cube_rollout_count,
-                callbacks: cube_callbacks(&cx.entity()),
-                palette: p,
-            },
-            cx,
-        )
-        .into_any_element()
+    ) -> CheckerViewProps<'_> {
+        CheckerViewProps {
+            panel: &self.candidate_panel,
+            revision: self.catalog_source_revision,
+            committed: self.preview.candidate.as_ref(),
+            position: self.shown_position(),
+            position_result: self.active_position_result(),
+            position_result_loading: self.position_result_loading,
+            preview: self.preview.effective_candidate(),
+            active_engine: self.calculation_engine(cx),
+            opening_book: self.opening_book.as_ref(),
+            opening_book_expanded: self.opening_book_expanded,
+            opening_book_loading: self.opening_book_loading,
+            compare_slots: self.compare_slots.each_ref().map(Vec::as_slice),
+            compare_slot_ids: self.compare_slot_ids.each_ref(),
+            catalog_items: &self.catalog_items,
+            catalog_selected: self.catalog_selected.as_ref(),
+            compare_sort_delta: self.compare_sort_delta,
+            compare_full_precision: self.compare_full_precision,
+            equity_display_mode: self.equity_display_mode,
+            hover_preview_enabled: self.hover_preview_enabled,
+            checker_rollout_count: self.checker_rollouts.count,
+            latest_gap: self.checker_rollouts.latest.as_ref(),
+            comparison_loading: self.position_result_loading
+                || self.catalog_loading
+                || self.comparison.task.is_some(),
+            comparison_error: self.comparison.error.as_deref(),
+            dice_state: &self.dice_state,
+            selected_dice_cell: self.selected_dice_cell,
+            observed_rolls: self.observed_rolls.as_ref(),
+            observed_rolls_game_only: self.observed_rolls_game_no().is_some(),
+            has_current_game: self.current_game_no.is_some(),
+            observed_rolls_error: self.observed_rolls_error.as_deref(),
+            players,
+            callbacks: checker_callbacks(&cx.entity()),
+            palette: p,
+        }
     }
 
     fn statistics_inspector(
@@ -758,8 +691,7 @@ impl AnalysisWorkspace {
             .on_action(cx.listener(Self::on_cycle_board_view_mode))
             .on_action(cx.listener(Self::on_toggle_bookmark))
             .on_action(cx.listener(Self::on_save_note_shortcut))
-            .on_action(cx.listener(Self::on_tab_checker))
-            .on_action(cx.listener(Self::on_tab_cube))
+            .on_action(cx.listener(Self::on_tab_review))
             .on_action(cx.listener(Self::on_tab_statistics))
             .on_action(cx.listener(Self::on_tab_notes))
             .on_action(cx.listener(Self::on_tab_cards))
@@ -789,37 +721,31 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let alt = ev.keystroke.modifiers.alt;
         match ev.keystroke.key.as_str() {
-            "b" if ev.keystroke.modifiers.alt
-                && self.active_tab == AnalysisDetailTab::Overview
-                && self.checker_subtab == CheckerSubTab::Candidates =>
-            {
-                self.toggle_played_best(cx)
-            }
-            "up" => {
-                if self.active_tab == AnalysisDetailTab::Overview
-                    && self.checker_subtab == CheckerSubTab::Candidates
-                    && self.active_position_result().is_some()
-                    && ev.keystroke.modifiers.alt
-                {
-                    self.step_candidate_preview(-1, cx);
-                } else {
-                    self.step_move(-1, window, cx);
+            "escape" if self.active_tab == AnalysisDetailTab::Review => {
+                if self.session.testing {
+                    self.end_test(cx);
+                } else if self.review_view != ReviewView::Reasons {
+                    self.show_review(ReviewView::Reasons, window, cx);
                 }
             }
-            "down" => {
-                if self.active_tab == AnalysisDetailTab::Overview
-                    && self.checker_subtab == CheckerSubTab::Candidates
-                    && self.active_position_result().is_some()
-                    && ev.keystroke.modifiers.alt
-                {
-                    self.step_candidate_preview(1, cx);
-                } else {
-                    self.step_move(1, window, cx);
-                }
-            }
+            "b" if alt && self.steps_candidates() => self.toggle_played_best(cx),
+            "up" if alt && self.steps_candidates() => self.step_candidate_preview(-1, cx),
+            "down" if alt && self.steps_candidates() => self.step_candidate_preview(1, cx),
+            "up" => self.step_move(-1, window, cx),
+            "down" => self.step_move(1, window, cx),
             _ => {}
         }
+    }
+
+    /// ⌥↑, ⌥↓ and ⌥B show the moves of the play that **Review** answers.
+    fn steps_candidates(&self) -> bool {
+        self.active_tab == AnalysisDetailTab::Review
+            && !self.session.testing
+            && !matches!(self.review_view, ReviewView::Engine(_))
+            && self.selected_checker_decision().is_some()
+            && self.active_position_result().is_some()
     }
 
     fn on_splitter_drag(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {

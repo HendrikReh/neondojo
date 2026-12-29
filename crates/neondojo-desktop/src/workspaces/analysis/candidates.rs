@@ -1,22 +1,19 @@
-//! Overview / Checker Inspector sub-views:
-//! 1. `CandidateTable` (10 dense columns + Best/Played/Preview badges + depth,
-//!    `MoveExplanationView`, collapsible **Opening Book** supporting both
-//!    BackgammonDB checker+cube and XG `.ob` pre-roll evaluations).
-//! 2. `PositionComparison` (**Compare moves**: multi-engine
-//!    alignment matrix with `|Δ|` sort toggle, rank delta badges, route preview).
-//! 3. `DiceEquityView` (**6×6 Matrix** driven by `DiceTabState`: auto-start on
-//!    missing, never auto-retry on failure, silent after explicit delete until
-//!    manual recalculate, cell click projects hypothetical dice onto `BoardView`).
-//! 4. `ObservedRollsView` (**Game / Match Rolls**: 21 unordered pair frequency
-//!    bars with weight-1 doubles vs weight-2 non-doubles expected markers).
+//! What **Review** opens below the answer for a checker play:
+//! - **All moves**: the candidate table, what the engine's best play does differently
+//!   from the one on the board, pins and rollouts.
+//! - **Engine data**: the evaluation with the opening book, `PositionComparison`
+//!   (**Compare moves**), the 6×6 `DiceEquityView` driven by `DiceTabState`
+//!   (auto-start on missing, never auto-retry on failure, silent after explicit delete
+//!   until manual recalculate, cell click projects hypothetical dice onto `BoardView`)
+//!   and `ObservedRollsView` (21 unordered pairs with their expected frequency).
 
 use super::candidate_data::{
     CandidatePreview, CheckerCandidate, board_key, build_candidate_compare_rows,
     candidate_notation, comparison_options, extract_candidates,
 };
 use super::state::{
-    Action2Cb, ActionCb, CheckerSubTab, ClickCb, CompareEngineSlot, DiceDistributionSnapshot,
-    DiceRollEntry, DiceTabState, EquityDisplayMode, same_roll,
+    Action2Cb, ActionCb, ClickCb, CompareEngineSlot, DiceDistributionSnapshot, DiceRollEntry,
+    DiceTabState, EngineView, EquityDisplayMode, same_roll,
 };
 use super::{AnalysisWorkspace, comparison_picker::comparison_picker};
 use crate::i18n::current_locale;
@@ -62,10 +59,13 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Callbacks wired from `AnalysisWorkspace` into the Overview / Checker pane.
+/// Rows of the candidate table that show without scrolling it.
+const VISIBLE_ROWS: usize = 14;
+
+/// Callbacks wired from `AnalysisWorkspace` into the views of a checker play.
 #[derive(Clone)]
 pub struct CheckerCallbacks {
-    pub on_select_subtab: ActionCb<CheckerSubTab>,
+    pub on_select_engine_view: ActionCb<EngineView>,
     pub on_preview_candidate: ActionCb<String>,
     pub on_compare_preview: ActionCb<CandidatePreview>,
     pub on_recalculate_position: ClickCb,
@@ -84,22 +84,127 @@ pub struct CheckerCallbacks {
     pub on_retry_observed_rolls: ClickCb,
 }
 
-type Facts = (
+type Facts = Rc<(
     neondojo::move_explanation::MoveExplanation,
     neondojo::checker_themes::Classification,
-);
+)>;
 
-struct Prepared {
+/// The candidates of one play in one analysis, with what every frame needs from them.
+pub(super) struct Prepared {
     id: Uuid,
     source: String,
     revision: i64,
     locale: Locale,
-    candidates: Vec<CheckerCandidate>,
-    labels: Vec<String>,
+    pub candidates: Vec<CheckerCandidate>,
+    pub labels: Vec<String>,
+    /// The board after each candidate, which tells apart equal routes.
     boards: Vec<String>,
     played: String,
-    width: Pixels,
+    width: std::cell::OnceCell<Pixels>,
+    legal_moves: std::cell::OnceCell<usize>,
     facts: RefCell<HashMap<String, Option<Facts>>>,
+}
+
+impl Prepared {
+    pub(super) fn new(
+        pos: &Position,
+        result: Option<&SelectedPositionAnalysis>,
+        revision: i64,
+        locale: Locale,
+    ) -> Self {
+        let candidates = result
+            .map(|res| extract_candidates(res, pos.player, None))
+            .unwrap_or_default();
+        Self {
+            id: pos.id,
+            source: result.map(|r| r.analysis_id.clone()).unwrap_or_default(),
+            revision,
+            locale,
+            labels: candidates
+                .iter()
+                .map(|cand| candidate_notation(locale, pos, &cand.notation))
+                .collect(),
+            boards: candidates
+                .iter()
+                .map(|cand| board_key(pos, cand.preview()))
+                .collect(),
+            candidates,
+            played: board_key(pos, &pos.notation),
+            width: Default::default(),
+            legal_moves: Default::default(),
+            facts: Default::default(),
+        }
+    }
+
+    pub(super) fn best(&self) -> Option<usize> {
+        self.candidates.iter().position(|cand| cand.rank() == 1)
+    }
+
+    pub(super) fn played(&self) -> Option<usize> {
+        self.boards.iter().position(|board| *board == self.played)
+    }
+
+    /// The candidate that leads to the same board as `route`.
+    pub(super) fn index_of(&self, pos: &Position, route: &str) -> Option<usize> {
+        let index = |same: &dyn Fn(usize) -> bool| (0..self.candidates.len()).find(|&i| same(i));
+        index(&|i| self.candidates[i].preview() == route).or_else(|| {
+            let board = board_key(pos, route);
+            index(&|i| self.boards[i] == board)
+        })
+    }
+
+    /// What the boards after the best play and after `route` have different.
+    pub(super) fn facts(&self, pos: &Position, route: &str) -> Option<Facts> {
+        let best = self.candidates[self.best()?].preview();
+        let key = if route == pos.notation {
+            self.played.clone()
+        } else {
+            self.index_of(pos, route)
+                .map_or_else(|| board_key(pos, route), |i| self.boards[i].clone())
+        };
+        self.facts
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                neondojo::checker_themes::compare(
+                    pos.board.as_slice().try_into().ok()?,
+                    pos.player,
+                    pos.dice.as_slice().try_into().ok()?,
+                    best,
+                    route,
+                )
+                .map(Rc::new)
+            })
+            .clone()
+    }
+
+    /// How many different plays the roll allows.
+    pub(super) fn legal_moves(&self, pos: &Position) -> usize {
+        *self
+            .legal_moves
+            .get_or_init(|| super::session::legal_plays(pos).len())
+    }
+
+    /// Room for the longest move and its depth in the table.
+    fn width(&self, window: &Window) -> Pixels {
+        *self.width.get_or_init(|| {
+            let best = self.best();
+            let played = self.played();
+            let rows = self.candidates.iter().zip(&self.labels).enumerate();
+            rows.map(|(i, (cand, label))| {
+                let weight = if Some(i) == best || Some(i) == played {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                };
+                let depth = cand.depth.as_deref().unwrap_or("—");
+                table_text_width(window, label, FONT_SIZE_TABLE, weight).ceil()
+                    + px(4.)
+                    + table_text_width(window, depth, FONT_SIZE_MICRO, FontWeight::NORMAL).ceil()
+            })
+            .fold(px(100.), Pixels::max)
+        })
+    }
 }
 
 #[derive(Default)]
@@ -112,7 +217,6 @@ pub(super) struct CandidatePanel {
     changes_only: bool,
     dice_metric: DiceMetric,
     detailed: bool,
-    expanded: bool,
 }
 
 impl CandidatePanel {
@@ -123,13 +227,12 @@ impl CandidatePanel {
         self.order.borrow_mut().clear();
         self.selected.borrow_mut().take();
     }
-    fn prepare(
+    pub(super) fn prepare(
         &self,
         pos: &Position,
         result: Option<&SelectedPositionAnalysis>,
         revision: i64,
         locale: Locale,
-        window: &Window,
     ) -> Rc<Prepared> {
         let mut recent = self.recent.borrow_mut();
         if let Some(result) = result
@@ -144,47 +247,7 @@ impl CandidatePanel {
             recent.push_front(item.clone());
             return item;
         }
-        let candidates = result
-            .map(|res| extract_candidates(res, pos.player, None))
-            .unwrap_or_default();
-        let played = board_key(pos, &pos.notation);
-        let mut width = px(100.);
-        let mut labels = Vec::new();
-        let mut boards = Vec::new();
-        for cand in &candidates {
-            let label = candidate_notation(locale, pos, &cand.notation);
-            let key = board_key(pos, cand.preview());
-            let weight = if cand.rank() == 1 || key == played {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            };
-            width = width.max(
-                table_text_width(window, &label, FONT_SIZE_TABLE, weight).ceil()
-                    + px(4.)
-                    + table_text_width(
-                        window,
-                        cand.depth.as_deref().unwrap_or("—"),
-                        FONT_SIZE_MICRO,
-                        FontWeight::NORMAL,
-                    )
-                    .ceil(),
-            );
-            boards.push(key);
-            labels.push(label);
-        }
-        let item = Rc::new(Prepared {
-            id: pos.id,
-            source: result.map(|r| r.analysis_id.clone()).unwrap_or_default(),
-            locale,
-            revision,
-            candidates,
-            labels,
-            boards,
-            played,
-            width,
-            facts: Default::default(),
-        });
+        let item = Rc::new(Prepared::new(pos, result, revision, locale));
         if result.is_some() {
             recent.push_front(item.clone());
             recent.truncate(8);
@@ -193,18 +256,15 @@ impl CandidatePanel {
     }
 }
 
-/// Snapshot of Overview / Checker sub-view state.
+/// Snapshot of what the views of a checker play show.
 pub struct CheckerViewProps<'a> {
     pub(super) panel: &'a CandidatePanel,
     pub(super) revision: i64,
     pub(super) committed: Option<&'a CandidatePreview>,
-    pub active_subtab: CheckerSubTab,
-    pub card_action: Option<gpui_kit::AnyElement>,
-    pub card_feedback: Option<&'a crate::i18n::UiText>,
     pub position: Option<&'a Position>,
     pub position_result: Option<&'a SelectedPositionAnalysis>,
     pub position_result_loading: bool,
-    pub preview: Option<&'a CandidatePreview>,
+    pub preview: Option<CandidatePreview>,
     pub active_engine: MatchAnalysisEngine,
     pub opening_book: Option<&'a BookLookup>,
     pub opening_book_expanded: bool,
@@ -232,79 +292,233 @@ pub struct CheckerViewProps<'a> {
     pub palette: NeonPalette,
 }
 
-/// Renders the Overview / Checker inspector panel with its 4 sub-tabs.
-pub fn render_checker_inspector(
-    mut props: CheckerViewProps<'_>,
+/// The candidate table with its units, probabilities and rollout, and the pins.
+pub(super) fn render_all_moves(
+    props: &CheckerViewProps<'_>,
+    pins: Option<gpui_kit::AnyElement>,
+    window: &Window,
+    cx: &mut gpui_kit::Context<AnalysisWorkspace>,
+) -> impl IntoElement + use<> {
+    div()
+        .id("analysis-all-moves-view")
+        .test_support()
+        .v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(10.0))
+        .child(render_candidates(props, pins, window, cx))
+}
+
+/// Everything about a checker play that only an expert looks up.
+pub(super) fn render_engine_data(
+    props: &CheckerViewProps<'_>,
+    view: EngineView,
+    context: gpui_kit::AnyElement,
     window: &mut Window,
     cx: &mut gpui_kit::Context<AnalysisWorkspace>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let p = props.palette;
     let locale = current_locale(cx);
-    let sub_items = vec![
-        TextNavItem::new(
-            CheckerSubTab::Candidates.id(),
-            I18n::t(locale, "app", "analysis.candidates"),
-        )
-        .element_id("checker-subtab-candidates"),
-        TextNavItem::new(
-            CheckerSubTab::Compare.id(),
-            I18n::t(locale, "candidate", "compareMoves"),
-        )
-        .element_id("checker-subtab-compare"),
-        TextNavItem::new(
-            CheckerSubTab::Dice.id(),
-            I18n::t(locale, "app", "analysis.diceEquity"),
-        )
-        .element_id("checker-subtab-dice"),
-        TextNavItem::new(
-            CheckerSubTab::Observed.id(),
-            if props.observed_rolls_game_only {
+    let items = EngineView::ALL.map(|view| {
+        let label = match view {
+            EngineView::Evaluation => I18n::t(locale, "answer", "evaluation"),
+            EngineView::Compare => I18n::t(locale, "candidate", "compareMoves"),
+            EngineView::Dice => I18n::t(locale, "app", "analysis.diceEquity"),
+            EngineView::Rolls if props.observed_rolls_game_only => {
                 I18n::t(locale, "app", "analysis.observedGame")
-            } else {
-                I18n::t(locale, "app", "analysis.observed")
-            },
-        )
-        .element_id("checker-subtab-observed"),
-    ];
-
-    let on_sub = props.callbacks.on_select_subtab.clone();
-    let sub_nav = TextNavBar::new("analysis-checker-subtabs", sub_items)
-        .active(Some(props.active_subtab.id()))
+            }
+            EngineView::Rolls => I18n::t(locale, "app", "analysis.observed"),
+        };
+        TextNavItem::new(view.id(), label).element_id(format!("engine-view-{}", view.id()))
+    });
+    let on_view = props.callbacks.on_select_engine_view.clone();
+    let nav = TextNavBar::new("analysis-engine-views", items.into())
+        .active(Some(view.id()))
         .density(TextNavDensity::Compact)
         .palette(p)
         .on_select(move |id, w, cx| {
-            if let Some(st) = CheckerSubTab::parse(id) {
-                on_sub(st, w, cx);
+            if let Some(view) = EngineView::parse(id) {
+                on_view(view, w, cx);
             }
         });
-
-    let body = match props.active_subtab {
-        CheckerSubTab::Candidates => {
-            let card_action = props.card_action.take();
-            render_candidates_subtab(&props, card_action, window, cx).into_any_element()
-        }
-        CheckerSubTab::Compare => render_compare_subtab(&props, window, cx).into_any_element(),
-        CheckerSubTab::Dice => render_dice_subtab(&props, cx).into_any_element(),
-        CheckerSubTab::Observed => render_observed_rolls_subtab(&props, cx).into_any_element(),
+    let body = match view {
+        EngineView::Evaluation => render_evaluation(props, context, cx).into_any_element(),
+        EngineView::Compare => render_compare_subtab(props, window, cx).into_any_element(),
+        EngineView::Dice => render_dice_subtab(props, cx).into_any_element(),
+        EngineView::Rolls => render_observed_rolls_subtab(props, cx).into_any_element(),
     };
-
     div()
-        .id("analysis-checker-inspector")
+        .id("analysis-engine-data")
         .test_support()
         .v_flex()
-        .flex_1()
         .w_full()
         .min_w_0()
-        .h_full()
         .gap(px(10.0))
         .child(
             div()
                 .pb(px(4.0))
                 .border_b_1()
                 .border_color(p.border)
-                .child(sub_nav),
+                .child(nav),
         )
         .child(body)
+}
+
+/// Which analysis the values come from, a way to calculate them again, and the book.
+fn render_evaluation(
+    props: &CheckerViewProps<'_>,
+    context: gpui_kit::AnyElement,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let locale = current_locale(cx);
+    let p = props.palette;
+    let on_recalc = props.callbacks.on_recalculate_position.clone();
+    let caption = props.position.and_then(|pos| {
+        let prepared = props
+            .panel
+            .prepare(pos, props.position_result, props.revision, locale);
+        let units = Units::of(props, pos, &prepared.candidates, locale);
+        engine_caption(props, &units, locale)
+    });
+    div()
+        .v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(10.0))
+        .child(
+            div()
+                .id("engine-evaluation-bar")
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .children(caption)
+                .child(
+                    ActionButton::new("recalculate-position-btn")
+                        .label(I18n::t(locale, "app", "analysis.recalculate"))
+                        .icon(ActionIconName::Refresh)
+                        .palette(p)
+                        .on_click(move |ev, w, cx| on_recalc(ev, w, cx)),
+                ),
+        )
+        .child(render_opening_book_section(
+            props.opening_book,
+            props.opening_book_expanded,
+            props.opening_book_loading,
+            &props.callbacks,
+            p,
+            cx,
+        ))
+        .child(context)
+}
+
+/// How the equities of a candidate list are displayed.
+struct Units {
+    conversion: Option<MatchEquityConversion>,
+    mixed: bool,
+    can_toggle: bool,
+    display: EquityDisplayMode,
+    /// The values are shown in another unit than the analysis saved.
+    converted: bool,
+    /// The saved unit of the first candidate.
+    label: Option<String>,
+}
+
+impl Units {
+    fn of(
+        props: &CheckerViewProps<'_>,
+        pos: &Position,
+        candidates: &[CheckerCandidate],
+        locale: Locale,
+    ) -> Self {
+        let mixed = candidates
+            .first()
+            .is_some_and(|first| candidates.iter().any(|c| c.unit != first.unit));
+        let conversion = (!mixed)
+            .then(|| MatchEquityConversion::for_match_id(&pos.gnubg_match_id, pos.player))
+            .flatten();
+        let native = candidates.first().map(|c| c.unit.as_str());
+        let can_toggle = conversion.is_some()
+            && matches!(native, Some("cubeful" | "normalized_cubeful" | "mwc"));
+        let saved = if native == Some("mwc") {
+            EquityDisplayMode::Mwc
+        } else {
+            EquityDisplayMode::Emg
+        };
+        let display = props
+            .equity_display_mode
+            .filter(|_| can_toggle)
+            .unwrap_or(saved);
+        Self {
+            conversion,
+            mixed,
+            can_toggle,
+            display,
+            converted: display != saved,
+            label: candidates.first().map(|c| c.unit_label(locale).to_string()),
+        }
+    }
+}
+
+/// Engine, depth and unit of the values on screen.
+fn engine_caption(
+    props: &CheckerViewProps<'_>,
+    units: &Units,
+    locale: Locale,
+) -> Option<impl IntoElement + use<>> {
+    let result = props.position_result?;
+    let engine = result.engine.clone();
+    let clean = crate::review::clean_engine_label(&engine);
+    let unit = units.label.as_ref().map(|label| {
+        if units.mixed {
+            I18n::t(locale, "candidate", "mixedUnits").to_string()
+        } else if units.converted {
+            let target = if units.display == EquityDisplayMode::Mwc {
+                "MWC"
+            } else {
+                I18n::t(locale, "candidate", "normalizedCubeful")
+            };
+            format!(
+                "{target} ({})",
+                I18n::t(locale, "cube-context", "convertedUnit")
+            )
+        } else {
+            label.clone()
+        }
+    });
+    let text = std::iter::once(clean.to_string())
+        .chain(result.depth.clone())
+        .chain(unit)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let shortened = clean != engine.trim();
+    Some(
+        div()
+            .id("candidates-engine-caption")
+            .test_support()
+            .text_meta()
+            .text_color(props.palette.muted)
+            .truncate()
+            .when(shortened, |el| {
+                el.tooltip(move |w, cx| Tooltip::new(engine.clone()).build(w, cx))
+            })
+            .child(text),
+    )
+}
+
+/// The loss of a candidate as normalized equity, which the grades are defined for.
+pub(super) fn normalized_loss(
+    cand: &CheckerCandidate,
+    best: Option<&CheckerCandidate>,
+    conversion: Option<MatchEquityConversion>,
+) -> Option<f64> {
+    let loss = cand.loss(best)?;
+    match cand.unit.as_str() {
+        "mwc" => conversion.map(|conv| conv.delta_mwc_to_emg(loss)),
+        "cubeful" | "normalized_cubeful" => Some(loss),
+        _ => None,
+    }
 }
 
 fn checker_rollout_button(
@@ -354,108 +568,38 @@ fn table_text_width(window: &Window, text: &str, size: f32, weight: FontWeight) 
         .fold(px(0.), Pixels::max)
 }
 
-fn render_candidates_subtab(
+fn render_candidates(
     props: &CheckerViewProps<'_>,
-    card_action: Option<gpui_kit::AnyElement>,
+    pins: Option<gpui_kit::AnyElement>,
     window: &Window,
     cx: &mut gpui_kit::Context<AnalysisWorkspace>,
-) -> impl IntoElement {
+) -> gpui_kit::AnyElement {
     let locale = current_locale(cx);
     let p = props.palette;
-    let on_recalc = props.callbacks.on_recalculate_position.clone();
 
     let Some(pos) = props.position else {
-        return div()
-            .id("candidates-empty-position")
-            .test_support()
-            .text_meta()
-            .text_color(p.muted)
-            .child(I18n::t(locale, "candidate", "selectMoveToCompare"))
-            .into_any_element();
+        return div().into_any_element();
     };
 
     let prepared = props
         .panel
-        .prepare(pos, props.position_result, props.revision, locale, window);
+        .prepare(pos, props.position_result, props.revision, locale);
     let candidates = &prepared.candidates;
-    let best = candidates.iter().find(|c| c.rank() == 1);
-    let mixed_units = candidates
-        .first()
-        .is_some_and(|first| candidates.iter().any(|c| c.unit != first.unit));
+    let best = prepared.best().map(|i| &candidates[i]);
     let played_key = &prepared.played;
-    let conversion = (!mixed_units)
-        .then(|| MatchEquityConversion::for_match_id(&pos.gnubg_match_id, pos.player))
-        .flatten();
-    let native_unit = candidates.first().map(|c| c.unit.as_str());
-    let can_toggle_unit = conversion.is_some()
-        && matches!(native_unit, Some("cubeful" | "normalized_cubeful" | "mwc"));
-    let display_mode = if can_toggle_unit {
-        props
-            .equity_display_mode
-            .unwrap_or(if native_unit == Some("mwc") {
-                EquityDisplayMode::Mwc
-            } else {
-                EquityDisplayMode::Emg
-            })
-    } else if native_unit == Some("mwc") {
-        EquityDisplayMode::Mwc
-    } else {
-        EquityDisplayMode::Emg
-    };
-    let converted_display = can_toggle_unit
-        && ((display_mode == EquityDisplayMode::Mwc && native_unit != Some("mwc"))
-            || (display_mode == EquityDisplayMode::Emg && native_unit == Some("mwc")));
-
-    let raw_engine = props.position_result.map(|res| res.engine.clone());
-    let caption_text = match props.position_result {
-        Some(res) => {
-            let clean = crate::review::clean_engine_label(&res.engine);
-            let unit_text = candidates.first().map(|c| {
-                if mixed_units {
-                    I18n::t(locale, "candidate", "mixedUnits").to_string()
-                } else if converted_display {
-                    let target = if display_mode == EquityDisplayMode::Mwc {
-                        "MWC"
-                    } else {
-                        I18n::t(locale, "candidate", "normalizedCubeful")
-                    };
-                    format!(
-                        "{target} ({})",
-                        I18n::t(locale, "cube-context", "convertedUnit")
-                    )
-                } else {
-                    c.unit_label(locale).to_string()
-                }
-            });
-            format!(
-                "{clean}{}{}",
-                res.depth
-                    .as_deref()
-                    .map(|d| format!(" · {d}"))
-                    .unwrap_or_default(),
-                unit_text.map(|u| format!(" · {u}")).unwrap_or_default()
-            )
-        }
-        None if props.position_result_loading => {
-            I18n::t(locale, "analysis-catalog", "loading").to_string()
-        }
-        None => I18n::t(locale, "analysis-catalog", "missing").to_string(),
-    };
+    let units = Units::of(props, pos, candidates, locale);
+    let Units {
+        conversion,
+        mixed: mixed_units,
+        can_toggle: can_toggle_unit,
+        display: display_mode,
+        converted: converted_display,
+        ..
+    } = units;
 
     let on_unit = props.callbacks.on_select_equity_display.clone();
     let on_hover_toggle = props.callbacks.on_toggle_hover_preview.clone();
     let hover_enabled = props.hover_preview_enabled;
-    let caption_el = div()
-        .id("candidates-engine-caption")
-        .test_support()
-        .text_meta()
-        .text_color(p.muted)
-        .truncate()
-        .when_some(
-            raw_engine.filter(|raw| crate::review::clean_engine_label(raw) != raw.trim()),
-            |el, raw| el.tooltip(move |w, cx| Tooltip::new(raw.clone()).build(w, cx)),
-        )
-        .child(caption_text);
 
     let header = div()
         .id("candidates-action-bar")
@@ -465,7 +609,7 @@ fn render_candidates_subtab(
         .items_center()
         .justify_between()
         .gap(px(6.0))
-        .child(caption_el)
+        .children(engine_caption(props, &units, locale))
         .child(
             div()
                 .h_flex()
@@ -473,7 +617,6 @@ fn render_candidates_subtab(
                 .items_center()
                 .gap(px(4.0))
                 .when(can_toggle_unit, |el| {
-                    let on_unit = on_unit.clone();
                     let units = [
                         (EquityDisplayMode::Emg, "EMG", "emgHint"),
                         (EquityDisplayMode::Mwc, "MWC", "mwcHint"),
@@ -491,93 +634,15 @@ fn render_candidates_subtab(
                 })
                 .when(!candidates.is_empty(), |el| {
                     el.child(checker_rollout_button(props, pos, candidates, locale))
-                })
-                .when_some(
-                    card_action.filter(|_| !candidates.is_empty()),
-                    |el, button| el.child(button),
-                )
-                .child(
-                    ActionButton::new("recalculate-position-btn")
-                        .label(I18n::t(locale, "app", "analysis.recalculate"))
-                        .icon(ActionIconName::Refresh)
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_recalc(ev, w, cx)),
-                ),
+                }),
         );
 
-    let summary = best.map(|best| {
-        let played = prepared
-            .boards
-            .iter()
-            .position(|k| k == played_key)
-            .map(|i| &candidates[i]);
-        let switch = |id, label: &'static str, route: &str, rank: Option<i32>| {
-            let cb = props.callbacks.on_preview_candidate.clone();
-            let route = route.to_owned();
-            let rank = rank.map(|v| format!(" #{v}")).unwrap_or_default();
-            ActionButton::new(id)
-                .label(format!(
-                    "{}{rank} · {}",
-                    I18n::t(locale, "candidate", label),
-                    candidate_notation(locale, pos, &route)
-                ))
-                .tooltip(I18n::t(locale, "candidate", "switchPlay"))
-                .active(
-                    props
-                        .preview
-                        .map_or(label == "played", |c| c.route == route),
-                )
-                .palette(p)
-                .on_click(move |_, w, cx| cb(route.clone(), w, cx))
-        };
-        let mut changes = Vec::new();
-        if let Some(played) = played {
-            if let Some(loss) = played.loss(Some(best)) {
-                changes.push(format!(
-                    "{} {} {}",
-                    I18n::t(locale, "candidate", "loss"),
-                    played.difference_text(locale, Some(loss), 3, false),
-                    if played.unit == "mwc" {
-                        ""
-                    } else {
-                        played.unit_label(locale)
-                    }
-                ));
-            }
-            if let Some((a, b)) = played.explanation_chances().zip(best.explanation_chances()) {
-                for (i, key) in [(0, "winRate"), (4, "gammonRisk")] {
-                    changes.push(format!(
-                        "{} {} → {} ({})",
-                        I18n::t(locale, "candidate", key),
-                        format_percent(locale, a[i], 1),
-                        format_percent(locale, b[i], 1),
-                        I18n::format(
-                            locale,
-                            "candidate",
-                            "percentagePoints",
-                            &[(
-                                "value",
-                                neondojo_i18n::format_signed_decimal(
-                                    locale,
-                                    (b[i] - a[i]) * 100.,
-                                    1,
-                                    1
-                                )
-                                .into()
-                            )]
-                        )
-                    ));
-                }
-            }
-        }
-        if props.checker_rollout_count == 0
+    let options = (best.is_some() || pins.is_some()).then(|| {
+        let close = props.checker_rollout_count == 0
             && candidates.iter().find(|c| c.rank() == 2).is_some_and(|c| {
                 matches!(c.unit.as_str(), "normalized_cubeful" | "cubeful")
-                    && c.loss(Some(best)).is_some_and(|gap| gap <= 0.010)
-            })
-        {
-            changes.push(I18n::t(locale, "candidate", "closeRollout").to_string());
-        }
+                    && c.loss(best).is_some_and(|gap| gap <= 0.010)
+            });
         div()
             .v_flex()
             .gap(px(4.))
@@ -586,62 +651,36 @@ fn render_candidates_subtab(
                     .h_flex()
                     .flex_wrap()
                     .gap(px(4.))
-                    .child(switch(
-                        "pin-played",
-                        "played",
-                        &pos.notation,
-                        played.map(|c| c.rank()),
-                    ))
-                    .child(switch("pin-best", "best", best.preview(), Some(1)))
-                    .child(
-                        ActionButton::new("candidate-probabilities")
-                            .palette(p)
-                            .toggle(props.panel.detailed)
-                            .label(I18n::t(locale, "candidate", "probabilities"))
-                            .on_click(cx.listener(|ws, _, _, cx| {
-                                ws.candidate_panel.detailed = !ws.candidate_panel.detailed;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        ActionButton::new("candidates-hover-preview-btn")
-                            .label(I18n::t(locale, "candidate", "hoverPreview"))
-                            .tooltip(I18n::t(locale, "candidate", "hoverPreviewHint"))
-                            .toggle(hover_enabled)
-                            .palette(p)
-                            .on_click(move |_, w, cx| on_hover_toggle(!hover_enabled, w, cx)),
-                    )
-                    .when(candidates.len() > 5, |el| {
+                    .when(best.is_some(), |el| {
                         el.child(
-                            ActionButton::new("candidate-more")
+                            ActionButton::new("candidate-probabilities")
                                 .palette(p)
-                                .ghost()
-                                .label(format!(
-                                    "{} · {}",
-                                    I18n::t(
-                                        locale,
-                                        "candidate",
-                                        if props.panel.expanded {
-                                            "lessRows"
-                                        } else {
-                                            "moreRows"
-                                        }
-                                    ),
-                                    candidates.len()
-                                ))
+                                .toggle(props.panel.detailed)
+                                .label(I18n::t(locale, "candidate", "probabilities"))
                                 .on_click(cx.listener(|ws, _, _, cx| {
-                                    ws.candidate_panel.expanded = !ws.candidate_panel.expanded;
+                                    ws.candidate_panel.detailed = !ws.candidate_panel.detailed;
                                     cx.notify();
                                 })),
                         )
-                    }),
+                        .child(
+                            ActionButton::new("candidates-hover-preview-btn")
+                                .label(I18n::t(locale, "candidate", "hoverPreview"))
+                                .tooltip(I18n::t(locale, "candidate", "hoverPreviewHint"))
+                                .toggle(hover_enabled)
+                                .palette(p)
+                                .on_click(move |_, w, cx| on_hover_toggle(!hover_enabled, w, cx)),
+                        )
+                    })
+                    .children(pins),
             )
-            .when(!changes.is_empty(), |el| {
+            .when(close, |el| {
                 el.child(
                     div()
+                        .id("candidate-close-rollout")
+                        .test_support()
                         .text_meta()
                         .text_color(p.text)
-                        .child(changes.join("   ·   ")),
+                        .child(I18n::t(locale, "candidate", "closeRollout")),
                 )
             })
     });
@@ -658,6 +697,8 @@ fn render_candidates_subtab(
             .text_color(p.muted)
             .child(if props.position_result_loading {
                 I18n::t(locale, "analysis-catalog", "loading")
+            } else if props.position_result.is_none() {
+                I18n::t(locale, "analysis-catalog", "missing")
             } else {
                 I18n::t(locale, "candidate", "noCandidates")
             })
@@ -669,7 +710,7 @@ fn render_candidates_subtab(
             .unwrap_or_default()
             .0;
         let move_gap = px(4.);
-        let move_width = prepared.width;
+        let move_width = prepared.width(window);
         let detailed = props.panel.detailed;
         let columns = if detailed { 11 } else { 5 };
         let layout = table::Layout::new("analysis-candidate-table", cx);
@@ -757,7 +798,7 @@ fn render_candidates_subtab(
             .map(|&i| candidates[i].preview().to_owned())
             .collect();
         let step_tip_suffix = I18n::t(locale, "candidate", "stepShortcutHint");
-        let preview = props.preview.cloned();
+        let preview = props.preview.clone();
         let callbacks = props.callbacks.clone();
         let data = prepared.clone();
         let row_height = if candidates.iter().any(|c| c.rollout.is_some()) {
@@ -765,10 +806,7 @@ fn render_candidates_subtab(
         } else {
             38.
         };
-        let height = row_height
-            * candidates
-                .len()
-                .min(if props.panel.expanded { 14 } else { 5 }) as f32;
+        let height = row_height * candidates.len().min(VISIBLE_ROWS) as f32;
         let best_index = candidates.iter().position(|c| c.rank() == 1);
         let list = gpui_kit::uniform_list("candidate-rows", order.len(), move |range, _, _| {
             range
@@ -857,12 +895,7 @@ fn render_candidates_subtab(
                             "—".to_string()
                         };
 
-                    let grade = loss
-                        .and_then(|loss| match cand.unit.as_str() {
-                            "mwc" => conversion.map(|conv| conv.delta_mwc_to_emg(loss)),
-                            "cubeful" | "normalized_cubeful" => Some(loss),
-                            _ => None,
-                        })
+                    let grade = normalized_loss(cand, best, conversion)
                         .map(|loss| thresholds.classify(loss))
                         .unwrap_or(neondojo::model::MoveSeverity::None);
                     let style = crate::review::severity::SeverityStyle::resolve(grade, &p);
@@ -1049,59 +1082,31 @@ fn render_candidates_subtab(
         table::scroll("candidate-scroll", container).into_any_element()
     };
 
-    // Synchronous MoveExplanationView + Checker Themes / Coach's Notes comparing best vs played/previewed play
+    // What the best play does differently from the play on the board.
     let explanation_view = best.and_then(|best| {
-        let compare_notation = props
+        let route = props
             .preview
+            .as_ref()
             .map_or(pos.notation.as_str(), |p| p.route.as_str());
-        let key = if props.preview.is_none() {
-            prepared.played.clone()
-        } else {
-            candidates
-                .iter()
-                .position(|c| c.preview() == compare_notation)
-                .map(|i| prepared.boards[i].clone())
-                .unwrap_or_else(|| board_key(pos, compare_notation))
+        let facts = prepared.facts(pos, route)?;
+        let (explanation, classification) = &*facts;
+        let shown = match &props.preview {
+            Some(_) => prepared.index_of(pos, route),
+            None => prepared.played(),
         };
-        let i = prepared.boards.iter().position(|v| v == &key);
-        let mut facts = prepared.facts.borrow_mut();
-        let (expl, classification) = facts
-            .entry(key)
-            .or_insert_with(|| {
-                neondojo::checker_themes::compare(
-                    pos.board.as_slice().try_into().ok()?,
-                    pos.player,
-                    pos.dice.as_slice().try_into().ok()?,
-                    best.preview(),
-                    compare_notation,
-                )
-            })
-            .as_ref()?;
-        let best_chances = best.explanation_chances();
-        let played_chances = i.and_then(|i| candidates[i].explanation_chances());
         Some(
             MoveExplanationView::from_explanation(
                 "analysis-move-explanation",
-                best.notation.clone(),
-                compare_notation.to_string(),
-                expl,
-                best_chances,
-                played_chances,
+                candidate_notation(locale, pos, &best.notation),
+                candidate_notation(locale, pos, route),
+                explanation,
+                best.explanation_chances(),
+                shown.and_then(|i| candidates[i].explanation_chances()),
             )
             .classification(Some(classification.clone()))
             .palette(p),
         )
     });
-
-    // Collapsible Opening Book section (BackgammonDB + XG .ob)
-    let opening_book_section = render_opening_book_section(
-        props.opening_book,
-        props.opening_book_expanded,
-        props.opening_book_loading,
-        &props.callbacks,
-        p,
-        cx,
-    );
 
     div()
         .v_flex()
@@ -1109,20 +1114,9 @@ fn render_candidates_subtab(
         .min_w_0()
         .gap(px(10.0))
         .child(header)
-        .when_some(props.card_feedback, |el, feedback| {
-            el.child(
-                div()
-                    .id("candidate-card-feedback")
-                    .test_support()
-                    .text_meta()
-                    .text_color(p.text)
-                    .child(feedback.resolve(cx)),
-            )
-        })
-        .when_some(summary, |el, summary| el.child(summary))
+        .children(options)
         .child(table)
-        .when_some(explanation_view, |el, ev| el.child(ev))
-        .child(opening_book_section)
+        .children(explanation_view)
         .into_any_element()
 }
 
@@ -1916,7 +1910,7 @@ fn render_compare_subtab(
                                     .child(text)
                             };
                             let preview = candidate.comparison_preview(slot);
-                            let selected = props.preview == Some(&preview);
+                            let selected = props.preview.as_ref() == Some(&preview);
                             let rank = preview.comparison.and_then(|(_, rank)| rank);
                             let arrow = match (slot != reference, ref_rank) {
                                 (true, Some(xg)) if rank.is_some_and(|value| value < xg) => " ↑",

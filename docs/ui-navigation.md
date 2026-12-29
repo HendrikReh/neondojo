@@ -147,8 +147,7 @@ selected (N)** and **Add selected (N)**, or use **Practice results** and **Add
 page to deck**. The preview provides interactive **Showing best** / **Showing
 played** board arrows, theme/coach's-note pills, **Find similar positions**,
 and **Edit position**. Step rows with **j**/**k** or arrow keys; **Enter** or a
-double-click opens the decision in Analysis (checker decisions in **Checker**,
-cube decisions in **Cube**).
+double-click opens the decision in Analysis.
 
 **Similar positions** can be launched from **Find similar positions** or opened
 directly with **Paste Position ID** / **Search by ID**; its preview switches
@@ -163,7 +162,7 @@ In the narrow Playing panel the
 badge sits on the button's top corner so labels keep one line; icon-only
 buttons keep the key in the tooltip only.
 
-- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step candidate rows, **1**–**5** switch **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
+- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step through the moves of the decision, **⌥B** switches between the played and the best move, **Esc** ends a test or returns from **All N moves** and **Engine data** to the answer, **1**–**4** switch **Review**, **Statistics**, **Notes**, and **Study cards**, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
 - **Study & Practice:** **N**, **D**, **T**, and **P** choose a cube action, **Z** undoes a checker step, **Enter** checks an answer and continues, **A** shows the answer, **Space** toggles your move vs. best play in Mistake Practice, and **1**–**4** rate a flashcard. In **Flashcards & Anki**, **j** / **k** or **↑** / **↓** move through rows and **R** / **⌘R** refreshes.
 - **Positions** (outside text inputs and modals): **1**, **2**, and **3** switch **Saved positions**, **All analyzed decisions**, and **Similar positions**, **j** / **k** / **↑** / **↓** / **Home** / **End** navigate rows, **Space** toggles row selection, **Enter** or double-click opens in **Analysis**, **R** / **⌘R** refreshes, **N** opens **New position**, and **B** toggles **Save position**. Inside the **Position editor**, **1**/**W**, **2**/**B**, and **3**/**X** pick White, Black, or Remove tools, and **⌘Z** / **⌘⇧Z** undo/redo edits.
 - **Match database** (outside text inputs and modals): **j** / **k** or **↓** / **↑** move row focus, **Space** toggles row selection, **Enter** or double-click opens the focused match, **⌘A** selects the current page, **R** / **⌘R** refreshes, **I** toggles **Match inspector**, and **Esc** closes open search panels or clears the selection.
@@ -205,8 +204,15 @@ the game (even while a candidate or dice-grid preview is active; use **V** /
 
 ## Match analysis
 
-**Checker** places the position analysis beside the board (with a score/away/Crawford/score-situation strip and inline cube-action banner above the board). Its analysis views
-are **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls**.
+**Review** beside the board shows one answer to the selected decision, checker play
+or cube decision: the better move, cost and grade, the chances of both moves, at most
+two board facts and one for the played move, and two other moves. **All N moves**
+opens the candidate table and the pins. **Engine data** holds **Evaluation**,
+**Compare moves**, **Dice equity**, and **Game rolls**, with the opening book, game
+plan and IDs under **Evaluation**. **Back to the reasons** or **Esc** returns.
+**Cube decision before this roll** leads from a checker play to an evaluated cube
+decision, and **Back to the checker move** below the board leads back.
+**Test yourself** hides the answer in the same panel.
 **Game rolls** loads the selected game's recorded roll frequencies on demand
 when opened, splitting White and Black counts with an expected-frequency tick,
 doubles rate, and average pips; failed requests offer **Try again**. The left pane asks
@@ -217,12 +223,7 @@ every move of one game with the game picker; **Mistakes only** leads back. An em
 list names the reason (**Loading …**, **Mistakes not loaded**, **Not analyzed** with
 **Analyze**), and **Partial** marks a number that can still grow. A match opens at
 its costliest mistake unless a link or the restored selection names a decision.
-Opening **Checker** from a cube decision returns the board to its checker play.
-**Cube** reviews cube decisions on the board (with a compact two-row filter
-bar, `Showing X of Y` + **Load more** pagination, **Played** badges, `Loss (Δ)`,
-**EMG** / **MWC** toggle in match play, **Doubler** / **Taker gammon values**,
-and **Score situation**) and opens on the next matching
-decision from the board position when none is selected. Native match and
+Native match and
 game statistics — including match **Luck** KPIs and per-game **Result**,
 **Moves**, **Luck W**, **Luck B**, and color-coded **PR** — are available in **Statistics**. Clicking a count
 limits the list on the left to those mistakes and shows that as a removable label. Matches imported with
@@ -234,17 +235,17 @@ with engine and evaluation depth, followed by scope and date. The selected
 entry's details include origin and coverage.
 The choice persists per match and is independent of calculation preferences.
 Missing results remain explicitly unavailable. Older results are paginated;
-**Load more analyses** includes them in the same selector. The **Candidate moves**
-table places a single-row action bar (**EMG** / **MWC** toggle in match play,
-**Hover preview**, clickable **Rollout (N)** badge, quick flashcard add, and
-**Recalculate position**) above rank, equity, signed loss with severity pills,
-inline win/loss proportion bar, outcome probabilities, and evaluation depth for
-imported and local analyses, plus inline **Theme** and **Coach's note** badges
-in **What the plays do differently**. Imported XG checker moves are ranked by descending
+**Load more analyses** includes them in the same selector. The table under
+**All N moves** has the **EMG** / **MWC** toggle in match play, the clickable
+**Rollout (N)** badge, **Probabilities**, **Hover preview** and **Pin A** / **Pin B**
+above it. It shows rank, equity, signed loss with severity
+pills, an inline win/loss proportion bar and outcome probabilities for imported and
+local analyses. **What the plays do differently** has the **Theme** and **Coach's
+note** badges. Imported XG checker moves are ranked by descending
 equity and show the original depth on every row. Older game and match results may
 only show the played and best moves. Recalculate the game or match to save its
 candidates.
-Open **Compare moves** beside **Candidate moves** to see **eXtreme Gammon**, **GNU Backgammon**,
+Open **Engine data → Compare moves** to see **eXtreme Gammon**, **GNU Backgammon**,
 **NeonGammon** and **PureTD** for the current position across
 dynamic engine columns. The table aligns moves by their ending
 boards and shows rank, equity (default **3 dec** with a **3 dec** / **6 dec**
@@ -304,18 +305,6 @@ Engine labels show the name and the recorded version when available. Hover
 over the label or focus it with Tab to see the recorded details, such as search
 depth, evaluation method, build, model, and thread count. The same labels are
 used for local and imported analyses, in Playing, and in Study.
-Selecting a checker or cube metric opens the corresponding tab with the
-matching filters and scope. Combined metrics offer both tabs as destinations.
-**Checker** shows review controls alongside the candidate analysis until you
-close the statistics selection. Selecting a metric for a different game opens
-that game.
-
-The board and the filter pane explain whether evaluations are missing, the
-current filters hide all matches, or the evaluated decisions have no inaccuracies.
-The actions lead to the analysis start button, clear the selection filters
-while keeping the current error threshold, or show all decisions in the
-selected scope.
-
 In every desktop analysis tab, a focusable separator resizes the board. Left/Right
 changes its width, Shift uses larger steps, and Home/End select the available
 limits. End maximizes the board. Double-click or press Enter to restore the

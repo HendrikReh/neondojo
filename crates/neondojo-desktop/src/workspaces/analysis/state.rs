@@ -1,7 +1,6 @@
 //! Core Analysis workspace state models, pure state machines (`DiceTabState`,
-//! `BoardWidthController`, `NotesDraftCache`, `CubeAutoSelectState`,
-//! `MonotonicRemainingTimer`), interleaved move-history rows, and HRTB-safe
-//! `BackendFacade` async helper.
+//! `BoardWidthController`, `NotesDraftCache`, `MonotonicRemainingTimer`), interleaved
+//! move-history rows, and HRTB-safe `BackendFacade` async helper.
 
 use crate::i18n::UiText;
 use crate::local_state::AnalysisBoardWidths;
@@ -39,30 +38,22 @@ pub const BOARD_SPLITTER_WIDTH: f32 = 6.0;
 // Reserve 400 logical pixels for the inspector pane in the Analysis grid.
 const INSPECTOR_RESERVED_WIDTH: f32 = 400.0;
 
-/// Top-level right-pane inspector tabs matching NeonDojo's 5 Analysis sub-tabs.
+/// What the right pane shows. **Review** follows the selected decision, whatever its kind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AnalysisDetailTab {
     #[default]
-    Overview,
-    Cube,
+    Review,
     Statistics,
     Notes,
     Cards,
 }
 
 impl AnalysisDetailTab {
-    pub const ALL: [Self; 5] = [
-        Self::Overview,
-        Self::Cube,
-        Self::Statistics,
-        Self::Notes,
-        Self::Cards,
-    ];
+    pub const ALL: [Self; 4] = [Self::Review, Self::Statistics, Self::Notes, Self::Cards];
 
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Overview => "overview",
-            Self::Cube => "errors",
+            Self::Review => "review",
             Self::Statistics => "statistics",
             Self::Notes => "notes",
             Self::Cards => "cards",
@@ -71,8 +62,7 @@ impl AnalysisDetailTab {
 
     pub fn parse(id: &str) -> Option<Self> {
         match id {
-            "overview" => Some(Self::Overview),
-            "errors" | "cube" => Some(Self::Cube),
+            "review" => Some(Self::Review),
             "statistics" => Some(Self::Statistics),
             "notes" => Some(Self::Notes),
             "cards" => Some(Self::Cards),
@@ -82,38 +72,43 @@ impl AnalysisDetailTab {
 
     /// Tabs available when `source_available` is false (retained saved position).
     pub const fn available_when_retained(self) -> bool {
-        matches!(self, Self::Overview | Self::Notes | Self::Cards)
+        matches!(self, Self::Review | Self::Notes | Self::Cards)
     }
 }
 
-/// Sub-tabs inside the Overview / Checker inspector panel.
+/// What **Review** shows below the answer. Opening another decision returns to the reasons.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CheckerSubTab {
+pub enum ReviewView {
     #[default]
-    Candidates,
-    Compare,
-    Dice,
-    Observed,
+    Reasons,
+    AllMoves,
+    Engine(EngineView),
 }
 
-impl CheckerSubTab {
+/// The parts of **Engine data**. A cube decision only has the first one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EngineView {
+    #[default]
+    Evaluation,
+    Compare,
+    Dice,
+    Rolls,
+}
+
+impl EngineView {
+    pub const ALL: [Self; 4] = [Self::Evaluation, Self::Compare, Self::Dice, Self::Rolls];
+
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Candidates => "candidates",
+            Self::Evaluation => "evaluation",
             Self::Compare => "compare",
             Self::Dice => "dice",
-            Self::Observed => "observed",
+            Self::Rolls => "rolls",
         }
     }
 
     pub fn parse(id: &str) -> Option<Self> {
-        match id {
-            "candidates" => Some(Self::Candidates),
-            "compare" => Some(Self::Compare),
-            "dice" => Some(Self::Dice),
-            "observed" => Some(Self::Observed),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|view| view.id() == id)
     }
 }
 
@@ -123,9 +118,9 @@ pub enum ActiveBoardTarget {
     Checker {
         position_id: Uuid,
     },
+    /// A cube action that the displayed analysis has no review for.
     RecordedCube {
         move_id: Uuid,
-        unavailable: bool,
         return_position_id: Option<Uuid>,
     },
     Cube {
@@ -134,6 +129,20 @@ pub enum ActiveBoardTarget {
         /// Linked checker position to return to when clicking "Back to checker move".
         return_position_id: Option<Uuid>,
     },
+}
+
+impl ActiveBoardTarget {
+    /// Whether both name the same decision. Another analysis gives a cube decision
+    /// another review.
+    pub(super) fn is_same_decision(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Cube { decision_no: a, .. }, Self::Cube { decision_no: b, .. }) => a == b,
+            (Self::RecordedCube { move_id: a, .. }, Self::RecordedCube { move_id: b, .. }) => {
+                a == b
+            }
+            _ => self == other,
+        }
+    }
 }
 
 /// One row in the interleaved `uniform_list` move history (cube actions + checker moves).
@@ -179,7 +188,6 @@ impl InterleavedMoveRow {
                 ..
             } => move_id.map(|id| ActiveBoardTarget::RecordedCube {
                 move_id: id,
-                unavailable: false,
                 return_position_id: *return_position_id,
             }),
         }
@@ -214,15 +222,6 @@ pub struct Tracked<T> {
 impl<T> Tracked<T> {
     pub fn revision(&self) -> u64 {
         self.revision
-    }
-}
-
-impl<T> Tracked<Option<T>> {
-    /// Removes the value. The revision stays the same when there is none.
-    pub fn clear(&mut self) {
-        if self.value.is_some() {
-            **self = None;
-        }
     }
 }
 
@@ -272,7 +271,7 @@ pub fn build_interleaved_move_rows(
     positions: &[Position],
     source_moves: &[StoredMove],
     assessments: &HashMap<Uuid, MoveAssessmentSnapshot>,
-    cube_reviews: &[&ReviewDecision],
+    cube_reviews: &[ReviewDecision],
     player_filter: Option<i32>,
 ) -> Vec<InterleavedMoveRow> {
     let mut rows = Vec::new();
@@ -282,10 +281,9 @@ pub fn build_interleaved_move_rows(
     let match_cube_review = |mv: &StoredMove| -> Option<&ReviewDecision> {
         cube_reviews
             .iter()
-            .copied()
             .find(|r| r.move_id == Some(mv.id))
             .or_else(|| {
-                cube_reviews.iter().copied().find(|r| {
+                cube_reviews.iter().find(|r| {
                     r.move_id.is_none()
                         && r.game_no == mv.game_no
                         && r.decision.kind == "cube"
@@ -733,8 +731,7 @@ impl BoardWidthController {
 
     pub fn stored_for_tab(&self, tab: AnalysisDetailTab) -> Option<u32> {
         match tab {
-            AnalysisDetailTab::Overview => self.widths.overview,
-            AnalysisDetailTab::Cube => self.widths.errors,
+            AnalysisDetailTab::Review => self.widths.overview,
             AnalysisDetailTab::Statistics => self.widths.statistics,
             AnalysisDetailTab::Notes => self.widths.notes,
             AnalysisDetailTab::Cards => self.widths.default_width,
@@ -743,8 +740,7 @@ impl BoardWidthController {
 
     fn slot_mut(&mut self, tab: AnalysisDetailTab) -> &mut Option<u32> {
         match tab {
-            AnalysisDetailTab::Overview => &mut self.widths.overview,
-            AnalysisDetailTab::Cube => &mut self.widths.errors,
+            AnalysisDetailTab::Review => &mut self.widths.overview,
             AnalysisDetailTab::Statistics => &mut self.widths.statistics,
             AnalysisDetailTab::Notes => &mut self.widths.notes,
             AnalysisDetailTab::Cards => &mut self.widths.default_width,
@@ -1088,51 +1084,6 @@ impl NotesDraftCache {
     }
 }
 
-// ── Cube Auto-Select Once-Per-Tab-Visit State ────────────────────────────────
-
-/// Tracks whether the Cube tab has already auto-selected the next cube decision
-/// during the current visit so manual clicks or scrolling aren't hijacked.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct CubeAutoSelectState {
-    auto_selected_this_visit: bool,
-}
-
-impl CubeAutoSelectState {
-    pub fn on_enter_cube_tab(&mut self) {
-        self.auto_selected_this_visit = false;
-    }
-
-    pub fn on_leave_cube_tab(&mut self) {
-        self.auto_selected_this_visit = false;
-    }
-
-    /// Returns the first cube decision ID to auto-select once per visit if none
-    /// is currently selected.
-    pub fn next_auto_selection<'a>(
-        &mut self,
-        current_selected_review_id: Option<&str>,
-        decisions: &'a [ReviewDecision],
-        current_game_no: Option<i32>,
-    ) -> Option<&'a ReviewDecision> {
-        if self.auto_selected_this_visit {
-            return None;
-        }
-        if let Some(sel) = current_selected_review_id
-            && decisions.iter().any(|d| d.id == sel)
-        {
-            self.auto_selected_this_visit = true;
-            return None;
-        }
-        let candidate = current_game_no
-            .and_then(|g| decisions.iter().find(|d| d.game_no >= g))
-            .or_else(|| decisions.first());
-        if candidate.is_some() {
-            self.auto_selected_this_visit = true;
-        }
-        candidate
-    }
-}
-
 // ── Monotonic 1s Remaining-Time Estimator ────────────────────────────────────
 
 /// Cloneable timer phase mirroring `neondojo::analysis_timing::RemainingTimeState`.
@@ -1298,42 +1249,4 @@ impl CompareEngineSlot {
 pub enum EquityDisplayMode {
     Emg,
     Mwc,
-}
-
-/// Filter criteria for the Cube tab decision list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CubeFilterState {
-    pub errors_only: bool,
-    pub player: Option<i32>,
-    pub severity: Option<MoveSeverity>,
-    pub game_no: Option<i32>,
-}
-
-impl Default for CubeFilterState {
-    fn default() -> Self {
-        Self {
-            errors_only: true,
-            player: None,
-            severity: None,
-            game_no: None,
-        }
-    }
-}
-
-impl CubeFilterState {
-    pub fn reset(&mut self) {
-        *self = Self {
-            errors_only: false,
-            player: None,
-            severity: None,
-            game_no: None,
-        };
-    }
-
-    pub fn has_active_filters(&self) -> bool {
-        self.errors_only
-            || self.player.is_some()
-            || self.severity.is_some()
-            || self.game_no.is_some()
-    }
 }
