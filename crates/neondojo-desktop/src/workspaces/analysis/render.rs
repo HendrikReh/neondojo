@@ -287,6 +287,8 @@ impl AnalysisWorkspace {
                 "analysis-catalog",
                 "unavailable",
             ))
+        } else if filtered && self.session.coverage == session::ErrorCoverage::NotAnalyzed {
+            self.errors_unknown(locale)
         } else {
             None
         };
@@ -332,7 +334,7 @@ impl AnalysisWorkspace {
         let recorded_move = self.active_recorded_move();
         let current_pos = self.shown_position();
         let active_cube = self.active_cube_decision();
-        let (error_index, error_total, error_caption) = self.error_position(current_locale(cx));
+        let (error_total, error_caption) = self.error_position(current_locale(cx));
         render_board_pane(
             BoardPaneProps {
                 width_px: board_width,
@@ -347,7 +349,6 @@ impl AnalysisWorkspace {
                 bookmark_busy: self.bookmark_busy || self.opening_book_loading,
                 can_prev_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 can_next_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
-                error_index,
                 error_total,
                 error_caption,
                 copied_feedback: self.copied_feedback,
@@ -385,74 +386,76 @@ impl AnalysisWorkspace {
             .and_then(|board| compute_game_plans(board, facade_opt.as_ref()))
     }
 
-    /// Index, total and caption of the selected error or decision.
-    fn error_position(&self, locale: Locale) -> (Option<usize>, Option<usize>, Option<String>) {
-        if self.session.mixed {
-            self.queue_caption()
-        } else if self.active_tab == AnalysisDetailTab::Cube {
+    /// Number of errors or decisions to step through, if known, and the caption between the
+    /// two buttons.
+    fn error_position(&self, locale: Locale) -> (Option<usize>, String) {
+        let caption = |keys: [&'static str; 2], index: Option<usize>, total: usize| {
+            let total = neondojo_i18n::Param::from(total as i64);
+            match index {
+                Some(i) => neondojo_i18n::I18n::format(
+                    locale,
+                    "board-review",
+                    keys[0],
+                    &[
+                        ("index", neondojo_i18n::Param::from((i + 1) as i64)),
+                        ("total", total),
+                    ],
+                ),
+                None => neondojo_i18n::I18n::format(
+                    locale,
+                    "board-review",
+                    keys[1],
+                    &[("total", total)],
+                ),
+            }
+        };
+        let unknown = self.errors_unknown(locale);
+        if !self.session.mixed && self.active_tab == AnalysisDetailTab::Cube {
             let total = self.cube_decision_count();
-            let idx = match &self.active_target {
+            let index = match &self.active_target {
                 Some(ActiveBoardTarget::Cube { review_id, .. }) => {
                     self.cube_decisions.iter().position(|d| &d.id == review_id)
                 }
                 _ => None,
             };
-            let caption = match (total, idx) {
-                (0, _) => "—".to_string(),
-                (tot, Some(i)) => neondojo_i18n::I18n::format(
-                    locale,
-                    "board-review",
-                    "decisionOrdinal",
-                    &[
-                        ("index", neondojo_i18n::Param::from((i + 1) as i64)),
-                        ("total", neondojo_i18n::Param::from(tot as i64)),
-                    ],
-                ),
-                (tot, None) => neondojo_i18n::I18n::format(
-                    locale,
-                    "board-review",
-                    "decisionTotal",
-                    &[("total", neondojo_i18n::Param::from(tot as i64))],
-                ),
+            let caption = match total {
+                0 => unknown.unwrap_or("—").to_owned(),
+                _ => caption(["decisionOrdinal", "decisionTotal"], index, total),
             };
-            (idx, Some(total), Some(caption))
-        } else {
-            let match_errs = self.filtered_match_errors();
-            if !match_errs.is_empty() {
-                let idx = self
-                    .active_checker_position_id()
-                    .and_then(|cid| match_errs.iter().position(|e| e.position_id == cid));
-                let tot = match_errs.len();
-                let caption = match idx {
-                    Some(i) => neondojo_i18n::I18n::format(
-                        locale,
-                        "board-review",
-                        "matchErrorOrdinal",
-                        &[
-                            ("index", neondojo_i18n::Param::from((i + 1) as i64)),
-                            ("total", neondojo_i18n::Param::from(tot as i64)),
-                        ],
-                    ),
-                    None => neondojo_i18n::I18n::format(
-                        locale,
-                        "board-review",
-                        "matchErrorTotal",
-                        &[("total", neondojo_i18n::Param::from(tot as i64))],
-                    ),
-                };
-                (idx, Some(tot), Some(caption))
-            } else {
-                let game_errs = self.filtered_game_error_positions();
-                let idx = self
-                    .active_checker_position_id()
-                    .and_then(|cid| game_errs.iter().position(|pid| *pid == cid));
-                (
-                    idx,
-                    (self.assessment_status == AssessmentStatus::Ready).then_some(game_errs.len()),
-                    None,
-                )
-            }
+            return (Some(total), caption);
         }
+
+        let match_errors = self.filtered_match_errors();
+        let game_errors = self.filtered_game_error_positions();
+        let selected = self.active_checker_position_id();
+        let (total, mut caption) = if self.session.mixed && unknown.is_none() {
+            self.queue_caption()
+        } else if !self.session.mixed && !match_errors.is_empty() {
+            let index = match_errors
+                .iter()
+                .position(|e| Some(e.position_id) == selected);
+            let total = match_errors.len();
+            (
+                Some(total),
+                caption(["matchErrorOrdinal", "matchErrorTotal"], index, total),
+            )
+        } else if let Some(reason) =
+            unknown.filter(|_| self.session.mixed || game_errors.is_empty())
+        {
+            return (None, reason.to_owned());
+        } else {
+            let index = game_errors.iter().position(|id| Some(*id) == selected);
+            let total = game_errors.len();
+            (
+                Some(total),
+                caption(["errorOrdinal", "errorTotal"], index, total),
+            )
+        };
+        if self.session.coverage == session::ErrorCoverage::Partial {
+            caption.push_str(" · ");
+            caption.push_str(neondojo_i18n::I18n::t(locale, "library", "partial"));
+        }
+        (total, caption)
     }
 
     /// Focusable divider that resizes the board by keyboard and pointer (`CTX_SPLITTER`).

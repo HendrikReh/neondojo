@@ -120,9 +120,8 @@ pub(super) fn board_callbacks(
             ws.mark_copied_feedback(cx);
         }),
         on_return_to_checker: wire.click(|ws, w, cx| {
-            if let Some(pid) = ws.active_checker_position_id() {
-                ws.active_tab = AnalysisDetailTab::Overview;
-                ws.select_checker_position(pid, w, cx);
+            if ws.active_checker_position_id().is_some() {
+                ws.select_detail_tab(AnalysisDetailTab::Overview, w, cx);
             }
         }),
         on_open_move_notes: wire.click(|ws, w, cx| ws.open_move_notes(w, cx)),

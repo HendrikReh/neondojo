@@ -628,6 +628,8 @@
     "recordedGame": "Spiel",
     "mixedHint": "E und Umschalt-E wechseln durch Zug- und Dopplerfehler mit den Verlaufsfiltern.",
     "emptyQueue": "Keine passenden Fehler",
+    "errorsNotLoaded": "Fehler nicht geladen",
+    "partialHint": "Einige Entscheidungen sind nicht bewertet. Es kann weitere Fehler geben.",
     "baseline": "Referenz",
     "disputed": "Rangänderungen",
     "aligned": "Gleicher bester Zug",

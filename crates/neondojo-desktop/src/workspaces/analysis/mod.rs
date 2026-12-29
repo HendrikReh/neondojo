@@ -148,6 +148,13 @@ enum AssessmentStatus {
     Unavailable,
 }
 
+/// The cube decision the board left for its play. The Cube tab opens it again while that
+/// play is still selected.
+struct CubeReturn {
+    position_id: Uuid,
+    review: ReviewDecision,
+}
+
 #[derive(Default)]
 struct ComparisonStatistics {
     analysis_id: Option<String>,
@@ -221,6 +228,7 @@ pub struct AnalysisWorkspace {
     pub(crate) error_positions: Vec<Uuid>,
     pub(crate) match_errors: Vec<MatchErrorRef>,
     match_errors_task: Option<gpui_kit::Task<()>>,
+    cube_return: Option<CubeReturn>,
     pub(crate) loading_game: bool,
     assessment_status: AssessmentStatus,
     game_navigation: Option<GameNavigation>,
@@ -564,6 +572,7 @@ impl AnalysisWorkspace {
             error_positions: Vec::new(),
             match_errors: Vec::new(),
             match_errors_task: None,
+            cube_return: None,
             loading_game: false,
             assessment_status: AssessmentStatus::Unavailable,
             game_navigation: None,
@@ -2717,40 +2726,53 @@ impl AnalysisWorkspace {
         };
         let analysis_id = self.catalog_selected_id.clone();
         let analysis_check = analysis_id.clone();
-        self.session.failed = false;
+        self.session.coverage = session::ErrorCoverage::Loading;
         self.session.points.clear();
+        // Its evaluation belongs to the analysis and thresholds shown before.
+        self.cube_return = None;
         self.match_errors.clear();
         let read = TokioBridge::read(cx, move || async move {
-            let mut collected = Vec::new();
-            let mut after = None;
-            loop {
-                let page = facade
-                    .list_review_decisions(
-                        match_id,
-                        ReviewQuery {
-                            analysis_id: analysis_id.clone(),
-                            game_no: None,
-                            player: None,
-                            kind: None,
-                            severity: None,
-                            errors_only: true,
-                            limit: Some(100),
-                            after,
-                            page: None,
-                        },
-                    )
-                    .await?;
-                collected.extend(
-                    page.items
-                        .into_iter()
-                        .filter_map(session::ErrorPoint::from_review),
-                );
-                after = page.next_cursor;
-                if after.is_none() {
-                    break;
+            let statistics = facade.get_match_statistics(
+                match_id,
+                CatalogStatisticsQuery {
+                    analysis_id: analysis_id.clone(),
+                    game_no: None,
+                },
+            );
+            let errors = async {
+                let mut collected = Vec::new();
+                let mut after = None;
+                loop {
+                    let page = facade
+                        .list_review_decisions(
+                            match_id,
+                            ReviewQuery {
+                                analysis_id: analysis_id.clone(),
+                                game_no: None,
+                                player: None,
+                                kind: None,
+                                severity: None,
+                                errors_only: true,
+                                limit: Some(100),
+                                after,
+                                page: None,
+                            },
+                        )
+                        .await?;
+                    collected.extend(
+                        page.items
+                            .into_iter()
+                            .filter_map(session::ErrorPoint::from_review),
+                    );
+                    after = page.next_cursor;
+                    if after.is_none() {
+                        break;
+                    }
                 }
-            }
-            Ok::<_, neondojo::domain_error::DomainError>(collected)
+                Ok::<_, neondojo::domain_error::DomainError>(collected)
+            };
+            let (errors, statistics) = tokio::join!(errors, statistics);
+            Ok::<_, neondojo::domain_error::DomainError>((errors?, statistics.ok()))
         });
         self.match_errors_task = Some(cx.spawn(async move |this, cx| {
             let res = read.await;
@@ -2758,14 +2780,15 @@ impl AnalysisWorkspace {
                 if ws.match_id != Some(match_id) || ws.catalog_selected_id != analysis_check {
                     return;
                 }
-                if let Ok(Ok(errors)) = res {
+                if let Ok(Ok((errors, statistics))) = res {
                     ws.match_errors = errors
                         .iter()
                         .filter_map(session::ErrorPoint::checker)
                         .collect();
                     ws.session.points = errors.into_iter().map(Rc::new).collect();
+                    ws.session.coverage = ws.error_coverage(statistics.as_ref());
                 } else {
-                    ws.session.failed = true;
+                    ws.session.coverage = session::ErrorCoverage::Failed;
                 }
                 cx.notify();
             });
@@ -3885,8 +3908,9 @@ impl AnalysisWorkspace {
                     cx,
                 );
                 // The review below opens the Cube tab again unless the tab changes meanwhile.
+                // Until then the board keeps the recorded action.
                 if self.active_tab == AnalysisDetailTab::Cube {
-                    self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+                    self.show_detail_tab(AnalysisDetailTab::Overview, window, cx);
                 }
                 self.refresh_recorded_review(true, window, cx);
                 self.sync_board(cx);
@@ -4398,7 +4422,45 @@ impl AnalysisWorkspace {
         }));
     }
 
+    /// Opens `tab` with a decision it can rate. The Checker tab returns the board from a
+    /// cube decision to its play, and the Cube tab goes back to that decision. The other
+    /// tabs keep the selected decision.
     pub(crate) fn select_detail_tab(
+        &mut self,
+        tab: AnalysisDetailTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The play first: showing the Checker tab starts the calculations it lacks.
+        if tab == AnalysisDetailTab::Overview
+            && self.selected_checker_decision().is_none()
+            && let Some(position_id) = self.active_checker_position_id()
+        {
+            self.cube_return = self
+                .active_cube_decision()
+                .cloned()
+                .map(|review| CubeReturn {
+                    position_id,
+                    review,
+                });
+            self.select_checker_position(position_id, window, cx);
+        }
+        self.show_detail_tab(tab, window, cx);
+        if self.active_tab == AnalysisDetailTab::Cube
+            && let Some(CubeReturn {
+                position_id,
+                review,
+            }) = self.cube_return.take()
+            && self.selected_checker_decision() == Some(position_id)
+        {
+            let (id, decision_no) = (review.id.clone(), review.decision.decision_no);
+            *self.history_cube_review = Some(review);
+            self.select_cube_decision(id, decision_no, Some(position_id), window, cx);
+        }
+    }
+
+    /// Switches to `tab` and loads what it shows, without touching the selected decision.
+    fn show_detail_tab(
         &mut self,
         tab: AnalysisDetailTab,
         window: &mut Window,

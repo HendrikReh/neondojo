@@ -700,7 +700,7 @@ fn unavailable_decisions(
 
 /// Whether the analysis leaves a game, a checker move or any decision
 /// without an evaluation.
-fn is_partial_coverage(
+pub(super) fn is_partial_coverage(
     summary: &neondojo::analysis_statistics::catalog::CatalogAnalysisSummary,
 ) -> bool {
     summary.completed_games < summary.total_games

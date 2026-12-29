@@ -79,9 +79,23 @@ impl ErrorPoint {
     }
 }
 
+/// What the displayed analysis says about the errors of the match. An empty list of
+/// errors only means "none" once the decisions were evaluated.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ErrorCoverage {
+    #[default]
+    Loading,
+    Failed,
+    NotAnalyzed,
+    /// Some games or decisions have no evaluation, so there can be more errors.
+    Partial,
+    Complete,
+}
+
 #[derive(Default)]
 pub(super) struct Session {
     pub points: Vec<Rc<ErrorPoint>>,
+    pub coverage: ErrorCoverage,
     marks: HashMap<Uuid, neondojo::move_catalog::HistoryMarks>,
     marks_task: Option<Task<()>>,
     pub focus: bool,
@@ -91,7 +105,6 @@ pub(super) struct Session {
     timeline_player: Option<i32>,
     timeline_scroll: UniformListScrollHandle,
     timeline_selection: Option<usize>,
-    pub failed: bool,
     reviewed: HashSet<String>,
     skipped: HashSet<String>,
     saved: HashSet<String>,
@@ -157,13 +170,65 @@ impl AnalysisWorkspace {
             .map(Rc::as_ref)
     }
 
-    pub(super) fn queue_caption(&self) -> (Option<usize>, Option<usize>, Option<String>) {
+    /// How much of the match the loaded errors cover, from the statistics of the same
+    /// analysis. Without them the errors that were found are shown as incomplete.
+    pub(super) fn error_coverage(
+        &self,
+        statistics: Option<&neondojo::analysis_statistics::catalog::MatchAnalysisStatistics>,
+    ) -> ErrorCoverage {
+        let Some(statistics) = statistics else {
+            return if self.session.points.is_empty() {
+                ErrorCoverage::Failed
+            } else {
+                ErrorCoverage::Partial
+            };
+        };
+        if let Some(summary) = &statistics.summary
+            && summary
+                .players
+                .iter()
+                .any(|side| side.checker_decisions + side.cube_decisions > 0)
+        {
+            // An analysis of one game only counts that game.
+            return if cube_stats::is_partial_coverage(summary)
+                || (summary.completed_games as usize) < self.games.len()
+            {
+                ErrorCoverage::Partial
+            } else {
+                ErrorCoverage::Complete
+            };
+        }
+        // An analysis of one position has no match statistics.
+        let one_position = self
+            .catalog_selected
+            .as_ref()
+            .is_some_and(|entry| entry.position_id.is_some() && entry.status == "completed");
+        match self.match_summary.as_ref().map(|m| m.position_count) {
+            Some(1) if one_position => ErrorCoverage::Complete,
+            _ if one_position => ErrorCoverage::Partial,
+            _ => ErrorCoverage::NotAnalyzed,
+        }
+    }
+
+    /// Why the number of errors is unknown, or nothing when it can be shown.
+    pub(super) fn errors_unknown(&self, locale: Locale) -> Option<&'static str> {
+        if !self.session.points.is_empty() {
+            return None;
+        }
+        match self.session.coverage {
+            ErrorCoverage::Loading => Some(I18n::t(locale, "workspace", "loading")),
+            ErrorCoverage::Failed => Some(label(locale, "errorsNotLoaded")),
+            ErrorCoverage::NotAnalyzed => Some(I18n::t(locale, "review-statistics", "notAnalyzed")),
+            ErrorCoverage::Partial | ErrorCoverage::Complete => None,
+        }
+    }
+
+    pub(super) fn queue_caption(&self) -> (Option<usize>, String) {
         let queue = self.queue();
         let index = queue.iter().position(|row| row.selected(self));
         (
-            index,
             Some(queue.len()),
-            Some(format!("{} / {}", index.map_or(0, |i| i + 1), queue.len())),
+            format!("{} / {}", index.map_or(0, |i| i + 1), queue.len()),
         )
     }
 
@@ -257,6 +322,8 @@ impl AnalysisWorkspace {
             .is_some_and(|d| d.review_position.is_some())
             || self.selected_checker_decision().is_some();
         let divider = || div().w(px(1.)).h(px(16.)).bg(p.border);
+        let unknown = self.errors_unknown(locale);
+        let errors = unknown.map_or_else(|| self.queue().len().to_string(), |_| "–".into());
         div()
             .id("analysis-review-tools")
             .test_support()
@@ -306,9 +373,16 @@ impl AnalysisWorkspace {
             .child(divider())
             .child(
                 ActionButton::new("analysis-mixed")
-                    .label(format!("{} · {}", t("queue"), self.queue().len()))
-                    .tooltip(t("mixedHint"))
+                    .label(format!("{} · {errors}", t("queue")))
+                    .tooltip(unknown.unwrap_or_else(|| {
+                        t(if self.session.coverage == ErrorCoverage::Partial {
+                            "partialHint"
+                        } else {
+                            "mixedHint"
+                        })
+                    }))
                     .toggle(self.session.mixed)
+                    .disabled(unknown.is_some() && !self.session.mixed)
                     .palette(p)
                     .on_click(cx.listener(|ws, _, window, cx| {
                         ws.session.mixed = !ws.session.mixed;
@@ -351,7 +425,8 @@ impl AnalysisWorkspace {
             .answer
             .as_ref()
             .is_some_and(|(id, _)| self.test_id().as_ref() == Some(id));
-        if !(self.session.timeline || self.session.mixed || self.session.failed || answered) {
+        let failed = self.session.coverage == ErrorCoverage::Failed;
+        if !(self.session.timeline || self.session.mixed || failed || answered) {
             return None;
         }
         let queue = self.queue();
@@ -391,7 +466,7 @@ impl AnalysisWorkspace {
                     }),
                 ))
             })
-            .when(self.session.failed, |el| {
+            .when(failed, |el| {
                 el.child(
                     ActionButton::new("analysis-retry-queue")
                         .label(t("retryRead"))
@@ -445,7 +520,11 @@ impl AnalysisWorkspace {
                 );
             }
         }
-        if self.session.mixed {
+        if self.session.mixed
+            && let Some(reason) = self.errors_unknown(locale)
+        {
+            bar = bar.child(div().text_color(p.muted).child(reason));
+        } else if self.session.mixed {
             bar = bar
                 .child(div().text_color(p.muted).child(format!(
                     "{} {} · {} {} · {} {} · {} {}",
@@ -531,17 +610,17 @@ impl AnalysisWorkspace {
         let locale = current_locale(cx);
         let t = move |key| label(locale, key);
         if queue.is_empty() {
+            let status = self
+                .errors_unknown(locale)
+                .unwrap_or_else(|| t("emptyQueue"));
             return div()
                 .id("error-timeline")
                 .test_support()
+                .aria_label(status)
                 .p(px(10.))
                 .text_body()
                 .text_color(p.muted)
-                .child(t(if self.session.failed {
-                    "loadFailed"
-                } else {
-                    "emptyQueue"
-                }))
+                .child(status)
                 .into_any_element();
         }
 

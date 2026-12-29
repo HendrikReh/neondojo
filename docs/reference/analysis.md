@@ -40,6 +40,22 @@ Opening a cube decision this way limits the list on the **Cube** tab to its game
 A list limited to one game follows when you open another game. **All games in
 this analysis** stays selected.
 
+Switching from **Cube** to **Checker** returns the board to the checker play the
+cube decision belongs to. Switching back opens the same cube decision as long as
+that play is still selected. **Statistics**, **Notes** and **Study cards** keep the
+selected decision.
+
+A zero means that the evaluated decisions contain no matching error. When the
+number is unknown, **Review errors** shows **–** and cannot be selected. The counter
+above the board and **Loss timeline** give the reason:
+
+| Shown | Meaning |
+| --- | --- |
+| **Loading …** | The errors are still being read. |
+| **Errors not loaded** | Reading them failed. Choose **Retry** below the toolbar. |
+| **Not analyzed** | The match has no analysis yet. |
+| **Partial** after the number | Some games or decisions have no evaluation, so there can be more errors. |
+
 **Loss timeline** lists errors in match order. Choose **Both** (the default),
 **White**, or **Black** above the list. The timeline shares the
 severity filter with move history and has its own player filter.
@@ -119,7 +135,7 @@ Opening **Checker → Dice equity** checks the selected position for a saved res
 
 - **Move history:** Shows all checker moves in the selected game by default with uniform row height and signed equity loss (`0.000` for zero loss, `—` when unevaluated). Combine severity filters (**All moves**, **All errors**, or a single grade) with the **All | White | Black** player filter without changing the board selection. Under **All moves**, recorded doubles, takes, and passes appear inline between checker moves (showing **Not evaluated** when unevaluated); clicking one opens its review in **Cube**.
 - **Checker & Cube error stepping:** When the displayed analysis has matching errors, **Previous error** / **Next error** (**Shift+E** / **E**) step across the entire match (`Match error i of N`, jumping across games when needed) in **Checker** and across matching decisions (`Decision i of N`) in **Cube**.
-- **Cube review filters & pagination:** A compact two-row filter bar provides **Inaccuracies** (starting at **Questionable**; toggle off for all cube decisions), player, severity, game (or **All games in this analysis**), and **Reset filters**. Long cube lists paginate with `Showing X of Y` and a **Load more** button. Opening **Cube** with no cube decision selected jumps to the next matching decision from the current board; **Back to the checker move** returns to the checker position.
+- **Cube review filters & pagination:** A compact two-row filter bar provides **Inaccuracies** (starting at **Questionable**; toggle off for all cube decisions), player, severity, game (or **All games in this analysis**), and **Reset filters**. Long cube lists paginate with `Showing X of Y` and a **Load more** button. Opening **Cube** with no cube decision selected jumps to the next matching decision from the current board; **Back to the checker move** or the **Checker** tab returns to the checker position.
 - **PR calculation** in [Settings → Analysis](settings.md#pr-calculation) switches between Classic and XG-style ratings for complete local analyses. The setting applies to both sides of a comparison.
 - **Statistics drill-down, luck & comparison:** Clicking any count in **Statistics** opens **Checker** (jumping straight to the first matching game) or **Cube** filtered to that player, severity, and game scope. Statistics also displays match **Luck** KPIs per player (with on-demand **Calculate luck** when not yet computed) and per-game **Result**, **Moves**, **Luck W**, **Luck B**, and color-coded **PR** columns. **Compare saved analyses** places any two catalog entries side by side without altering **Displayed analysis**.
 - **Engine rules & coverage edge cases:**

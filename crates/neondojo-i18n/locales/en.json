@@ -628,6 +628,8 @@
     "recordedGame": "Game",
     "mixedHint": "E and Shift-E step through checker and cube errors using the history filters.",
     "emptyQueue": "No matching errors",
+    "errorsNotLoaded": "Errors not loaded",
+    "partialHint": "Some decisions have no evaluation. There can be more errors.",
     "baseline": "Reference",
     "disputed": "Rank changes",
     "aligned": "Same top play",

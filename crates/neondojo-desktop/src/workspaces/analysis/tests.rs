@@ -6811,7 +6811,16 @@ struct ImportedMatch {
 }
 
 impl ImportedMatch {
+    /// The XG file with its recorded evaluations.
     fn open(cx: &mut TestAppContext) -> Self {
+        let this = Self::open_file("WC2014.xg", cx);
+        this.settle(cx, |ws| {
+            ws.position_result.is_some() && !ws.cube_decisions.is_empty()
+        });
+        this
+    }
+
+    fn open_file(file: &str, cx: &mut TestAppContext) -> Self {
         use crate::app_context::DesktopAppContext;
         use gpui_kit::BorrowAppContext;
         use neondojo::runtime::{CoreConfig, CoreRuntime};
@@ -6825,7 +6834,8 @@ impl ImportedMatch {
             let config = CoreConfig::on_library(dir.path().join("library.sqlite3"));
             let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../backend/tests/fixtures/WC2014.xg");
+                .join("../../backend/tests/fixtures")
+                .join(file);
             let imported = rt.facade().import_match_path(&path, None).await.unwrap();
             (rt, imported.r#match.id)
         });
@@ -6849,9 +6859,6 @@ impl ImportedMatch {
         this.update(cx, |ws, window, cx| {
             ws.cube_filter.errors_only = false;
             ws.open_match(match_id, Some(1), None, None, window, cx);
-        });
-        this.settle(cx, |ws| {
-            ws.position_result.is_some() && !ws.cube_decisions.is_empty()
         });
         this
     }
@@ -7328,4 +7335,258 @@ fn cube_decisions_replace_the_dice_of_the_play_selected_before(cx: &mut TestAppC
         });
     })
     .unwrap();
+}
+
+/// The Checker tab rates a play, so the board, the move list and the candidates have to
+/// show that play after a visit to the Cube tab.
+#[gpui_kit::test]
+async fn the_checker_tab_returns_the_board_from_a_cube_decision(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let on_play = |ws: &AnalysisWorkspace, id: Uuid| matches!(ws.active_target, Some(ActiveBoardTarget::Checker { position_id }) if position_id == id);
+
+    // Move 6 of game 1 has no cube decision of its own, move 6 of game 2 has one.
+    for game in [1, 2] {
+        open.update(cx, |ws, window, cx| ws.select_game(game, None, window, cx));
+        open.settle(cx, |ws| ws.position_result.is_some());
+        let play = open.workspace.read_with(cx, |ws, _| {
+            ws.positions
+                .iter()
+                .find(|pos| pos.ply == 6)
+                .unwrap()
+                .clone()
+        });
+        open.update(cx, |ws, window, cx| {
+            ws.select_checker_position(play.id, window, cx)
+        });
+        open.settle(cx, |ws| ws.position_result.is_some());
+
+        let click = |id: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(open.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        click("analysis-tab-errors", cx);
+        open.settle(cx, |ws| ws.active_cube_decision().is_some());
+        let cube = open
+            .workspace
+            .read_with(cx, |ws, _| ws.active_cube_decision().unwrap().id.clone());
+
+        click("analysis-tab-overview", cx);
+        open.settle(cx, |ws| ws.position_result.is_some());
+        cx.update_window(open.window, |_, window, cx| {
+            window.render_frame(cx);
+            let ws = open.workspace.read(cx);
+            assert!(on_play(ws, play.id), "game {game}: {:?}", ws.active_target);
+            assert_eq!(
+                ws.board_view.read(cx).position().board.as_slice(),
+                play.board.as_slice(),
+                "game {game}"
+            );
+            assert_eq!(
+                ws.position_result.as_ref().unwrap().position_id,
+                play.id,
+                "game {game}"
+            );
+        })
+        .unwrap();
+
+        // Going back and forth keeps the cube decision, also by keyboard and through a
+        // tab that belongs to no decision.
+        open.update(cx, |ws, window, cx| {
+            ws.select_detail_tab(AnalysisDetailTab::Cube, window, cx);
+            assert_eq!(ws.active_cube_decision().unwrap().id, cube, "game {game}");
+        });
+        open.settle(cx, |_| true);
+        open.update(cx, |ws, window, cx| {
+            assert_eq!(ws.active_cube_decision().unwrap().id, cube, "game {game}");
+            ws.select_detail_tab(AnalysisDetailTab::Statistics, window, cx);
+            assert_eq!(ws.active_cube_decision().unwrap().id, cube, "game {game}");
+            ws.focus_handle.focus(window, cx);
+        });
+        cx.update_window(open.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("1", cx);
+            let ws = open.workspace.read(cx);
+            assert_eq!(ws.active_tab, AnalysisDetailTab::Overview);
+            assert!(on_play(ws, play.id), "game {game}: {:?}", ws.active_target);
+        })
+        .unwrap();
+        open.settle(cx, |ws| ws.position_result.is_some());
+    }
+
+    // Another play has its own cube decision, not the one visited before.
+    let (first, other) = open
+        .workspace
+        .read_with(cx, |ws, _| (ws.positions[0].id, ws.positions[8].id));
+    open.update(cx, |ws, window, cx| {
+        ws.select_checker_position(first, window, cx);
+        let review = ws.cube_decisions.last().unwrap().clone();
+        ws.select_cube_decision(review.id, review.decision.decision_no, None, window, cx);
+        ws.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+        assert!(on_play(ws, first));
+        ws.select_checker_position(other, window, cx);
+        ws.select_detail_tab(AnalysisDetailTab::Cube, window, cx);
+        assert!(on_play(ws, other), "the list picks the decision");
+    });
+    open.settle(cx, |ws| ws.active_cube_decision().is_some());
+
+    // A recorded cube action keeps the board while its review is read.
+    let recorded = open.workspace.read_with(cx, |ws, _| {
+        ws.source_moves
+            .iter()
+            .find(|mv| mv.position_uuid.is_none())
+            .unwrap()
+            .id
+    });
+    open.update(cx, |ws, window, cx| {
+        assert_eq!(ws.active_tab, AnalysisDetailTab::Cube);
+        ws.select_recorded_move(recorded, false, window, cx);
+        assert!(
+            matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == recorded),
+            "{:?}",
+            ws.active_target
+        );
+    });
+    open.close(cx);
+}
+
+/// Without an evaluation the number of errors is unknown, not zero.
+#[gpui_kit::test]
+async fn an_unanalyzed_match_does_not_report_zero_errors(cx: &mut TestAppContext) {
+    use super::session::ErrorCoverage;
+    use neondojo_i18n::Locale;
+
+    let open = ImportedMatch::open_file("WC2014.mat", cx);
+    open.settle(cx, |ws| {
+        !ws.positions.is_empty() && ws.session.coverage != ErrorCoverage::Loading
+    });
+    let shown = |locale: Locale, cx: &mut TestAppContext| {
+        cx.update_window(open.window, |_, window, cx| {
+            crate::i18n::set_locale(locale, cx);
+            open.workspace.update(cx, |_, cx| cx.notify());
+            window.render_frame(cx);
+            let queue = window.find("analysis-mixed");
+            (
+                queue.label().unwrap().to_owned(),
+                queue.disabled() == Some(true),
+                window
+                    .find("analysis-error-nav-counter")
+                    .label()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .unwrap()
+    };
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.session.coverage, ErrorCoverage::NotAnalyzed);
+    });
+    assert_eq!(
+        shown(Locale::En, cx),
+        ("Review errors · –".into(), true, "Not analyzed".into())
+    );
+    assert_eq!(
+        shown(Locale::De, cx),
+        (
+            "Fehler durchgehen · –".into(),
+            true,
+            "Nicht analysiert".into()
+        )
+    );
+    // The loss timeline and a filtered move list say the same.
+    cx.update_window(open.window, |_, window, cx| {
+        crate::i18n::set_locale(Locale::En, cx);
+        open.workspace.update(cx, |ws, cx| {
+            ws.move_filter = MoveHistoryFilter::Errors;
+            cx.notify();
+        });
+        window.click("analysis-timeline", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("error-timeline").label(), Some("Not analyzed"));
+        assert_eq!(
+            window.find("analysis-move-list-loading").label(),
+            Some("Not analyzed")
+        );
+    })
+    .unwrap();
+
+    for (coverage, count, caption) in [
+        (ErrorCoverage::Loading, "–", "Loading …"),
+        (ErrorCoverage::Failed, "–", "Errors not loaded"),
+        (ErrorCoverage::Partial, "0", "Errors: 0 · Partial"),
+        (ErrorCoverage::Complete, "0", "Errors: 0"),
+    ] {
+        open.update(cx, |ws, _, _| ws.session.coverage = coverage);
+        let (label, disabled, counter) = shown(Locale::En, cx);
+        assert_eq!(label, format!("Review errors · {count}"), "{coverage:?}");
+        assert_eq!(disabled, count == "–", "{coverage:?}");
+        assert_eq!(counter, caption, "{coverage:?}");
+    }
+    open.close(cx);
+}
+
+/// An evaluated match shows its number of errors, marked when parts are not evaluated.
+#[gpui_kit::test]
+async fn an_analyzed_match_counts_its_errors(cx: &mut TestAppContext) {
+    use super::session::ErrorCoverage;
+
+    let open = ImportedMatch::open(cx);
+    open.settle(cx, |ws| {
+        ws.session.coverage != ErrorCoverage::Loading && !ws.session.points.is_empty()
+    });
+    let errors = open
+        .workspace
+        .read_with(cx, |ws, _| ws.session.points.len());
+    cx.update_window(open.window, |_, window, cx| {
+        crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
+        open.workspace.update(cx, |_, cx| cx.notify());
+        window.render_frame(cx);
+        let queue = window.find("analysis-mixed");
+        assert_eq!(
+            queue.label(),
+            Some(format!("Review errors · {errors}").as_str())
+        );
+        assert_ne!(queue.disabled(), Some(true));
+    })
+    .unwrap();
+
+    // How much of the match the errors cover comes from the statistics of the analysis.
+    let (facade, match_id) = (open.rt.facade(), open.match_id);
+    let mut statistics = open
+        .handle
+        .spawn(async move {
+            facade
+                .get_match_statistics(match_id, Default::default())
+                .await
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    open.update(cx, |ws, _, _| {
+        let games = ws.games.len() as i32;
+        assert!(games > 1);
+        let mut coverage = |total: i32, completed: i32, missing: i32| {
+            let summary = statistics.summary.as_mut().unwrap();
+            (summary.total_games, summary.completed_games) = (total, completed);
+            summary.analyzed_moves = summary.total_moves - missing;
+            ws.error_coverage(Some(&statistics))
+        };
+        assert_eq!(coverage(games, games, 0), ErrorCoverage::Complete);
+        assert_eq!(coverage(games, games, 1), ErrorCoverage::Partial);
+        assert_eq!(coverage(games, games - 1, 0), ErrorCoverage::Partial);
+        assert_eq!(coverage(1, 1, 0), ErrorCoverage::Partial, "one game only");
+        // Statistics that cannot be read leave the errors in place.
+        assert_eq!(ws.error_coverage(None), ErrorCoverage::Partial);
+        ws.session.points.clear();
+        assert_eq!(ws.error_coverage(None), ErrorCoverage::Failed);
+        statistics.summary = None;
+        assert_eq!(
+            ws.error_coverage(Some(&statistics)),
+            ErrorCoverage::NotAnalyzed
+        );
+    });
+    open.close(cx);
 }

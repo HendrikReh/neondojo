@@ -213,6 +213,7 @@ pub fn render_move_history_pane(
         div()
             .id("analysis-move-list-loading")
             .test_support()
+            .aria_label(status)
             .flex_1()
             .p(px(12.0))
             .text_meta()

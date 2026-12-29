@@ -304,7 +304,8 @@ Bars stop growing at 0.200. Read the number for larger errors.
 Choose **Review errors** to step through both kinds of decision with **E**
 and **Shift+E**. These use the player and severity filters in move history.
 The timeline has its own player selector. If you get no matches, start with
-both players and a wider range of grades.
+both players and a wider range of grades. **Review errors · –** means that the
+number is unknown, for example because the match is not analyzed yet.
 
 **Test yourself** hides the recording and rankings. Choose a legal play or
 a cube action, or **Reveal** if you are stuck. A legal move absent from the

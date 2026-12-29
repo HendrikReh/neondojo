@@ -215,7 +215,10 @@ filter. Filter by **All errors** or by a specific grade without changing
 the board selection. Unrated moves remain visible under **All moves**.
 **Previous error** and **Next error** (**Shift+E** / **E**) step across the
 entire match in **Checker** (`Match error i of N`) and across matching
-decisions in **Cube**.
+decisions in **Cube**. The counter between them names the reason when the
+number of errors is unknown (**Loading …**, **Errors not loaded**, **Not analyzed**)
+and adds **Partial** when some decisions have no evaluation.
+Opening **Checker** from a cube decision returns the board to its checker play.
 **Cube** reviews cube decisions on the board (with a compact two-row filter
 bar, `Showing X of Y` + **Load more** pagination, **Played** badges, `Loss (Δ)`,
 **EMG** / **MWC** toggle in match play, **Doubler** / **Taker gammon values**,

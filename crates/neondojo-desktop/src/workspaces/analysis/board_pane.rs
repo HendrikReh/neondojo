@@ -29,7 +29,7 @@ use neondojo::{
 use neondojo_board::{
     BoardGeometry, BoardPosition, BoardView, BoardViewMode, MovePreview, project_move,
 };
-use neondojo_i18n::{I18n, Locale, Param, format_decimal, localize_decision};
+use neondojo_i18n::{I18n, Locale, format_decimal, localize_decision};
 
 /// Hypothetical roll preview triggered by clicking a cell in the 6×6 Dice Equity matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,10 +254,10 @@ pub struct BoardPaneProps<'a> {
     pub bookmark_busy: bool,
     pub can_prev_move: bool,
     pub can_next_move: bool,
-    pub error_index: Option<usize>,
     pub error_total: Option<usize>,
-    /// Optional custom counter label (e.g. `Decision i of N` on Cube tab or `Match error i of N`).
-    pub error_caption: Option<String>,
+    /// What the counter says (e.g. `Decision i of N` on the Cube tab, `Match error i of N` or
+    /// why the number is unknown).
+    pub error_caption: String,
     pub copied_feedback: bool,
     pub game_plans: Option<GamePlans>,
     pub callbacks: BoardPaneCallbacks,
@@ -334,28 +334,6 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     let on_search = props.callbacks.on_search_position.clone();
     let on_copy = props.callbacks.on_copy_position_id.clone();
 
-    let error_caption =
-        props
-            .error_caption
-            .unwrap_or_else(|| match (props.error_total, props.error_index) {
-                (Some(total), Some(idx)) => I18n::format(
-                    locale,
-                    "board-review",
-                    "errorOrdinal",
-                    &[
-                        ("index", Param::from((idx + 1) as i64)),
-                        ("total", Param::from(total as i64)),
-                    ],
-                ),
-                (Some(total), None) => I18n::format(
-                    locale,
-                    "board-review",
-                    "errorTotal",
-                    &[("total", Param::from(total as i64))],
-                ),
-                (None, _) => "—".to_string(),
-            });
-
     let nav_row =
         div()
             .id("analysis-board-nav-bar")
@@ -409,7 +387,8 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                             .tabular_nums()
                             .text_color(p.muted)
                             .px(px(4.0))
-                            .child(error_caption),
+                            .aria_label(props.error_caption.clone())
+                            .child(props.error_caption),
                     )
                     .child(
                         ActionButton::new("board-next-error")
