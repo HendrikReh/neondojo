@@ -638,7 +638,12 @@ impl TableDelegate for MatchGrid {
         cx: &mut Context<TableState<Self>>,
     ) {
         if let Some(key) = self.columns[col_ix].kind.sort_key() {
-            let _ = self.owner.update(cx, |ws, cx| ws.toggle_sort(key, cx));
+            // The table calls this during its own update, and `toggle_sort`
+            // reads and updates the table again.
+            let owner = self.owner.clone();
+            cx.defer(move |cx| {
+                let _ = owner.update(cx, |ws, cx| ws.toggle_sort(key, cx));
+            });
         }
     }
 
