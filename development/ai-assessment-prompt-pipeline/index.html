@@ -2235,7 +2235,7 @@
     P3["Phase 3: System Prompt Composition\n(BASE_SYSTEM_PROMPT + Coaching Instructions)"]
     P4["Phase 4: User Payload Assembly\n([CANONICAL_FACTS] + Optional Engine Data + Task)"]
     P5["Phase 5: Provider Transport &amp; Parsing\n(oMLX + Splash + DFlash2 + Qwen4 · Telemetry)"]
-    P6["Phase 6: Validation &amp; NeonJudge Trace Export\n(evidence::validate / POST /api/experiments/import-traces)"]
+    P6["Phase 6: Validation &amp; NeonJudge Trace Export\n(evidence::accept / POST /api/experiments/import-traces)"]
 
     P1 --&gt; P2 --&gt; P4
     P3 --&gt; P5
@@ -2502,9 +2502,11 @@
 <li><strong>Loopback security:</strong> <code>http://</code> and empty API keys are allowed <strong>only</strong> for <code>127.0.0.1</code>, <code>localhost</code>, and <code>::1</code> (invoked with <code>curl --proto =http,https --noproxy '*'</code>). Any non-loopback host requires <code>https://</code> and a non-empty API key (<code>curl --proto =https</code>).</li>
 <li><strong>DFlash2 &amp; Thinking Budget:</strong> NeonDojo targets <code>Qwen4-35B-A3B-4bit</code> (never the helper drafter <code>Qwen4-35B-A3B-Dflash2</code>) and sends <strong>no per-request thinking override</strong> so oMLX's <code>model_settings.json</code> (<code>external_engine: "splash"</code>, <code>thinking_budget_enabled: true</code>, <code>thinking_budget_tokens: 1536</code>, <code>reasoning_effort: "low"</code>) governs reasoning cleanly.</li>
 <li><strong>Token Budgets:</strong> <code>max_tokens: 4096</code> for single-position explanations and <code>max_tokens: 6144</code> for full match assessments (<code>temperature: 0.2</code>), leaving ample visible-output headroom above the 1,536-token thinking cap.</li>
+<li><strong>Time limit &amp; cancellation:</strong> Match assessments on a loopback address have no time limit; every other request stops after 600 s. The worker renews its 60 s job lease every 10 s. Cancelling clears the lease, so the worker drops the request, curl hangs up and oMLX aborts the generation.</li>
 <li><strong>Output Cleaning &amp; Telemetry (<code>GenerationTelemetry</code>):</strong></li>
 <li><code>extract_think_tags</code> splits <code>message.reasoning_content</code> and inline <code>&lt;think&gt;...&lt;/think&gt;</code> blocks into <code>thinking_trace</code>.</li>
-<li><code>strip_markdown_json_fence</code> strips optional <code>```json ... ```</code> wrappers before strict <code>serde_json::from_str</code> + <code>evidence::validate</code>.</li>
+<li><code>strip_markdown_json_fence</code> strips optional <code>```json ... ```</code> wrappers before strict <code>serde_json::from_str</code> + <code>evidence::accept</code>.</li>
+<li><code>evidence::accept</code> rejects a report that breaks the schema, cites an example that does not exist or exceeds the limits. A topic that cites an existing example without that topic's tag only loses the reference.</li>
 <li>Captures <code>latency_ms</code>, <code>input_tokens</code>, <code>output_tokens</code>, <code>thinking_tokens</code>, and <code>tokens_per_sec</code> (reading oMLX's <code>usage.generation_tokens_per_second</code> when present).</li>
 </ul>
 <hr />
