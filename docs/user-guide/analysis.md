@@ -22,17 +22,20 @@ You can then save a question for your next study session.
 
 ## Screen layout
 
-Read from left to right. In **move history**, choose the player and roll.
-The **board** shows the selected decision. **Candidate moves** lists the ways
-the engine considered playing it. The top row lets you change the game or run
-an analysis.
+Read from left to right. **What went wrong?** lists the mistakes of the match,
+the costliest first. The **board** shows the selected decision. **Candidate
+moves** lists the ways the engine considered playing it. The top row lets you
+run an analysis.
 
 [![White’s 3–1 selected on the left, its arrows on the board and ranked alternatives on the right](images/analysis-checker.webp)](images/analysis-checker.webp)
 
 ### Navigating and resizing
 
-- Select a game above the history. Use **←** and **→** to step through
-  positions, even while previewing another move. Select **Initial** to think
+- Click a mistake on the left, or press **E** for the next one.
+- **All moves of game 1** shows every move instead, with a picker for the other
+  games. **Mistakes only** leads back.
+- Use **←** and **→** to step through positions, even while previewing another
+  move. Select **Initial** to think
   before seeing the answer, **Arrows** to follow the steps and **Final** to
   inspect the resulting board. **V** or **Space** cycles through the views.
 - Above the board, **Save position** (**B**) bookmarks this decision in
@@ -40,14 +43,14 @@ an analysis.
   the same checker arrangement. Check the dice and score before treating two
   occurrences as equivalent.
 - Drag the divider to give the board or the table more space. Double-click it
-  or use **View → Reset Pane Widths** to start over. **Compact history** narrows
-  the list. **Focus** hides it. Click again to bring it back.
+  or use **View → Reset Pane Widths** to start over.
 
 ## Starting new analyses
 
 Can you already see ranked moves? An imported file may include an evaluation.
 You can [read those moves now](#candidate-moves). If the right side says
-**No candidate values recorded**, the game is open and still needs an evaluation.
+**No candidate values recorded** and the left side says **Not analyzed**, the game
+is open and still needs an evaluation.
 
 [![White’s roll is present but the right panel has no evaluation yet](images/analysis-empty.webp)](images/analysis-empty.webp)
 
@@ -294,31 +297,33 @@ cube rules. Rollouts stay separate from the match rating and card grades.
 
 ## Reviewing a match
 
-Look for a decision you could recognize next time. Use **Loss timeline** to
-see the mistakes in order. Select your side above the list. A circle marks a
-checker play and a diamond marks a cube decision. Click a row to inspect it.
-Bars stop growing at 0.200. Read the number for larger errors.
+Look for a decision you could recognize next time. The list on the left shows
+what went wrong, the costliest mistake first. Choose your name above the list to
+leave out your opponent’s mistakes. Each row shows the play, its cost, the game
+and the move. Point at a row to read the better play.
 
-[![Loss timeline separating White’s checker play, Black’s double and White’s pass in the example game](images/analysis-timeline.webp)](images/analysis-timeline.webp)
+[![The list of mistakes for the example game with White’s pass, Black’s double and White’s opening move, the costliest first](images/analysis-mistakes.webp)](images/analysis-mistakes.webp)
 
-Choose **Review errors** to step through both kinds of decision with **E**
-and **Shift+E**. These use the player and severity filters in move history.
-The timeline has its own player selector. If you get no matches, start with
-both players and a wider range of grades. **Review errors · –** means that the
-number is unknown, for example because the match is not analyzed yet.
+Press **E** to open the next mistake in the list and **Shift+E** to go back.
+**In order** follows the match from the first game to the last. A quick review
+is often enough: take the three costliest mistakes and ask what they have in common.
+
+**Partial** after the number means that some decisions are not evaluated yet. If
+the list says **Not analyzed**, click **Analyze** right there.
 
 **Test yourself** hides the recording and rankings. Choose a legal play or
 a cube action, or **Reveal** if you are stuck. A legal move absent from the
-saved results may have no grade. **Mark reviewed** and **Skip** track this
-review session. To schedule another attempt, [make a card](#study-cards).
+saved results may have no grade. To schedule another attempt,
+[make a card](#study-cards).
 
 ## Statistics
 
 [![Statistics for the practice file with two errors for Lesson White and one for Lesson Black](images/analysis-statistics.webp)](images/analysis-statistics.webp)
 
 Open **Statistics** to decide where to spend your time. Compare **Checker** and
-**Cube** for your player. Click a nonzero error count to go to those decisions.
-A game row narrows the review to that game. **Inaccuracies** combines all four
+**Cube** for your player. Click a number to see its mistakes in the list on the
+left. The label above the list shows this limit. Click the label to see all
+mistakes again. **Open game 1** shows that game from its first move. **Inaccuracies** combines all four
 [error grades](settings-and-extras.md#error-grades).
 
 **PR** means performance rating. Lower means less equity lost per rated decision.
@@ -342,7 +347,7 @@ why both players can make a mistake even when one wins.
 
 [![Black doubled and White passed. The best offer decision was No double and the best response was Take](images/analysis-cube.webp)](images/analysis-cube.webp)
 
-1. Select **Lesson Black · Double** in the history. Check the named perspective
+1. Click **Double** by **Lesson Black** in the list on the left. Check the named perspective
    and the cube value. **No double** keeps play going at the current stakes.
    **Double / take** continues at twice the stakes. **Double / pass** ends
    the game at the old value.
@@ -354,8 +359,8 @@ why both players can make a mistake even when one wins.
    to revisit the board.
 
 For another match, turn off **Inaccuracies** to include good decisions.
-Use the player, game and grade filters, **E** and **Shift+E**, **Load more**
-or **Reset filters** to work through the list.
+Use the player, game and grade filters, **Load more** or **Reset filters** to
+work through the list on this tab.
 
 The **take point** is a break-even guide. In a simple money game with no
 gammons or further doubles, winning one game in four suffices. Match score,

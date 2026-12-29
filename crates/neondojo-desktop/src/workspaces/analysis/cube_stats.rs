@@ -3,12 +3,12 @@
 //!   (`Inaccuracies only`, Player, Severity, Game scope, `Reset filters`),
 //!   clickable cube decision list, and on-demand `Calculate winning chances`.
 //! - **Statistics tab**: Per-player cards, Total / Checker / Cube grade matrix
-//!   with interactive drill-down popover (jumping to filtered Checker or Cube
-//!   review), per-game breakdown table (`Open game`, `needs_cube_rule_reanalysis`),
+//!   whose numbers limit the list of mistakes on the left, per-game breakdown table (`Open game`, `needs_cube_rule_reanalysis`),
 //!   `MatchAnalysisComparison` side-by-side comparison of 2 catalog entries, and
 //!   responsive `≥ 1050px` 2-column layout switch.
 
 use super::AnalysisWorkspace;
+use super::mistakes::{MistakeKind, Narrowing};
 use super::state::{
     Action2Cb, ActionCb, ClickCb, EquityDisplayMode, STATS_TWO_COLUMN_MIN_WIDTH, parse_severity,
 };
@@ -32,6 +32,7 @@ use gpui_kit::{
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
         switch::Switch,
+        tooltip::Tooltip,
     },
     div,
     prelude::FluentBuilder,
@@ -646,21 +647,11 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
 
 // ── Statistics Inspector Tab ─────────────────────────────────────────────────
 
-/// Active drill-down popover target inside the Statistics grade matrix.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatsDrilldownTarget {
-    pub player: i32,
-    pub severity: MoveSeverity,
-    pub checker_count: Option<i32>,
-    pub cube_count: Option<i32>,
-}
-
 #[derive(Clone)]
 pub struct StatsCallbacks {
     pub on_open_game: ActionCb<i32>,
-    pub on_open_drilldown: ActionCb<Option<StatsDrilldownTarget>>,
-    pub on_drill_checker: Action2Cb<i32, MoveSeverity>,
-    pub on_drill_cube: Action2Cb<i32, MoveSeverity>,
+    /// Limits the list of mistakes to the ones a number counts for this player.
+    pub on_narrow: Action2Cb<i32, Narrowing>,
     pub on_calculate_luck: ClickCb,
 }
 
@@ -676,7 +667,8 @@ pub struct StatsViewProps<'a> {
     pub players: [SharedString; 2],
     pub inspector_width_px: f32,
     pub loading: bool,
-    pub active_drilldown: Option<StatsDrilldownTarget>,
+    /// What the list of mistakes is limited to, and to which player.
+    pub narrowed: Option<(Narrowing, i32)>,
     pub callbacks: StatsCallbacks,
     pub palette: NeonPalette,
 }
@@ -752,7 +744,7 @@ fn format_partial_coverage_caption(
     }
 }
 
-/// Renders the Statistics inspector tab with grade matrix, drill-down popover,
+/// Renders the Statistics inspector tab with grade matrix,
 /// per-game table, `MatchAnalysisComparison`, and responsive ≥1050px 2-column switch.
 pub fn render_statistics_inspector(
     props: StatsViewProps<'_>,
@@ -932,7 +924,7 @@ pub fn render_statistics_inspector(
                 pr_val,
                 luck_pair,
                 breakdown,
-                props.active_drilldown,
+                props.narrowed,
                 &props.callbacks,
                 p,
                 cx,
@@ -957,78 +949,6 @@ pub fn render_statistics_inspector(
                     .v_flex()
                     .gap(px(10.0))
                     .children(player_cards),
-            );
-        }
-
-        // Active drill-down popover
-        if let Some(dd) = props.active_drilldown {
-            let on_checker = props.callbacks.on_drill_checker.clone();
-            let on_cube = props.callbacks.on_drill_cube.clone();
-            let on_close = props.callbacks.on_open_drilldown.clone();
-            let pname = props.players[usize::try_from(dd.player).unwrap_or(0).min(1)].clone();
-            let checker_label = match dd.checker_count {
-                Some(n) => format!("{} ({n})", I18n::t(locale, "review-statistics", "checker")),
-                None => format!("{} (—)", I18n::t(locale, "review-statistics", "checker")),
-            };
-            let cube_label = match dd.cube_count {
-                Some(n) => format!("{} ({n})", I18n::t(locale, "review-statistics", "cube")),
-                None => format!("{} (—)", I18n::t(locale, "review-statistics", "cube")),
-            };
-
-            top_section = top_section.child(
-                div()
-                    .id("analysis-stats-drilldown-popover")
-                    .test_support()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(6.0))
-                    .bg(p.selected)
-                    .border_1()
-                    .border_color(p.accent)
-                    .child(
-                        div()
-                            .text_label()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(format!(
-                                "{pname} · {}",
-                                SeverityStyle::resolve(dd.severity, &p).label(locale)
-                            )),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap(px(6.0))
-                            .child(
-                                ActionButton::new("drill-checker-btn")
-                                    .label(checker_label)
-                                    .disabled(dd.checker_count == Some(0))
-                                    .palette(p)
-                                    .on_click(move |_, w, cx| {
-                                        on_checker(dd.player, dd.severity, w, cx)
-                                    }),
-                            )
-                            .child(
-                                ActionButton::new("drill-cube-btn")
-                                    .label(cube_label)
-                                    .disabled(dd.cube_count == Some(0))
-                                    .palette(p)
-                                    .on_click(move |_, w, cx| {
-                                        on_cube(dd.player, dd.severity, w, cx)
-                                    }),
-                            )
-                            .child(
-                                ActionButton::new("drill-close-btn")
-                                    .icon(ActionIconName::Close)
-                                    .dense_nav()
-                                    .palette(p)
-                                    .on_click(move |_, w, cx| on_close(None, w, cx)),
-                            ),
-                    ),
             );
         }
     } else {
@@ -1131,7 +1051,7 @@ fn render_player_stats_card(
     pr_val: Option<f64>,
     luck: Option<(f64, f64)>,
     breakdown: Option<&PlayerErrorBreakdown>,
-    active_drilldown: Option<StatsDrilldownTarget>,
+    narrowed: Option<(Narrowing, i32)>,
     callbacks: &StatsCallbacks,
     p: NeonPalette,
     cx: &App,
@@ -1303,82 +1223,85 @@ fn render_player_stats_card(
                                 cube: cub,
                             } = row;
                             let st = SeverityStyle::resolve(sev, &p);
-                            let target = StatsDrilldownTarget {
-                                player: player_idx,
-                                severity: sev,
-                                checker_count: chk,
-                                cube_count: cub,
-                            };
-                            let is_active = active_drilldown == Some(target);
-                            let on_dd = callbacks.on_open_drilldown.clone();
-                            let checker_text = chk
-                                .map(|n| n.to_string())
-                                .unwrap_or_else(|| "—".to_string());
-                            let cube_text = cub
-                                .map(|n| n.to_string())
-                                .unwrap_or_else(|| "—".to_string());
-                            table::row(
-                                SharedString::from(format!(
-                                    "stats-grade-{player_idx}-{}",
-                                    sev.as_str()
-                                )),
-                                i + 2,
-                                p,
-                            )
-                            .py(px(3.))
-                            .bg(if is_active { p.selected } else { p.surface_alt })
-                            .cursor_pointer()
-                            .text_table()
-                            .tabular_nums()
-                            .on_click(move |_, w, cx| {
-                                on_dd(if is_active { None } else { Some(target) }, w, cx);
-                            })
-                            .child(
-                                widths[0]
-                                    .apply(table::cell(1))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(st.fg)
-                                    .child(glyph),
-                            )
-                            .child(
-                                widths[1]
-                                    .apply(table::cell(2))
-                                    .text_right()
-                                    .text_color(p.text)
-                                    .child(format!("{tot}")),
-                            )
-                            .child(
-                                widths[2]
-                                    .apply(table::cell(3))
-                                    .text_right()
-                                    .text_color(p.muted)
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!(
-                                                "stats-grade-{player_idx}-{}-checker",
-                                                sev.as_str()
-                                            )))
-                                            .test_support()
-                                            .aria_value(checker_text.clone())
-                                            .child(checker_text),
-                                    ),
-                            )
-                            .child(
-                                widths[3]
-                                    .apply(table::cell(4))
-                                    .text_right()
-                                    .text_color(p.muted)
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!(
-                                                "stats-grade-{player_idx}-{}-cube",
-                                                sev.as_str()
-                                            )))
-                                            .test_support()
-                                            .aria_value(cube_text.clone())
-                                            .child(cube_text),
-                                    ),
-                            )
+                            let row_id = format!("stats-grade-{player_idx}-{}", sev.as_str());
+                            // Each number opens the mistakes it counts in the list on the left.
+                            let number =
+                                |column: usize, kind: Option<MistakeKind>, count: Option<i32>| {
+                                    let (id, heading) = match kind {
+                                        None => (format!("{row_id}-total"), "total"),
+                                        Some(MistakeKind::Checker) => {
+                                            (format!("{row_id}-checker"), "checker")
+                                        }
+                                        Some(MistakeKind::Cube) => {
+                                            (format!("{row_id}-cube"), "cube")
+                                        }
+                                    };
+                                    let narrowing = Narrowing {
+                                        severity: sev,
+                                        kind,
+                                    };
+                                    let active = narrowed == Some((narrowing, player_idx));
+                                    let text = count
+                                        .map_or_else(|| "—".to_owned(), |count| count.to_string());
+                                    let on_narrow = callbacks.on_narrow.clone();
+                                    let enabled = count.is_some_and(|count| count > 0);
+                                    let name = format!(
+                                        "{player_name} · {} · {}: {text}",
+                                        st.label(locale),
+                                        I18n::t(locale, "review-statistics", heading),
+                                    );
+                                    widths[column].apply(table::cell(column + 1)).child(
+                                        div().h_flex().justify_end().child(
+                                            gpui_kit::base::Button::new(SharedString::from(id))
+                                                .disabled(!enabled)
+                                                .aria_selected(active)
+                                                .accessibility_label(name)
+                                                .aria_value(text.clone())
+                                                .px(px(6.))
+                                                .rounded(px(4.))
+                                                .text_color(if column == 1 {
+                                                    p.text
+                                                } else {
+                                                    p.muted
+                                                })
+                                                .when(active, |el| el.bg(p.selected))
+                                                .when(enabled, |el| {
+                                                    el.cursor_pointer()
+                                                        .hover(move |el| el.bg(p.selected))
+                                                        .focus_visible(move |el| {
+                                                            el.border_1().border_color(p.accent)
+                                                        })
+                                                        .tooltip(move |window, cx| {
+                                                            Tooltip::new(I18n::t(
+                                                                locale,
+                                                                "candidate",
+                                                                "showInList",
+                                                            ))
+                                                            .build(window, cx)
+                                                        })
+                                                })
+                                                .on_click(move |_, window, cx| {
+                                                    on_narrow(player_idx, narrowing, window, cx)
+                                                })
+                                                .child(text),
+                                        ),
+                                    )
+                                };
+                            table::row(SharedString::from(row_id.clone()), i + 2, p)
+                                .py(px(3.))
+                                .bg(p.surface_alt)
+                                .text_table()
+                                .tabular_nums()
+                                .child(
+                                    widths[0]
+                                        .apply(table::cell(1))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(st.fg)
+                                        .child(glyph),
+                                )
+                                .child(number(1, None, Some(tot)))
+                                .child(number(2, Some(MistakeKind::Checker), chk))
+                                .child(number(3, Some(MistakeKind::Cube), cub))
                         },
                     ));
                 table::scroll("stats-grades-scroll", grid)

@@ -134,8 +134,6 @@ impl BoardPreviewState {
 pub struct BoardPaneCallbacks {
     pub on_prev_move: ClickCb,
     pub on_next_move: ClickCb,
-    pub on_prev_error: ClickCb,
-    pub on_next_error: ClickCb,
     pub on_view_mode: ActionCb<BoardViewMode>,
     pub on_reset_preview: ClickCb,
     pub on_toggle_bookmark: ActionCb<bool>,
@@ -254,10 +252,6 @@ pub struct BoardPaneProps<'a> {
     pub bookmark_busy: bool,
     pub can_prev_move: bool,
     pub can_next_move: bool,
-    pub error_total: Option<usize>,
-    /// What the counter says (e.g. `Decision i of N` on the Cube tab, `Match error i of N` or
-    /// why the number is unknown).
-    pub error_caption: String,
     pub copied_feedback: bool,
     pub game_plans: Option<GamePlans>,
     pub callbacks: BoardPaneCallbacks,
@@ -328,8 +322,6 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     // never jumps when switching between Checker and Cube decisions.
     let on_prev = props.callbacks.on_prev_move.clone();
     let on_next = props.callbacks.on_next_move.clone();
-    let on_prev_err = props.callbacks.on_prev_error.clone();
-    let on_next_err = props.callbacks.on_next_error.clone();
     let on_bookmark = props.callbacks.on_toggle_bookmark.clone();
     let on_search = props.callbacks.on_search_position.clone();
     let on_copy = props.callbacks.on_copy_position_id.clone();
@@ -367,38 +359,6 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                             .disabled(!props.can_next_move)
                             .palette(p)
                             .on_click(move |ev, w, cx| on_next(ev, w, cx)),
-                    )
-                    .child(div().w(px(6.0)))
-                    .child(
-                        ActionButton::new("board-prev-error")
-                            .icon(ActionIconName::First)
-                            .dense_nav()
-                            .tooltip(I18n::t(locale, "board-review", "previousError"))
-                            .shortcut("Shift+E")
-                            .disabled(props.error_total.unwrap_or_default() == 0)
-                            .palette(p)
-                            .on_click(move |ev, w, cx| on_prev_err(ev, w, cx)),
-                    )
-                    .child(
-                        div()
-                            .id("analysis-error-nav-counter")
-                            .test_support()
-                            .text_micro()
-                            .tabular_nums()
-                            .text_color(p.muted)
-                            .px(px(4.0))
-                            .aria_label(props.error_caption.clone())
-                            .child(props.error_caption),
-                    )
-                    .child(
-                        ActionButton::new("board-next-error")
-                            .icon(ActionIconName::Last)
-                            .dense_nav()
-                            .tooltip(I18n::t(locale, "workspace", "nextError"))
-                            .shortcut("E")
-                            .disabled(props.error_total.unwrap_or_default() == 0)
-                            .palette(p)
-                            .on_click(move |ev, w, cx| on_next_err(ev, w, cx)),
                     ),
             )
             .child(div().h_flex().items_center().gap(px(4.0)).when_some(

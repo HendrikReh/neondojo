@@ -14,11 +14,12 @@
 
 use super::AnalysisWorkspace;
 use super::cube_stats::stats_uses_two_columns;
+use super::mistakes::{MistakeCoverage, MistakeKind, MistakeOrder, Narrowing};
 use super::state::{
     ActiveBoardTarget, AnalysisDetailTab, BoardWidthController, CubeAutoSelectState,
     DiceDistributionSnapshot, DiceTabState, DiceTransitionAction, InterleavedMoveRow,
-    MAX_ANNOTATION_TAGS, MonotonicRemainingTimer, MoveHistoryFilter, NoteTargetKey,
-    NotesDraftCache, build_interleaved_move_rows, is_cube_only_game,
+    MAX_ANNOTATION_TAGS, MonotonicRemainingTimer, NoteTargetKey, NotesDraftCache,
+    build_interleaved_move_rows, is_cube_only_game,
 };
 use crate::configure_app;
 use crate::local_state::LocalUiState;
@@ -125,38 +126,107 @@ fn small_boards_show_the_whole_board(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[test]
-fn error_steps_start_at_the_current_move_and_wrap_across_games() {
-    let mid = Uuid::new_v4();
-    let positions: Vec<_> = (1..=5).map(|ply| sample_position(mid, 2, ply)).collect();
-    let errors = [
-        (1, Uuid::new_v4()),
-        (2, positions[1].id),
-        (2, positions[3].id),
-        (3, Uuid::new_v4()),
-    ];
-    let step = |at: usize, forward| {
-        super::checker_step_index(
-            &positions,
-            Some(2),
-            Some(positions[at].id),
-            errors.into_iter(),
-            forward,
-        )
-    };
-    assert_eq!(step(2, true), 2);
-    assert_eq!(step(2, false), 1);
-    assert_eq!(step(3, true), 3);
-    assert_eq!(step(1, false), 0);
-    assert_eq!(step(4, true), 3);
-    assert_eq!(step(0, false), 0);
+/// A decision of an analysis, as the list of mistakes gets it from the backend.
+fn sample_review(id: &str, game_no: i32, decision_no: i32, loss: f64) -> ReviewDecision {
+    ReviewDecision {
+        id: id.into(),
+        game_no,
+        position_uuid: None,
+        move_id: None,
+        review_position: None,
+        next_checker_no: None,
+        imported_rollout_id: None,
+        decision: Decision {
+            decision_no,
+            checker_no: None,
+            player: 0,
+            kind: "cube".into(),
+            played: "no double".into(),
+            best: "double".into(),
+            played_equity: Some(0.1),
+            best_equity: Some(0.1 + loss),
+            equity_loss: loss,
+            severity: "blunder".into(),
+            dice: None,
+            evaluation_status: "evaluated".into(),
+            checker_candidates: vec![],
+            cube_evaluation: None,
+        },
+        source: AssessmentSource::Native,
+        engine: "GNUbg".into(),
+        depth: None,
+        depth_plies: None,
+        job_id: None,
+    }
 }
 
-#[test]
-fn cube_steps_cross_page_boundaries_in_both_directions() {
-    assert_eq!(super::cube_step_index(Some(99), 101, true), 100);
-    assert_eq!(super::cube_step_index(Some(0), 101, false), 100);
-    assert_eq!(super::cube_step_index(Some(100), 101, true), 0);
+/// [`sample_review`] for a checker play.
+fn sample_mistake(position_id: Uuid, game_no: i32, ply: i32, loss: f64) -> ReviewDecision {
+    let mut row = sample_review(&format!("play-{game_no}-{ply}"), game_no, ply * 2, loss);
+    row.position_uuid = Some(position_id);
+    row.decision.checker_no = Some(ply);
+    row.decision.kind = "checker".into();
+    row.decision.player = 1;
+    row.decision.dice = Some([3, 1]);
+    row.decision.played = "13/10 6/5".into();
+    row.decision.best = "8/5 6/5".into();
+    row
+}
+
+/// From a decision without a mistake, E goes to the next mistake in the order of play and
+/// to the costliest one in the order of cost. Both orders wrap around.
+#[gpui_kit::test]
+fn stepping_starts_beside_a_decision_that_is_not_in_the_list(cx: &mut TestAppContext) {
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let match_id = ws.match_id.unwrap();
+            let plays: Vec<_> = (1..=5)
+                .map(|ply| sample_position(match_id, 2, ply))
+                .collect();
+            let (before, after) = (Uuid::new_v4(), Uuid::new_v4());
+            ws.show_mistakes(vec![
+                sample_mistake(after, 3, 1, 0.3),
+                sample_mistake(plays[3].id, 2, 4, 0.1),
+                sample_mistake(before, 1, 1, 0.2),
+                sample_mistake(plays[1].id, 2, 2, 0.4),
+            ]);
+            *ws.positions = plays.clone();
+            ws.current_game_no = Some(2);
+            ws.current_game_id = Some(Uuid::new_v4());
+
+            let mut step = |at: usize, forward, order, all_moves| {
+                ws.mistakes.order = order;
+                ws.mistakes.all_moves = all_moves;
+                ws.select_checker_position(plays[at].id, window, cx);
+                ws.step_mistake(forward, window, cx);
+                match ws.game_navigation.take().and_then(|nav| nav.target) {
+                    Some(super::AnalysisTarget::Checker(id)) => id,
+                    target => panic!("no mistake was asked for: {target:?}"),
+                }
+            };
+            // Next to every move of the game, E follows the game whatever the order is.
+            for (order, all_moves) in [
+                (MistakeOrder::Play, false),
+                (MistakeOrder::Play, true),
+                (MistakeOrder::Cost, true),
+            ] {
+                assert_eq!(step(2, true, order, all_moves), plays[3].id);
+                assert_eq!(step(2, false, order, all_moves), plays[1].id);
+                assert_eq!(step(3, true, order, all_moves), after);
+                assert_eq!(step(1, false, order, all_moves), before);
+                assert_eq!(step(4, true, order, all_moves), after);
+                assert_eq!(step(0, false, order, all_moves), before);
+            }
+            let by_cost = MistakeOrder::Cost;
+            assert_eq!(step(2, true, by_cost, false), plays[1].id, "costliest");
+            assert_eq!(step(2, false, by_cost, false), plays[3].id, "cheapest");
+            assert_eq!(step(1, true, by_cost, false), after, "second costliest");
+            assert_eq!(step(1, false, by_cost, false), plays[3].id, "wraps");
+            assert_eq!(step(3, true, by_cost, false), plays[1].id, "wraps");
+        });
+    })
+    .unwrap();
 }
 
 pub(super) fn sample_position(match_id: Uuid, game_no: i32, ply: i32) -> Position {
@@ -641,7 +711,6 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
             std::slice::from_ref(&stored_cube),
             &HashMap::new(),
             reviews,
-            MoveHistoryFilter::All,
             None,
         )
     };
@@ -1398,6 +1467,8 @@ fn open_analysis_with_position(
             let position_id = position.id;
             ws.welcome_mode = false;
             ws.match_id = Some(match_id);
+            ws.current_game_no = Some(1);
+            ws.mistakes.all_moves = true;
             *ws.positions = vec![position];
             ws.select_checker_position(position_id, window, cx);
         });
@@ -1517,8 +1588,7 @@ fn board_splitter_ignores_hover_after_a_missed_release(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn loss_timeline_shows_each_filtered_play_and_jumps_to_its_decision(cx: &mut TestAppContext) {
-    use super::session::ErrorPoint;
+fn the_list_shows_what_went_wrong_in_both_orders(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     use neondojo_i18n::Locale;
 
@@ -1526,191 +1596,153 @@ fn loss_timeline_shows_each_filtered_play_and_jumps_to_its_decision(cx: &mut Tes
     cx.simulate_window_resize(window, size(px(1280.), px(800.)));
     cx.update_window(window, |_, window, cx| {
         crate::i18n::set_locale(Locale::En, cx);
-        let target = workspace.update(cx, |ws, cx| {
-            let position = sample_position(ws.match_id.unwrap(), 1, 2);
-            let target = position.id;
-            ws.current_game_no = Some(1);
-            ws.positions.push(position);
-            ws.games = vec![MatchGame {
-                game_no: 1,
-                position_count: 2,
+        workspace.update(cx, |ws, cx| {
+            let game = |game_no, position_count| MatchGame {
+                game_no,
+                position_count,
                 white_score: 0,
                 black_score: 0,
                 crawford: false,
                 cube_enabled: Some(true),
                 result: None,
-            }];
-            let mut row = ReviewDecision {
-                id: "offer".into(),
-                game_no: 1,
-                position_uuid: None,
-                move_id: None,
-                review_position: None,
-                next_checker_no: None,
-                imported_rollout_id: None,
-                decision: Decision {
-                    decision_no: 3,
-                    checker_no: None,
-                    player: 0,
-                    kind: "cube".into(),
-                    played: "no double".into(),
-                    best: "double".into(),
-                    played_equity: Some(0.1),
-                    best_equity: Some(0.351234),
-                    equity_loss: 0.251234,
-                    severity: "blunder".into(),
-                    dice: None,
-                    evaluation_status: "evaluated".into(),
-                    checker_candidates: vec![],
-                    cube_evaluation: None,
-                },
-                source: AssessmentSource::Native,
-                engine: "GNUbg".into(),
-                depth: None,
-                depth_plies: None,
-                job_id: None,
             };
-            ws.session
-                .points
-                .push(ErrorPoint::from_review(row.clone()).unwrap().into());
-            row.id = "play".into();
-            row.position_uuid = Some(target);
-            row.decision.decision_no = 4;
-            row.decision.checker_no = Some(2);
-            row.decision.kind = "checker".into();
-            row.decision.player = 1;
-            row.decision.dice = Some([3, 1]);
-            row.decision.played = "13/10 6/5".into();
-            row.decision.best = "8/5 6/5".into();
-            row.decision.best_equity = Some(0.185);
-            row.decision.equity_loss = 0.085;
-            ws.session
-                .points
-                .push(ErrorPoint::from_review(row.clone()).unwrap().into());
-            for ply in 3..=12 {
-                let position = sample_position(ws.match_id.unwrap(), 1, ply);
-                row.id = format!("play-{ply}");
-                row.position_uuid = Some(position.id);
-                row.decision.decision_no = ply * 2;
-                row.decision.checker_no = Some(ply);
-                ws.positions.push(position);
-                ws.session
-                    .points
-                    .push(ErrorPoint::from_review(row.clone()).unwrap().into());
-            }
+            ws.games = vec![game(1, 9), game(2, 4)];
+            ws.mistakes.all_moves = false;
+            // A skipped double has the number of its play. A double before move 7 and a
+            // pass after the last play have no number of their own.
+            let mut skipped = sample_review("skipped", 1, 3, 0.251234);
+            skipped.decision.checker_no = Some(2);
+            let mut double = sample_review("double", 1, 11, 0.085);
+            double.next_checker_no = Some(7);
+            double.decision.played = "double".into();
+            double.decision.best = "no double".into();
+            let mut pass = sample_review("pass", 2, 9, 0.085);
+            pass.decision.played = "drop".into();
+            pass.decision.best = "take".into();
+            let mut correct = sample_mistake(Uuid::new_v4(), 1, 5, 0.0);
+            correct.decision.severity = "none".into();
+            ws.show_mistakes(vec![
+                pass,
+                sample_mistake(ws.positions[0].id, 1, 2, 0.085),
+                correct,
+                double,
+                skipped,
+            ]);
+            ws.mistakes.coverage = MistakeCoverage::Complete;
             cx.notify();
-            target
         });
-        let group = "timeline-player";
-        window.click("analysis-timeline", cx);
-        assert!(window.find("loss-table").visible());
+        window.render_frame(cx);
         assert_eq!(
-            window.within(group).find_by_label("Both").checked(),
-            Some(true)
+            window.find("analysis-list-title").label(),
+            Some("What went wrong?")
         );
-        let offer = window.find("loss-offer");
-        let play = window.find("loss-play");
-        for (row, fields) in [
+        // The open play is the third costliest: equal costs keep the order of play.
+        assert_eq!(
+            window.find("analysis-mistake-count").label(),
+            Some("2 of 4")
+        );
+        let list = window.find("analysis-move-history-pane").bounds();
+        let tops = |window: &gpui_kit::Window, ids: [&str; 4]| {
+            ids.map(|id| {
+                let bounds = window.find(format!("mistake-{id}")).bounds();
+                assert!(bounds.left() >= list.left() && bounds.right() <= list.right());
+                bounds.top()
+            })
+        };
+        let by_cost = tops(window, ["skipped", "play-1-2", "double", "pass"]);
+        assert!(by_cost.is_sorted(), "{by_cost:?}");
+        for (id, fields) in [
             (
-                &offer,
+                "skipped",
                 [
-                    "Game 1",
-                    "#3",
+                    "Game 1, move 2",
                     "White",
                     "No double",
-                    "Double",
+                    "Best Double",
+                    "Blunder",
                     "0.251234 EMG",
                 ],
             ),
             (
-                &play,
-                ["Game 1", "#4", "Black", "13/10 6/5", "8/5 6/5", "0.085 EMG"],
+                "play-1-2",
+                [
+                    "Game 1, move 2",
+                    "Black",
+                    "13/10 6/5",
+                    "Best 8/5 6/5",
+                    "Blunder",
+                    "0.085 EMG",
+                ],
+            ),
+            (
+                "double",
+                [
+                    "Game 1, move 7",
+                    "White",
+                    "Double",
+                    "Best No double",
+                    "Blunder",
+                    "0.085 EMG",
+                ],
+            ),
+            (
+                "pass",
+                [
+                    "Game 2, move 5",
+                    "White",
+                    "Pass",
+                    "Best Take",
+                    "Blunder",
+                    "0.085 EMG",
+                ],
             ),
         ] {
+            let row = window.find(format!("mistake-{id}"));
+            let label = row.label().unwrap();
             for field in fields {
-                assert!(row.label().unwrap().contains(field), "missing {field}");
+                assert!(label.contains(field), "{id} misses {field}: {label}");
             }
-            assert!(row.bounds().right() <= window.viewport_size().width);
-        }
-        assert!(offer.bounds().bottom() <= play.bounds().top());
-        window.click("loss-play", cx);
-        assert_eq!(
-            workspace.read(cx).active_checker_position_id(),
-            Some(target)
-        );
-        assert_eq!(window.find("loss-play").selected(), Some(true));
-
-        // The clicked row eventually leaves the virtual list. Keyboard navigation
-        // must continue to move the board and keep each new selection in view.
-        window.click("analysis-mixed", cx);
-        workspace.update(cx, |ws, cx| {
-            ws.move_player_filter = Some(1);
-            cx.notify();
-        });
-        window.render_frame(cx);
-        assert!(window.find("loss-offer").visible());
-        window.within(group).click(1usize, cx);
-        assert_eq!(
-            window.within(group).find_by_label("White").checked(),
-            Some(true)
-        );
-        assert!(window.find("loss-offer").visible());
-        assert!(window.try_find("loss-play").is_none());
-        assert_eq!(
-            workspace.read(cx).active_checker_position_id(),
-            Some(target)
-        );
-        assert_eq!(workspace.read(cx).move_player_filter, Some(1));
-        window.press("e", cx);
-        assert_eq!(workspace.read(cx).active_position().unwrap().ply, 3);
-        window.press("shift-e", cx);
-        assert_eq!(
-            workspace.read(cx).active_checker_position_id(),
-            Some(target)
-        );
-
-        window.within(group).click(2usize, cx);
-        assert_eq!(
-            window.within(group).find_by_label("Black").checked(),
-            Some(true)
-        );
-        assert!(window.try_find("loss-offer").is_none());
-        assert!(window.find("loss-play").visible());
-        window.within(group).click(0usize, cx);
-        assert!(window.find("loss-offer").visible());
-        window.click("loss-play", cx);
-        for ply in 3..=12 {
-            window.press("e", cx);
-            assert_eq!(workspace.read(cx).active_position().unwrap().ply, ply);
-            let current = window.find(format!("loss-play-{ply}"));
-            assert_eq!(current.selected(), Some(true));
-            assert!(current.visible());
+            assert_eq!(row.selected(), Some(id == "play-1-2"), "{id}");
         }
 
-        workspace.update(cx, |ws, cx| {
-            ws.move_filter = MoveHistoryFilter::Bad;
-            cx.notify();
-        });
+        let order = "analysis-mistake-order";
+        assert_eq!(
+            window.within(order).find_by_label("By cost").checked(),
+            Some(true)
+        );
+        window.within(order).click(1usize, cx);
         window.render_frame(cx);
-        assert!(window.try_find("loss-table").is_none());
+        assert_eq!(workspace.read(cx).mistakes.order, MistakeOrder::Play);
+        let in_order = tops(window, ["skipped", "play-1-2", "double", "pass"]);
+        assert!(in_order.is_sorted(), "{in_order:?}");
+
+        // One player, in German.
         crate::i18n::set_locale(Locale::De, cx);
         window.render_frame(cx);
+        let players = "analysis-move-player-filter-bar";
         assert_eq!(
-            window.within(group).find_by_label("Beide").checked(),
+            window.within(players).find_by_label("Beide").checked(),
             Some(true)
         );
-        window.within(group).click(1usize, cx);
-        workspace.update(cx, |ws, cx| {
-            ws.move_filter = MoveHistoryFilter::All;
-            cx.notify();
-        });
+        window.within(players).click(1usize, cx);
         window.render_frame(cx);
-        assert!(window.try_find("loss-play").is_none());
-        let offer = window.find("loss-offer");
-        let label = offer.label().unwrap();
-        assert!(label.contains("Nicht doppeln") && label.contains("0,251234 EMG"));
-        window.click("loss-offer", cx);
-        assert_eq!(workspace.read(cx).active_tab, AnalysisDetailTab::Cube);
+        assert!(window.try_find("mistake-play-1-2").is_none());
+        let label = window.find("mistake-skipped").label().unwrap().to_owned();
+        assert!(
+            label.contains("Nicht doppeln")
+                && label.contains("Spiel 1, Zug 2")
+                && label.contains("0,251234 EMG"),
+            "{label}"
+        );
+        // The open play is not in this list, so there is no place to name.
+        assert_eq!(window.find("analysis-mistake-count").label(), Some("3"));
+        window.within(players).click(2usize, cx);
+        window.render_frame(cx);
+        assert!(window.try_find("mistake-skipped").is_none());
+        assert_eq!(
+            window.find("analysis-mistake-count").label(),
+            Some("1 von 1")
+        );
     })
     .unwrap();
 }
@@ -1863,7 +1895,7 @@ fn long_imported_analysis_captions_wrap_in_the_catalog(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-async fn header_game_picker_searches_and_steps_through_match_order(cx: &mut TestAppContext) {
+async fn game_picker_searches_and_steps_through_match_order(cx: &mut TestAppContext) {
     init_headless_test_env(cx);
     let (window, workspace) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -1876,10 +1908,25 @@ async fn header_game_picker_searches_and_steps_through_match_order(cx: &mut Test
         workspace.update(cx, |ws, cx| {
             ws.welcome_mode = false;
             ws.match_id = Some(Uuid::new_v4());
+            ws.current_game_id = Some(Uuid::new_v4());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(picker).is_none(), "the list needs no game");
+        workspace.update(cx, |ws, cx| {
+            ws.mistakes.all_moves = true;
             cx.notify();
         });
         window.render_frame(cx);
         assert_eq!(window.find(picker).disabled(), Some(true));
+        let pane = window.find("analysis-move-history-pane").bounds();
+        for id in ["game-prev-btn", picker, "game-next-btn"] {
+            let control = window.find(id).bounds();
+            assert!(
+                control.left() >= pane.left() && control.right() <= pane.right(),
+                "{id} {control:?} in {pane:?}"
+            );
+        }
         workspace.update(cx, |ws, cx| {
             ws.games = [2, 7, 12]
                 .map(|game_no| MatchGame {
@@ -1915,8 +1962,15 @@ async fn header_game_picker_searches_and_steps_through_match_order(cx: &mut Test
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
+        // The picked game is read first. Here nothing reads it, so it is opened by hand.
+        let asked = |cx: &gpui_kit::App| workspace.read(cx).game_navigation.map(|nav| nav.game_no);
+        assert_eq!(asked(cx), Some(12));
+        assert_eq!(workspace.read(cx).current_game_no, Some(2));
+        workspace.update(cx, |ws, cx| {
+            ws.current_game_no = Some(12);
+            cx.notify();
+        });
         window.render_frame(cx);
-        assert_eq!(workspace.read(cx).current_game_no, Some(12));
         let caption = window.find(picker).value().unwrap().to_owned();
         assert!(caption.contains("Crawford"));
         assert!(caption.contains(neondojo_i18n::I18n::t(
@@ -1926,9 +1980,14 @@ async fn header_game_picker_searches_and_steps_through_match_order(cx: &mut Test
         )));
         assert_eq!(window.find("game-next-btn").disabled(), Some(true));
         window.click("game-prev-btn", cx);
-        assert_eq!(workspace.read(cx).current_game_no, Some(7));
+        assert_eq!(asked(cx), Some(7));
+        workspace.update(cx, |ws, cx| {
+            ws.current_game_no = Some(7);
+            cx.notify();
+        });
+        window.render_frame(cx);
         window.click("game-next-btn", cx);
-        assert_eq!(workspace.read(cx).current_game_no, Some(12));
+        assert_eq!(asked(cx), Some(12));
     })
     .unwrap();
 }
@@ -2611,6 +2670,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 distribution: dist_snap,
             };
             ws.select_checker_position(pos1_id, window, cx);
+            ws.mistakes.all_moves = true;
         });
 
         window.render_frame(cx);
@@ -2645,10 +2705,9 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             depth.left() >= notation.right() && depth.top() < notation.bottom(),
             "candidate notation and depth must fit side by side",
         );
-        let filters = "analysis-move-filter-bar";
-        for (locale, errors_label) in [
-            (neondojo_i18n::Locale::En, "Errors"),
-            (neondojo_i18n::Locale::De, "Fehler"),
+        for (locale, by_cost) in [
+            (neondojo_i18n::Locale::En, "By cost"),
+            (neondojo_i18n::Locale::De, "Nach Verlust"),
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
@@ -2661,36 +2720,32 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                     Some(neondojo_i18n::I18n::t(locale, "candidate", hint))
                 );
             }
-            let radios = window.within(filters).find_all_by_role(Role::RadioButton);
-            assert_eq!(radios.len(), 6);
-            assert_eq!(radios[1].label(), Some(errors_label));
-            let history = window.find("analysis-move-history-pane").bounds();
-            let first_move = window.find(format!("move-row-{pos1_id}")).bounds();
-            let top = radios[0].bounds().top();
-            let gap = first_move.top() - top;
-            assert!(
-                gap <= px(32.),
-                "{locale:?}: first move starts {gap} below the filters"
-            );
-            for radio in radios {
-                let bounds = radio.bounds();
-                assert_eq!(bounds.top(), top, "{locale:?}: {:?} wrapped", radio.label());
-                assert!(bounds.left() >= history.left() && bounds.right() <= history.right());
-                assert!(first_move.top() >= bounds.bottom());
+            // Both choices above the list fit side by side in the narrow pane.
+            window.click("analysis-all-moves", cx);
+            window.render_frame(cx);
+            let pane = window.find("analysis-move-history-pane").bounds();
+            let order = window
+                .within("analysis-mistake-order")
+                .find_all_by_role(Role::RadioButton);
+            assert_eq!(order[0].label(), Some(by_cost));
+            let players = window
+                .within("analysis-move-player-filter-bar")
+                .find_all_by_role(Role::RadioButton);
+            assert_eq!((players.len(), order.len()), (3, 2));
+            for radios in [players, order] {
+                let top = radios[0].bounds().top();
+                for radio in radios {
+                    let bounds = radio.bounds();
+                    assert_eq!(bounds.top(), top, "{locale:?}: {:?} wrapped", radio.label());
+                    assert!(bounds.left() >= pane.left() && bounds.right() <= pane.right());
+                }
             }
+            window.click("analysis-all-moves", cx);
+            window.render_frame(cx);
+            assert!(window.find(format!("move-row-{pos1_id}")).visible());
         }
         crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
         window.render_frame(cx);
-        window.within(filters).click(4usize, cx);
-        window.render_frame(cx);
-        assert_eq!(entity.read(cx).move_filter, MoveHistoryFilter::Blunder);
-        assert_eq!(
-            window.within(filters).find_by_label("Blunder").checked(),
-            Some(true)
-        );
-        window.within(filters).click(0usize, cx);
-        window.render_frame(cx);
-        assert_eq!(entity.read(cx).move_filter, MoveHistoryFilter::All);
         window.click("catalog-dropdown-trigger", cx);
         window.click("catalog-del-job:1", cx);
         for (locale, cancel, delete) in [
@@ -3189,15 +3244,18 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         let jc_id_after = entity.read(cx).job_controller.entity_id();
         assert_eq!(jc_id_before, jc_id_after);
 
-        // Exercise the Statistics drill-down last. This test has no database connection.
+        // Open a game from Statistics last. This test has no database connection.
         window.click("analysis-tab-statistics", cx);
         window.render_frame(cx);
         window.click("stats-open-game-2", cx);
         assert_eq!(entity.read(cx).current_game_no, Some(2));
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
 
+        // The game that is open stays, with the error and a way to try again.
         window.render_frame(cx);
-        assert!(window.find("analysis-game-error").visible());
+        assert!(window.find("analysis-three-pane-body").visible());
+        assert!(window.find("analysis-read-error").visible());
+        assert!(window.find("analysis-retry-read").visible());
 
         // invalidate_match clears cached match state and returns to Welcome drop screen.
         entity.update(cx, |ws, cx| ws.invalidate_match(match_id, cx));
@@ -4465,7 +4523,6 @@ async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
 
 #[gpui_kit::test]
 async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestAppContext) {
-    use super::AssessmentStatus;
     use neondojo::move_assessments::{GameMoveAssessments, MoveAssessment};
     init_headless_test_env(cx);
     let (window, workspace) = cx
@@ -4484,10 +4541,7 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
             ws.current_game_no = Some(8);
             *ws.positions = vec![first];
             ws.select_checker_position(pid, window, cx);
-            ws.assessment_status = AssessmentStatus::Loading;
             let epoch = ws.game_epoch;
-            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
-            assert!(ws.assessment_status == AssessmentStatus::Loading);
             let assessed = GameMoveAssessments {
                 match_id: mid,
                 game_no: 8,
@@ -4506,8 +4560,7 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
             };
             assert!(ws.apply_game_assessments(epoch, Some(assessed)));
             assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
-            assert!(ws.assessment_status == AssessmentStatus::Ready);
-            assert_eq!(ws.error_positions, vec![pid]);
+            assert_eq!(ws.assessments[&pid].severity, MoveSeverity::Blunder);
             assert_eq!(ws.active_checker_position_id(), Some(pid));
         });
     })
@@ -4535,6 +4588,7 @@ fn right_arrow_keeps_advancing_after_clicking_a_history_row(cx: &mut TestAppCont
             ws.match_id = Some(match_id);
             ws.current_game_no = Some(1);
             *ws.positions = positions;
+            ws.mistakes.all_moves = true;
             ws.select_checker_position(first_id, window, cx);
         });
         window.render_frame(cx);
@@ -4777,6 +4831,7 @@ fn move_history_reuses_layout_during_job_updates(cx: &mut TestAppContext) {
                 ws.welcome_mode = false;
                 ws.match_id = Some(mid);
                 ws.positions.push(pos.clone());
+                ws.mistakes.all_moves = true;
                 ws.select_checker_position(pos.id, window, cx);
                 ws.job_controller
                     .update(cx, |jobs, cx| jobs.track_match_job(mid, job.clone(), cx));
@@ -6298,32 +6353,11 @@ fn move_history_player_filter_filters_checker_and_cube_rows() {
     let mut pos_b = sample_position(match_id, 1, 2);
     pos_b.player = 1;
     let positions = vec![pos_w, pos_b];
-    let all = build_interleaved_move_rows(
-        &positions,
-        &[],
-        &HashMap::new(),
-        &[],
-        MoveHistoryFilter::All,
-        None,
-    );
+    let all = build_interleaved_move_rows(&positions, &[], &HashMap::new(), &[], None);
     assert_eq!(all.len(), 2);
-    let white = build_interleaved_move_rows(
-        &positions,
-        &[],
-        &HashMap::new(),
-        &[],
-        MoveHistoryFilter::All,
-        Some(0),
-    );
+    let white = build_interleaved_move_rows(&positions, &[], &HashMap::new(), &[], Some(0));
     assert_eq!(white.len(), 1);
-    let black = build_interleaved_move_rows(
-        &positions,
-        &[],
-        &HashMap::new(),
-        &[],
-        MoveHistoryFilter::All,
-        Some(1),
-    );
+    let black = build_interleaved_move_rows(&positions, &[], &HashMap::new(), &[], Some(1));
     assert_eq!(black.len(), 1);
 }
 
@@ -6422,26 +6456,15 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_cube_tab_steps_decis
         assert!(window.find("analysis-cube-list-count").visible());
         assert!(window.find("cube-load-more-btn").visible());
 
-        // Pressing E in Cube mode steps to the next cube decision ("cube-2", played="take")
-        // instead of jumping back to Checker errors.
-        window.press("e", cx);
+        // The answer to the double.
+        entity.update(cx, |ws, cx| {
+            ws.select_cube_decision("cube-2".into(), 2, None, window, cx)
+        });
         window.render_frame(cx);
-        assert!(matches!(
-            &entity.read(cx).active_target,
-            Some(ActiveBoardTarget::Cube { review_id, .. }) if review_id == "cube-2"
-        ));
         assert!(
             entity.read(cx).board_view.read(cx).cube_offer_pending(),
             "take/drop response must display pending offered cube"
         );
-
-        // Pressing Shift+E steps back to cube-1.
-        window.press("shift-e", cx);
-        window.render_frame(cx);
-        assert!(matches!(
-            &entity.read(cx).active_target,
-            Some(ActiveBoardTarget::Cube { review_id, .. }) if review_id == "cube-1"
-        ));
 
         // Tab shortcuts 1..5 switch Analysis detail tabs cleanly.
         window.press("3", cx);
@@ -6767,7 +6790,6 @@ fn move_list_follows_a_switched_analysis_without_a_render_in_between(cx: &mut Te
         };
         for severity in [MoveSeverity::Blunder, MoveSeverity::None] {
             ws.load_game_assessments(match_id, 1, cx);
-            assert!(ws.assessments.is_empty());
             assert!(ws.apply_game_assessments(ws.game_epoch, Some(marks(severity))));
             assert_eq!(shown(ws), Some(severity));
         }
@@ -6885,6 +6907,9 @@ impl ImportedMatch {
             cx.run_until_parked();
             if self.workspace.read_with(cx, |ws, _| {
                 !ws.loading_game
+                    && !ws.start_pending
+                    && ws.queued_navigation.is_none()
+                    && ws.mistakes.coverage != MistakeCoverage::Loading
                     && !ws.catalog_loading
                     && !ws.position_result_loading
                     && !ws.opening_book_loading
@@ -6912,7 +6937,7 @@ impl ImportedMatch {
     }
 }
 
-/// The move list has to show the play that Review errors or a game change selects.
+/// The list of all moves has to show the play that E or a game change selects.
 #[gpui_kit::test]
 async fn the_move_list_scrolls_to_the_play_selected_elsewhere(cx: &mut TestAppContext) {
     use super::state::InterleavedMoveRow;
@@ -6949,17 +6974,15 @@ async fn the_move_list_scrolls_to_the_play_selected_elsewhere(cx: &mut TestAppCo
     }
 
     let open = ImportedMatch::open(cx);
-    open.settle(cx, |ws| ws.session.points.len() > 5);
-    open.update(cx, |ws, _, _| ws.session.mixed = true);
-    let errors = open
-        .workspace
-        .read_with(cx, |ws, _| ws.session.points.len());
+    let errors = open.workspace.read_with(cx, |ws, _| ws.mistakes.rows.len());
+    assert!(errors > 5);
+    open.update(cx, |ws, _, _| ws.mistakes.all_moves = true);
     let (mut far_down, mut recorded_cube, mut skipped_double) = (false, false, false);
     for step in 0..errors {
         if far_down && recorded_cube && skipped_double {
             break;
         }
-        open.update(cx, |ws, window, cx| ws.step_mixed(true, window, cx));
+        open.update(cx, |ws, window, cx| ws.step_mistake(true, window, cx));
         open.settle(cx, |ws| ws.active_target.is_some());
         far_down |= assert_row_visible(&open, cx, &format!("error {step}")) > 20;
         open.workspace.read_with(cx, |ws, _| {
@@ -6982,7 +7005,6 @@ async fn the_move_list_scrolls_to_the_play_selected_elsewhere(cx: &mut TestAppCo
         (long, other.unwrap().game_no)
     });
     open.update(cx, |ws, window, cx| {
-        ws.session.mixed = false;
         ws.select_game(long_game, None, window, cx);
     });
     open.settle(cx, |ws| ws.position_result.is_some());
@@ -6999,53 +7021,76 @@ async fn the_move_list_scrolls_to_the_play_selected_elsewhere(cx: &mut TestAppCo
     open.close(cx);
 }
 
-/// With the list limited to errors, its rows arrive after the play was selected.
+/// The list of mistakes follows the decision on screen, but not against the user.
 #[gpui_kit::test]
-fn the_error_list_scrolls_once_its_rows_arrive(cx: &mut TestAppContext) {
-    use super::MoveHistoryFilter;
-    use neondojo::move_assessments::{AssessmentSource, GameMoveAssessments, MoveAssessment};
-
-    let (window, workspace) = open_analysis_with_position(cx);
-    cx.update_window(window, |_, window, cx| {
-        let last = workspace.update(cx, |ws, cx| {
-            let match_id = ws.match_id.unwrap();
-            *ws.positions = (1..=60)
-                .map(|ply| sample_position(match_id, 1, ply))
-                .collect();
-            ws.move_filter = MoveHistoryFilter::Errors;
-            let last = ws.positions.last().unwrap().id;
-            ws.select_checker_position(last, window, cx);
-            assert!(ws.interleaved_rows().is_empty());
-            let items = ws.positions.iter().map(|position| MoveAssessment {
-                position_id: position.id,
-                severity: MoveSeverity::Blunder,
-                equity_loss: 0.1,
-                best_move: None,
-                source: AssessmentSource::Imported,
-                engine: "XG".into(),
-                depth: None,
-                depth_plies: None,
-                job_id: None,
-            });
-            let marks = GameMoveAssessments {
-                match_id,
-                game_no: 1,
-                analysis_id: None,
-                items: items.collect(),
-            };
-            assert!(ws.apply_game_assessments(ws.game_epoch, Some(marks)));
-            cx.notify();
-            last
-        });
-        window.render_frame(cx);
-        window.render_frame(cx);
-        let row = window.try_find(format!("move-row-{last}"));
-        assert!(row.is_some_and(|row| row.visible()));
+async fn the_mistake_list_scrolls_to_the_decision_that_is_opened(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let ids = open.workspace.read_with(cx, |ws, _| {
+        let rows = ws.listed_mistakes();
+        rows.iter()
+            .map(|row| format!("mistake-{}", row.review.id))
+            .collect::<Vec<_>>()
+    });
+    let visible = |cx: &mut TestAppContext, id: &str| {
+        cx.update_window(open.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window
+                .try_find(id.to_owned())
+                .is_some_and(|row| row.visible())
+        })
+        .unwrap()
+    };
+    // From a play without a mistake, back goes to the end of the list.
+    open.update(cx, |ws, window, cx| {
+        let listed: Vec<_> = ws
+            .mistakes
+            .rows
+            .iter()
+            .filter_map(|row| row.review.position_uuid)
+            .collect();
+        let play = ws.positions.iter().find(|pos| !listed.contains(&pos.id));
+        let play = play.unwrap().id;
+        ws.select_checker_position(play, window, cx);
+    });
+    open.settle(cx, |_| true);
+    assert!(visible(cx, &ids[0]) && !visible(cx, ids.last().unwrap()));
+    open.update(cx, |ws, window, cx| ws.step_mistake(false, window, cx));
+    open.settle(cx, |_| true);
+    assert!(visible(cx, ids.last().unwrap()) && !visible(cx, &ids[0]));
+    // A row that is scrolled under the order buttons does not take their click.
+    let shown = open
+        .workspace
+        .read_with(cx, |ws, _| ws.active_target.clone());
+    cx.update_window(open.window, |_, window, cx| {
+        let pane = "analysis-move-history-pane";
+        for _ in 0..8 {
+            let up = gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(7.));
+            window.scroll(pane, gpui_kit::ScrollDelta::Pixels(up), cx);
+            window.render_frame(cx);
+            for (index, order) in [(1usize, MistakeOrder::Play), (0, MistakeOrder::Cost)] {
+                window.within("analysis-mistake-order").click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(open.workspace.read(cx).mistakes.order, order);
+            }
+        }
     })
     .unwrap();
+    open.settle(cx, |ws| ws.active_target == shown);
+    // Scrolled away by hand, the list stays there.
+    cx.update_window(open.window, |_, window, cx| {
+        window.scroll(
+            "analysis-move-history-pane",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(9000.))),
+            cx,
+        );
+    })
+    .unwrap();
+    assert!(visible(cx, &ids[0]));
+    open.close(cx);
 }
 
-/// Review errors limits the Cube tab to the game of the decision it opens. That
+/// A link limits the Cube tab to the game of the decision it opens. That
 /// limit has to follow to the next game instead of showing the previous one.
 #[gpui_kit::test]
 async fn the_cube_list_follows_to_the_game_that_is_opened(cx: &mut TestAppContext) {
@@ -7229,8 +7274,8 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
         assert_eq!(shown(cx), *routes, "after selecting the play itself");
     }
 
-    // Continue analysis and the error review open a decision by its number, with no
-    // play selected before it. A double returns to the play before it, a skipped
+    // Continue analysis and the list of mistakes open a decision by its number, without
+    // naming the play it belongs to. A double returns to the play before it, a skipped
     // double to its own play.
     let (double, skipped) = workspace.read_with(cx, |ws, _| {
         let find = |played: &str| {
@@ -7255,9 +7300,10 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
         let played = &cube.decision.played;
         cx.update_window(window, |_, window, cx| {
             workspace.update(cx, |ws, cx| {
+                ws.select_checker_position(first.0, window, cx);
                 let decision_no = Some(cube.decision.decision_no);
                 ws.open_match(match_id, Some(1), None, decision_no, window, cx);
-                assert_eq!(ws.active_checker_position_id(), None, "{played}");
+                assert_eq!(ws.active_checker_position_id(), Some(first.0), "{played}");
             });
         })
         .unwrap();
@@ -7453,107 +7499,77 @@ async fn the_checker_tab_returns_the_board_from_a_cube_decision(cx: &mut TestApp
     open.close(cx);
 }
 
-/// Without an evaluation the number of errors is unknown, not zero.
+/// Without an evaluation the mistakes are unknown, not zero.
 #[gpui_kit::test]
-async fn an_unanalyzed_match_does_not_report_zero_errors(cx: &mut TestAppContext) {
-    use super::session::ErrorCoverage;
+async fn an_unanalyzed_match_offers_an_analysis_instead_of_no_mistakes(cx: &mut TestAppContext) {
     use neondojo_i18n::Locale;
 
     let open = ImportedMatch::open_file("WC2014.mat", cx);
-    open.settle(cx, |ws| {
-        !ws.positions.is_empty() && ws.session.coverage != ErrorCoverage::Loading
-    });
+    open.settle(cx, |ws| !ws.positions.is_empty());
     let shown = |locale: Locale, cx: &mut TestAppContext| {
         cx.update_window(open.window, |_, window, cx| {
             crate::i18n::set_locale(locale, cx);
             open.workspace.update(cx, |_, cx| cx.notify());
             window.render_frame(cx);
-            let queue = window.find("analysis-mixed");
-            (
-                queue.label().unwrap().to_owned(),
-                queue.disabled() == Some(true),
-                window
-                    .find("analysis-error-nav-counter")
-                    .label()
-                    .unwrap()
-                    .to_owned(),
-            )
+            assert!(window.try_find("analysis-mistake-count").is_none());
+            let action = ["analysis-analyze-mistakes", "analysis-retry-mistakes"]
+                .into_iter()
+                .find_map(|id| window.try_find(id))
+                .map(|button| button.label().unwrap().to_owned());
+            let reason = window.find("analysis-no-mistakes");
+            (reason.label().unwrap().to_owned(), action)
         })
         .unwrap()
     };
     open.workspace.read_with(cx, |ws, _| {
-        assert_eq!(ws.session.coverage, ErrorCoverage::NotAnalyzed);
+        assert_eq!(ws.mistakes.coverage, MistakeCoverage::NotAnalyzed);
     });
     assert_eq!(
         shown(Locale::En, cx),
-        ("Review errors · –".into(), true, "Not analyzed".into())
+        ("Not analyzed".into(), Some("Analyze".into()))
     );
     assert_eq!(
         shown(Locale::De, cx),
-        (
-            "Fehler durchgehen · –".into(),
-            true,
-            "Nicht analysiert".into()
-        )
+        ("Nicht analysiert".into(), Some("Analysieren".into()))
     );
-    // The loss timeline and a filtered move list say the same.
-    cx.update_window(open.window, |_, window, cx| {
-        crate::i18n::set_locale(Locale::En, cx);
-        open.workspace.update(cx, |ws, cx| {
-            ws.move_filter = MoveHistoryFilter::Errors;
-            cx.notify();
-        });
-        window.click("analysis-timeline", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("error-timeline").label(), Some("Not analyzed"));
-        assert_eq!(
-            window.find("analysis-move-list-loading").label(),
-            Some("Not analyzed")
-        );
-    })
-    .unwrap();
-
-    for (coverage, count, caption) in [
-        (ErrorCoverage::Loading, "–", "Loading …"),
-        (ErrorCoverage::Failed, "–", "Errors not loaded"),
-        (ErrorCoverage::Partial, "0", "Errors: 0 · Partial"),
-        (ErrorCoverage::Complete, "0", "Errors: 0"),
+    for (coverage, reason, action) in [
+        (MistakeCoverage::Loading, "Loading …", None),
+        (
+            MistakeCoverage::Failed,
+            "Mistakes not loaded",
+            Some("Retry"),
+        ),
+        (
+            MistakeCoverage::Partial,
+            "No mistakes found.",
+            Some("Analyze"),
+        ),
+        (MistakeCoverage::Complete, "No mistakes found.", None),
     ] {
-        open.update(cx, |ws, _, _| ws.session.coverage = coverage);
-        let (label, disabled, counter) = shown(Locale::En, cx);
-        assert_eq!(label, format!("Review errors · {count}"), "{coverage:?}");
-        assert_eq!(disabled, count == "–", "{coverage:?}");
-        assert_eq!(counter, caption, "{coverage:?}");
+        open.update(cx, |ws, _, _| ws.mistakes.coverage = coverage);
+        assert_eq!(
+            shown(Locale::En, cx),
+            (reason.to_owned(), action.map(str::to_owned)),
+            "{coverage:?}"
+        );
     }
     open.close(cx);
 }
 
-/// An evaluated match shows its number of errors, marked when parts are not evaluated.
+/// How much of the match the mistakes cover comes from the statistics of the analysis.
 #[gpui_kit::test]
-async fn an_analyzed_match_counts_its_errors(cx: &mut TestAppContext) {
-    use super::session::ErrorCoverage;
-
+async fn an_incomplete_analysis_marks_the_number_of_mistakes(cx: &mut TestAppContext) {
     let open = ImportedMatch::open(cx);
-    open.settle(cx, |ws| {
-        ws.session.coverage != ErrorCoverage::Loading && !ws.session.points.is_empty()
-    });
-    let errors = open
-        .workspace
-        .read_with(cx, |ws, _| ws.session.points.len());
-    cx.update_window(open.window, |_, window, cx| {
-        crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
-        open.workspace.update(cx, |_, cx| cx.notify());
-        window.render_frame(cx);
-        let queue = window.find("analysis-mixed");
-        assert_eq!(
-            queue.label(),
-            Some(format!("Review errors · {errors}").as_str())
-        );
-        assert_ne!(queue.disabled(), Some(true));
-    })
-    .unwrap();
-
-    // How much of the match the errors cover comes from the statistics of the analysis.
+    let count = |cx: &mut TestAppContext| {
+        cx.update_window(open.window, |_, window, cx| {
+            crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
+            open.workspace.update(cx, |_, cx| cx.notify());
+            window.render_frame(cx);
+            let count = window.find("analysis-mistake-count");
+            count.label().unwrap().to_owned()
+        })
+        .unwrap()
+    };
     let (facade, match_id) = (open.rt.facade(), open.match_id);
     let mut statistics = open
         .handle
@@ -7565,6 +7581,27 @@ async fn an_analyzed_match_counts_its_errors(cx: &mut TestAppContext) {
         .await
         .unwrap()
         .unwrap();
+    open.update(cx, |ws, window, cx| {
+        let play = ws.mistakes.rows[0].clone();
+        ws.open_mistake(&play, window, cx);
+        ws.mistakes.coverage = MistakeCoverage::Complete;
+    });
+    open.settle(cx, |_| true);
+    let total = open.workspace.read_with(cx, |ws, _| ws.mistakes.rows.len());
+    assert!(
+        count(cx).ends_with(&format!(" of {total}")),
+        "{}",
+        count(cx)
+    );
+    open.update(cx, |ws, _, _| {
+        ws.mistakes.coverage = MistakeCoverage::Partial;
+    });
+    assert!(
+        count(cx).ends_with(&format!(" of {total} · Partial")),
+        "{}",
+        count(cx)
+    );
+
     open.update(cx, |ws, _, _| {
         let games = ws.games.len() as i32;
         assert!(games > 1);
@@ -7572,21 +7609,409 @@ async fn an_analyzed_match_counts_its_errors(cx: &mut TestAppContext) {
             let summary = statistics.summary.as_mut().unwrap();
             (summary.total_games, summary.completed_games) = (total, completed);
             summary.analyzed_moves = summary.total_moves - missing;
-            ws.error_coverage(Some(&statistics))
+            ws.mistake_coverage(Some(&statistics))
         };
-        assert_eq!(coverage(games, games, 0), ErrorCoverage::Complete);
-        assert_eq!(coverage(games, games, 1), ErrorCoverage::Partial);
-        assert_eq!(coverage(games, games - 1, 0), ErrorCoverage::Partial);
-        assert_eq!(coverage(1, 1, 0), ErrorCoverage::Partial, "one game only");
-        // Statistics that cannot be read leave the errors in place.
-        assert_eq!(ws.error_coverage(None), ErrorCoverage::Partial);
-        ws.session.points.clear();
-        assert_eq!(ws.error_coverage(None), ErrorCoverage::Failed);
+        assert_eq!(coverage(games, games, 0), MistakeCoverage::Complete);
+        assert_eq!(coverage(games, games, 1), MistakeCoverage::Partial);
+        assert_eq!(coverage(games, games - 1, 0), MistakeCoverage::Partial);
+        assert_eq!(coverage(1, 1, 0), MistakeCoverage::Partial, "one game only");
+        // Statistics that cannot be read leave the mistakes in place.
+        assert_eq!(ws.mistake_coverage(None), MistakeCoverage::Partial);
+        ws.mistakes.rows.clear();
+        assert_eq!(ws.mistake_coverage(None), MistakeCoverage::Failed);
         statistics.summary = None;
         assert_eq!(
-            ws.error_coverage(Some(&statistics)),
-            ErrorCoverage::NotAnalyzed
+            ws.mistake_coverage(Some(&statistics)),
+            MistakeCoverage::NotAnalyzed
         );
     });
+    open.close(cx);
+}
+
+/// What the list, the board and the panel on the right show, drawn in one frame.
+fn shown_decision(open: &ImportedMatch, cx: &mut TestAppContext) -> (Option<i32>, Uuid, Uuid) {
+    cx.update_window(open.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("analysis-three-pane-body").visible(),
+            "the three areas stay on screen"
+        );
+        let ws = open.workspace.read(cx);
+        let play = ws.active_checker_position_id().expect("a decision");
+        let position = ws.active_position().expect("its position is loaded");
+        let board = match ws.active_cube_decision() {
+            Some(cube) => cube.review_position.as_ref().unwrap().board.clone(),
+            None => position.board.clone(),
+        };
+        assert_eq!(
+            ws.board_view.read(cx).position().board.as_slice(),
+            board.as_slice(),
+            "the board shows the selected decision"
+        );
+        let panel = ws.active_position_result().unwrap_or_else(|| {
+            panic!(
+                "the panel is empty: {:?}, reading {}, error {:?}",
+                ws.active_target, ws.position_result_loading, ws.position_error
+            )
+        });
+        (ws.current_game_no, play, panel.position_id)
+    })
+    .unwrap()
+}
+
+/// Sorted by cost, almost every mistake is in another game. Going there must never
+/// empty the screen or mix two decisions.
+#[gpui_kit::test]
+async fn stepping_through_mistakes_changes_the_whole_screen_at_once(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let mut before = shown_decision(&open, cx);
+    let mut games = std::collections::BTreeSet::new();
+    for step in 0..12 {
+        // Holding the key down asks for the next mistake before the last one was read.
+        for _ in 0..=step % 3 {
+            open.update(cx, |ws, window, cx| ws.step_mistake(true, window, cx));
+        }
+        // Whatever is on screen while the next mistake is read belongs together.
+        loop {
+            let shown = shown_decision(&open, cx);
+            assert_eq!(shown.1, shown.2, "board and panel show the same decision");
+            if !open.workspace.read_with(cx, |ws, _| ws.loading_game) {
+                break;
+            }
+            assert!(
+                shown == before || step % 3 > 0,
+                "the previous decision stays until the next is read"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        open.settle(cx, |_| true);
+        before = shown_decision(&open, cx);
+        games.insert(before.0);
+    }
+    assert!(games.len() > 2, "{games:?}");
+    open.close(cx);
+}
+
+/// The review counted 74 mistakes in the evaluations recorded in this file.
+#[gpui_kit::test]
+async fn the_e_key_reaches_every_mistake_once_in_both_orders(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    open.update(cx, |ws, window, cx| ws.focus_handle.focus(window, cx));
+    let shown = |cx: &mut TestAppContext| {
+        open.workspace.read_with(cx, |ws, _| {
+            let rows = ws.listed_mistakes();
+            let shown: Vec<_> = rows.iter().filter(|row| row.is_shown(ws)).collect();
+            assert_eq!(shown.len(), 1, "one row stands for the decision on screen");
+            shown[0].review.id.clone()
+        })
+    };
+    let mut costs = Vec::new();
+    for order in [MistakeOrder::Cost, MistakeOrder::Play] {
+        let listed = open.update(cx, |ws, window, cx| {
+            ws.mistakes.order = order;
+            let rows = ws.listed_mistakes();
+            ws.open_mistake(&rows[0], window, cx);
+            let place = |row: &super::mistakes::Mistake| {
+                (row.review.game_no, row.review.decision.decision_no)
+            };
+            match order {
+                MistakeOrder::Cost => {
+                    costs = rows
+                        .iter()
+                        .map(|row| row.review.decision.equity_loss)
+                        .collect();
+                    assert!(rows.windows(2).all(|pair| {
+                        let [a, b] = [&pair[0], &pair[1]];
+                        let (first, second) =
+                            (a.review.decision.equity_loss, b.review.decision.equity_loss);
+                        first > second || (first == second && place(a) <= place(b))
+                    }));
+                }
+                MistakeOrder::Play => assert!(rows.is_sorted_by_key(|row| place(row))),
+            }
+            rows.iter()
+                .map(|row| row.review.id.clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(listed.len(), 74);
+        open.settle(cx, |_| true);
+        for (key, step) in [("e", 1), ("shift-e", listed.len() - 1)] {
+            for turn in 0..=listed.len() {
+                assert_eq!(
+                    shown(cx),
+                    listed[turn * step % listed.len()],
+                    "{key} {turn}"
+                );
+                if turn < listed.len() {
+                    cx.update_window(open.window, |_, window, cx| {
+                        window.render_frame(cx);
+                        window.press(key, cx);
+                    })
+                    .unwrap();
+                    open.settle(cx, |_| true);
+                }
+            }
+        }
+    }
+    assert!(costs.iter().all(|cost| *cost > 0.0));
+    open.close(cx);
+}
+
+/// An analysis that continues keeps its entry, so only its job tells that there is more.
+#[gpui_kit::test]
+async fn a_finished_analysis_updates_the_list_without_emptying_it(cx: &mut TestAppContext) {
+    use super::jobs::AnalysisJobEvent;
+
+    let open = ImportedMatch::open(cx);
+    let total = open.workspace.read_with(cx, |ws, _| ws.mistakes.rows.len());
+    for status in ["completed", "failed"] {
+        open.update(cx, |ws, window, cx| {
+            ws.mistakes.rows.truncate(10);
+            let event = AnalysisJobEvent::MatchJobUpdated {
+                match_id: open.match_id,
+                job: sample_job(Uuid::new_v4(), status, None, None),
+            };
+            ws.on_job_event(&ws.job_controller.clone(), &event, window, cx);
+            assert_eq!(ws.mistakes.rows.len(), 10, "the list stays meanwhile");
+        });
+        open.settle(cx, |ws| ws.mistakes.rows.len() == total);
+    }
+    open.close(cx);
+}
+
+/// The control used last can go away with the decision it belonged to.
+#[gpui_kit::test]
+async fn the_keys_keep_working_when_the_focused_control_goes_away(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let press = |cx: &mut TestAppContext, key: &str| {
+        cx.update_window(open.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        open.settle(cx, |_| true);
+        cx.update_window(open.window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let shown = |cx: &mut TestAppContext| {
+        open.workspace.read_with(cx, |ws, _| {
+            ws.listed_mistakes().iter().position(|row| row.is_shown(ws))
+        })
+    };
+    let number = "stats-grade-1-blunder-total";
+    open.update(cx, |ws, window, cx| ws.focus_handle.focus(window, cx));
+    for first in ["e", "1"] {
+        press(cx, "3");
+        open.settle(cx, |ws| ws.statistics.is_some());
+        cx.update_window(open.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(number, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        press(cx, first);
+        cx.update_window(open.window, |_, window, _| {
+            assert!(
+                window.try_find(number).is_none(),
+                "{first} leaves Statistics"
+            );
+        })
+        .unwrap();
+        press(cx, "e");
+        let before = shown(cx).unwrap();
+        press(cx, "e");
+        assert_eq!(shown(cx), Some(before + 1), "after {first}");
+    }
+    open.close(cx);
+}
+
+/// A match opens at its costliest mistake, but a link or the restored decision wins.
+#[gpui_kit::test]
+async fn a_match_starts_at_its_costliest_mistake(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let reopen = |target: Option<(i32, Option<Uuid>)>, cx: &mut TestAppContext| {
+        open.update(cx, |ws, window, cx| {
+            ws.invalidate_match(open.match_id, cx);
+            ws.active_tab = AnalysisDetailTab::Overview;
+            let (game, position) = target.unzip();
+            ws.open_match(open.match_id, game, position.flatten(), None, window, cx);
+        });
+        open.settle(cx, |ws| ws.active_target.is_some());
+    };
+    reopen(None, cx);
+    let (game, play) = open.workspace.read_with(cx, |ws, _| {
+        let rows = ws.listed_mistakes();
+        assert!(rows[0].is_shown(ws));
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|row| row.review.decision.equity_loss <= rows[0].review.decision.equity_loss)
+        );
+        let other = ws
+            .games
+            .iter()
+            .map(|game| game.game_no)
+            .find(|game| Some(*game) != ws.current_game_no)
+            .unwrap();
+        (other, ws.positions[0].id)
+    });
+    // A game alone opens at its first play.
+    reopen(Some((game, None)), cx);
+    let other_play = open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.current_game_no, Some(game));
+        assert_eq!(ws.selected_checker_decision(), Some(ws.positions[0].id));
+        ws.positions[3].id
+    });
+    assert_ne!(play, other_play);
+    reopen(Some((game, Some(other_play))), cx);
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.selected_checker_decision(), Some(other_play));
+    });
+    open.close(cx);
+
+    // Without an analysis it opens at the first play, also after a cube decision.
+    let open = ImportedMatch::open_file("WC2014.mat", cx);
+    open.update(cx, |ws, window, cx| {
+        ws.invalidate_match(open.match_id, cx);
+        ws.active_tab = AnalysisDetailTab::Cube;
+        ws.open_match(open.match_id, None, None, None, window, cx);
+    });
+    open.settle(cx, |ws| ws.active_target.is_some());
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(
+            ws.current_game_no,
+            ws.games.first().map(|game| game.game_no)
+        );
+        assert_eq!(ws.selected_checker_decision(), Some(ws.positions[0].id));
+        assert_eq!(ws.active_tab, AnalysisDetailTab::Overview);
+    });
+    open.close(cx);
+}
+
+/// A number in Statistics shows the mistakes it counts, and a label that takes the limit
+/// away again.
+#[gpui_kit::test]
+async fn a_number_in_statistics_narrows_the_list_until_its_label_is_removed(
+    cx: &mut TestAppContext,
+) {
+    let open = ImportedMatch::open(cx);
+    let draw = |cx: &mut TestAppContext,
+                act: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+        cx.update_window(open.window, |_, window, cx| {
+            window.render_frame(cx);
+            act(window, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        open.settle(cx, |_| true);
+    };
+    let all = open.workspace.read_with(cx, |ws, _| ws.mistakes.rows.len());
+    draw(cx, &|window, cx| {
+        window.click("analysis-tab-statistics", cx)
+    });
+    open.settle(cx, |ws| ws.statistics.is_some());
+
+    let (player, severity) = (1, MoveSeverity::Blunder);
+    for (part, kind) in [
+        ("total", None),
+        ("checker", Some(MistakeKind::Checker)),
+        ("cube", Some(MistakeKind::Cube)),
+    ] {
+        let id = format!("stats-grade-{player}-blunder-{part}");
+        let before = open
+            .workspace
+            .read_with(cx, |ws, _| ws.active_target.clone());
+        draw(cx, &|window, cx| {
+            let number = window.find(id.clone());
+            let counted: usize = number.value().unwrap().parse().unwrap();
+            assert!(counted > 0, "{part}");
+            window.click(id.clone(), cx);
+            let ws = open.workspace.read(cx);
+            assert_eq!(ws.listed_mistakes().len(), counted, "{part}");
+            assert_eq!(ws.mistakes.narrowing, Some(Narrowing { severity, kind }));
+            assert_eq!(ws.move_player_filter, Some(player));
+            assert!(
+                ws.listed_mistakes().iter().all(|row| {
+                    row.severity == severity && row.review.decision.player == player
+                })
+            );
+        });
+        open.workspace.read_with(cx, |ws, _| {
+            assert_eq!(ws.active_target, before, "narrowing opens nothing");
+            assert_eq!(ws.active_tab, AnalysisDetailTab::Statistics);
+        });
+    }
+
+    // The label takes the limit away; the chosen player has its own control.
+    draw(cx, &|window, cx| {
+        crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("analysis-narrowing").label(),
+            Some("Cube · Blunder")
+        );
+        window.click("analysis-narrowing", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("analysis-narrowing").is_none());
+        window
+            .within("analysis-move-player-filter-bar")
+            .click(0usize, cx);
+        assert_eq!(open.workspace.read(cx).listed_mistakes().len(), all);
+        window.click("stats-grade-0-blunder-total", cx);
+        assert!(open.workspace.read(cx).mistakes.narrowing.is_some());
+    });
+
+    // Another match starts with all of its mistakes.
+    open.update(cx, |ws, window, cx| {
+        ws.open_match(Uuid::new_v4(), Some(1), None, None, window, cx);
+        assert_eq!(ws.mistakes.narrowing, None);
+        assert_eq!(ws.move_player_filter, None);
+    });
+    open.close(cx);
+}
+
+/// A note, a bookmark or a card marks its row in both lists.
+#[gpui_kit::test]
+async fn saved_notes_mark_the_row_of_their_decision(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let play = open.workspace.read_with(cx, |ws, _| {
+        let rows = ws.listed_mistakes();
+        let row = rows
+            .iter()
+            .find(|row| row.review.decision.kind == "checker")
+            .unwrap();
+        (row.review.position_uuid.unwrap(), row.review.id.clone())
+    });
+    let facade = open.rt.facade();
+    open.handle
+        .block_on(facade.bookmark_position(play.0))
+        .unwrap();
+    open.update(cx, |ws, window, cx| {
+        let rows = ws.mistakes.rows.clone();
+        let row = rows.iter().find(|row| row.review.id == play.1).unwrap();
+        ws.open_mistake(row, window, cx);
+        ws.load_marks(cx);
+    });
+    open.settle(cx, |ws| ws.marks().contains_key(&play.0));
+    for all_moves in [false, true] {
+        cx.update_window(open.window, |_, window, cx| {
+            open.workspace.update(cx, |ws, cx| {
+                ws.mistakes.all_moves = all_moves;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let row = if all_moves {
+                format!("move-row-{}", play.0)
+            } else {
+                format!("mistake-{}", play.1)
+            };
+            let label = window.find(row).label().unwrap().to_owned();
+            assert!(label.ends_with("Bookmark"), "{label}");
+        })
+        .unwrap();
+    }
     open.close(cx);
 }

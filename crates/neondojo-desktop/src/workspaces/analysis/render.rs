@@ -4,7 +4,6 @@ use super::*;
 use crate::theme::NeonPalette;
 use callbacks::*;
 use neondojo::game_plan::GamePlans;
-use neondojo_i18n::Locale;
 
 type Players = [SharedString; 2];
 
@@ -17,6 +16,7 @@ impl Render for AnalysisWorkspace {
                 .into_any_element();
         }
 
+        self.keep_focus(window, cx);
         let p = NeonTheme::current_palette(cx);
         if self.variations.visible && self.shows_match() {
             return self.variation_view(p, cx);
@@ -44,13 +44,16 @@ impl Render for AnalysisWorkspace {
         );
         let review_tools = decision_tab.then(|| self.review_tools(p, cx).into_any_element());
         let review_panel = if decision_tab {
-            self.review_panel(f32::from(window.viewport_size().height), p, cx)
+            self.review_panel(p, cx)
         } else {
             None
         };
-        let header = self.header(review_tools, p, window, cx);
-        if let Some(nav) = self.game_navigation {
-            return self.game_navigation_view(nav, header, p, cx);
+        let header = self.header(review_tools, p, cx);
+        // Another decision only replaces the one on screen once it was read.
+        if self.current_game_id.is_none()
+            && (self.start_pending || self.loading_game || self.game_navigation.is_some())
+        {
+            return self.game_navigation_view(header, p, cx);
         }
 
         let board_width = self
@@ -59,7 +62,7 @@ impl Render for AnalysisWorkspace {
         let inspector_width =
             (viewport_w - MOVE_LIST_PANE_WIDTH - board_width - BOARD_SPLITTER_WIDTH).max(300.0);
         let players = self.player_names(cx);
-        let history = self.move_history(players.clone(), cx);
+        let list = self.left_pane(players.clone(), p, window, cx);
         let board = self.board(board_width, players.clone(), p, cx);
         let splitter = self.board_splitter(board_width, p, cx);
         let inspector = self.inspector(players, inspector_width, p, window, cx);
@@ -76,14 +79,7 @@ impl Render for AnalysisWorkspace {
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .when(
-                        !decision_tab || (!self.session.focus && !self.session.compact),
-                        |el| el.child(history),
-                    )
-                    .when(
-                        decision_tab && !self.session.focus && self.session.compact,
-                        |el| el.child(self.compact_history(p, cx)),
-                    )
+                    .child(list)
                     .child(board)
                     .child(splitter)
                     .child(inspector),
@@ -93,6 +89,24 @@ impl Render for AnalysisWorkspace {
 }
 
 impl AnalysisWorkspace {
+    /// Takes the keyboard focus back when the control that has it is not drawn again.
+    /// Without this the shortcuts would stop working.
+    fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_handle.is_focused(window) || !self.focus_handle.contains_focused(window, cx) {
+            return;
+        }
+        let focused = window.focused(cx);
+        // Runs once this frame is drawn.
+        cx.defer_in(window, move |ws, window, cx| {
+            if ws.visible
+                && window.focused(cx) == focused
+                && !ws.focus_handle.contains_focused(window, cx)
+            {
+                ws.focus_handle.focus(window, cx);
+            }
+        });
+    }
+
     fn welcome_screen(&self, p: NeonPalette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let entity = cx.entity();
         let entity_browse = entity.clone();
@@ -194,14 +208,12 @@ impl AnalysisWorkspace {
         &self,
         review_tools: Option<gpui_kit::AnyElement>,
         p: NeonPalette,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         render_analysis_header(
             HeaderProps {
                 match_summary: self.match_summary.as_ref(),
                 match_meta: self.match_meta.as_ref(),
-                game_selector: self.render_game_selector(window, cx).into_any_element(),
                 review_tools,
                 current_game_no: self.current_game_no,
                 active_tab: self.active_tab,
@@ -222,17 +234,16 @@ impl AnalysisWorkspace {
         .into_any_element()
     }
 
-    /// Stands in for the panes while another game loads or failed to load.
+    /// Stands in for the panes while the first decision loads or failed to load.
     fn game_navigation_view(
         &self,
-        nav: GameNavigation,
         header: gpui_kit::AnyElement,
         p: NeonPalette,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let ent = cx.entity();
         let locale = crate::i18n::current_locale(cx);
-        let content = if self.loading_game {
+        let content = if self.loading_game || self.start_pending {
             div()
                 .id("analysis-game-loading")
                 .test_support()
@@ -252,9 +263,7 @@ impl AnalysisWorkspace {
             .on_retry(
                 neondojo_i18n::I18n::t(locale, "analysis-match-header", "retry"),
                 move |_, window, cx| {
-                    ent.update(cx, |ws, cx| {
-                        ws.select_game(nav.game_no, nav.target, window, cx)
-                    });
+                    ent.update(cx, |ws, cx| ws.retry_read(window, cx));
                 },
             )
             .into_any_element()
@@ -268,53 +277,37 @@ impl AnalysisWorkspace {
             .into_any_element()
     }
 
-    /// The move list, rebuilt only when its rows or inputs change.
-    fn move_history(
+    /// Every move of the game, rebuilt only when its rows or inputs change.
+    pub(super) fn move_history(
         &mut self,
         players: Players,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let rows = self.interleaved_rows();
-        let locale = crate::i18n::current_locale(cx);
-        let filtered = self.move_filter != MoveHistoryFilter::All;
-        let empty_status = if self.loading_game
-            || (filtered && self.assessment_status == AssessmentStatus::Loading)
-        {
-            Some(neondojo_i18n::I18n::t(locale, "workspace", "loading"))
-        } else if filtered && self.assessment_status == AssessmentStatus::Unavailable {
-            Some(neondojo_i18n::I18n::t(
-                locale,
-                "analysis-catalog",
-                "unavailable",
-            ))
-        } else if filtered && self.session.coverage == session::ErrorCoverage::NotAnalyzed {
-            self.errors_unknown(locale)
-        } else {
-            None
-        };
+        let marks = self.marks();
         let inputs = MoveHistoryInputs {
             active_target: self.active_target.clone(),
-            filter: self.move_filter,
-            player_filter: self.move_player_filter,
             game: self.current_game().cloned(),
             players,
-            empty_status,
         };
         if self.move_history_view.as_ref().is_none_or(|view| {
             let view = view.read(cx);
-            !Rc::ptr_eq(&view.rows, &rows) || view.inputs != inputs
+            !Rc::ptr_eq(&view.rows, &rows)
+                || !Rc::ptr_eq(&view.marks, &marks)
+                || view.inputs != inputs
         }) {
             let workspace = cx.weak_entity();
-            self.move_history_view = Some(cx.new(|_| {
-                AnalysisMoveHistoryView::new(workspace, inputs, rows, self.move_scroll.clone())
-            }));
+            let scroll = self.move_scroll.clone();
+            self.move_history_view = Some(
+                cx.new(|_| AnalysisMoveHistoryView::new(workspace, inputs, rows, marks, scroll)),
+            );
         }
         let view = self.move_history_view.clone();
         view.expect("created above when missing").cached(
             gpui_kit::StyleRefinement::default()
-                .w(px(MOVE_LIST_PANE_WIDTH))
-                .h_full()
-                .flex_shrink_0(),
+                .w_full()
+                .flex_1()
+                .min_h(px(0.0)),
         )
     }
 
@@ -334,7 +327,6 @@ impl AnalysisWorkspace {
         let recorded_move = self.active_recorded_move();
         let current_pos = self.shown_position();
         let active_cube = self.active_cube_decision();
-        let (error_total, error_caption) = self.error_position(current_locale(cx));
         render_board_pane(
             BoardPaneProps {
                 width_px: board_width,
@@ -349,8 +341,6 @@ impl AnalysisWorkspace {
                 bookmark_busy: self.bookmark_busy || self.opening_book_loading,
                 can_prev_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 can_next_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
-                error_total,
-                error_caption,
                 copied_feedback: self.copied_feedback,
                 game_plans: self.game_plans(cx),
                 callbacks: board_callbacks(&cx.entity(), current_pos.map(|position| position.id)),
@@ -384,78 +374,6 @@ impl AnalysisWorkspace {
                 })
             })
             .and_then(|board| compute_game_plans(board, facade_opt.as_ref()))
-    }
-
-    /// Number of errors or decisions to step through, if known, and the caption between the
-    /// two buttons.
-    fn error_position(&self, locale: Locale) -> (Option<usize>, String) {
-        let caption = |keys: [&'static str; 2], index: Option<usize>, total: usize| {
-            let total = neondojo_i18n::Param::from(total as i64);
-            match index {
-                Some(i) => neondojo_i18n::I18n::format(
-                    locale,
-                    "board-review",
-                    keys[0],
-                    &[
-                        ("index", neondojo_i18n::Param::from((i + 1) as i64)),
-                        ("total", total),
-                    ],
-                ),
-                None => neondojo_i18n::I18n::format(
-                    locale,
-                    "board-review",
-                    keys[1],
-                    &[("total", total)],
-                ),
-            }
-        };
-        let unknown = self.errors_unknown(locale);
-        if !self.session.mixed && self.active_tab == AnalysisDetailTab::Cube {
-            let total = self.cube_decision_count();
-            let index = match &self.active_target {
-                Some(ActiveBoardTarget::Cube { review_id, .. }) => {
-                    self.cube_decisions.iter().position(|d| &d.id == review_id)
-                }
-                _ => None,
-            };
-            let caption = match total {
-                0 => unknown.unwrap_or("—").to_owned(),
-                _ => caption(["decisionOrdinal", "decisionTotal"], index, total),
-            };
-            return (Some(total), caption);
-        }
-
-        let match_errors = self.filtered_match_errors();
-        let game_errors = self.filtered_game_error_positions();
-        let selected = self.active_checker_position_id();
-        let (total, mut caption) = if self.session.mixed && unknown.is_none() {
-            self.queue_caption()
-        } else if !self.session.mixed && !match_errors.is_empty() {
-            let index = match_errors
-                .iter()
-                .position(|e| Some(e.position_id) == selected);
-            let total = match_errors.len();
-            (
-                Some(total),
-                caption(["matchErrorOrdinal", "matchErrorTotal"], index, total),
-            )
-        } else if let Some(reason) =
-            unknown.filter(|_| self.session.mixed || game_errors.is_empty())
-        {
-            return (None, reason.to_owned());
-        } else {
-            let index = game_errors.iter().position(|id| Some(*id) == selected);
-            let total = game_errors.len();
-            (
-                Some(total),
-                caption(["errorOrdinal", "errorTotal"], index, total),
-            )
-        };
-        if self.session.coverage == session::ErrorCoverage::Partial {
-            caption.push_str(" · ");
-            caption.push_str(neondojo_i18n::I18n::t(locale, "library", "partial"));
-        }
-        (total, caption)
     }
 
     /// Focusable divider that resizes the board by keyboard and pointer (`CTX_SPLITTER`).
@@ -668,7 +586,7 @@ impl AnalysisWorkspace {
                 players,
                 inspector_width_px: width,
                 loading: self.statistics_loading,
-                active_drilldown: self.stats_drilldown,
+                narrowed: self.mistakes.narrowing.zip(self.move_player_filter),
                 callbacks: stats_callbacks(&cx.entity()),
                 palette: p,
             },
@@ -951,16 +869,8 @@ impl AnalysisWorkspace {
 
     /// Reads the game or position again whose error the page shows.
     fn retry_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.game_error.is_some() {
-            if let (Some(mid), Some(game)) = (self.match_id, self.current_game_no) {
-                self.load_game_data(
-                    mid,
-                    game,
-                    self.game_navigation.and_then(|nav| nav.target),
-                    window,
-                    cx,
-                );
-            }
+        if self.game_navigation.is_some() {
+            self.read_navigation(window, cx);
         } else if let Some(pid) = self.active_checker_position_id() {
             self.load_position_details(pid, window, cx);
         }

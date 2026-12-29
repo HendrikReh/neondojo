@@ -59,7 +59,6 @@ pub struct HeaderCallbacks {
 pub struct HeaderProps<'a> {
     pub match_summary: Option<&'a MatchSummary>,
     pub match_meta: Option<&'a DatabaseMatch>,
-    pub game_selector: AnyElement,
     /// Review modes and pins, in the tabs that show decisions on the board.
     pub review_tools: Option<AnyElement>,
     pub current_game_no: Option<i32>,
@@ -435,7 +434,6 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 .items_center()
                 .flex_wrap()
                 .gap(px(8.0))
-                .child(props.game_selector)
                 .children(props.review_tools),
         );
 
@@ -608,7 +606,7 @@ impl AnalysisWorkspace {
                 "games.previous",
                 previous,
             ))
-            .child(div().w(px(272.)).h_8().child(select))
+            .child(div().flex_1().min_w_0().h_8().child(select))
             .child(arrow(
                 "game-next-btn",
                 ActionIconName::Next,

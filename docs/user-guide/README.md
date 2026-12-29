@@ -56,7 +56,7 @@ The recording is deliberately imperfect.
 1. In NeonDojo, press **⌘O** and choose `first-game.sgf`. **Analysis** opens.
    Look for **Lesson White** and **Lesson Black**. Importing the same file
    again into the same collection opens the existing copy.
-2. Select White’s **3–1** in the move history. Under **Checker**, choose
+2. White’s opening **3–1** is on the board. Under **Checker**, choose
    **Initial** to see the board before White moved. Which two checkers would
    you move to put a pair on point 5?
 3. Click the **Analysis options** gear beside **Analyze**. Choose **NeonGammon**,

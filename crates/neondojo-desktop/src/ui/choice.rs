@@ -251,7 +251,9 @@ impl RenderOnce for ChoiceGroup {
                                 el.hover(move |s| s.bg(p.surface).text_color(p.text))
                             })
                             .focus_visible(move |s| {
-                                s.border_color(p.accent).shadow(vec![BoxShadow {
+                                // The ring is drawn below the label and needs a filled face.
+                                let face = if selected { p.selected } else { p.surface };
+                                s.bg(face).border_color(p.accent).shadow(vec![BoxShadow {
                                     color: p.accent,
                                     offset: point(px(0.0), px(0.0)),
                                     blur_radius: px(0.0),

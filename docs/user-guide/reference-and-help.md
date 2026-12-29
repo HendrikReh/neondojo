@@ -77,7 +77,7 @@ first. A focused button can take Enter and a focused table can take the arrows.
 | Playing | **Enter**, **Space**, **Z** | Roll, confirm or pass as offered. Space swaps dice before moving. Z undoes one unconfirmed step. |
 | Playing | **D**, **H**, **S** | Offer a double, ask for a hint when available, skip playback |
 | Playing history | **←** / **→**, **Escape** | View the initial or final board, return to the live game |
-| Analysis | **←** / **→**, **E** / **⇧E** | Step through moves, jump to the next or previous error or cube decision |
+| Analysis | **←** / **→**, **E** / **⇧E** | Step through moves, open the next or previous mistake in the list |
 | Analysis | **1** to **5** | Checker, Cube, Statistics, Notes, Study cards |
 | Analysis | **V** or **Space**, **[** / **]** | Cycle board views, jump to Initial or Final |
 | Analysis | **B**, **⌘S** | Toggle a bookmark, save a note draft |

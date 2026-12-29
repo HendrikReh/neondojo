@@ -1,43 +1,39 @@
-//! Left-pane virtualized move history (`uniform_list`) interleaving cube
-//! actions and checker moves (`crate::review::MoveHistoryRow`), severity
-//! filters, keyboard Up/Down stepping, and `GameResultSummary` footer.
+//! Every move of one game for the left pane: a virtualized `uniform_list` of cube
+//! actions and checker moves (`crate::review::MoveHistoryRow`) and its result.
 
-use super::state::{ActionCb, ActiveBoardTarget, InterleavedMoveRow, MoveHistoryFilter};
+use super::state::{ActionCb, ActiveBoardTarget, InterleavedMoveRow};
 use crate::i18n::current_locale;
 use crate::review::move_history_row::{AssessmentSource, MoveAssessmentBadge, MoveHistoryRow};
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
-use crate::ui::choice::{Choice, ChoiceGroup};
 use gpui_kit::{
     App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, UniformListScrollHandle, base::StyledExt,
     div, prelude::FluentBuilder, px, rgb, uniform_list,
 };
 use neondojo::model::{GameResult, GameResultReason, MatchGame};
-use neondojo_i18n::{I18n, Param, format_decimal, localize_decision};
-use std::rc::Rc;
+use neondojo::move_catalog::HistoryMarks;
+use neondojo_i18n::{I18n, format_decimal, localize_decision};
+use std::{collections::HashMap, rc::Rc};
+use uuid::Uuid;
 
 /// Callbacks wired from `AnalysisWorkspace` into the move history pane.
 #[derive(Clone)]
 pub struct MoveHistoryCallbacks {
-    pub on_select_filter: ActionCb<MoveHistoryFilter>,
-    pub on_select_player_filter: ActionCb<Option<i32>>,
     pub on_select_row: ActionCb<ActiveBoardTarget>,
 }
 
 #[derive(PartialEq, Eq)]
 pub(super) struct MoveHistoryInputs {
     pub active_target: Option<ActiveBoardTarget>,
-    pub filter: MoveHistoryFilter,
-    pub player_filter: Option<i32>,
     pub game: Option<MatchGame>,
     pub players: [SharedString; 2],
-    pub empty_status: Option<&'static str>,
 }
 
 pub(super) struct AnalysisMoveHistoryView {
     pub inputs: MoveHistoryInputs,
     pub rows: Rc<[InterleavedMoveRow]>,
+    pub marks: Rc<HashMap<Uuid, HistoryMarks>>,
     scroll: UniformListScrollHandle,
     callbacks: MoveHistoryCallbacks,
     #[cfg(test)]
@@ -49,25 +45,12 @@ impl AnalysisMoveHistoryView {
         workspace: gpui_kit::WeakEntity<super::AnalysisWorkspace>,
         inputs: MoveHistoryInputs,
         rows: Rc<[InterleavedMoveRow]>,
+        marks: Rc<HashMap<Uuid, HistoryMarks>>,
         scroll: UniformListScrollHandle,
     ) -> Self {
-        let select = workspace.clone();
-        let player_ws = workspace.clone();
         let callbacks = MoveHistoryCallbacks {
-            on_select_filter: Rc::new(move |filter, _, cx| {
-                let _ = workspace.update(cx, |ws, cx| {
-                    ws.move_filter = filter;
-                    cx.notify();
-                });
-            }),
-            on_select_player_filter: Rc::new(move |player, _, cx| {
-                let _ = player_ws.update(cx, |ws, cx| {
-                    ws.move_player_filter = player;
-                    cx.notify();
-                });
-            }),
             on_select_row: Rc::new(move |target, window, cx| {
-                let _ = select.update(cx, |ws, cx| {
+                let _ = workspace.update(cx, |ws, cx| {
                     // The selected row can be rebuilt or scrolled out of view on the next step.
                     ws.focus_handle.focus(window, cx);
                     ws.select_history_target(target, window, cx);
@@ -77,6 +60,7 @@ impl AnalysisMoveHistoryView {
         Self {
             inputs,
             rows,
+            marks,
             scroll,
             callbacks,
             #[cfg(test)]
@@ -95,14 +79,10 @@ impl gpui_kit::Render for AnalysisMoveHistoryView {
         {
             self.renders += 1;
         }
-        render_move_history_pane(
+        render_move_history(
             self.rows.clone(),
-            self.inputs.active_target.as_ref(),
-            self.inputs.filter,
-            self.inputs.player_filter,
-            self.inputs.game.as_ref(),
-            self.inputs.players.clone(),
-            self.inputs.empty_status,
+            self.marks.clone(),
+            &self.inputs,
             &self.scroll,
             self.callbacks.clone(),
             crate::theme::NeonTheme::current_palette(cx),
@@ -112,115 +92,26 @@ impl gpui_kit::Render for AnalysisMoveHistoryView {
     }
 }
 
-/// Renders the left Move History pane including severity filters, `uniform_list`
-/// of interleaved cube/checker rows, and `GameResultSummary` footer.
-pub fn render_move_history_pane(
+/// Renders the interleaved cube and checker rows of a game and its result.
+fn render_move_history(
     rows: Rc<[InterleavedMoveRow]>,
-    active_target: Option<&ActiveBoardTarget>,
-    filter: MoveHistoryFilter,
-    player_filter: Option<i32>,
-    current_game: Option<&MatchGame>,
-    players: [SharedString; 2],
-    empty_status: Option<&'static str>,
+    marks: Rc<HashMap<Uuid, HistoryMarks>>,
+    inputs: &MoveHistoryInputs,
     scroll_handle: &UniformListScrollHandle,
     callbacks: MoveHistoryCallbacks,
     p: NeonPalette,
     cx: &App,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let locale = current_locale(cx);
-    let total_rows = rows.len();
-    let active_target = active_target.cloned();
-    let rows_rc = rows;
-    let list_rows = rows_rc;
-    let list_callbacks = callbacks.clone();
-    let list_players = players.clone();
+    let current_game = inputs.game.as_ref();
+    let active_target = inputs.active_target.clone();
+    let list_players = inputs.players.clone();
+    let marks_of = move |id: Option<Uuid>| {
+        id.and_then(|id| marks.get(&id))
+            .and_then(|marks| super::mistakes::mark_texts(locale, marks))
+    };
 
-    let on_filter = callbacks.on_select_filter.clone();
-    let filter_bar = ChoiceGroup::new("analysis-move-filter-bar")
-        .small()
-        .px(px(6.0))
-        .py(px(3.0))
-        .border_b_1()
-        .border_color(p.border)
-        .selected_index(
-            MoveHistoryFilter::ALL
-                .iter()
-                .position(|&value| value == filter),
-        )
-        .children(MoveHistoryFilter::ALL.map(|value| {
-            let label = filter_label(locale, value);
-            let name: SharedString = match value {
-                MoveHistoryFilter::All => I18n::t(locale, "workspace", "all").into(),
-                MoveHistoryFilter::Errors => label.clone(),
-                _ => I18n::t(locale, "app", &format!("severity.{}", value.id())).into(),
-            };
-            Choice::new(label)
-                .accessibility_label(name.clone())
-                .tooltip(name)
-        }))
-        .on_change(move |&index, window, cx| on_filter(MoveHistoryFilter::ALL[index], window, cx));
-
-    let on_player = callbacks.on_select_player_filter.clone();
-    let player_choices: [(Option<i32>, SharedString); 3] = [
-        (
-            None,
-            SharedString::from(I18n::t(locale, "app", "moveHistory.allShort")),
-        ),
-        (Some(0), players[0].clone()),
-        (Some(1), players[1].clone()),
-    ];
-    let player_bar = ChoiceGroup::new("analysis-move-player-filter-bar")
-        .small()
-        .px(px(6.0))
-        .py(px(2.0))
-        .border_b_1()
-        .border_color(p.border)
-        .selected_index(
-            player_choices
-                .iter()
-                .position(|(val, _)| *val == player_filter),
-        )
-        .children(player_choices.iter().map(|(_, label)| label.clone()))
-        .on_change(move |&index, window, cx| {
-            let value = match index {
-                1 => Some(0),
-                2 => Some(1),
-                _ => None,
-            };
-            on_player(value, window, cx);
-        });
-
-    let header_title = current_game
-        .map(|g| {
-            I18n::format(
-                locale,
-                "app",
-                "moveHistory.gameCount",
-                &[
-                    ("game", Param::from(g.game_no)),
-                    ("moves", Param::from(total_rows as i64)),
-                ],
-            )
-        })
-        .unwrap_or_else(|| {
-            format!(
-                "{} ({total_rows})",
-                I18n::t(locale, "app", "app.moveHistory")
-            )
-        });
-
-    let list_body = if let Some(status) = empty_status.filter(|_| total_rows == 0) {
-        div()
-            .id("analysis-move-list-loading")
-            .test_support()
-            .aria_label(status)
-            .flex_1()
-            .p(px(12.0))
-            .text_meta()
-            .text_color(p.muted)
-            .child(status)
-            .into_any_element()
-    } else if total_rows == 0 {
+    let list_body = if rows.is_empty() {
         let empty_msg = if current_game.is_some_and(|g| g.position_count == 0) {
             I18n::t(locale, "analysis-catalog", "cubeOnly")
         } else {
@@ -238,11 +129,11 @@ pub fn render_move_history_pane(
     } else {
         uniform_list(
             "analysis-move-uniform-list",
-            total_rows,
+            rows.len(),
             move |range, _window, cx| {
                 let locale = current_locale(cx);
                 range
-                    .filter_map(|ix| list_rows.get(ix).map(|row| (ix, row)))
+                    .filter_map(|ix| rows.get(ix).map(|row| (ix, row)))
                     .map(|(ix, row)| match row {
                         InterleavedMoveRow::Checker {
                             position,
@@ -266,7 +157,7 @@ pub fn render_move_history_pane(
                                 engine: SharedString::from(a.engine.clone()),
                                 depth: a.depth.clone().map(SharedString::from),
                             });
-                            let on_click = list_callbacks.on_select_row.clone();
+                            let on_click = callbacks.on_select_row.clone();
                             let mut elem = MoveHistoryRow::new(
                                 SharedString::from(format!("move-row-{pid}")),
                                 format!("{}", position.ply),
@@ -275,6 +166,7 @@ pub fn render_move_history_pane(
                                 position.notation.clone(),
                             )
                             .show_player_name(false)
+                            .marks(marks_of(Some(pid)))
                             .dice(dice)
                             .assessment(badge)
                             .selected(row.is_selected(active_target.as_ref()))
@@ -301,6 +193,7 @@ pub fn render_move_history_pane(
                                 .into_any_element()
                         }
                         InterleavedMoveRow::CubeAction {
+                            move_id,
                             move_no,
                             player,
                             notation,
@@ -327,7 +220,7 @@ pub fn render_move_history_pane(
                                 );
                             let sev_style = severity.map(|s| SeverityStyle::resolve(s, &p));
                             let action_label = localize_decision(locale, notation);
-                            let select = list_callbacks.on_select_row.clone();
+                            let select = callbacks.on_select_row.clone();
                             let target = row.board_target();
 
                             let dot_fill = if player_idx == 0 {
@@ -364,6 +257,7 @@ pub fn render_move_history_pane(
                                     .border_1()
                                     .border_color(if is_selected { p.accent } else { p.border })
                                     .cursor_pointer()
+                                    .focus_visible(move |el| el.border_2().border_color(p.accent))
                                     .on_click(move |_ev: &ClickEvent, window, cx| {
                                         if let Some(target) = target.clone() {
                                             select(target, window, cx);
@@ -406,6 +300,14 @@ pub fn render_move_history_pane(
                                                     )),
                                             ),
                                     )
+                                    .children(marks_of(*move_id).map(|marks| {
+                                        div()
+                                            .ml_auto()
+                                            .flex_shrink_0()
+                                            .text_micro()
+                                            .text_color(p.muted)
+                                            .child(marks.signs)
+                                    }))
                                     .child(if *evaluated {
                                         let loss_text = equity_loss
                                             .filter(|l| *l > 0.0005)
@@ -480,51 +382,15 @@ pub fn render_move_history_pane(
 
     let footer = current_game
         .and_then(|g| g.result.as_ref())
-        .map(|res| render_game_result_footer(res, &players, p, cx));
+        .map(|res| render_game_result_footer(res, &inputs.players, p, cx));
 
     div()
-        .id("analysis-move-history-pane")
+        .id("analysis-move-history")
         .test_support()
         .v_flex()
-        .w(px(super::state::MOVE_LIST_PANE_WIDTH))
-        .h_full()
-        .flex_shrink_0()
-        .bg(p.surface)
-        .border_r_1()
-        .border_color(p.border)
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .px(px(10.0))
-                .py(px(7.0))
-                .border_b_1()
-                .border_color(p.border)
-                .child(
-                    div()
-                        .text_label()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(header_title),
-                )
-                .when(current_game.is_some_and(|g| g.crawford), |el| {
-                    el.child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(p.warning_bg)
-                            .text_micro()
-                            .text_color(p.warning_text)
-                            .child(I18n::t(locale, "review-statistics", "crawford")),
-                    )
-                }),
-        )
-        .child(player_bar)
-        .child(filter_bar)
+        .size_full()
         .child(list_body)
-        .when_some(footer, |el, f| el.child(f))
+        .children(footer)
 }
 
 fn render_game_result_footer(
@@ -576,19 +442,4 @@ fn render_game_result_footer(
                     result.cube
                 )),
         )
-}
-
-fn filter_label(locale: neondojo_i18n::Locale, filter: MoveHistoryFilter) -> SharedString {
-    match filter {
-        MoveHistoryFilter::All => {
-            SharedString::from(I18n::t(locale, "app", "moveHistory.allShort"))
-        }
-        MoveHistoryFilter::Errors => {
-            SharedString::from(I18n::t(locale, "review-statistics", "errors"))
-        }
-        MoveHistoryFilter::Doubtful => SharedString::from("?!"),
-        MoveHistoryFilter::Bad => SharedString::from("?"),
-        MoveHistoryFilter::Blunder => SharedString::from("??"),
-        MoveHistoryFilter::VeryBad => SharedString::from("???"),
-    }
 }

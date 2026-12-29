@@ -42,7 +42,7 @@ without installing Python or downloading weights.
 [first-game.sgf](https://hendrikreh.github.io/neondojo/user-guide/first-game.sgf)
 to your Mac. If the file opens as text, use **Save Link As** and keep the `.sgf` extension.
 
-1. Press **⌘O**, open `first-game.sgf` and select White’s **3–1** in the move history.
+1. Press **⌘O** and open `first-game.sgf`. White’s opening **3–1** is on the board.
 2. Open **Analysis options** beside **Analyze**. Choose **NeonGammon**, **2-ply** and **Entire match**, then click **Start**.
 3. Choose the result in **Displayed analysis**. Under **Checker → Candidate moves**, choose **Arrows**. Select **Played** and click **Pin A**, then **Best** and **Pin B**.
 4. Click **Explore**. Choose **2–4** and click **Evaluate roll** on each board.

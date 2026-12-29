@@ -117,59 +117,6 @@ impl CheckerSubTab {
     }
 }
 
-/// Move history severity filter in the left pane.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MoveHistoryFilter {
-    #[default]
-    All,
-    Errors,
-    Doubtful,
-    Bad,
-    Blunder,
-    VeryBad,
-}
-
-impl MoveHistoryFilter {
-    pub const ALL: [Self; 6] = [
-        Self::All,
-        Self::Errors,
-        Self::Doubtful,
-        Self::Bad,
-        Self::Blunder,
-        Self::VeryBad,
-    ];
-
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Errors => "errors",
-            Self::Doubtful => "doubtful",
-            Self::Bad => "bad",
-            Self::Blunder => "blunder",
-            Self::VeryBad => "very_bad",
-        }
-    }
-
-    pub fn matches_severity(self, severity: Option<MoveSeverity>) -> bool {
-        match self {
-            Self::All => true,
-            Self::Errors => matches!(
-                severity,
-                Some(
-                    MoveSeverity::Doubtful
-                        | MoveSeverity::Bad
-                        | MoveSeverity::Blunder
-                        | MoveSeverity::VeryBad
-                )
-            ),
-            Self::Doubtful => severity == Some(MoveSeverity::Doubtful),
-            Self::Bad => severity == Some(MoveSeverity::Bad),
-            Self::Blunder => severity == Some(MoveSeverity::Blunder),
-            Self::VeryBad => severity == Some(MoveSeverity::VeryBad),
-        }
-    }
-}
-
 /// Active board target in Analysis: either a checker position or an explicit/skipped cube decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActiveBoardTarget {
@@ -326,7 +273,6 @@ pub fn build_interleaved_move_rows(
     source_moves: &[StoredMove],
     assessments: &HashMap<Uuid, MoveAssessmentSnapshot>,
     cube_reviews: &[&ReviewDecision],
-    filter: MoveHistoryFilter,
     player_filter: Option<i32>,
 ) -> Vec<InterleavedMoveRow> {
     let mut rows = Vec::new();
@@ -354,15 +300,17 @@ pub fn build_interleaved_move_rows(
 
     if !source_moves.is_empty() {
         let mut last_checker_id: Option<Uuid> = None;
+        // Counted like the plays: a cube action has the number of the move it belongs to.
+        let mut next_no = 1;
         for mv in source_moves {
             if mv.kind == "checker" {
                 if let Some(pid) = mv.position_uuid
                     && let Some(&pos) = pos_by_id.get(&pid)
                 {
                     let assessment = assessments.get(&pid).cloned();
-                    let sev = assessment.as_ref().map(|a| a.severity);
                     last_checker_id = Some(pid);
-                    if filter.matches_severity(sev) && matches_player(pos.player) {
+                    next_no = pos.ply + 1;
+                    if matches_player(pos.player) {
                         rows.push(InterleavedMoveRow::Checker {
                             position: pos.clone(),
                             assessment,
@@ -372,10 +320,10 @@ pub fn build_interleaved_move_rows(
             } else if mv.kind == "cube" {
                 let review = match_cube_review(mv).filter(|r| r.review_position.is_some());
                 let sev = review.and_then(|r| parse_severity(&r.decision.severity));
-                if filter.matches_severity(sev) && matches_player(mv.player) {
+                if matches_player(mv.player) {
                     rows.push(InterleavedMoveRow::CubeAction {
                         move_id: Some(mv.id),
-                        move_no: mv.move_no,
+                        move_no: next_no,
                         player: mv.player,
                         notation: mv.notation.clone(),
                         review_id: review.map(|r| r.id.clone()),
@@ -395,7 +343,7 @@ pub fn build_interleaved_move_rows(
     if positions.is_empty() {
         for review in cube_reviews {
             let sev = parse_severity(&review.decision.severity);
-            if filter.matches_severity(sev) && matches_player(review.decision.player) {
+            if matches_player(review.decision.player) {
                 rows.push(InterleavedMoveRow::CubeAction {
                     move_id: review.move_id,
                     move_no: review.decision.decision_no,
@@ -415,8 +363,7 @@ pub fn build_interleaved_move_rows(
 
     for pos in positions {
         let assessment = assessments.get(&pos.id).cloned();
-        let sev = assessment.as_ref().map(|a| a.severity);
-        if filter.matches_severity(sev) && matches_player(pos.player) {
+        if matches_player(pos.player) {
             rows.push(InterleavedMoveRow::Checker {
                 position: pos.clone(),
                 assessment,
@@ -1351,15 +1298,6 @@ impl CompareEngineSlot {
 pub enum EquityDisplayMode {
     Emg,
     Mwc,
-}
-
-/// Compact match-wide checker error reference for cross-game `E`/`Shift+E` stepping.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MatchErrorRef {
-    pub game_no: i32,
-    pub position_id: Uuid,
-    pub player: i32,
-    pub severity: MoveSeverity,
 }
 
 /// Filter criteria for the Cube tab decision list.

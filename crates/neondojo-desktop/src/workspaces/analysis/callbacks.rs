@@ -70,8 +70,6 @@ pub(super) fn board_callbacks(
     BoardPaneCallbacks {
         on_prev_move: wire.click(|ws, w, cx| ws.step_move(-1, w, cx)),
         on_next_move: wire.click(|ws, w, cx| ws.step_move(1, w, cx)),
-        on_prev_error: wire.click(|ws, w, cx| ws.step_error(false, w, cx)),
-        on_next_error: wire.click(|ws, w, cx| ws.step_error(true, w, cx)),
         on_view_mode: wire.call(|ws, mode, _, cx| {
             ws.preferred_mode = mode;
             ws.preview.mode = mode;
@@ -268,7 +266,7 @@ pub(super) fn cube_callbacks(workspace: &Entity<AnalysisWorkspace>) -> CubeCallb
         on_calculate_chances: wire.call(|ws, rid, _, cx| ws.calculate_cube_chances(rid, cx)),
         on_load_more: wire.click(|ws, w, cx| {
             if let Some(mid) = ws.match_id {
-                ws.load_more_cube_decisions(mid, None, w, cx);
+                ws.load_more_cube_decisions(mid, w, cx);
             }
         }),
         on_select_equity_display: wire.call(|ws, mode, _, cx| {
@@ -286,18 +284,8 @@ pub(super) fn stats_callbacks(workspace: &Entity<AnalysisWorkspace>) -> StatsCal
             ws.active_tab = AnalysisDetailTab::Overview;
             ws.select_game(gno, None, w, cx);
         }),
-        on_open_drilldown: wire.call(|ws, dd, _, cx| {
-            ws.stats_drilldown = dd;
-            cx.notify();
-        }),
-        on_drill_checker: wire
-            .call2(|ws, player, sev, w, cx| ws.drill_checker_error(player, sev, w, cx)),
-        on_drill_cube: wire.call2(|ws, player, sev, w, cx| {
-            ws.stats_drilldown = None;
-            ws.cube_filter.errors_only = true;
-            ws.cube_filter.player = Some(player);
-            ws.cube_filter.severity = Some(sev);
-            ws.select_detail_tab(AnalysisDetailTab::Cube, w, cx);
+        on_narrow: wire.call2(|ws, player, narrowing, _, cx| {
+            ws.narrow_mistakes(player, narrowing, cx);
         }),
         on_calculate_luck: wire.click(|ws, _, cx| {
             if let Some(mid) = ws.match_id {

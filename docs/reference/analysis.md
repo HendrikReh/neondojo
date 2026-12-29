@@ -20,21 +20,50 @@ Then choose the kind of comparison you need.
 The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to return there; **Quick start** resumes your last match, game, and move). The workspace header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras**, followed by **Help** and **Settings**. Arrow keys and **Home**/**End** navigate both header tabs and Analysis detail tabs (**Checker**, **Cube**, **Statistics**, **Notes**, **Study cards**); inside Analysis outside text inputs and modals, **1**–**5** jump directly to those five tabs.
 
 - **Match restoration & error recovery:** NeonDojo remembers the last match, game, and move locally. If a match was deleted, Analysis forgets it and returns to the welcome screen with a notice. If a match fails to load temporarily, Analysis keeps it selected and offers **Try again** and a close button. Switching tabs preserves filters, note drafts, and pending job tracking.
-- **Match header & game picker:** Displays clickable player links (opening **Player database**), match ID, length, result, date, event (plus round, location, and **Import notes** count when present), and PR per player (one decimal, shown when **Displayed analysis** is a complete whole-match analysis of an eligible match). The game picker searches by game number, score, or Crawford status, and its arrows step through all games including cube-only games.
-- **Checker layout & sub-tabs:** Places move history on the left, the board (with a score/away/Crawford/score-situation context strip and inline cube-action banner) in the center, and **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** / **Match rolls** on the right. For a bookmarked position whose source match was deleted, **Statistics** and **Cube** are hidden. The board and move history become interactive immediately while assessments load. **Game rolls** / **Match rolls** counts observed recorded rolls on demand (not equity evaluations), showing per-player White/Black roll splits, an expected-frequency tick, a **Doubles** summary (`exp 16.7%`), and **Avg pips** (`exp 8.17`).
+- **Match header:** Displays clickable player links (opening **Player database**), match ID, length, result, date, event (plus round, location, and **Import notes** count when present), and PR per player (one decimal, shown when **Displayed analysis** is a complete whole-match analysis of an eligible match).
+- **Checker layout & sub-tabs:** Places the [mistakes of the match](#finding-the-mistakes) on the left, the board (with a score/away/Crawford/score-situation context strip and inline cube-action banner) in the center, and **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** / **Match rolls** on the right. For a bookmarked position whose source match was deleted, **Statistics** and **Cube** are hidden. The next decision replaces the open one only once its board, evaluation and place in the list are ready. **Game rolls** / **Match rolls** counts observed recorded rolls on demand (not equity evaluations), showing per-player White/Black roll splits, an expected-frequency tick, a **Doubles** summary (`exp 16.7%`), and **Avg pips** (`exp 8.17`).
 - **Starting analyses:**
   - **Single position:** Open **Checker → Candidate moves → Recalculate position** (or **Recalculate dice equity** in **Dice equity**).
   - **Game or match:** Open **Analysis options** (gear beside **Analyze**), pick engine, depth, and scope (numbered game or **Entire match**), and click **Start** (or click **Analyze** to run the saved scope directly; when the current match is already completely analyzed, **Analyze** renders as a secondary action).
   - **Displayed analysis:** Choose a completed run in the header selector to switch Checker, Cube, Statistics, move colors, and new flashcards to that saved result. Engine labels omit internal build/SHA-256 fingerprints while keeping the full raw string in tooltips.
-- **Keyboard shortcuts:** Outside text inputs and modals, **←** / **→** always step to the previous or next position, **E** / **Shift+E** step to the next or previous error (or decision in **Cube**), **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **1**–**5** switch Analysis tabs, **B** toggles the **Save position** bookmark, and **⌘S** saves the active note draft (including while typing in **Notes**).
+- **Keyboard shortcuts:** Outside text inputs and modals, **←** / **→** always step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **1**–**5** switch Analysis tabs, **B** toggles the **Save position** bookmark, and **⌘S** saves the active note draft (including while typing in **Notes**).
 
-### Reviewing errors and testing yourself
+### Finding the mistakes
 
-**Review errors** combines checker and cube errors in match order. Set the player
-and grade in move history. **E** and **Shift+E** cycle through those matching
-decisions across games. A missed double and the subsequent checker play remain
-separate. The move list scrolls to each decision. A missed double has no row of
-its own, so the list shows the play it belongs to.
+The list on the left answers **What went wrong?** It shows every mistake of the
+match, checker plays and cube decisions together. Each row gives the play that was
+made, its cost in EMG, the game, the move and the player. Point at a row to see the
+better play and the grade.
+
+- **By cost** starts with the costliest mistake. **In order** follows the match.
+  Mistakes with the same cost keep the order of the match.
+- **Both** or a player’s name limits the list to one side.
+- **E** and **Shift+E** open the next or previous mistake of exactly this list and
+  start over at the end. From a decision without a mistake, **E** opens the
+  costliest mistake, or the next one of the match under **In order**.
+- A cube decision has the number of the move it belongs to. A missed double and the
+  checker play after it are two rows with the same number.
+- Small marks show a saved note (✎), bookmark (★), card in a deck (▣) or completed
+  rollout (↻).
+
+A match opens at its costliest mistake. A link or continuing where you left off
+takes precedence. Without a known mistake the match opens at its first play.
+
+**All moves of game N** below the list shows [every move of the game](#moves-errors-and-statistics)
+instead. **Mistakes only** leads back.
+
+When the list is empty, it says why:
+
+| Shown | Meaning |
+| --- | --- |
+| **Loading …** | The mistakes are still being read. |
+| **Mistakes not loaded** | Reading them failed. Choose **Retry**. |
+| **Not analyzed** | The match has no analysis yet. **Analyze** starts one with the settings under **Analysis options**. |
+| **No mistakes found.** | Every evaluated decision stayed below your smallest [error threshold](settings.md#error-thresholds). |
+| **No mistakes match this selection.** | The other player or grade has mistakes. |
+
+**Partial** after the number means that some games or decisions have no evaluation, so
+there can be more mistakes.
 
 Opening a cube decision this way limits the list on the **Cube** tab to its game.
 A list limited to one game follows when you open another game. **All games in
@@ -45,45 +74,18 @@ cube decision belongs to. Switching back opens the same cube decision as long as
 that play is still selected. **Statistics**, **Notes** and **Study cards** keep the
 selected decision.
 
-A zero means that the evaluated decisions contain no matching error. When the
-number is unknown, **Review errors** shows **–** and cannot be selected. The counter
-above the board and **Loss timeline** give the reason:
-
-| Shown | Meaning |
-| --- | --- |
-| **Loading …** | The errors are still being read. |
-| **Errors not loaded** | Reading them failed. Choose **Retry** below the toolbar. |
-| **Not analyzed** | The match has no analysis yet. |
-| **Partial** after the number | Some games or decisions have no evaluation, so there can be more errors. |
-
-**Loss timeline** lists errors in match order. Choose **Both** (the default),
-**White**, or **Black** above the list. The timeline shares the
-severity filter with move history and has its own player filter.
-
-Each row identifies the game, decision number and player. **C** marks the
-Crawford game. A circle marks a checker play with its roll when available.
-A diamond marks a cube decision. Compare the recorded play with the best play
-and check the grade and equity loss. The bars stop at 0.200 EMG.
-The number beside each bar shows
-the full loss to three to six decimal places, including larger losses.
-Scroll through the list or click a row to open the decision on the board.
+### Testing yourself
 
 **Test yourself** hides the recorded answer, candidate ranks and history. Choose
 a legal checker play or a cube action to return to the analysis with your
 answer. Different legal routes to the same board share an evaluation. A legal
 choice outside the saved list has no saved grade. **Reveal** shows the recording
-without an attempt. **Mark reviewed** and **Skip** update temporary progress.
-The saved count tracks errors added to a deck in this session. Testing a
-decision never submits a study rating.
+without an attempt. Testing a decision never submits a study rating.
 
-The review tools sit beside the game selector, after the Analysis tabs. In a narrow
-window both move to a row below the tabs. An open timeline, error queue or test appears in its own row below. Tools that are
-switched on are highlighted; click one again to switch it off.
-
-**Focus** hides history. **Compact history** shows a narrower list with indicators for notes, bookmarks,
-checker cards in a deck and completed rollouts. Switch
-back to the full history to change the player or grade filter. The board keeps
-the last manually selected preview mode when stepping between checker decisions.
+**Test yourself**, **Pin A** and **Pin B** sit after the Analysis tabs. In a narrow
+window they move to a row below the tabs. An open test appears in its own row.
+The board keeps the last manually selected preview mode when stepping between
+checker decisions.
 
 ### Exploring alternatives
 
@@ -133,11 +135,10 @@ Opening **Checker → Dice equity** checks the selected position for a saved res
 
 ### Moves, errors, and statistics
 
-- **Move history:** Shows all checker moves in the selected game by default with uniform row height and signed equity loss (`0.000` for zero loss, `—` when unevaluated). Combine severity filters (**All moves**, **All errors**, or a single grade) with the **All | White | Black** player filter without changing the board selection. Under **All moves**, recorded doubles, takes, and passes appear inline between checker moves (showing **Not evaluated** when unevaluated); clicking one opens its review in **Cube**.
-- **Checker & Cube error stepping:** When the displayed analysis has matching errors, **Previous error** / **Next error** (**Shift+E** / **E**) step across the entire match (`Match error i of N`, jumping across games when needed) in **Checker** and across matching decisions (`Decision i of N`) in **Cube**.
+- **All moves of a game:** **All moves of game N** below the list of mistakes shows every checker move with its signed equity loss (`0.000` for zero loss, `—` when unevaluated). Recorded doubles, takes, and passes appear between them; clicking one opens its review in **Cube**. The game picker above the moves searches by game number, score, or Crawford status, and its arrows step through all games including cube-only games. **Both** or a player’s name limits the moves without changing the board. **E** / **Shift+E** then follow the order of the match.
 - **Cube review filters & pagination:** A compact two-row filter bar provides **Inaccuracies** (starting at **Questionable**; toggle off for all cube decisions), player, severity, game (or **All games in this analysis**), and **Reset filters**. Long cube lists paginate with `Showing X of Y` and a **Load more** button. Opening **Cube** with no cube decision selected jumps to the next matching decision from the current board; **Back to the checker move** or the **Checker** tab returns to the checker position.
 - **PR calculation** in [Settings → Analysis](settings.md#pr-calculation) switches between Classic and XG-style ratings for complete local analyses. The setting applies to both sides of a comparison.
-- **Statistics drill-down, luck & comparison:** Clicking any count in **Statistics** opens **Checker** (jumping straight to the first matching game) or **Cube** filtered to that player, severity, and game scope. Statistics also displays match **Luck** KPIs per player (with on-demand **Calculate luck** when not yet computed) and per-game **Result**, **Moves**, **Luck W**, **Luck B**, and color-coded **PR** columns. **Compare saved analyses** places any two catalog entries side by side without altering **Displayed analysis**.
+- **From a number to its mistakes, luck & comparison:** Clicking a count in **Statistics** limits the list on the left to the mistakes it counts. A label above the list, for example **Cube · Blunder**, shows the limit; click it to see all mistakes again. Opening another match clears it too. Statistics also displays match **Luck** KPIs per player (with on-demand **Calculate luck** when not yet computed) and per-game **Result**, **Moves**, **Luck W**, **Luck B**, and color-coded **PR** columns. **Compare saved analyses** places any two catalog entries side by side without altering **Displayed analysis**.
 - **Engine rules & coverage edge cases:**
   - **Cube-disabled games (`RU[NoCube]`):** Evaluated cubelessly with zero cube decisions. GNUbg and PureTD support cubeless evaluation across match/money games; NeonGammon supports cubeless checker evaluation in money games without Jacoby and rejects other cube-disabled configurations. Cube-disabled checker flashcards keep their own identity and FSRS schedule separate from cube-enabled games.
   - **Away-score limits:** NeonGammon 6.0.0 (Stage 13) and GNUbg evaluate matches of any length (NeonGammon uses its analytic match equity table beyond 25-away). PureTD evaluates match play up to 25-away; you can still import longer matches and analyze supported games individually.
@@ -194,7 +195,7 @@ Click **Rollout details** beside an imported XG checker move or cube decision to
 
 #### Combined cube review
 
-In **Cube**, **Previous error** / **Next error** works across both saved local game checkpoints and validated imported evaluations (GNUbg SGF checker evaluations are supported; SGF cube records without unambiguous units/perspective stay visible in source view only). Derived decision lists are paginated and rebuilt automatically when analyses or match sources change; backups omit them and restore clears them.
+The list of mistakes and the **Cube** tab work with both saved local game checkpoints and validated imported evaluations (GNUbg SGF checker evaluations are supported; SGF cube records without unambiguous units/perspective stay visible in source view only). Derived decision lists are paginated and rebuilt automatically when analyses or match sources change; backups omit them and restore clears them.
 
 ### Cube context, take point and move explanations
 

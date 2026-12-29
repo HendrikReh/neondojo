@@ -38,6 +38,12 @@ pub struct MoveAssessmentBadge {
     pub depth: Option<SharedString>,
 }
 
+/// What was saved with a move: small signs for the row, words for its tooltip and name.
+pub struct RowMarks {
+    pub signs: String,
+    pub words: String,
+}
+
 /// Dense interactive move list row shared by Analysis, Play history, and Study.
 #[derive(IntoElement)]
 pub struct MoveHistoryRow {
@@ -51,6 +57,7 @@ pub struct MoveHistoryRow {
     notation: String,
     board: Option<[i8; 26]>,
     assessment: Option<MoveAssessmentBadge>,
+    marks: Option<RowMarks>,
     selected: bool,
     palette: Option<NeonPalette>,
     on_click: Option<RowClickHandler>,
@@ -74,6 +81,7 @@ impl MoveHistoryRow {
             notation: notation.into(),
             board: None,
             assessment: None,
+            marks: None,
             selected: false,
             palette: None,
             on_click: None,
@@ -101,6 +109,12 @@ impl MoveHistoryRow {
 
     pub fn assessment(mut self, assessment: Option<MoveAssessmentBadge>) -> Self {
         self.assessment = assessment;
+        self
+    }
+
+    /// Small signs for what was saved with this move.
+    pub fn marks(mut self, marks: Option<RowMarks>) -> Self {
+        self.marks = marks;
         self
     }
 
@@ -151,7 +165,7 @@ impl RenderOnce for MoveHistoryRow {
             .as_ref()
             .map(|a| SeverityStyle::resolve(a.severity, &p));
 
-        let assessment_details = match (&self.assessment, &severity_style) {
+        let mut assessment_details = match (&self.assessment, &severity_style) {
             (Some(a), Some(style)) => {
                 let src_key = match a.source {
                     AssessmentSource::Imported => "imported",
@@ -175,6 +189,10 @@ impl RenderOnce for MoveHistoryRow {
             }
             _ => I18n::t(locale, "app", "matchAnalysis.unavailable").to_string(),
         };
+        if let Some(marks) = &self.marks {
+            assessment_details.push_str(" · ");
+            assessment_details.push_str(&marks.words);
+        }
         let dice = dice_str
             .as_ref()
             .map(|dice| format!(" · {dice}"))
@@ -228,7 +246,8 @@ impl RenderOnce for MoveHistoryRow {
             .when_some(dice_str, |this, dice| {
                 this.when(self.show_player_name, |this| this.child("·"))
                     .child(div().tabular_nums().text_color(p.text).child(dice))
-            });
+            })
+            .children(self.marks.map(|marks| marks.signs));
 
         let metadata_height = px(16.0);
         let assessment = match (self.assessment, severity_style) {
@@ -330,6 +349,7 @@ impl RenderOnce for MoveHistoryRow {
             .bg(row_bg)
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
+            .focus_visible(move |s| s.border_2().border_color(p.accent))
             .when_some(self.on_click, |this, cb| {
                 this.on_click(move |event, window, cx| cb(event, window, cx))
             })

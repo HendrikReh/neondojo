@@ -37,7 +37,7 @@ Controls in a toolbar share one height and show what they do by how they look:
   one framed in the accent color (`ChoiceGroup`). A label in front names the
   setting where the options alone do not. Arrow keys move between options.
 - **Switch:** plain text while off, highlighted while on (`ActionButton::toggle`).
-  Focus, Loss timeline, Hover preview and Pin A work this way.
+  Hover preview and Pin A work this way.
 - **Main action:** filled with the accent color. Other actions use the neutral
   surface, and links to another view stay plain.
 
@@ -163,7 +163,7 @@ In the narrow Playing panel the
 badge sits on the button's top corner so labels keep one line; icon-only
 buttons keep the key in the tooltip only.
 
-- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** step to the next or previous error match-wide in **Checker** or decision in **Cube**, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step candidate rows, **1**–**5** switch **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
+- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step candidate rows, **1**–**5** switch **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
 - **Study & Practice:** **N**, **D**, **T**, and **P** choose a cube action, **Z** undoes a checker step, **Enter** checks an answer and continues, **A** shows the answer, **Space** toggles your move vs. best play in Mistake Practice, and **1**–**4** rate a flashcard. In **Flashcards & Anki**, **j** / **k** or **↑** / **↓** move through rows and **R** / **⌘R** refreshes.
 - **Positions** (outside text inputs and modals): **1**, **2**, and **3** switch **Saved positions**, **All analyzed decisions**, and **Similar positions**, **j** / **k** / **↑** / **↓** / **Home** / **End** navigate rows, **Space** toggles row selection, **Enter** or double-click opens in **Analysis**, **R** / **⌘R** refreshes, **N** opens **New position**, and **B** toggles **Save position**. Inside the **Position editor**, **1**/**W**, **2**/**B**, and **3**/**X** pick White, Black, or Remove tools, and **⌘Z** / **⌘⇧Z** undo/redo edits.
 - **Match database** (outside text inputs and modals): **j** / **k** or **↓** / **↑** move row focus, **Space** toggles row selection, **Enter** or double-click opens the focused match, **⌘A** selects the current page, **R** / **⌘R** refreshes, **I** toggles **Match inspector**, and **Esc** closes open search panels or clears the selection.
@@ -209,15 +209,14 @@ the game (even while a candidate or dice-grid preview is active; use **V** /
 are **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls**.
 **Game rolls** loads the selected game's recorded roll frequencies on demand
 when opened, splitting White and Black counts with an expected-frequency tick,
-doubles rate, and average pips; failed requests offer **Try again**. Move history defaults to
-**All moves** with uniform row spacing and an **All | White | Black** player
-filter. Filter by **All errors** or by a specific grade without changing
-the board selection. Unrated moves remain visible under **All moves**.
-**Previous error** and **Next error** (**Shift+E** / **E**) step across the
-entire match in **Checker** (`Match error i of N`) and across matching
-decisions in **Cube**. The counter between them names the reason when the
-number of errors is unknown (**Loading …**, **Errors not loaded**, **Not analyzed**)
-and adds **Partial** when some decisions have no evaluation.
+doubles rate, and average pips; failed requests offer **Try again**. The left pane asks
+**What went wrong?** and lists all mistakes of the match with cost, game, move and
+player, **By cost** or **In order**, for **Both** or one player. **E** and
+**Shift+E** follow exactly this list. **All moves of game N** switches the pane to
+every move of one game with the game picker; **Mistakes only** leads back. An empty
+list names the reason (**Loading …**, **Mistakes not loaded**, **Not analyzed** with
+**Analyze**), and **Partial** marks a number that can still grow. A match opens at
+its costliest mistake unless a link or the restored selection names a decision.
 Opening **Checker** from a cube decision returns the board to its checker play.
 **Cube** reviews cube decisions on the board (with a compact two-row filter
 bar, `Showing X of Y` + **Load more** pagination, **Played** badges, `Loss (Δ)`,
@@ -225,7 +224,8 @@ bar, `Showing X of Y` + **Load more** pagination, **Played** badges, `Loss (Δ)`
 and **Score situation**) and opens on the next matching
 decision from the board position when none is selected. Native match and
 game statistics — including match **Luck** KPIs and per-game **Result**,
-**Moves**, **Luck W**, **Luck B**, and color-coded **PR** — are available in **Statistics**. Matches imported with
+**Moves**, **Luck W**, **Luck B**, and color-coded **PR** — are available in **Statistics**. Clicking a count
+limits the list on the left to those mistakes and shows that as a removable label. Matches imported with
 irregularities show their **Import notes** count in the analysis header and
 list the read-only **Import notes** above the match or game comment in **Notes** (saved via **⌘S**).
 **Displayed analysis** in the header chooses one saved result for checker and
@@ -321,7 +321,7 @@ changes its width, Shift uses larger steps, and Home/End select the available
 limits. End maximizes the board. Double-click or press Enter to restore the
 default width. Escape cancels a drag. NeonDojo stores a separate board width
 for each tab. On wide screens the
-board and move history grow. The move history filter stays visible while the
+board and the list grow. The choices above the list stay visible while the
 rows scroll. **Statistics** places the player summaries side by side when
 their pane is wide enough. The comment field in **Notes** grows with the
 available height. On wide screens, **Study cards** gives deck controls more
