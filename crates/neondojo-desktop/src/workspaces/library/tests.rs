@@ -2530,12 +2530,13 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
 }
 
 #[gpui_kit::test]
-fn match_table_sort_arrow_toggles_once_per_click(cx: &mut gpui_kit::TestAppContext) {
+fn match_table_sort_arrow_is_part_of_the_translated_title(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
 
     let (window, workspace) = cx.update(|cx| {
         gpui_kit::init(cx);
         configure_app(LocalUiState::default(), false, cx);
+        crate::i18n::set_locale(Locale::De, cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| LibraryWorkspace::new(window, cx))
         })
@@ -2552,18 +2553,25 @@ fn match_table_sort_arrow_toggles_once_per_click(cx: &mut gpui_kit::TestAppConte
         });
         window.render_frame(cx);
         assert_ne!(workspace.read(cx).sort, LibraryDataColumn::Id.id());
+
+        // The ID column follows the selection column.
+        let labels: Vec<_> = window
+            .within(("col-header", 1usize))
+            .find_all_by_role(gpui_kit::Role::Button)
+            .iter()
+            .map(|button| button.label().map(str::to_owned))
+            .collect();
+        assert_eq!(labels, [Some("Nach ID sortieren".to_owned())]);
     })
     .unwrap();
 
-    // gpui-component draws the arrow and reports the click while it updates the
-    // table, unlike the column title. The ID column follows the selection column.
     for (direction, shown) in [
         (SortDirection::Desc, ColumnSort::Descending),
         (SortDirection::Asc, ColumnSort::Ascending),
         (SortDirection::Desc, ColumnSort::Descending),
     ] {
         cx.update_window(window, |_, window, cx| {
-            window.click(("icon-sort", 1usize), cx);
+            window.click("library-sort-arrow-id", cx);
         })
         .unwrap();
         cx.update_window(window, |_, window, cx| {

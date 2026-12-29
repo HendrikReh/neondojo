@@ -19,7 +19,7 @@ use gpui_kit::{
     TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::{
-        Disableable,
+        ActiveTheme, Disableable, Icon, IconName,
         checkbox::Checkbox,
         menu::{PopupMenu, PopupMenuItem},
         table::{Column, ColumnSort, TableDelegate, TableEvent, TableState},
@@ -371,6 +371,9 @@ impl MatchGrid {
         cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .row_selectable(false)
+                // `render_th` draws the arrow: the table's own is a second
+                // button per heading, and its label has no German text.
+                .sortable(false)
                 .col_selectable(false)
                 .col_movable(false)
         })
@@ -630,23 +633,6 @@ impl TableDelegate for MatchGrid {
         col
     }
 
-    fn perform_sort(
-        &mut self,
-        col_ix: usize,
-        _: ColumnSort,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) {
-        if let Some(key) = self.columns[col_ix].kind.sort_key() {
-            // The table calls this during its own update, and `toggle_sort`
-            // reads and updates the table again.
-            let owner = self.owner.clone();
-            cx.defer(move |cx| {
-                let _ = owner.update(cx, |ws, cx| ws.toggle_sort(key, cx));
-            });
-        }
-    }
-
     fn render_th(
         &mut self,
         col_ix: usize,
@@ -710,9 +696,30 @@ impl TableDelegate for MatchGrid {
                 },
             )
             .child(div().truncate().child(label));
-        if let Some(key) = spec.kind.sort_key() {
+        if let Some((key, sort)) = spec.kind.sort_key().zip(spec.sort) {
+            let icon = match sort {
+                ColumnSort::Ascending => IconName::SortAscending,
+                ColumnSort::Descending => IconName::SortDescending,
+                ColumnSort::Default => IconName::ChevronsUpDown,
+            };
+            let arrow = div()
+                .id(SharedString::from(format!(
+                    "library-sort-arrow-{}",
+                    spec.kind.id()
+                )))
+                .test_support()
+                .flex_shrink_0()
+                .p(px(2.0))
+                .when(sort == ColumnSort::Default, |el| el.opacity(0.5))
+                .child(
+                    Icon::new(icon)
+                        .size_3()
+                        .text_color(cx.theme().secondary_foreground),
+                );
             gpui_kit::base::Button::new(id)
                 .size_full()
+                .h_flex()
+                .items_center()
                 .accessibility_label(I18n::format(
                     locale,
                     "library",
@@ -722,7 +729,8 @@ impl TableDelegate for MatchGrid {
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .cursor_pointer()
                 .on_click(move |_, _, cx| owner.update(cx, |ws, cx| ws.toggle_sort(key, cx)))
-                .child(content)
+                .child(content.min_w_0())
+                .child(arrow)
                 .into_any_element()
         } else {
             content
