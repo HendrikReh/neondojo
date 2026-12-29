@@ -506,7 +506,7 @@ fn cube_reasons(
 }
 
 impl AnalysisWorkspace {
-    fn prepared(&self, pos: &Position, locale: Locale) -> Rc<Prepared> {
+    pub(super) fn prepared(&self, pos: &Position, locale: Locale) -> Rc<Prepared> {
         self.candidate_panel.prepare(
             pos,
             self.active_position_result(),
@@ -641,7 +641,7 @@ impl AnalysisWorkspace {
                     .child(self.verdict(&answer, play.as_ref(), locale, p, cx))
                     .child(content),
             )
-            .child(self.review_footer(play.as_ref(), locale, p, cx))
+            .child(self.review_footer(play.as_ref(), answer.can_analyze, locale, p, cx))
             .into_any_element()
     }
 
@@ -987,10 +987,11 @@ impl AnalysisWorkspace {
             .into_any_element()
     }
 
-    /// The ways to the other views, always at the bottom of the pane.
+    /// The ways to the other views and the next step, always at the bottom of the pane.
     fn review_footer(
         &self,
         play: Option<&(&Position, Rc<Prepared>)>,
+        can_analyze: bool,
         locale: Locale,
         p: NeonPalette,
         cx: &mut Context<Self>,
@@ -1035,9 +1036,9 @@ impl AnalysisWorkspace {
                 cx.listener(|ws, _, window, cx| ws.show_review(ReviewView::Reasons, window, cx)),
             ));
         }
-        let card = play
-            .filter(|(_, prepared)| !prepared.candidates.is_empty())
-            .and_then(|_| self.candidate_card_action(cx));
+        let action = self
+            .review_action(can_analyze, locale)
+            .map(|action| self.review_action_button(action, locale, p, cx));
         div()
             .id("analysis-review-footer")
             .test_support()
@@ -1057,15 +1058,15 @@ impl AnalysisWorkspace {
                     .gap_y(px(4.))
                     .children(links),
             )
-            .children(self.checker_card_feedback().map(|feedback| {
+            // The confirmation stands beside the button, so nothing moves when it appears.
+            .child(
                 div()
-                    .id("candidate-card-feedback")
-                    .test_support()
-                    .text_meta()
-                    .text_color(p.text)
-                    .child(feedback.resolve(cx))
-            }))
-            .children(card)
+                    .h_flex()
+                    .w_full()
+                    .gap(px(12.))
+                    .children(action)
+                    .children(self.card_confirmation(locale, p, cx)),
+            )
     }
 }
 
@@ -1097,7 +1098,7 @@ fn section(title: impl Into<SharedString>, p: NeonPalette) -> gpui_kit::Div {
     )
 }
 
-fn link(
+pub(super) fn link(
     id: &'static str,
     label: String,
     p: NeonPalette,

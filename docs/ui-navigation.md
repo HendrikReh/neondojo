@@ -162,7 +162,7 @@ In the narrow Playing panel the
 badge sits on the button's top corner so labels keep one line; icon-only
 buttons keep the key in the tooltip only.
 
-- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step through the moves of the decision, **⌥B** switches between the played and the best move, **Esc** ends a test or returns from **All N moves** and **Engine data** to the answer, **1**–**4** switch **Review**, **Statistics**, **Notes**, and **Study cards**, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
+- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step through the moves of the decision, **⌥B** switches between the played and the best move, **Esc** ends a test or returns from **All N moves** and **Engine data** to the answer, **1**–**3** switch **Review**, **Statistics**, and **Notes**, **D** adds the decision to the deck named on the button, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
 - **Study & Practice:** **N**, **D**, **T**, and **P** choose a cube action, **Z** undoes a checker step, **Enter** checks an answer and continues, **A** shows the answer, **Space** toggles your move vs. best play in Mistake Practice, and **1**–**4** rate a flashcard. In **Flashcards & Anki**, **j** / **k** or **↑** / **↓** move through rows and **R** / **⌘R** refreshes.
 - **Positions** (outside text inputs and modals): **1**, **2**, and **3** switch **Saved positions**, **All analyzed decisions**, and **Similar positions**, **j** / **k** / **↑** / **↓** / **Home** / **End** navigate rows, **Space** toggles row selection, **Enter** or double-click opens in **Analysis**, **R** / **⌘R** refreshes, **N** opens **New position**, and **B** toggles **Save position**. Inside the **Position editor**, **1**/**W**, **2**/**B**, and **3**/**X** pick White, Black, or Remove tools, and **⌘Z** / **⌘⇧Z** undo/redo edits.
 - **Match database** (outside text inputs and modals): **j** / **k** or **↓** / **↑** move row focus, **Space** toggles row selection, **Enter** or double-click opens the focused match, **⌘A** selects the current page, **R** / **⌘R** refreshes, **I** toggles **Match inspector**, and **Esc** closes open search panels or clears the selection.
@@ -313,9 +313,11 @@ for each tab. On wide screens the
 board and the list grow. The choices above the list stay visible while the
 rows scroll. **Statistics** places the player summaries side by side when
 their pane is wide enough. The comment field in **Notes** grows with the
-available height. On wide screens, **Study cards** gives deck controls more
-room, enlarges the board previews in the suggestions list, and offers **Open on
-board** and **Hide already in deck**. The board scales
+available height. The one filled button of **Review** stays at the bottom of the
+pane: it saves the decision as a card and then leads to the next mistake. What
+concerns the whole match is under **More** at the right end of the tabs.
+**Collect cards…** opens the decks and the suggested positions with their board
+previews in a window. The board scales
 to the available height above the move navigation and position ID in every
 analysis tab. The default width grows
 with the window and leaves room for the analysis pane. A saved manual width

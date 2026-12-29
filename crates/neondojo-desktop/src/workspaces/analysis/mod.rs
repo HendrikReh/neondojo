@@ -23,6 +23,7 @@ pub mod notes_cards;
 mod opening;
 mod render;
 mod rollouts;
+mod save_card;
 mod session;
 pub mod state;
 mod variations;
@@ -49,6 +50,7 @@ use self::notes_cards::{
     cube_caption, cube_note_key, note_comment_input, open_move_notes_dialog, position_caption,
     render_cards_inspector, render_notes_inspector, suggestion_board,
 };
+use self::save_card::{CardSave, CardSource};
 use self::state::{
     ActiveBoardTarget, AnalysisDetailTab, BOARD_SPLITTER_WIDTH, BoardWidthController,
     CompareEngineSlot, DiceTabState, DiceTransitionAction, EngineView, EquityDisplayMode,
@@ -61,7 +63,7 @@ use crate::i18n::{
     UiText, current_locale, format_facade_task_result, format_task_interruption, localized_input,
 };
 use crate::keybindings::{
-    AnalysisTabCards, AnalysisTabNotes, AnalysisTabReview, AnalysisTabStatistics, AnalyzeGame,
+    AddToDeck, AnalysisTabNotes, AnalysisTabReview, AnalysisTabStatistics, AnalyzeGame,
     AnalyzeMatch, CTX_ANALYSIS, CopyPositionId, CycleBoardViewMode, NextError, NextPosition,
     PrevError, PrevPosition, ResetPaneWidths, SaveNote, ShowFinalBoard, ShowInitialBoard,
     SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
@@ -164,6 +166,7 @@ pub struct AnalysisWorkspace {
     comment_binding: NoteEditorBinding,
     new_deck_input: Entity<InputState>,
     _comment_input_sub: Subscription,
+    _new_deck_sub: Subscription,
 
     // Active match & navigation state
     pub(crate) match_id: Option<Uuid>,
@@ -267,12 +270,21 @@ pub struct AnalysisWorkspace {
     pub(crate) notes_saved_feedback: bool,
     pub(crate) notes_validation_error: Option<UiText>,
 
-    // Cards tab
+    // Study cards
     pub(crate) decks: Vec<Deck>,
+    /// Empty `decks` only mean that there are none once they were read.
+    decks_read: bool,
+    decks_task: Option<gpui_kit::Task<()>>,
     pub(crate) selected_deck_id: Option<Uuid>,
     pub(crate) cards_busy: bool,
     pub(crate) cards_status: Option<UiText>,
-    checker_card_feedback: Option<(Uuid, UiText)>,
+    /// The decisions saved or tried since the match was opened or shown again.
+    card_saves: HashMap<CardSource, CardSave>,
+    review_action_clicked: Option<std::time::Instant>,
+    /// **Collect cards…** is open.
+    collecting_cards: bool,
+    /// The window that only creates a deck is open. It closes once there is one.
+    naming_deck: bool,
     pub(crate) card_suggestions: Option<CardSuggestions>,
     pub(crate) card_suggestions_loading: bool,
     card_suggestions_task: Option<gpui_kit::Task<()>>,
@@ -418,6 +430,11 @@ impl AnalysisWorkspace {
                     _ => {}
                 },
             );
+        let new_deck_sub = cx.subscribe_in(&new_deck_input, window, |ws, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                ws.create_new_deck(window, cx);
+            }
+        });
         let comment_input_sub = cx.subscribe(&comment_input, |this, inp, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.notes_validation_error = this
@@ -456,6 +473,7 @@ impl AnalysisWorkspace {
             comment_binding: NoteEditorBinding::default(),
             new_deck_input,
             _comment_input_sub: comment_input_sub,
+            _new_deck_sub: new_deck_sub,
             match_id: None,
             match_summary: None,
             match_meta: None,
@@ -540,10 +558,15 @@ impl AnalysisWorkspace {
             notes_saved_feedback: false,
             notes_validation_error: None,
             decks: Vec::new(),
+            decks_read: false,
+            decks_task: None,
             selected_deck_id: None,
             cards_busy: false,
             cards_status: None,
-            checker_card_feedback: None,
+            card_saves: HashMap::new(),
+            review_action_clicked: None,
+            collecting_cards: false,
+            naming_deck: false,
             card_suggestions: None,
             card_suggestions_loading: false,
             card_suggestions_task: None,
@@ -597,8 +620,11 @@ impl AnalysisWorkspace {
                 jobs.attach_existing_match_jobs(match_id, cx);
             });
             self.refresh_catalog(match_id, None, window, cx);
-            // Study and Positions save cards, notes and bookmarks as well.
+            // Study and Positions save cards, notes and bookmarks as well. They can also have
+            // removed what was saved here.
             self.load_marks(cx);
+            self.load_decks(cx);
+            self.card_saves.clear();
         }
         if became_visible
             && self.active_tab == AnalysisDetailTab::Notes
@@ -754,6 +780,7 @@ impl AnalysisWorkspace {
             self.notes_validation_error = None;
             self.notes_saved_feedback = false;
             self.invalidate_card_suggestions();
+            self.card_saves.clear();
 
             self.job_controller.update(cx, |jobs, cx| {
                 jobs.attach_existing_match_jobs(match_id, cx);
@@ -1262,17 +1289,13 @@ impl AnalysisWorkspace {
         });
 
         let details = TokioBridge::read(cx, move || async move {
-            let (meta, warnings, decks) = tokio::join!(
+            let (meta, warnings) = tokio::join!(
                 details_facade.get_match_metadata(match_id),
                 details_facade.match_import_warnings(match_id),
-                details_facade.list_decks(),
             );
-            (
-                meta.ok(),
-                warnings.unwrap_or_default(),
-                decks.unwrap_or_default(),
-            )
+            (meta.ok(), warnings.unwrap_or_default())
         });
+        self.load_decks(cx);
         self.match_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = read.await.unwrap_or_else(|_| {
                 Err(neondojo::domain_error::DomainError::unavailable(
@@ -1294,25 +1317,13 @@ impl AnalysisWorkspace {
             if !loaded {
                 return;
             }
-            if let Ok((meta, warnings, decks)) = details.await {
+            if let Ok((meta, warnings)) = details.await {
                 let _ = this.update(cx, |ws, cx| {
                     if ws.match_epoch != epoch {
                         return;
                     }
                     ws.match_meta = meta;
                     ws.import_warnings = warnings;
-                    ws.decks = decks;
-                    if !ws
-                        .decks
-                        .iter()
-                        .any(|deck| Some(deck.id) == ws.selected_deck_id)
-                    {
-                        ws.invalidate_card_suggestions();
-                        ws.selected_deck_id = ws.decks.first().map(|deck| deck.id);
-                        if ws.active_tab == AnalysisDetailTab::Cards {
-                            ws.refresh_card_suggestions(cx);
-                        }
-                    }
                     cx.notify();
                 });
             }
@@ -1948,7 +1959,7 @@ impl AnalysisWorkspace {
                 let analysis_changed = first_page
                     || previous_revision != ws.catalog_source_revision
                     || selection_changed;
-                if analysis_changed && ws.active_tab == AnalysisDetailTab::Cards {
+                if analysis_changed && ws.collecting_cards {
                     ws.refresh_card_suggestions(cx);
                 }
                 // The first page names the analysis that the game was read with.
@@ -2634,6 +2645,10 @@ impl AnalysisWorkspace {
         let (Some(match_id), Some(deck_id)) = (self.match_id, self.selected_deck_id) else {
             return;
         };
+        if !self.source_available() {
+            // A saved position without its match has no decisions to suggest.
+            return;
+        }
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -2710,7 +2725,7 @@ impl AnalysisWorkspace {
 
     fn create_new_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.new_deck_input.read(cx).value().trim().to_string();
-        if name.is_empty() {
+        if name.is_empty() || self.cards_busy {
             return;
         }
         let Some(facade) = cx
@@ -2731,7 +2746,12 @@ impl AnalysisWorkspace {
                     Ok(Ok(deck)) => {
                         ws.select_card_deck(deck.id);
                         ws.decks.push(deck);
-                        ws.refresh_card_suggestions(cx);
+                        if ws.collecting_cards {
+                            ws.refresh_card_suggestions(cx);
+                        }
+                        if std::mem::take(&mut ws.naming_deck) {
+                            gpui_kit::component::WindowExt::close_dialog(window, cx);
+                        }
                         ws.new_deck_input
                             .update(cx, |inp, cx| inp.set_value("", window, cx));
                         ws.cards_status = Some(UiText::localized("card-suggestion", "deckCreated"));
@@ -2757,27 +2777,6 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn checker_card_feedback(&self) -> Option<&UiText> {
-        let (position_id, message) = self.checker_card_feedback.as_ref()?;
-        (Some(*position_id) == self.selected_checker_decision()).then_some(message)
-    }
-
-    fn checker_card_request(&self) -> Option<AddCards> {
-        let position_id = self.selected_checker_decision()?;
-        Some(AddCards {
-            analysis_id: self
-                .active_position_result()
-                .map(|result| result.analysis_id.clone())
-                .or_else(|| self.catalog_selected_id.clone()),
-            match_id: self.match_id,
-            game_no: self.current_game_no,
-            position_id: Some(position_id),
-            min_loss: None,
-            player: None,
-            tags: Vec::new(),
-        })
-    }
-
     fn invalidate_card_suggestions(&mut self) {
         // A new displayed analysis can have the same match and deck IDs.
         self.card_suggestions_task = None;
@@ -2794,7 +2793,8 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn add_cards_to_selected_deck(&mut self, current_position_only: bool, cx: &mut Context<Self>) {
+    /// Adds every error of the match to the chosen deck.
+    fn add_match_errors(&mut self, cx: &mut Context<Self>) {
         if self.cards_busy {
             return;
         }
@@ -2807,117 +2807,42 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        enum Request {
-            Cards(AddCards),
-            Cube(neondojo::recurring_mistakes::MistakeReference),
-        }
-        let req = if !current_position_only {
-            Request::Cards(AddCards {
-                analysis_id: self.catalog_selected_id.clone(),
-                match_id: self.match_id,
-                game_no: None,
-                position_id: None,
-                min_loss: Some(0.04),
-                player: None,
-                tags: Vec::new(),
-            })
-        } else if let Some(cube) = self
-            .active_cube_decision()
-            .and_then(ReviewDecision::cube_card_reference)
-        {
-            Request::Cube(cube)
-        } else if let Some(request) = self.checker_card_request() {
-            Request::Cards(request)
-        } else {
-            return;
+        let request = AddCards {
+            analysis_id: self.catalog_selected_id.clone(),
+            match_id: self.match_id,
+            game_no: None,
+            position_id: None,
+            min_loss: Some(0.04),
+            player: None,
+            tags: Vec::new(),
         };
-        let checker_id = match &req {
-            Request::Cards(cards) => cards.position_id,
-            Request::Cube(_) => None,
-        };
-        let deck_name = self
-            .decks
-            .iter()
-            .find(|d| d.id == deck_id)
-            .map(|d| d.name.clone())
-            .unwrap_or_default();
         self.cards_status = None;
-        self.checker_card_feedback = None;
         self.cards_busy = true;
         cx.notify();
         let write = TokioBridge::write(cx, move || async move {
-            use neondojo::learning::{AddCardsResult, DecisionAddStatus};
-            match req {
-                Request::Cards(cards) => facade.add_cards(deck_id, cards).await,
-                Request::Cube(reference) => {
-                    let result = facade
-                        .add_decisions_to_deck(deck_id, vec![reference])
-                        .await?;
-                    if let Some(item) = result.items.into_iter().next()
-                        && matches!(
-                            item.status,
-                            DecisionAddStatus::Unavailable | DecisionAddStatus::NotFound
-                        )
-                    {
-                        return Err(neondojo::domain_error::DomainError::invalid(
-                            item.message
-                                .unwrap_or_else(|| "Cube decision unavailable".into()),
-                        ));
-                    }
-                    Ok(AddCardsResult {
-                        added: result.added,
-                        updated: result.updated,
-                        total: result.total,
-                    })
-                }
-            }
+            facade.add_cards(deck_id, request).await
         });
 
         cx.spawn(async move |this, cx| {
             let res = write.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.cards_busy = false;
-                let message = match res {
+                ws.cards_status = Some(match res {
                     Ok(Ok(r)) => {
-                        if let Some(deck) = ws.decks.iter_mut().find(|d| d.id == deck_id) {
-                            deck.card_count = r.total;
-                        }
-                        if ws.selected_deck_id == Some(deck_id)
-                            && ws.active_tab == AnalysisDetailTab::Cards
-                        {
-                            ws.refresh_card_suggestions(cx);
-                        }
-                        ws.load_marks(cx);
-                        if checker_id.is_some() {
-                            UiText::formatted(
-                                "candidate",
-                                if r.added > 0 {
-                                    "addedToDeck"
-                                } else {
-                                    "alreadyInDeck"
-                                },
-                                [("name", deck_name.as_str().into())],
-                            )
-                        } else {
-                            UiText::formatted(
-                                "card-suggestion",
-                                "cardsAdded",
-                                [
-                                    ("added", r.added.into()),
-                                    ("updated", r.updated.into()),
-                                    ("total", r.total.into()),
-                                ],
-                            )
-                        }
+                        ws.cards_changed(deck_id, r.total, cx);
+                        UiText::formatted(
+                            "card-suggestion",
+                            "cardsAdded",
+                            [
+                                ("added", r.added.into()),
+                                ("updated", r.updated.into()),
+                                ("total", r.total.into()),
+                            ],
+                        )
                     }
                     Ok(Err(err)) => err.into(),
-                    Err(err) => UiText::from(format_task_interruption(current_locale(cx), &err)),
-                };
-                if let Some(position_id) = checker_id {
-                    ws.checker_card_feedback = Some((position_id, message));
-                } else {
-                    ws.cards_status = Some(message);
-                }
+                    Err(err) => format_task_interruption(current_locale(cx), &err).into(),
+                });
                 cx.notify();
             });
         })
@@ -2959,13 +2884,12 @@ impl AnalysisWorkspace {
                 ws.cards_busy = false;
                 match res {
                     Ok(Ok(r)) => {
-                        ws.load_marks(cx);
+                        ws.cards_changed(deck_id, r.total, cx);
                         ws.cards_status = Some(UiText::formatted(
                             "card-suggestion",
                             "suggestionsSaved",
                             [("added", r.added.into()), ("updated", r.updated.into())],
                         ));
-                        ws.refresh_card_suggestions(cx);
                     }
                     Ok(Err(err)) => {
                         ws.cards_status = Some(err.into());
@@ -3420,11 +3344,6 @@ impl AnalysisWorkspace {
             AnalysisDetailTab::Notes => {
                 self.load_current_note(window, cx);
             }
-            AnalysisDetailTab::Cards => {
-                if self.card_suggestions.is_none() && self.selected_deck_id.is_some() {
-                    self.refresh_card_suggestions(cx);
-                }
-            }
         }
         cx.notify();
     }
@@ -3605,10 +3524,6 @@ impl AnalysisWorkspace {
 
     fn on_tab_notes(&mut self, _: &AnalysisTabNotes, window: &mut Window, cx: &mut Context<Self>) {
         self.select_detail_tab(AnalysisDetailTab::Notes, window, cx);
-    }
-
-    fn on_tab_cards(&mut self, _: &AnalysisTabCards, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_detail_tab(AnalysisDetailTab::Cards, window, cx);
     }
 
     pub(crate) fn on_copy_position_id(

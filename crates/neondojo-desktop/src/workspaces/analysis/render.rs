@@ -440,7 +440,6 @@ impl AnalysisWorkspace {
                 self.statistics_inspector(players, width, p, window, cx)
             }
             AnalysisDetailTab::Notes => self.notes_inspector(p, window, cx),
-            AnalysisDetailTab::Cards => self.cards_inspector(p, window, cx),
         };
         div()
             .id("analysis-inspector-pane")
@@ -608,12 +607,13 @@ impl AnalysisWorkspace {
         .into_any_element()
     }
 
-    fn cards_inspector(
-        &self,
-        p: NeonPalette,
+    /// The body of **Collect cards…**.
+    pub(super) fn cards_inspector(
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        let p = NeonTheme::current_palette(cx);
         let picker = crate::ui::deck_picker::deck_picker(
             "analysis-cards-deck-picker",
             &self.decks,
@@ -626,24 +626,14 @@ impl AnalysisWorkspace {
             window,
             cx,
         );
-        render_cards_inspector(
+        let content = render_cards_inspector(
             CardsViewProps {
-                deck_picker: picker.into_any_element(),
+                deck_picker: (!self.decks.is_empty()).then(|| picker.into_any_element()),
                 selected_deck_id: self.selected_deck_id,
                 new_deck_input: &self.new_deck_input,
-                can_add_cube: self
-                    .active_cube_decision()
-                    .and_then(ReviewDecision::cube_card_reference)
-                    .is_some(),
-                position: self
-                    .active_position()
-                    .filter(|pos| Some(pos.id) == self.selected_checker_decision()),
                 source_available: self.source_available(),
                 busy: self.cards_busy,
-                status_message: self
-                    .cards_status
-                    .as_ref()
-                    .or_else(|| self.checker_card_feedback()),
+                status_message: self.cards_status.as_ref(),
                 suggestions: self.card_suggestions.as_ref(),
                 suggestions_loading: self.card_suggestions_loading,
                 selected_suggestions: &self.selected_suggestions,
@@ -653,11 +643,18 @@ impl AnalysisWorkspace {
                 palette: p,
             },
             cx,
-        )
-        .into_any_element()
+        );
+        // Everything the window leaves after the dialog's title, padding and margins.
+        let height = (window.viewport_size().height - px(180.)).max(px(320.));
+        div()
+            .id("collect-cards-body")
+            .max_h(height)
+            .overflow_y_scroll()
+            .child(content)
+            .into_any_element()
     }
 
-    fn source_available(&self) -> bool {
+    pub(super) fn source_available(&self) -> bool {
         self.match_summary
             .as_ref()
             .is_none_or(|m| m.source_available)
@@ -694,7 +691,7 @@ impl AnalysisWorkspace {
             .on_action(cx.listener(Self::on_tab_review))
             .on_action(cx.listener(Self::on_tab_statistics))
             .on_action(cx.listener(Self::on_tab_notes))
-            .on_action(cx.listener(Self::on_tab_cards))
+            .on_action(cx.listener(Self::on_add_to_deck))
             .on_action(cx.listener(Self::on_copy_position_id))
             .on_action(cx.listener(Self::on_toggle_dice_equity))
             .on_action(cx.listener(Self::on_analyze_game))

@@ -37,7 +37,7 @@ use gpui_kit::{
 use neondojo::{
     annotations::{AnnotationKind, AnnotationTagStyle},
     imported_analysis::ImportedAnalysisRecord,
-    learning::{CardSuggestion, CardSuggestions, Deck, SuggestionReference},
+    learning::{CardSuggestion, CardSuggestions, SuggestionReference},
     model::{ImportWarning, Position},
     move_catalog::StoredMove,
     review_decisions::ReviewDecision,
@@ -1234,108 +1234,11 @@ fn save_move_note_from_dialog(
     .detach();
 }
 
-// ── Cards Inspector Tab ──────────────────────────────────────────────────────
-
-impl super::AnalysisWorkspace {
-    pub(super) fn candidate_card_action(
-        &self,
-        cx: &gpui_kit::Context<Self>,
-    ) -> Option<gpui_kit::AnyElement> {
-        let position_id = self.selected_checker_decision()?;
-        let entity = cx.entity();
-        let open_cards = entity.clone();
-        Some(checker_card_button(
-            &self.decks,
-            self.selected_deck_id,
-            self.cards_busy,
-            std::rc::Rc::new(move |deck_id, _, cx| {
-                entity.update(cx, |ws, cx| {
-                    if ws.selected_checker_decision() == Some(position_id) && !ws.cards_busy {
-                        ws.select_card_deck(deck_id);
-                        ws.add_cards_to_selected_deck(true, cx);
-                    }
-                })
-            }),
-            std::rc::Rc::new(move |_, window, cx| {
-                open_cards.update(cx, |ws, cx| {
-                    ws.select_detail_tab(super::state::AnalysisDetailTab::Cards, window, cx);
-                })
-            }),
-            cx,
-        ))
-    }
-}
-
-/// Add the reviewed decision to the named deck, or pick a different destination in place.
-fn checker_card_button(
-    decks: &[Deck],
-    selected: Option<Uuid>,
-    busy: bool,
-    on_add: ActionCb<Uuid>,
-    on_create: ClickCb,
-    cx: &App,
-) -> gpui_kit::AnyElement {
-    use gpui_kit::component::{
-        Disableable, Sizable,
-        button::{Button, DropdownButton},
-        menu::PopupMenuItem,
-    };
-
-    let locale = current_locale(cx);
-    let Some(deck) = decks
-        .iter()
-        .find(|d| Some(d.id) == selected)
-        .or_else(|| decks.first())
-    else {
-        return ActionButton::new("candidate-create-deck")
-            .label(I18n::t(locale, "learning", "create"))
-            .icon(ActionIconName::Cards)
-            .tab_stop()
-            .on_click(move |event, window, cx| on_create(event, window, cx))
-            .into_any_element();
-    };
-    let deck_id = deck.id;
-    let add = on_add.clone();
-    let label = I18n::format(
-        locale,
-        "candidate",
-        "addToNamedDeck",
-        &[("name", deck.name.as_str().into())],
-    );
-    let button = Button::new("candidate-add-card")
-        .label(label)
-        .on_click(move |_, window, cx| add(deck_id, window, cx));
-    if decks.len() == 1 {
-        return button.small().disabled(busy).into_any_element();
-    }
-    let choices: Vec<_> = decks.iter().map(|d| (d.id, d.name.clone())).collect();
-    DropdownButton::new("candidate-card-decks")
-        .small()
-        .button(button)
-        .disabled(busy)
-        .menu_accessibility_label(I18n::t(locale, "learning", "chooseDeck"))
-        .dropdown_menu(move |menu, _, _| {
-            choices.iter().fold(
-                menu.scrollable(true)
-                    .label(I18n::t(locale, "deck-library", "addCards")),
-                |menu, (id, name)| {
-                    let id = *id;
-                    let add = on_add.clone();
-                    menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .checked(id == deck_id)
-                            .on_click(move |_, window, cx| add(id, window, cx)),
-                    )
-                },
-            )
-        })
-        .into_any_element()
-}
+// ── Collect cards ──────────────────────────────────────────────────────
 
 #[derive(Clone)]
 pub struct CardsCallbacks {
     pub on_create_deck: ClickCb,
-    pub on_add_current_position: ClickCb,
     pub on_add_match_errors: ClickCb,
     pub on_refresh_suggestions: ClickCb,
     pub on_toggle_suggestion: ActionCb<SuggestionReference>,
@@ -1345,11 +1248,10 @@ pub struct CardsCallbacks {
 }
 
 pub struct CardsViewProps<'a> {
-    pub can_add_cube: bool,
-    pub deck_picker: gpui_kit::AnyElement,
+    /// Missing while there is no deck to pick.
+    pub deck_picker: Option<gpui_kit::AnyElement>,
     pub selected_deck_id: Option<Uuid>,
     pub new_deck_input: &'a Entity<InputState>,
-    pub position: Option<&'a Position>,
     pub source_available: bool,
     pub busy: bool,
     pub status_message: Option<&'a UiText>,
@@ -1362,13 +1264,50 @@ pub struct CardsViewProps<'a> {
     pub palette: NeonPalette,
 }
 
-/// Renders the Cards inspector tab (`AddCardsPanel` + `CardSuggestionsPanel` with mini `BoardView`s).
+/// The name of a new deck and the button that creates it.
+pub(super) fn new_deck_row(
+    input: &Entity<InputState>,
+    busy: bool,
+    on_create: ClickCb,
+    locale: Locale,
+    p: NeonPalette,
+) -> impl IntoElement + use<> {
+    div()
+        .h_flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(div().flex_1().child(Input::new(input)))
+        .child(
+            ActionButton::new("cards-create-deck-btn")
+                .label(I18n::t(locale, "learning", "create"))
+                .icon(ActionIconName::Add)
+                .disabled(busy)
+                .palette(p)
+                .on_click(move |ev, w, cx| on_create(ev, w, cx)),
+        )
+}
+
+pub(super) fn cards_status_line(
+    message: &UiText,
+    p: NeonPalette,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let message = message.resolve(cx);
+    div()
+        .id("cards-status")
+        .test_support()
+        .role(gpui_kit::accesskit::Role::Status)
+        .aria_label(message.clone())
+        .text_meta()
+        .text_color(p.accent)
+        .child(message)
+}
+
+/// The decks, all errors of the match, and the suggestions with their boards.
 pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
 
-    let on_create = props.callbacks.on_create_deck.clone();
-    let on_add_pos = props.callbacks.on_add_current_position.clone();
     let on_add_err = props.callbacks.on_add_match_errors.clone();
     let on_refresh_sug = props.callbacks.on_refresh_suggestions.clone();
     let on_save_sug = props.callbacks.on_save_selected_suggestions.clone();
@@ -1388,48 +1327,19 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 .text_color(p.text)
                 .child(I18n::t(locale, "deck-library", "addCards")),
         )
-        .when_some(props.position, |el, pos| {
-            el.child(
-                div()
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(position_caption(pos, cx)),
-            )
-        })
-        .child(props.deck_picker)
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(div().flex_1().child(Input::new(props.new_deck_input)))
-                .child(
-                    ActionButton::new("cards-create-deck-btn")
-                        .label(I18n::t(locale, "learning", "create"))
-                        .icon(ActionIconName::Add)
-                        .disabled(props.busy)
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_create(ev, w, cx)),
-                ),
-        )
+        .children(props.deck_picker)
+        .child(new_deck_row(
+            props.new_deck_input,
+            props.busy,
+            props.callbacks.on_create_deck.clone(),
+            locale,
+            p,
+        ))
         .child(
             div()
                 .h_flex()
                 .flex_wrap()
                 .gap(px(6.0))
-                .child(
-                    ActionButton::new("cards-add-current-position")
-                        .label(I18n::t(locale, "learning", "addPosition"))
-                        .icon(ActionIconName::Cards)
-                        .primary()
-                        .disabled(
-                            props.busy
-                                || (props.position.is_none() && !props.can_add_cube)
-                                || props.selected_deck_id.is_none(),
-                        )
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_add_pos(ev, w, cx)),
-                )
                 .when(props.source_available, |el| {
                     el.child(
                         ActionButton::new("cards-add-match-errors")
@@ -1441,14 +1351,11 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                     )
                 }),
         )
-        .when_some(props.status_message, |el, msg| {
-            el.child(
-                div()
-                    .text_meta()
-                    .text_color(p.accent)
-                    .child(msg.resolve(cx)),
-            )
-        });
+        .children(
+            props
+                .status_message
+                .map(|message| cards_status_line(message, p, cx)),
+        );
 
     // CardSuggestionsPanel with mini BoardView previews
     let mut suggestions_box = div()

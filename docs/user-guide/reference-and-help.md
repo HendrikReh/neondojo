@@ -78,7 +78,8 @@ first. A focused button can take Enter and a focused table can take the arrows.
 | Playing | **D**, **H**, **S** | Offer a double, ask for a hint when available, skip playback |
 | Playing history | **←** / **→**, **Escape** | View the initial or final board, return to the live game |
 | Analysis | **←** / **→**, **E** / **⇧E** | Step through moves, open the next or previous mistake in the list |
-| Analysis | **1** to **5** | Checker, Cube, Statistics, Notes, Study cards |
+| Analysis | **1** to **3** | Review, Statistics, Notes |
+| Analysis | **D** | Add the decision to the deck named on the button |
 | Analysis | **V** or **Space**, **[** / **]** | Cycle board views, jump to Initial or Final |
 | Analysis | **B**, **⌘S** | Toggle a bookmark, save a note draft |
 | Candidate table | **↑** / **↓**, **Enter** or **Space** | Select a candidate and preview it. **⌥↑** and **⌥↓** also select alternatives. |

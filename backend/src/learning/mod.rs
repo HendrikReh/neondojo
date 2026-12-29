@@ -206,6 +206,9 @@ pub struct AddCardsResult {
     pub added: i64,
     pub updated: i64,
     pub total: i64,
+    /// The cards behind `added`. They were not in this deck before.
+    #[serde(default)]
+    pub added_cards: Vec<Uuid>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

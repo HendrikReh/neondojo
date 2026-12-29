@@ -17,7 +17,7 @@ Then choose the kind of comparison you need.
 
 ## Analysis workspace
 
-The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to return there; **Quick start** resumes your last match, game, and move). The workspace header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras**, followed by **Help** and **Settings**. Arrow keys and **Home**/**End** navigate both header tabs and Analysis detail tabs (**Review**, **Statistics**, **Notes**, **Study cards**); inside Analysis outside text inputs and modals, **1**–**4** jump directly to those four tabs.
+The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to return there; **Quick start** resumes your last match, game, and move). The workspace header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras**, followed by **Help** and **Settings**. Arrow keys and **Home**/**End** navigate both header tabs and Analysis detail tabs (**Review**, **Statistics**, **Notes**); inside Analysis outside text inputs and modals, **1**–**3** jump directly to those three tabs.
 
 - **Match restoration & error recovery:** NeonDojo remembers the last match, game, and move locally. If a match was deleted, Analysis forgets it and returns to the welcome screen with a notice. If a match fails to load temporarily, Analysis keeps it selected and offers **Try again** and a close button. Switching tabs preserves filters, note drafts, and pending job tracking.
 - **Match header:** Displays clickable player links (opening **Player database**), match ID, length, result, date, event (plus round, location, and **Import notes** count when present), and PR per player (one decimal, shown when **Displayed analysis** is a complete whole-match analysis of an eligible match).
@@ -26,7 +26,7 @@ The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to re
   - **Single position:** Open **Engine data → Recalculate position** (or **Recalculate dice equity** in **Dice equity**). A decision without an evaluation offers **Analyze position** in its place.
   - **Game or match:** Open **Analysis options** (gear beside **Analyze**), pick engine, depth, and scope (numbered game or **Entire match**), and click **Start** (or click **Analyze** to run the saved scope directly; when the current match is already completely analyzed, **Analyze** renders as a secondary action).
   - **Displayed analysis:** Choose a completed run in the header selector to switch Review, Statistics, move colors, and new flashcards to that saved result. Engine labels omit internal build/SHA-256 fingerprints while keeping the full raw string in tooltips.
-- **Keyboard shortcuts:** Outside text inputs and modals, **←** / **→** always step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step through the moves of the selected decision, **⌥B** switches between the played and the best move, **1**–**4** switch Analysis tabs, **B** toggles the **Save position** bookmark, and **⌘S** saves the active note draft (including while typing in **Notes**).
+- **Keyboard shortcuts:** Outside text inputs and modals, **←** / **→** always step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step through the moves of the selected decision, **⌥B** switches between the played and the best move, **1**–**3** switch Analysis tabs, **D** adds the decision to the deck named on the button, **B** toggles the **Save position** bookmark, and **⌘S** saves the active note draft (including while typing in **Notes**).
 
 ### Finding the mistakes
 
@@ -65,7 +65,7 @@ When the list is empty, it says why:
 **Partial** after the number means that some games or decisions have no evaluation, so
 there can be more mistakes.
 
-**Statistics**, **Notes** and **Study cards** keep the selected decision.
+**Statistics** and **Notes** keep the selected decision.
 
 ### Reading the answer
 
@@ -190,7 +190,9 @@ offer loss. Select the responder's decision to inspect their loss.
   - Values default to compact **3 dec** precision; use the **3 dec** / **6 dec** toggle to switch to full 6-decimal precision (hovering a cell shows the 6-decimal value in a tooltip).
   - Choose a **Reference** engine. **|Δ|** sorts another column by absolute equity difference from that reference. Deltas require compatible known units. Rank arrows show higher or lower rankings. **Rank changes** keeps shared moves with differing ranks. Agreement on the best board requires comparable readings from at least two engines. A rollout suggestion never starts a calculation. The latest completed local checker rollout displays its own two play labels, engine, unit and gap. A 95% interval spanning zero is marked **Too close to call**. When no interval was recorded, uncertainty stays unavailable.
   - Clicking a cell (or pressing **Enter**/**Space**) previews that engine's route on the board with **Arrows**, labeling engine, rank, and route.
-- **Quick flashcard save & Study cards tab:** **Add to “[deck]”** in **All … moves** saves the original checker decision (even while previewing an alternative) and preserves existing review history if already in the collection. In **Analysis → Study cards**, choose a deck and use **Add current position** to save a checker play or an evaluated cube decision. Suggestions refresh when you switch the displayed analysis. Suggested positions include **Open on board** to jump directly to the decision and a **Hide already in deck** toggle to filter out cards already in the chosen deck.
+- **Saving the decision as a card:** **Add to “[deck]”** (**D**) is the filled button at the bottom of **Review**, for checker plays and evaluated cube decisions alike. It saves the original decision, even while previewing an alternative, and preserves existing review history if the card is already in the collection. The arrow beside it saves in another deck or creates one. Afterwards the button becomes **Next mistake** (**E**).
+- **Undo:** Beside **Added to “[deck]”**, **Undo** removes the card from this deck, like **Remove from this deck** in **Study**. Other decks, the review history and later changes to the deck stay as they are. **Undo** is only offered if this click added the card to the deck. It disappears when you open another match or return from another workspace.
+- **Collect cards…:** Opens under **More** at the right end of the tabs. Choose or create a deck, add all errors of the match, or save suggested positions. Suggestions refresh when you switch the displayed analysis. They include **Open on board** to jump directly to the decision and a **Hide already in deck** toggle to filter out cards already in the chosen deck.
 
 ### Position rollouts
 
@@ -235,7 +237,7 @@ The toolbar above the board pairs **Save position** with **Search this position*
 
 ### Desktop layout
 
-- Drag the divider beside the board with the left mouse button. Release to keep the width or press **Escape** during the drag to restore the previous width. With the divider focused, use **Left**/**Right** to resize, **Shift** for larger steps and **Home**/**End** for limits. Press **Enter**, double-click or choose **View → Reset Pane Widths** to reset. Each Analysis tab (**Review**, **Statistics**, **Notes**, **Study cards**) stores its own width locally up to 1,680 logical pixels wide.
+- Drag the divider beside the board with the left mouse button. Release to keep the width or press **Escape** during the drag to restore the previous width. With the divider focused, use **Left**/**Right** to resize, **Shift** for larger steps and **Home**/**End** for limits. Press **Enter**, double-click or choose **View → Reset Pane Widths** to reset. Each Analysis tab (**Review**, **Statistics**, **Notes**) stores its own width locally up to 1,680 logical pixels wide.
 - Designed for mouse and keyboard use across all [supported desktop resolutions](https://github.com/HendrikReh/neondojo/blob/main/README.md#supported-desktop-resolutions). Typography follows the shared native scale (`NeonTypographyExt`, [Typography](../typography.md)) and underlined text navigation ([UI navigation](../ui-navigation.md)).
 
 ---

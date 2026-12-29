@@ -90,7 +90,6 @@ fn small_boards_show_the_whole_board(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
             ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
-            ws.active_tab = AnalysisDetailTab::Cards;
             let board = neondojo_board::BoardPosition {
                 board: initial_board(),
                 player: 0,
@@ -116,7 +115,7 @@ fn small_boards_show_the_whole_board(cx: &mut TestAppContext) {
                 has_analysis: true,
                 history_available: true,
             });
-            cx.notify();
+            ws.collect_cards(window, cx);
         });
         window.render_frame(cx);
         let board = window.find("suggestion-mini-board-0").bounds();
@@ -522,7 +521,6 @@ fn board_widths_clamp_independently_undo_on_escape_and_persist() {
         1680
     );
     assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620, 2560.0), 620);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510, 2560.0), 510);
 
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Review), Some(320));
     assert_eq!(
@@ -530,7 +528,6 @@ fn board_widths_clamp_independently_undo_on_escape_and_persist() {
         Some(1680)
     );
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Notes), Some(620));
-    assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cards), Some(510));
 
     // Keyboard edit + Escape reverts pre-edit width cleanly.
     ctrl.begin_edit(AnalysisDetailTab::Notes);
@@ -543,7 +540,6 @@ fn board_widths_clamp_independently_undo_on_escape_and_persist() {
     assert_eq!(ctrl.set_max(AnalysisDetailTab::Statistics, 2560.0), 1680);
     ctrl.reset_tab(AnalysisDetailTab::Statistics);
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Statistics), None);
-    assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cards), Some(510));
 
     // Atomic persistence roundtrip via LocalUiState.
     let dir = tempdir().expect("tempdir");
@@ -558,7 +554,6 @@ fn board_widths_clamp_independently_undo_on_escape_and_persist() {
 
     assert_eq!(reloaded.analysis_board_widths.statistics, None);
     assert_eq!(reloaded.analysis_board_widths.notes, Some(620));
-    assert_eq!(reloaded.analysis_board_widths.default_width, Some(510));
 }
 
 // ── 3. Cube-Only Games (`position_count == 0`) ───────────────────────────────
@@ -1361,7 +1356,6 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
         workspace.update(cx, |ws, cx| {
             ws.welcome_mode = false;
             ws.match_id = Some(Uuid::new_v4());
-            ws.active_tab = AnalysisDetailTab::Cards;
             ws.decks = ["Openings", "Blitz", "Holding", "Race"].map(deck).into();
             ws.selected_deck_id = Some(ws.decks[2].id);
             ws.card_suggestions = Some(super::CardSuggestions {
@@ -1374,7 +1368,7 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
                 game_no: 1,
                 decision_no: 1,
             });
-            cx.notify();
+            ws.collect_cards(window, cx);
         });
         let picker = "analysis-cards-deck-picker";
         window.render_frame(cx);
@@ -2709,6 +2703,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 today_due_count: 0,
                 created_at: Utc::now(),
             }];
+            ws.decks_read = true;
             ws.selected_deck_id = Some(deck_id);
             // Automatic selection still saves the exact source rendered with this decision.
             ws.catalog_selected_id = None;
@@ -2719,13 +2714,13 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         let alternative = entity.read(cx).preview.clone();
         assert_eq!(alternative.candidate.as_ref().unwrap().route, "13/10 6/5");
         assert_eq!(
-            window.find("candidate-add-card").label(),
+            window.find("review-action").label(),
             Some("Add to “Opening errors”")
         );
-        window.click("candidate-add-card", cx);
+        window.click("review-action", cx);
         let ws = entity.read(cx);
         assert_eq!(ws.preview, alternative);
-        let request = ws.checker_card_request().unwrap();
+        let request = ws.play_card_request(ws.selected_checker_decision().unwrap());
         assert_eq!(
             (request.position_id, request.match_id, request.game_no),
             (Some(pos1_id), Some(match_id), Some(1))
@@ -2740,7 +2735,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("popup", cx);
+        window.click("review-action-decks", cx);
         window.render_frame(cx);
         let mut menu = window.within("popup-menu");
         assert_eq!(menu.find(2_usize).label(), Some("Rematch"));
@@ -2749,7 +2744,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert_eq!(entity.read(cx).selected_deck_id, Some(second_deck));
         assert_eq!(entity.read(cx).preview, alternative);
         assert_eq!(
-            window.find("candidate-add-card").label(),
+            window.find("review-action").label(),
             Some("Add to “Rematch”")
         );
         entity.update(cx, |ws, cx| {
@@ -2758,11 +2753,11 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 decision_no: 1,
                 return_position_id: Some(pos1_id),
             });
-            assert!(ws.checker_card_request().is_none());
+            assert!(ws.card_source(neondojo_i18n::Locale::En).is_none());
             cx.notify();
         });
         window.render_frame(cx);
-        assert!(window.try_find("candidate-add-card").is_none());
+        assert!(window.try_find("review-action").is_none());
         entity.update(cx, |ws, cx| ws.select_checker_position(pos1_id, window, cx));
 
         // Switch to Dice Equity 6x6 tab and click cell (6, 1) -> projects hypothetical dice preview!
@@ -2854,7 +2849,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             neondojo_board::MovePreview::Ok { forced: true, .. }
         ));
 
-        // Switch to Statistics, Notes (with 409 conflict banner!), and Cards tabs.
+        // Switch to the Statistics and Notes (with 409 conflict banner!) tabs.
         window.click("analysis-tab-statistics", cx);
         window.render_frame(cx);
         assert!(window.find("analysis-stats-empty").visible());
@@ -3025,32 +3020,29 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert_eq!(field.read(cx).value().as_ref(), &long_line);
         assert!(field.read(cx).display_map().wrap_row_count() > 1);
 
-        window.click("analysis-tab-cards", cx);
+        // **Collect cards…** opens from any tab.
+        window.click("analysis-more", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").click(0_usize, cx);
         window.render_frame(cx);
         assert!(window.find("analysis-cards-inspector").visible());
-        for (locale, create, add, refresh) in [
-            (
-                neondojo_i18n::Locale::De,
-                "Deck erstellen",
-                "Aktuelle Position hinzufügen",
-                "Aktualisieren",
-            ),
-            (
-                neondojo_i18n::Locale::En,
-                "Create deck",
-                "Add current position",
-                "Refresh",
-            ),
+        for (locale, create, refresh) in [
+            (neondojo_i18n::Locale::De, "Deck erstellen", "Aktualisieren"),
+            (neondojo_i18n::Locale::En, "Create deck", "Refresh"),
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
             assert_eq!(window.find("cards-create-deck-btn").label(), Some(create));
-            assert_eq!(window.find("cards-add-current-position").label(), Some(add));
             assert_eq!(
                 window.find("cards-refresh-suggestions").label(),
                 Some(refresh)
             );
         }
+
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("analysis-cards-inspector").is_none());
+        assert!(!entity.read(cx).collecting_cards);
 
         // Switch to Game 2 (cube-only position_count == 0) — renders without errors!
         entity.update(cx, |ws, cx| {
@@ -3652,8 +3644,6 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 .set_width(AnalysisDetailTab::Review, 780, 2560.0);
             ws.board_widths
                 .set_width(AnalysisDetailTab::Notes, 540, 2560.0);
-            ws.board_widths
-                .set_width(AnalysisDetailTab::Cards, 440, 2560.0);
             if cx.has_global::<LocalUiState>() {
                 let w = ws.board_widths.widths;
                 gpui_kit::BorrowAppContext::update_global::<LocalUiState, _>(cx, |s, _| {
@@ -3667,7 +3657,6 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         let persisted = cx.global::<LocalUiState>().analysis_board_widths;
         assert_eq!(persisted.overview, Some(780));
         assert_eq!(persisted.notes, Some(540));
-        assert_eq!(persisted.default_width, Some(440));
     })
     .expect("run headless interaction test");
 
@@ -6254,16 +6243,13 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_number_keys_switch_t
             "take/drop response must display pending offered cube"
         );
 
-        // Tab shortcuts 1..4 switch Analysis detail tabs cleanly.
+        // Tab shortcuts 1..3 switch Analysis detail tabs cleanly.
         window.press("2", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Statistics);
         window.press("3", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Notes);
-        window.press("4", cx);
-        window.render_frame(cx);
-        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Cards);
         window.press("1", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Review);
@@ -8363,7 +8349,7 @@ fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
                 "answer-headline",
                 "answer-cost",
                 "analysis-preview-controls",
-                "candidate-add-card",
+                "review-action",
                 "analysis-test",
             ] {
                 assert!(window.try_find(id).is_none(), "{way}: {id}");
@@ -8413,4 +8399,496 @@ fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
             assert!(!ws.session.testing);
         });
     });
+}
+
+// ── Add to deck, then the next mistake ───────────────────────────────────────
+
+/// Creates the decks and opens the first mistake of this kind.
+fn open_mistake_to_save(
+    open: &ImportedMatch,
+    cx: &mut TestAppContext,
+    kind: &str,
+    decks: &[&str],
+) -> Vec<Uuid> {
+    let facade = open.rt.facade();
+    let decks: Vec<_> = decks
+        .iter()
+        .map(|name| {
+            open.handle
+                .block_on(facade.create_deck((*name).into()))
+                .unwrap()
+                .id
+        })
+        .collect();
+    open.update(cx, |ws, window, cx| {
+        let rows = ws.listed_mistakes();
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.review.decision.kind == kind
+                    && (kind == "checker" || row.review.cube_card_reference().is_some())
+            })
+            .unwrap();
+        ws.open_mistake(row, window, cx);
+        ws.load_decks(cx);
+        ws.focus_handle.focus(window, cx);
+    });
+    open.settle(cx, |ws| {
+        ws.decks_read
+            && ws.decks.len() == decks.len()
+            && ws.card_source(neondojo_i18n::Locale::En).is_some()
+    });
+    decks
+}
+
+fn cards_in(open: &ImportedMatch, deck_id: Uuid) -> Vec<Uuid> {
+    let query = neondojo::learning::CardQuery {
+        deck_id: Some(deck_id),
+        ..Default::default()
+    };
+    let page = open
+        .handle
+        .block_on(open.rt.facade().card_window(query, None))
+        .unwrap();
+    page.items.iter().map(|item| item.card.id).collect()
+}
+
+fn deck(open: &ImportedMatch, deck_id: Uuid) -> super::Deck {
+    let decks = open.handle.block_on(open.rt.facade().list_decks()).unwrap();
+    decks.into_iter().find(|deck| deck.id == deck_id).unwrap()
+}
+
+/// What the button says, and the line beside it.
+fn button_and_line(
+    open: &ImportedMatch,
+    cx: &mut TestAppContext,
+) -> (Option<String>, Option<String>, bool) {
+    cx.update_window(open.window, |_, window, cx| {
+        window.render_frame(cx);
+        let text = |id: &'static str| {
+            window
+                .try_find(id)
+                .and_then(|node| node.label().map(str::to_owned))
+        };
+        (
+            text("review-action"),
+            text("review-card-feedback"),
+            window.try_find("review-card-undo").is_some(),
+        )
+    })
+    .unwrap()
+}
+
+fn press(open: &ImportedMatch, cx: &mut TestAppContext, key: &str) {
+    act(open.window, cx, |window, cx| window.press(key, cx));
+    open.settle(cx, |ws| !ws.cards_busy);
+}
+
+#[gpui_kit::test]
+async fn one_button_saves_the_play_and_leads_to_the_next_mistake(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let [first] = open_mistake_to_save(&open, cx, "checker", &["First"])[..] else {
+        unreachable!()
+    };
+    let shown = open
+        .workspace
+        .read_with(cx, |ws, _| ws.active_target.clone());
+    assert_eq!(
+        button_and_line(&open, cx),
+        (Some("Add to “First”".into()), None, false)
+    );
+    press(&open, cx, "d");
+    let saved = (
+        Some("Next mistake".into()),
+        Some("Added to “First”.".into()),
+        true,
+    );
+    assert_eq!(button_and_line(&open, cx), saved);
+    assert_eq!(cards_in(&open, first).len(), 1);
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.active_target, shown, "saving stays with the decision");
+        assert_eq!(ws.decks[0].card_count, 1);
+    });
+    // D saves nothing more. The button leads on now.
+    press(&open, cx, "d");
+    assert_eq!(cards_in(&open, first).len(), 1);
+    assert_eq!(button_and_line(&open, cx), saved);
+
+    act(open.window, cx, |window, cx| {
+        window.click("review-card-undo", cx)
+    });
+    open.settle(cx, |ws| !ws.cards_busy && ws.decks[0].card_count == 0);
+    assert_eq!(
+        button_and_line(&open, cx),
+        (Some("Add to “First”".into()), None, false)
+    );
+    assert!(cards_in(&open, first).is_empty());
+
+    // By keyboard alone: the button keeps the focus, saves and then goes on.
+    act(open.window, cx, |window, cx| {
+        for _ in 0..200 {
+            if window.find("review-action").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("review-action").focused(), Some(true));
+        window.press("enter", cx);
+    });
+    open.settle(cx, |ws| !ws.cards_busy && !ws.card_saves.is_empty());
+    assert_eq!(cards_in(&open, first).len(), 1);
+    // The same evaluation is read again now and then. The button and its focus stay.
+    let loading = |cx: &mut TestAppContext, loading| {
+        open.update(cx, |ws, _, cx| {
+            ws.position_result_loading = loading;
+            cx.notify();
+        });
+        act(open.window, cx, |window, _| {
+            assert_eq!(window.find("review-action").focused(), Some(true));
+        });
+    };
+    loading(cx, true);
+    loading(cx, false);
+    act(open.window, cx, |window, cx| window.press("enter", cx));
+    open.settle(cx, |ws| ws.active_target != shown);
+    open.close(cx);
+}
+
+/// Undo belongs to the click that added the card.
+#[gpui_kit::test]
+async fn undo_is_missing_when_the_deck_already_had_the_card(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let [first] = open_mistake_to_save(&open, cx, "checker", &["First"])[..] else {
+        unreachable!()
+    };
+    let request = open.workspace.read_with(cx, |ws, _| {
+        ws.play_card_request(ws.selected_checker_decision().unwrap())
+    });
+    open.handle
+        .block_on(open.rt.facade().add_cards(first, request))
+        .unwrap();
+    press(&open, cx, "d");
+    assert_eq!(
+        button_and_line(&open, cx),
+        (
+            Some("Next mistake".into()),
+            Some("Already in “First”.".into()),
+            false
+        )
+    );
+    assert_eq!(cards_in(&open, first).len(), 1);
+    open.close(cx);
+}
+
+/// Another deck keeps its card, and whatever else happened to the deck stays.
+#[gpui_kit::test]
+async fn undo_only_takes_the_new_card_out_of_its_deck(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let [first, second] = open_mistake_to_save(&open, cx, "checker", &["First", "Second"])[..]
+    else {
+        unreachable!()
+    };
+    let facade = open.rt.facade();
+    let request = |cx: &mut TestAppContext, play: Uuid| {
+        open.workspace
+            .read_with(cx, |ws, _| ws.play_card_request(play))
+    };
+    let play = open
+        .workspace
+        .read_with(cx, |ws, _| ws.selected_checker_decision().unwrap());
+    let shared = request(cx, play);
+    open.handle
+        .block_on(facade.add_cards(second, shared))
+        .unwrap();
+    let card = cards_in(&open, second);
+
+    let undo = |cx: &mut TestAppContext| {
+        act(open.window, cx, |window, cx| {
+            window.click("review-card-undo", cx)
+        });
+        open.settle(cx, |ws| !ws.cards_busy);
+        assert_eq!(
+            button_and_line(&open, cx),
+            (Some("Add to “First”".into()), None, false)
+        );
+    };
+    press(&open, cx, "d");
+    assert_eq!(cards_in(&open, first), card, "both decks share the card");
+    undo(cx);
+    assert!(cards_in(&open, first).is_empty());
+    assert_eq!(cards_in(&open, second), card);
+
+    // Meanwhile the deck gets a second card.
+    press(&open, cx, "d");
+    let other = open.workspace.read_with(cx, |ws, _| {
+        let mut plays = ws.positions.iter().map(|pos| pos.id);
+        plays.find(|id| *id != play).unwrap()
+    });
+    let other = request(cx, other);
+    open.handle
+        .block_on(facade.add_cards(first, other))
+        .unwrap();
+    undo(cx);
+    let left = cards_in(&open, first);
+    assert_eq!(left.len(), 1);
+    assert_ne!(left, card);
+
+    // Meanwhile **Study** takes the card out itself.
+    press(&open, cx, "d");
+    let removal = neondojo::learning::RemoveCards {
+        expected_version: deck(&open, first).version,
+        card_ids: card.clone(),
+    };
+    open.handle
+        .block_on(facade.remove_deck_cards(first, removal))
+        .unwrap();
+    undo(cx);
+    assert_eq!(cards_in(&open, first), left);
+    assert_eq!(cards_in(&open, second), card);
+
+    // Meanwhile the whole deck goes. The next deck takes its place.
+    press(&open, cx, "d");
+    open.handle
+        .block_on(facade.delete_deck(first, deck(&open, first).version))
+        .unwrap();
+    act(open.window, cx, |window, cx| {
+        window.click("review-card-undo", cx)
+    });
+    open.settle(cx, |ws| !ws.cards_busy && ws.decks.len() == 1);
+    assert_eq!(
+        button_and_line(&open, cx),
+        (Some("Add to “Second”".into()), None, false)
+    );
+    open.close(cx);
+}
+
+#[gpui_kit::test]
+async fn cube_decisions_use_the_same_button(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let [first] = open_mistake_to_save(&open, cx, "cube", &["First"])[..] else {
+        unreachable!()
+    };
+    open.workspace
+        .read_with(cx, |ws, _| assert!(ws.active_cube_decision().is_some()));
+    press(&open, cx, "d");
+    assert_eq!(
+        button_and_line(&open, cx),
+        (
+            Some("Next mistake".into()),
+            Some("Added to “First”.".into()),
+            true
+        )
+    );
+    assert_eq!(cards_in(&open, first).len(), 1);
+    act(open.window, cx, |window, cx| {
+        window.click("review-card-undo", cx)
+    });
+    open.settle(cx, |ws| !ws.cards_busy && ws.card_saves.is_empty());
+    assert!(cards_in(&open, first).is_empty());
+
+    // Saved again and forgotten by the screen: the deck already has it.
+    press(&open, cx, "d");
+    open.update(cx, |ws, _, cx| {
+        ws.card_saves.clear();
+        cx.notify();
+    });
+    press(&open, cx, "d");
+    assert_eq!(
+        button_and_line(&open, cx).1.as_deref(),
+        Some("Already in “First”.")
+    );
+    assert!(!button_and_line(&open, cx).2);
+    open.close(cx);
+}
+
+/// A deck that is gone gets nothing, and the button names one that exists.
+#[gpui_kit::test]
+async fn a_failed_save_keeps_the_button_and_says_why(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let [first, second] = open_mistake_to_save(&open, cx, "checker", &["First", "Second"])[..]
+    else {
+        unreachable!()
+    };
+    let version = deck(&open, first).version;
+    open.handle
+        .block_on(open.rt.facade().delete_deck(first, version))
+        .unwrap();
+    press(&open, cx, "d");
+    open.settle(cx, |ws| ws.decks.len() == 1);
+    let (button, line, undo) = button_and_line(&open, cx);
+    assert_eq!(button.as_deref(), Some("Add to “Second”"));
+    assert!(line.is_some() && !undo);
+    press(&open, cx, "d");
+    assert_eq!(cards_in(&open, second).len(), 1);
+    open.close(cx);
+}
+
+/// The second click of a double-click must not skip the next mistake, and a test hides
+/// what the button would give away.
+#[gpui_kit::test]
+async fn a_double_click_saves_once_and_a_test_ignores_the_key(cx: &mut TestAppContext) {
+    use gpui_kit::InputEvent as _;
+    let open = ImportedMatch::open(cx);
+    let [first] = open_mistake_to_save(&open, cx, "checker", &["First"])[..] else {
+        unreachable!()
+    };
+    open.update(cx, |ws, _, cx| {
+        ws.session.testing = true;
+        cx.notify();
+    });
+    press(&open, cx, "d");
+    assert_eq!(button_and_line(&open, cx).0, None);
+    assert!(cards_in(&open, first).is_empty());
+    open.update(cx, |ws, _, cx| {
+        ws.session.testing = false;
+        ws.active_tab = AnalysisDetailTab::Notes;
+        cx.notify();
+    });
+    press(&open, cx, "d");
+    assert!(
+        cards_in(&open, first).is_empty(),
+        "the button is not on screen"
+    );
+
+    open.update(cx, |ws, _, cx| {
+        ws.active_tab = AnalysisDetailTab::Review;
+        cx.notify();
+    });
+    let shown = open
+        .workspace
+        .read_with(cx, |ws, _| ws.active_target.clone());
+    let click = |cx: &mut TestAppContext, click_count| {
+        act(open.window, cx, |window, cx| {
+            let position = window.find("review-action").bounds().center();
+            let button = gpui_kit::MouseButton::Left;
+            for event in [
+                gpui_kit::MouseDownEvent {
+                    button,
+                    position,
+                    click_count,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                gpui_kit::MouseUpEvent {
+                    button,
+                    position,
+                    click_count,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+            ] {
+                window.dispatch_event(event, cx);
+            }
+        });
+        open.settle(cx, |ws| !ws.cards_busy);
+    };
+    click(cx, 1);
+    // However long saving took, the clicks came right after each other.
+    open.update(cx, |ws, _, _| {
+        ws.review_action_clicked = Some(std::time::Instant::now());
+    });
+    click(cx, 2);
+    assert_eq!(cards_in(&open, first).len(), 1);
+    open.workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.active_target, shown);
+        assert_eq!(ws.card_saves.len(), 1);
+    });
+    open.close(cx);
+}
+
+/// Without a deck the button leads to the window that creates one.
+#[gpui_kit::test]
+async fn the_first_deck_is_created_from_the_button(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    open_mistake_to_save(&open, cx, "checker", &[]);
+    assert_eq!(
+        button_and_line(&open, cx),
+        (Some("Create deck".into()), None, false)
+    );
+    press(&open, cx, "d");
+    act(open.window, cx, |window, cx| {
+        // Only the name matters here. The suggestions belong to **Collect cards…**.
+        assert!(window.try_find("analysis-cards-inspector").is_none());
+        window.input("Mistakes", cx);
+        window.press("enter", cx);
+    });
+    open.settle(cx, |ws| !ws.cards_busy && ws.decks.len() == 1);
+    act(open.window, cx, |window, _| {
+        assert!(window.try_find("cards-create-deck-btn").is_none());
+    });
+    // The keyboard is back in the workspace.
+    assert_eq!(
+        button_and_line(&open, cx).0.as_deref(),
+        Some("Add to “Mistakes”")
+    );
+    press(&open, cx, "d");
+    assert_eq!(
+        button_and_line(&open, cx).1.as_deref(),
+        Some("Added to “Mistakes”.")
+    );
+    open.close(cx);
+}
+
+/// A window opened from a menu gives the keyboard back to the workspace, not to the menu.
+#[gpui_kit::test]
+async fn shortcuts_work_after_a_window_from_a_menu(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    open_mistake_to_save(&open, cx, "checker", &["First"]);
+    act(open.window, cx, |window, cx| {
+        window.click("review-action-decks", cx);
+        window.render_frame(cx);
+        // The title, the only deck and a separator come first.
+        window.within("popup-menu").click(3_usize, cx);
+    });
+    act(open.window, cx, |window, cx| {
+        window.input("Second", cx);
+        window.press("enter", cx);
+    });
+    open.settle(cx, |ws| !ws.cards_busy && ws.decks.len() == 2);
+    press(&open, cx, "d");
+    assert_eq!(
+        button_and_line(&open, cx).1.as_deref(),
+        Some("Added to “Second”.")
+    );
+
+    act(open.window, cx, |window, cx| {
+        window.click("analysis-more", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").click(0_usize, cx);
+    });
+    open.settle(cx, |ws| ws.collecting_cards && !ws.card_suggestions_loading);
+    let before = open
+        .workspace
+        .read_with(cx, |ws, _| ws.active_target.clone());
+    press(&open, cx, "escape");
+    open.settle(cx, |ws| !ws.collecting_cards);
+    press(&open, cx, "e");
+    open.workspace
+        .read_with(cx, |ws, _| assert_ne!(ws.active_target, before));
+    open.close(cx);
+}
+
+/// **More** opens everything that saves more than one decision.
+#[gpui_kit::test]
+async fn collect_cards_adds_all_errors_of_the_match(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let [first] = open_mistake_to_save(&open, cx, "checker", &["First"])[..] else {
+        unreachable!()
+    };
+    act(open.window, cx, |window, cx| {
+        window.click("analysis-more", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").click(0_usize, cx);
+    });
+    open.settle(cx, |ws| ws.collecting_cards && !ws.card_suggestions_loading);
+    act(open.window, cx, |window, cx| {
+        window.click("cards-add-match-errors", cx)
+    });
+    open.settle(cx, |ws| !ws.cards_busy && ws.cards_status.is_some());
+    let added = cards_in(&open, first).len();
+    assert!(added > 1);
+    open.workspace
+        .read_with(cx, |ws, _| assert_eq!(ws.decks[0].card_count, added as i64));
+    open.close(cx);
 }

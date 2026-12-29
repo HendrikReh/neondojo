@@ -45,18 +45,16 @@ pub enum AnalysisDetailTab {
     Review,
     Statistics,
     Notes,
-    Cards,
 }
 
 impl AnalysisDetailTab {
-    pub const ALL: [Self; 4] = [Self::Review, Self::Statistics, Self::Notes, Self::Cards];
+    pub const ALL: [Self; 3] = [Self::Review, Self::Statistics, Self::Notes];
 
     pub const fn id(self) -> &'static str {
         match self {
             Self::Review => "review",
             Self::Statistics => "statistics",
             Self::Notes => "notes",
-            Self::Cards => "cards",
         }
     }
 
@@ -65,14 +63,13 @@ impl AnalysisDetailTab {
             "review" => Some(Self::Review),
             "statistics" => Some(Self::Statistics),
             "notes" => Some(Self::Notes),
-            "cards" => Some(Self::Cards),
             _ => None,
         }
     }
 
     /// Tabs available when `source_available` is false (retained saved position).
     pub const fn available_when_retained(self) -> bool {
-        matches!(self, Self::Review | Self::Notes | Self::Cards)
+        matches!(self, Self::Review | Self::Notes)
     }
 }
 
@@ -734,7 +731,6 @@ impl BoardWidthController {
             AnalysisDetailTab::Review => self.widths.overview,
             AnalysisDetailTab::Statistics => self.widths.statistics,
             AnalysisDetailTab::Notes => self.widths.notes,
-            AnalysisDetailTab::Cards => self.widths.default_width,
         }
     }
 
@@ -743,7 +739,6 @@ impl BoardWidthController {
             AnalysisDetailTab::Review => &mut self.widths.overview,
             AnalysisDetailTab::Statistics => &mut self.widths.statistics,
             AnalysisDetailTab::Notes => &mut self.widths.notes,
-            AnalysisDetailTab::Cards => &mut self.widths.default_width,
         }
     }
 

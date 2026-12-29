@@ -79,11 +79,18 @@ pub(super) struct WrittenCards {
 
 impl WrittenCards {
     pub(super) fn summary(&self) -> AddCardsResult {
-        let added = self.cards.values().filter(|card| card.added).count() as i64;
+        let added_cards: Vec<_> = self
+            .cards
+            .values()
+            .filter(|card| card.added)
+            .map(|card| card.id)
+            .collect();
+        let added = added_cards.len() as i64;
         AddCardsResult {
             added,
             updated: self.cards.len() as i64 - added,
             total: self.total,
+            added_cards,
         }
     }
 }

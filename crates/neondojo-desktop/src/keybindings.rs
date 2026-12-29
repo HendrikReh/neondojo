@@ -90,7 +90,7 @@ actions!(
         AnalysisTabReview,
         AnalysisTabStatistics,
         AnalysisTabNotes,
-        AnalysisTabCards,
+        AddToDeck,
         ToggleBookmark,
         SaveNote,
         // Board review
@@ -209,7 +209,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("1", AnalysisTabReview, analysis_ctx),
         KeyBinding::new("2", AnalysisTabStatistics, analysis_ctx),
         KeyBinding::new("3", AnalysisTabNotes, analysis_ctx),
-        KeyBinding::new("4", AnalysisTabCards, analysis_ctx),
+        KeyBinding::new("d", AddToDeck, analysis_ctx),
         KeyBinding::new("b", ToggleBookmark, analysis_ctx),
         KeyBinding::new("cmd-s", SaveNote, analysis_with_input_ctx),
         // Players shortcuts (outside text inputs and modals)

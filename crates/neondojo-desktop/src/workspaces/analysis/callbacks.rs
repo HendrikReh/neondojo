@@ -58,6 +58,7 @@ pub(super) fn header_callbacks(workspace: &Entity<AnalysisWorkspace>) -> HeaderC
             crate::events::open_player_by_name(name, None, false, cx);
         }),
         on_open_welcome_drop: wire.click(|ws, _, cx| ws.open_welcome_drop(cx)),
+        on_collect_cards: wire.click(|ws, w, cx| ws.collect_cards(w, cx)),
     }
 }
 
@@ -308,8 +309,7 @@ pub(super) fn cards_callbacks(workspace: &Entity<AnalysisWorkspace>) -> CardsCal
     let wire = Wire(workspace);
     CardsCallbacks {
         on_create_deck: wire.click(|ws, w, cx| ws.create_new_deck(w, cx)),
-        on_add_current_position: wire.click(|ws, _, cx| ws.add_cards_to_selected_deck(true, cx)),
-        on_add_match_errors: wire.click(|ws, _, cx| ws.add_cards_to_selected_deck(false, cx)),
+        on_add_match_errors: wire.click(|ws, _, cx| ws.add_match_errors(cx)),
         on_refresh_suggestions: wire.click(|ws, _, cx| ws.refresh_card_suggestions(cx)),
         on_toggle_suggestion: wire.call(|ws, r, _, cx| {
             if !ws.selected_suggestions.remove(&r) {
@@ -334,8 +334,11 @@ pub(super) fn cards_callbacks(workspace: &Entity<AnalysisWorkspace>) -> CardsCal
             let Some((mistake_kind, pid)) = target_info else {
                 return;
             };
+            ws.collecting_cards = false;
+            gpui_kit::component::WindowExt::close_dialog(window, cx);
+            // A cube decision is shown in **Review** as well.
+            ws.active_tab = AnalysisDetailTab::Review;
             if mistake_kind == neondojo::recurring_mistakes::MistakeKind::Checker {
-                ws.active_tab = AnalysisDetailTab::Review;
                 ws.open_match(
                     match_id,
                     Some(reference.game_no),

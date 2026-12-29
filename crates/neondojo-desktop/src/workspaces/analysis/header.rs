@@ -6,13 +6,13 @@
 //! - `GameSelector`: Prev/Next + dropdown supporting `position_count == 0` cube-only games.
 //! - Inline `MatchAnalysisHeader`: Start Analysis, Options popover with live
 //!   `AnalysisTimeEstimate`, active jobs strip with Cancel & 1s monotonic ETA.
-//! - `TextNavBar` for the 5 inspector detail tabs (`Overview`, `Cube`, `Statistics`, `Notes`, `Cards`).
+//! - `TextNavBar` for the detail tabs, and **More** for the whole match.
 
 use super::AnalysisWorkspace;
 use super::jobs::MatchAnalysisJobEntity;
 use super::state::{Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, is_cube_only_game};
 use crate::i18n::current_locale;
-use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::theme::{CONTROL_HEIGHT, NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_radios};
@@ -21,10 +21,15 @@ use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::searchable_select::searchable_select;
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    Anchor, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::{WindowExt, searchable_list::SearchableListItem},
+    component::{
+        WindowExt,
+        button::{Button, ButtonVariants},
+        menu::{DropdownMenu, PopupMenuItem},
+        searchable_list::SearchableListItem,
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -53,6 +58,7 @@ pub struct HeaderCallbacks {
     pub on_open_study_report: ActionCb<Uuid>,
     pub on_open_player: ActionCb<String>,
     pub on_open_welcome_drop: ClickCb,
+    pub on_collect_cards: ClickCb,
 }
 
 /// Snapshot of header state passed to [`render_analysis_header`].
@@ -396,7 +402,6 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 AnalysisDetailTab::Review => I18n::t(locale, "answer", "review"),
                 AnalysisDetailTab::Statistics => I18n::t(locale, "review-statistics", "tab"),
                 AnalysisDetailTab::Notes => I18n::t(locale, "workspace", "notes"),
-                AnalysisDetailTab::Cards => I18n::t(locale, "workspace", "cards"),
             };
             TextNavItem::new(tab.id(), label)
                 .element_id(SharedString::from(format!("analysis-tab-{}", tab.id())))
@@ -434,7 +439,11 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 .flex_wrap()
                 .gap(px(8.0))
                 .children(props.review_tools),
-        );
+        )
+        // A saved position without its match has nothing to collect.
+        .when(source_available && match_id.is_some(), |el| {
+            el.child(div().ml_auto().child(more_menu(&props.callbacks, locale)))
+        });
 
     // 3. Optional Analysis Options and job feedback
     let mut root = div()
@@ -484,6 +493,24 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     }
 
     root
+}
+
+/// What belongs to the whole match and is needed less often.
+fn more_menu(callbacks: &HeaderCallbacks, locale: Locale) -> impl IntoElement + use<> {
+    let on_collect = callbacks.on_collect_cards.clone();
+    Button::new("analysis-more")
+        .ghost()
+        .h(px(CONTROL_HEIGHT))
+        .text_control()
+        .label(I18n::t(locale, "workspace", "more"))
+        .dropdown_caret(true)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let on_collect = on_collect.clone();
+            menu.item(
+                PopupMenuItem::new(format!("{}…", I18n::t(locale, "workspace", "collectCards")))
+                    .on_click(move |ev, window, cx| on_collect(ev, window, cx)),
+            )
+        })
 }
 
 #[derive(Clone, Hash)]

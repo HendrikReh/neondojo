@@ -27,7 +27,7 @@ the costliest first. The **board** shows the selected decision. **Review** on
 the right names the better move, what the played one cost and why. The top row
 lets you run an analysis.
 
-[![White’s 3–1 selected on the left, its arrows on the board and the better move with its cost and reasons on the right](images/analysis-checker.webp)](images/analysis-checker.webp)
+[![White’s 3–1 selected on the left, its arrows on the board, the better move with its cost and reasons on the right and Add to “Openings” below them](images/analysis-checker.webp)](images/analysis-checker.webp)
 
 ### Navigating and resizing
 
@@ -125,6 +125,8 @@ explains the difference, it says that too, and the difference is in the numbers.
 
 Click **All … moves** at the bottom to see every move the engine considered. Two
 links at the bottom open the rest of the panel, **All … moves** and **Engine data**.
+Below them is the one filled button. It [saves the decision as a card](#study-cards)
+and then leads to the next mistake.
 **Back to the reasons** or **Escape** returns to the answer.
 
 #### Read the numbers
@@ -330,7 +332,7 @@ the list says **Not analyzed**, click **Analyze** right there.
 Choose a legal play or a cube action, or **Reveal** if you are stuck. The panel then
 shows your choice above the answer. A legal move absent from the saved results may
 have no grade. **Exit test** or **Escape** stops without an answer. To schedule another
-attempt, [make a card](#study-cards).
+attempt, press **D** and [make a card](#study-cards).
 
 ## Statistics
 
@@ -409,20 +411,25 @@ Drafts survive tab switches. Save before changing libraries or quitting.
 
 A bookmark takes you back to a position. A card asks you to solve it again.
 
-1. Select the recorded 3–1 again. Open **Study cards**.
-   For a cube card, select the evaluated offer or reply you want to practice first.
-2. Type `Openings` into **New deck name** and click **Create deck**, or select
-   an existing deck. Check the game, move and dice above **Choose deck**.
-3. Click **Add current position**. Look for the confirmation and the new card
-   count. The question uses the original decision even if you previewed an alternative.
+1. Select the recorded 3–1 again. The filled button at the bottom right makes a card
+   of it. Checker moves, doubles and replies to a double all work the same way.
+2. Without a deck the button says **Create deck**. Click it, type `Openings` and press
+   **Enter**.
+3. Click **Add to “Openings”** or press **D**. The question uses the original decision
+   even if you previewed another move. The arrow beside the button saves in a different deck.
+4. The same button now says **Next mistake**. Click it or press **E** to go on.
 
-[![The Openings deck now contains one card and Added to “Openings” confirms the save](images/analysis-study-cards.webp)](images/analysis-study-cards.webp)
+[![The filled button Next mistake with Added to “Openings” and Undo beside it](images/analysis-study-cards.webp)](images/analysis-study-cards.webp)
+
+Saved the wrong decision? **Undo** takes the new card out of this deck again. It is
+missing when the deck already had the card.
 
 Open [Study → Overview](study.md#overview) and try the question. If you just
 want to rehearse it once, use [Practice this card](study.md#organizing-and-searching-cards).
 
-Later, use **Add match errors** to collect several mistakes or **Suggest
-positions** to inspect up to ten recommendations. **Refresh** updates the
+To save several decisions at once, open **More → Collect cards…** at the top right.
+**Add match errors** collects the mistakes of the match, and **Suggest
+positions** lists up to ten recommendations. **Refresh** updates the
 list. Choose **Open on board** to check a suggestion, **Hide already in deck**
 to avoid repeats, then add your selection. Use topic tags such as
 `cube::take-point` to group related cards. The same decision can appear in
