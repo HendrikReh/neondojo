@@ -2530,6 +2530,64 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
 }
 
 #[gpui_kit::test]
+fn match_table_sort_arrow_is_part_of_the_translated_title(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::table::{ColumnSort, TableDelegate};
+
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        crate::i18n::set_locale(Locale::De, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let db_id = Uuid::new_v4();
+        workspace.update(cx, |ws, cx| {
+            let matches = (1..=2)
+                .map(|i| sample_match(Uuid::from_u128(i as u128), i, db_id))
+                .collect();
+            ws.seed_test_data(cx, vec![], matches);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_ne!(workspace.read(cx).sort, LibraryDataColumn::Id.id());
+
+        // The ID column follows the selection column.
+        let labels: Vec<_> = window
+            .within(("col-header", 1usize))
+            .find_all_by_role(gpui_kit::Role::Button)
+            .iter()
+            .map(|button| button.label().map(str::to_owned))
+            .collect();
+        assert_eq!(labels, [Some("Nach ID sortieren".to_owned())]);
+    })
+    .unwrap();
+
+    for (direction, shown) in [
+        (SortDirection::Desc, ColumnSort::Descending),
+        (SortDirection::Asc, ColumnSort::Ascending),
+        (SortDirection::Desc, ColumnSort::Descending),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.click("library-sort-arrow-id", cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let ws = workspace.read(cx);
+            assert_eq!(ws.sort, LibraryDataColumn::Id.id());
+            assert!(ws.direction == direction);
+            let column = ws.match_table.read(cx).delegate().column(1, cx);
+            assert_eq!(column.key, LibraryDataColumn::Id.id());
+            assert!(column.sort == Some(shown));
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 async fn library_disables_destination_radios_while_running_and_accepts_drops_when_drop_zone_hidden(
     cx: &mut gpui_kit::TestAppContext,
 ) {

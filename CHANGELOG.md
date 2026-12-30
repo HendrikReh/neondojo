@@ -31,6 +31,8 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 - **Move numbers of cube decisions.** A double, take or pass in the list of moves now has the number of the move it belongs to instead of an internal count.
 - **Game plan and game rolls.** In a small window, **Engine data** now shows the game plan of both players in full. In German, **Game rolls** names the expected number of rolls in German and with a decimal comma.
 - **Keyboard focus you can see.** With **Tab**, the rows in the move list of **Analysis** now show which one has the focus. In switches such as **EMG** / **MWC**, the option with the focus stays readable. Before, it turned into a plain colored block.
+- **The sort arrow no longer closes NeonDojo.** In **Match database**, clicking the small arrow in a column heading ended the app. It now sorts the column and reverses the order on the next click, like the heading itself. [Match table](docs/reference/library.md#table-and-metadata)
+- **One sort button per column.** In **Match database**, VoiceOver found two buttons in every sortable column heading, and the one for the arrow was announced in English in the German app. The arrow is now part of the heading button, which has a German label. [Match table](docs/reference/library.md#table-and-metadata)
 
 ## [3.1.2] - 2026-12-23
 
