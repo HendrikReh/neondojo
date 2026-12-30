@@ -58,72 +58,15 @@ pub(super) fn header_callbacks(workspace: &Entity<AnalysisWorkspace>) -> HeaderC
             crate::events::open_player_by_name(name, None, false, cx);
         }),
         on_open_welcome_drop: wire.click(|ws, _, cx| ws.open_welcome_drop(cx)),
-        on_collect_cards: wire.click(|ws, w, cx| ws.collect_cards(w, cx)),
     }
 }
 
-/// The controls around the board. `position_id` is the position to edit.
-pub(super) fn board_callbacks(
-    workspace: &Entity<AnalysisWorkspace>,
-    position_id: Option<Uuid>,
-) -> BoardPaneCallbacks {
+/// The controls below the board.
+pub(super) fn board_callbacks(workspace: &Entity<AnalysisWorkspace>) -> BoardPaneCallbacks {
     let wire = Wire(workspace);
     BoardPaneCallbacks {
-        on_prev_move: wire.click(|ws, w, cx| ws.step_move(-1, w, cx)),
-        on_next_move: wire.click(|ws, w, cx| ws.step_move(1, w, cx)),
-        on_view_mode: wire.call(|ws, mode, _, cx| {
-            ws.preferred_mode = mode;
-            ws.preview.mode = mode;
-            ws.sync_board(cx);
-            cx.notify();
-        }),
-        on_reset_preview: wire.click(|ws, _, cx| {
-            ws.preview.reset();
-            ws.preferred_mode = BoardViewMode::Before;
-            ws.selected_dice_cell = None;
-            ws.sync_board(cx);
-            cx.notify();
-        }),
-        on_toggle_bookmark: wire.call(|ws, saved, _, cx| ws.set_bookmark(saved, cx)),
-        on_edit_position: {
-            let workspace = workspace.clone();
-            Rc::new(move |_, window, cx| {
-                let Some(id) = position_id else {
-                    return;
-                };
-                let workspace = workspace.clone();
-                crate::workspaces::position_editor::open(
-                    Some(id),
-                    move |position, cx| {
-                        workspace.update(cx, |_, cx| {
-                            cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                match_id: position.match_uuid,
-                                game_no: Some(position.game_no),
-                                position_id: Some(position.id),
-                                decision_no: None,
-                            });
-                        });
-                    },
-                    window,
-                    cx,
-                );
-            })
-        },
-        on_search_position: wire.call(|_ws, pid_str, _, cx| {
-            cx.emit(WorkspaceEvent::SearchPositionInLibrary {
-                position_id: pid_str,
-            });
-        }),
-        on_copy_position_id: wire.call(|ws, pid_str, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(pid_str));
-            ws.mark_copied_feedback(cx);
-        }),
-        on_return_to_checker: wire.click(|ws, w, cx| {
-            if let Some(play) = ws.active_checker_position_id() {
-                ws.select_checker_position(play, w, cx);
-            }
-        }),
-        on_open_move_notes: wire.click(|ws, w, cx| ws.open_move_notes(w, cx)),
+        on_show: wire.call(|ws, view, _, cx| ws.show_on_board(view, cx)),
+        on_step_mistake: wire.call(|ws, forward, w, cx| ws.step_mistake(forward, w, cx)),
     }
 }
 

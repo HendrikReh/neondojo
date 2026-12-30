@@ -21,12 +21,12 @@ The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to re
 
 - **Match restoration & error recovery:** NeonDojo remembers the last match, game, and move locally. If a match was deleted, Analysis forgets it and returns to the welcome screen with a notice. If a match fails to load temporarily, Analysis keeps it selected and offers **Try again** and a close button. Switching tabs preserves filters, note drafts, and pending job tracking.
 - **Match header:** Displays clickable player links (opening **Player database**), match ID, length, result, date, event (plus round, location, and **Import notes** count when present), and PR per player (one decimal, shown when **Displayed analysis** is a complete whole-match analysis of an eligible match).
-- **Layout:** The [mistakes of the match](#finding-the-mistakes) are on the left, the board (with a score/away/Crawford/score-situation strip above it and a caption for cube actions below it) in the center, and [**Review**](#reading-the-answer) on the right. The next decision replaces the open one only once its board, evaluation and place in the list are ready. For a bookmarked position whose source match was deleted, **Statistics** is hidden.
+- **Layout:** The [mistakes of the match](#finding-the-mistakes) are on the left, the [board](#preview-a-move) in the center, and [**Review**](#reading-the-answer) on the right. The next decision replaces the open one only once its board, evaluation and place in the list are ready. For a bookmarked position whose source match was deleted, **Statistics** is hidden.
 - **Starting analyses:**
   - **Single position:** Open **Engine data → Recalculate position** (or **Recalculate dice equity** in **Dice equity**). A decision without an evaluation offers **Analyze position** in its place.
   - **Game or match:** Open **Analysis options** (gear beside **Analyze**), pick engine, depth, and scope (numbered game or **Entire match**), and click **Start** (or click **Analyze** to run the saved scope directly; when the current match is already completely analyzed, **Analyze** renders as a secondary action).
   - **Displayed analysis:** Choose a completed run in the header selector to switch Review, Statistics, move colors, and new flashcards to that saved result. Engine labels omit internal build/SHA-256 fingerprints while keeping the full raw string in tooltips.
-- **Keyboard shortcuts:** Outside text inputs and modals, **←** / **→** always step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step through the moves of the selected decision, **⌥B** switches between the played and the best move, **1**–**3** switch Analysis tabs, **D** adds the decision to the deck named on the button, **B** toggles the **Save position** bookmark, and **⌘S** saves the active note draft (including while typing in **Notes**).
+- **Keyboard shortcuts:** Outside text inputs and modals, **←** / **→** always step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **1**, **2** and **3** show the position, the played move and the best move, **V** or **Space** cycles through position, arrows and final position, **[** and **]** jump directly to the position and the final position, **Alt+↑** / **Alt+↓** step through the moves of the selected decision, **⌥B** switches between the played and the best move, **⌥1**–**⌥3** switch Analysis tabs, **D** adds the decision to the deck named on the button, **B** toggles the **Save position** bookmark, and **⌘S** saves the active note draft (including while typing in **Notes**).
 
 ### Finding the mistakes
 
@@ -76,7 +76,7 @@ doubles all use the same panel.
 | Part | Content |
 | --- | --- |
 | Better move | The best move or cube action, or that the played one was right. |
-| Cost and grade | What the played move gave up, in EMG or MWC, with its [error grade](settings.md#error-thresholds). **Played** and **Best** switch the board. |
+| Cost and grade | What the played move gave up, in EMG or MWC, with its [error grade](settings.md#error-thresholds). |
 | **What changes** | Winning, gammon and backgammon chances of the played and the best move. For a cube decision the equity of the choices is under **Why**. |
 | **On the board** | Up to two facts that favor the better move and one that favors the played one. If no fact favors the better move, the panel says that the difference is in the numbers. |
 | **Other moves** | Two more moves with their loss. Click one to preview it, click again to return. |
@@ -87,15 +87,15 @@ Three links are at the bottom:
   with the unit, probabilities, pins and rollouts.
 - **Engine data** opens **Evaluation**, **Compare moves**, **Dice equity** and
   **Game rolls**. **Evaluation** names the engine and depth and holds **Recalculate
-  position**, the opening book, the game plan and the Position ID and Match ID. For a
-  cube decision it shows all outcomes, the score situation, the take point, the gammon
+  position**, the opening book, the game plan, the score situation and the Position ID
+  and Match ID. For a cube decision it shows all outcomes, the score situation, the take point, the gammon
   values, **Calculate winning chances** and **Roll out cube decision**.
 - **Cube decision before this roll** leads from a checker play to the evaluated cube
   decision before its roll. A correctly skipped double has no row of its own.
 
 **Back to the reasons** or **Escape** returns to the answer. Selecting another decision
-returns to the answer too. **Back to the checker
-move** below the board leads from a cube decision to its checker play.
+returns to the answer too. For a cube decision, **Back to the checker move** leads to
+its checker play.
 
 **Game rolls** and **Match rolls** count recorded rolls on demand. They are not equity
 evaluations. Each player has their own counts, an expected-frequency tick, a
@@ -110,8 +110,8 @@ board share an evaluation. A legal choice outside the saved list has no saved gr
 **Reveal** shows the answer without an attempt. **Exit test** or **Escape** stops.
 Testing a decision never submits a study rating.
 
-The board keeps the last manually selected preview mode when stepping between
-checker decisions.
+The next checker decision opens with **Position** or **Played**, whichever was
+chosen last.
 
 ### Exploring alternatives
 
@@ -123,8 +123,8 @@ again replaces its contents with the current selection.
 
 | View when pinning | Starting point in Explore | Useful for |
 | --- | --- | --- |
-| **Initial** | The recorded board and dice before the move | Test the same decision at different scores. |
-| **Arrows** or **Final** | The board after the selected play, with the opponent on roll | Give the opponent the same roll after **Played** on A and **Best** on B. |
+| **Position** | The recorded board and dice before the move | Test the same decision at different scores. |
+| **Played**, **Best** or another move | The board after the selected play, with the opponent on roll | Give the opponent the same roll after **Played** on A and **Best** on B. |
 
 **Evaluate roll** evaluates the chosen dice. **All 21 rolls** evaluates
 the full distribution on that board. Request each calculation separately
@@ -156,7 +156,7 @@ Opening **Engine data → Dice equity** checks the selected position for a saved
 - Switch the grid between equity, **Δ from mean**, and **Percentile**. The percentile counts ordered rolls at or below that equity, including ties. It requires all 21 distinct pairs. **Win** and **Lose G+** are available when the engine supplies probabilities. G+ includes backgammons. Missing values use a dash. The summary and extremes always refer to equity.
 - Evaluates all 21 distinct rolls (6 doubles weighted `1/36`, 15 non-doubles weighted `2/36`) into a 6 × 6 diverging heatmap centered on the weighted mean **Ø** (emerald above **Ø**, warm amber-red below **Ø**, scaled symmetrically to the largest deviation). **σ** reports weighted volatility across all 36 ordered rolls. Blocked rolls evaluate as forced passes.
 - GNUbg evaluates all 21 rolls in one validated batch. NeonGammon and PureTD evaluate rolls through their in-process engines. PureTD displays the checker depth actually used.
-- Selecting any cell previews its best play on the board (**Reset preview** returns to the recorded move). Clickable **Worst** and **Best** chips jump to the extreme rolls.
+- Selecting any cell previews its best play on the board (**Position** or **Played** below the board returns to the recorded roll). Clickable **Worst** and **Best** chips jump to the extreme rolls.
 - **Delete dice equity** beside **Ø** permanently deletes the displayed calculation after confirmation (disabled while queued or running). Deleting leaves the tab empty rather than auto-recalculating until you switch back or run **Recalculate dice equity**.
 
 ### Moves, errors, and statistics
@@ -172,8 +172,8 @@ Opening **Engine data → Dice equity** checks the selected position for a saved
 
 ### Candidate comparison and decision review
 
-**Played** and **Best** stay beside the cost in the answer, even if the recorded
-move is far down the ranking. **⌥B** switches between them. **All N moves** lists
+**Played** and **Best** stay below the board, even if the recorded move is far down
+the ranking. **⌥B** switches between them. **All N moves** lists
 every evaluated move. **Probabilities** shows the detailed outcomes. Option-Up and
 Option-Down follow the current sort order. Severity colors follow the active profile
 in normalized equity. A failed read offers **Retry**. This repeats the read without
@@ -189,10 +189,10 @@ offer loss. Select the responder's decision to inspect their loss.
   - When you return to **Analysis** after running another engine in **Match database** or **Player database**, the comparison includes the newly saved results for the current move. An explicit **Displayed analysis** choice stays selected.
   - Values default to compact **3 dec** precision; use the **3 dec** / **6 dec** toggle to switch to full 6-decimal precision (hovering a cell shows the 6-decimal value in a tooltip).
   - Choose a **Reference** engine. **|Δ|** sorts another column by absolute equity difference from that reference. Deltas require compatible known units. Rank arrows show higher or lower rankings. **Rank changes** keeps shared moves with differing ranks. Agreement on the best board requires comparable readings from at least two engines. A rollout suggestion never starts a calculation. The latest completed local checker rollout displays its own two play labels, engine, unit and gap. A 95% interval spanning zero is marked **Too close to call**. When no interval was recorded, uncertainty stays unavailable.
-  - Clicking a cell (or pressing **Enter**/**Space**) previews that engine's route on the board with **Arrows**, labeling engine, rank, and route.
+  - Clicking a cell (or pressing **Enter**/**Space**) previews that engine's route on the board with arrows and names engine, rank, and route below it.
 - **Saving the decision as a card:** **Add to “[deck]”** (**D**) is the filled button at the bottom of **Review**, for checker plays and evaluated cube decisions alike. It saves the original decision, even while previewing an alternative, and preserves existing review history if the card is already in the collection. The arrow beside it saves in another deck or creates one. Afterwards the button becomes **Next mistake** (**E**).
 - **Undo:** Beside **Added to “[deck]”**, **Undo** removes the card from this deck, like **Remove from this deck** in **Study**. Other decks, the review history and later changes to the deck stay as they are. **Undo** is only offered if this click added the card to the deck. It disappears when you open another match or return from another workspace.
-- **Collect cards…:** Opens under **More** at the right end of the tabs. Choose or create a deck, add all errors of the match, or save suggested positions. Suggestions refresh when you switch the displayed analysis. They include **Open on board** to jump directly to the decision and a **Hide already in deck** toggle to filter out cards already in the chosen deck.
+- **Collect cards…:** The last entry under **More** at the right end of the tabs. Choose or create a deck, add all errors of the match, or save suggested positions. Suggestions refresh when you switch the displayed analysis. They include **Open on board** to jump directly to the decision and a **Hide already in deck** toggle to filter out cards already in the chosen deck.
 
 ### Position rollouts
 
@@ -229,11 +229,15 @@ The list of mistakes and **Review** work with both saved local game checkpoints 
 
 ### Preview a move
 
-**Initial**, **Arrows**, and **Final** show starting board, step-by-step route, and resulting board. Select any candidate (imported, book, or local) with click, **Hover preview**, **Alt+↑** / **Alt+↓**, or **Up**/**Down** and **Enter**/**Space**; **V** or **Space** cycles board views, **[** / **]** jump directly to **Initial** and **Final**, and **←** / **→** always step to the previous or next position in the game. **Reset preview** restores the played move. **Final** outlines destination checkers and shows changed points, pip changes and game plans for the resulting board. **Arrows** displays each die step explicitly (reconstructing a legal route if a source stores only endpoints). Analysis, notes, Position IDs, and study cards always refer to the pre-move decision.
+The sentence above the board names the decision: who plays which roll, whether to double, or whether to take. The line below it has the game, the move, the score with the points both players still need, **Crawford** or **Post-Crawford**, and a ★ for a bookmarked position.
+
+Below the board, **Position** (**1**) shows the board before the move, **Played** (**2**) the recorded move and **Best** (**3**) the best move of the displayed analysis. The name of the move shown stands beside them. The arrows at the right open the previous and next mistake of the list on the left, and **2 of 15** is the place in that list. A cube decision has no move to show, and without an evaluation there is no best move. The unavailable views are then switched off. The next decision starts with **Position** or **Played**, whichever you chose last. **Best** applies to the current decision only, so the next answer does not show by itself.
+
+Select any other candidate (imported, book, or local) with click, **Hover preview**, **Alt+↑** / **Alt+↓**, or **Up**/**Down** and **Enter**/**Space**. **]** shows the final position of the move on the board, **[** the position before it, and **V** or **Space** cycles through position, arrows and final position. **←** / **→** always step to the previous or next position in the game. The final position outlines destination checkers and shows changed points, pip changes and game plans for the resulting board. The arrows display each die step explicitly (reconstructing a legal route if a source stores only endpoints). Analysis, notes, Position IDs, and study cards always refer to the pre-move decision.
 
 ### Search from the analysis board
 
-The toolbar above the board pairs **Save position** with **Search this position** (magnifying glass). Selecting **Search this position** switches to **Match database**, selects **All databases**, clears other filters, and runs an exact GNUbg Position ID search for the current board.
+**More** at the right end of the tabs holds the tools for the position on the board: **Save position** (**B**), **Edit position…**, **Find position** and **Copy GNUbg Position ID** (**⇧⌘C**). They also work for a bookmarked position whose source match was deleted. **Edit position…** needs a checker play. **Find position** switches to **Match database**, selects **All databases**, clears other filters, and runs an exact GNUbg Position ID search for the current board.
 
 ### Desktop layout
 
@@ -267,7 +271,7 @@ Store downloaded book files outside Git (for example in `~/Library/Application S
 
 ## Game plan
 
-**Game plan** classifies White and Black independently from the board alone (no engine required) into **Opening** (both sides have ≤ 4 checkers off starting points, NeonDojo's addition), **Pure race**, **Racing (contact)**, **Attacking / blitz**, **Priming**, or **Anchoring**. **Initial** and **Arrows** classify the starting board; **Final** classifies the resulting board. Available even for bookmarked positions whose source match was deleted. Source and license attribution: [`game_plan_source.txt`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/game_plan_source.txt) and [`backend/licenses/`](https://github.com/HendrikReh/neondojo/tree/main/backend/licenses).
+**Game plan** classifies White and Black independently from the board alone (no engine required) into **Opening** (both sides have ≤ 4 checkers off starting points, NeonDojo's addition), **Pure race**, **Racing (contact)**, **Attacking / blitz**, **Priming**, or **Anchoring**. The position and the arrows classify the starting board; the final position (**]**) classifies the resulting board. Available even for bookmarked positions whose source match was deleted. Source and license attribution: [`game_plan_source.txt`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/game_plan_source.txt) and [`backend/licenses/`](https://github.com/HendrikReh/neondojo/tree/main/backend/licenses).
 
 ---
 

@@ -630,13 +630,15 @@
     "before": "Initial",
     "cubeNotEvaluated": "Diese Analyse enthält keine Bewertung für diese Dopplerentscheidung.",
     "cubeOption": "Option",
-    "nextDecision": "Nächste Entscheidung",
+    "doubleOrRoll": "{player}: doppeln oder würfeln?",
+    "position": "Position",
     "previewUnavailable": "Vorschau nicht verfügbar: {reason}",
-    "previousDecision": "Vorige Entscheidung",
     "previousError": "Voriger Fehler",
     "reset": "Zum gespielten Zug",
     "returnToMove": "Zurück zum Checkerzug",
-    "showing": "{view} · {player} · {move}"
+    "showing": "{view} · {player} · {move}",
+    "takeOrPass": "{opponent} doppelt auf {cube}. {player}: annehmen oder passen?",
+    "toPlay": "{player} spielt {dice}"
   },
   "candidate": {
     "recentGap": "Letztes Rollout",
@@ -646,7 +648,7 @@
     "markRollout": "Rollout",
     "invalidPin": "Diese Vorschau hat keine legale Fortsetzung.",
     "pinPosition": "Fixieren",
-    "pinHelp": "Bei „Initial“ die Ausgangsstellung fixieren, bei „Pfeile“ und „Final“ die Stellung nach dem Zug.",
+    "pinHelp": "Die Stellung auf dem Brett merken. Ist ein Zug zu sehen, dann die Stellung danach.",
     "explore": "Varianten",
     "variationHelp": "Temporäre Varianten · Wurf und Zug wählen. Bewertungen nutzen die gewählte Engine.",
     "rollsForPlayer": "Alle 21 Würfe",
@@ -680,7 +682,6 @@
     "percentile": "Perzentil",
     "rollPercentile": "Anteil der 36 Würfe mit höchstens dieser Equity",
     "probabilities": "Wahrscheinlichkeiten",
-    "switchPlay": "⌥B wechselt zwischen dem gespielten und dem besten Zug",
     "gammonRisk": "Verlust G+",
     "winRate": "Sieg",
     "closeRollout": "Knappe Entscheidung · Rollout erwägen",
@@ -724,13 +725,14 @@
     "inOrder": "Der Reihe nach",
     "bothPlayers": "Beide",
     "indexOfTotal": "{index} von {total}",
-    "mistakePlace": "Spiel {game}, Zug {move} · {player}",
+    "place": "Spiel {game}, Zug {move}",
     "noMistakes": "Keine Fehler gefunden.",
     "noMatchingMistakes": "Keine Fehler passen zu dieser Auswahl.",
     "mistakesNotLoaded": "Fehler nicht geladen",
     "analyzeHint": "Analysiere das Match, um seine Fehler zu sehen.",
     "showAllMistakes": "Alle Fehler zeigen",
-    "showInList": "Diese Fehler in der Liste zeigen"
+    "showInList": "Diese Fehler in der Liste zeigen",
+    "mistakeCount": "{count, plural, one {# Fehler} other {# Fehler}}"
   },
   "card-practice": {
     "addTag": "Tag hinzufügen",

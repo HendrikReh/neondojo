@@ -78,9 +78,10 @@ first. A focused button can take Enter and a focused table can take the arrows.
 | Playing | **D**, **H**, **S** | Offer a double, ask for a hint when available, skip playback |
 | Playing history | **←** / **→**, **Escape** | View the initial or final board, return to the live game |
 | Analysis | **←** / **→**, **E** / **⇧E** | Step through moves, open the next or previous mistake in the list |
-| Analysis | **1** to **3** | Review, Statistics, Notes |
+| Analysis | **1**, **2**, **3** | Show the position, the played move, the best move |
+| Analysis | **⌥1** to **⌥3** | Review, Statistics, Notes |
 | Analysis | **D** | Add the decision to the deck named on the button |
-| Analysis | **V** or **Space**, **[** / **]** | Cycle board views, jump to Initial or Final |
+| Analysis | **V** or **Space**, **[** / **]** | Cycle through position, arrows and final position, jump to the position or the final position |
 | Analysis | **B**, **⌘S** | Toggle a bookmark, save a note draft |
 | Candidate table | **↑** / **↓**, **Enter** or **Space** | Select a candidate and preview it. **⌥↑** and **⌥↓** also select alternatives. |
 | Board divider | **←** / **→**, **⇧** with an arrow, **Home** / **End**, **Enter** | Resize, take larger steps, jump to a limit, restore width |
@@ -116,8 +117,8 @@ first. A focused button can take Enter and a focused table can take the arrows.
 | What you see | Try this |
 | --- | --- |
 | **—** or **Not evaluated** | Check **Displayed analysis**. The chosen run may cover just one game. Analyze the missing game or select a complete result. Some engines skip irrelevant cube decisions. A dash means no value is available. |
-| **Explore** is missing | Select a recorded checker turn in **Analysis** and open **All … moves**. Leave any alternative dice preview with **Reset preview**, select a play and click **Pin A**. [Compare two lines](analysis.md#trying-two-lines) |
-| Both pinned boards show the same player and position | Use **Back to analysis**, choose **Arrows** or **Final** and pin different moves. With **Initial**, both pins can hold the same starting board. |
+| **Explore** is missing | Select a recorded checker turn in **Analysis** and open **All … moves**. Leave any alternative dice preview with **Position** below the board, select a play and click **Pin A**. [Compare two lines](analysis.md#trying-two-lines) |
+| Both pinned boards show the same player and position | Use **Back to analysis**, pin **Played** on one side and **Best** on the other. With **Position**, both pins can hold the same starting board. |
 | A better move seems to give the opponent a higher number | Check whose turn the evaluation describes, which dice are selected and whether both scores match. In Explore a higher equity for Black favors Black. Compare the averages as well as that roll. |
 | The PR field is empty | For a calculated native rating, finish an eligible match, choose an available engine, run **Entire match** and select the completed result. Assisted and ongoing bot matches do not count. A saved imported rating has its own source. |
 | **My recurring mistakes** is empty | Check the player, database and minimum loss. **Only matches played without learning aids** can exclude Tutor matches. [Choose a practice group](study.md#my-recurring-mistakes) |

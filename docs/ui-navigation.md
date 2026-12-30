@@ -162,7 +162,7 @@ In the narrow Playing panel the
 badge sits on the button's top corner so labels keep one line; icon-only
 buttons keep the key in the tooltip only.
 
-- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **V** or **Space** cycles board views (**Initial** / **Arrows** / **Final**), **[** and **]** jump directly to **Initial** and **Final**, **Alt+↑** / **Alt+↓** step through the moves of the decision, **⌥B** switches between the played and the best move, **Esc** ends a test or returns from **All N moves** and **Engine data** to the answer, **1**–**3** switch **Review**, **Statistics**, and **Notes**, **D** adds the decision to the deck named on the button, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
+- **Analysis** (outside text inputs and modals): **←** / **→** unconditionally step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **1**, **2** and **3** show the position, the played move and the best move, **V** or **Space** cycles through position, arrows and final position, **[** and **]** jump directly to the position and the final position, **Alt+↑** / **Alt+↓** step through the moves of the decision, **⌥B** switches between the played and the best move, **Esc** ends a test or returns from **All N moves** and **Engine data** to the answer, **⌥1**–**⌥3** switch **Review**, **Statistics**, and **Notes**, **D** adds the decision to the deck named on the button, **B** toggles **Save position**, and **⌘S** saves the active note draft (even while focused in a **Notes** text field).
 - **Study & Practice:** **N**, **D**, **T**, and **P** choose a cube action, **Z** undoes a checker step, **Enter** checks an answer and continues, **A** shows the answer, **Space** toggles your move vs. best play in Mistake Practice, and **1**–**4** rate a flashcard. In **Flashcards & Anki**, **j** / **k** or **↑** / **↓** move through rows and **R** / **⌘R** refreshes.
 - **Positions** (outside text inputs and modals): **1**, **2**, and **3** switch **Saved positions**, **All analyzed decisions**, and **Similar positions**, **j** / **k** / **↑** / **↓** / **Home** / **End** navigate rows, **Space** toggles row selection, **Enter** or double-click opens in **Analysis**, **R** / **⌘R** refreshes, **N** opens **New position**, and **B** toggles **Save position**. Inside the **Position editor**, **1**/**W**, **2**/**B**, and **3**/**X** pick White, Black, or Remove tools, and **⌘Z** / **⌘⇧Z** undo/redo edits.
 - **Match database** (outside text inputs and modals): **j** / **k** or **↓** / **↑** move row focus, **Space** toggles row selection, **Enter** or double-click opens the focused match, **⌘A** selects the current page, **R** / **⌘R** refreshes, **I** toggles **Match inspector**, and **Esc** closes open search panels or clears the selection.
@@ -198,8 +198,8 @@ active profile has unsaved changes.
 Left and Right have separate handlers. In **Analysis**, outside controls and
 text inputs, **←** and **→** always step to the previous or next position of
 the game (even while a candidate or dice-grid preview is active; use **V** /
-**Space** to cycle **Initial** / **Arrows** / **Final** or **[** / **]** for
-**Initial** / **Final**). In **Playing** and **Study** board reviews, **←** and
+**Space** to cycle through position, arrows and final position or **[** / **]**
+for the position and the final position). In **Playing** and **Study** board reviews, **←** and
 **→** show the **Initial** and **Final** board.
 
 ## Match analysis
@@ -211,7 +211,11 @@ opens the candidate table and the pins. **Engine data** holds **Evaluation**,
 **Compare moves**, **Dice equity**, and **Game rolls**, with the opening book, game
 plan and IDs under **Evaluation**. **Back to the reasons** or **Esc** returns.
 **Cube decision before this roll** leads from a checker play to an evaluated cube
-decision, and **Back to the checker move** below the board leads back.
+decision, and **Back to the checker move** leads back.
+Above the board, one sentence names the decision, with game, move and score below it.
+Below the board are **Position**, **Played** and **Best**, the name of the move shown
+and the arrows through the mistakes. Both rows keep their height, so the board stays
+in place from one decision to the next.
 **Test yourself** hides the answer in the same panel.
 **Game rolls** loads the selected game's recorded roll frequencies on demand
 when opened, splitting White and Black counts with an expected-frequency tick,
@@ -259,7 +263,7 @@ local rank with the XG rank by equity. A dash indicates a missing value. Select
 differences to XG, with missing differences at the bottom. Select the active
 sort button again to restore the original order.
 Select a move row, enable **Hover preview**, or press **Alt+↑** / **Alt+↓** to show the route on the board
-in **Arrows** view.
+with arrows.
 Select a cell in an engine column to preview that engine's move. Each engine's
 rank button also works with Enter or Space.
 Use **Delete analysis** beside the selector to permanently remove the chosen
@@ -314,11 +318,11 @@ board and the list grow. The choices above the list stay visible while the
 rows scroll. **Statistics** places the player summaries side by side when
 their pane is wide enough. The comment field in **Notes** grows with the
 available height. The one filled button of **Review** stays at the bottom of the
-pane: it saves the decision as a card and then leads to the next mistake. What
-concerns the whole match is under **More** at the right end of the tabs.
-**Collect cards…** opens the decks and the suggested positions with their board
+pane: it saves the decision as a card and then leads to the next mistake. The tools
+for the position on the board and **Collect cards…** are under **More** at the right
+end of the tabs. **Collect cards…** opens the decks and the suggested positions with their board
 previews in a window. The board scales
-to the available height above the move navigation and position ID in every
+to the available height between the sentence and the row of views in every
 analysis tab. The default width grows
 with the window and leaves room for the analysis pane. A saved manual width
 controls the board column within the current window's limits.

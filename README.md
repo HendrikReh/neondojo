@@ -44,7 +44,7 @@ to your Mac. If the file opens as text, use **Save Link As** and keep the `.sgf`
 
 1. Press **⌘O** and open `first-game.sgf`. White’s opening **3–1** is on the board.
 2. Open **Analysis options** beside **Analyze**. Choose **NeonGammon**, **2-ply** and **Entire match**, then click **Start**.
-3. Choose the result in **Displayed analysis**. Open **All … moves** on the right and choose **Arrows** under the board. Select **Played** and click **Pin A**, then **Best** and **Pin B**.
+3. Choose the result in **Displayed analysis**. Open **All … moves** on the right. Select **Played** under the board and click **Pin A**, then **Best** and **Pin B**.
 4. Click **Explore**. Choose **2–4** and click **Evaluate roll** on each board.
 
 [![The same 2–4 for Black after two different opening plays by White](docs/user-guide/images/analysis-explore.webp)](docs/user-guide/images/analysis-explore.webp)

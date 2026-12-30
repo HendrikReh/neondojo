@@ -203,6 +203,9 @@ impl AnalysisWorkspace {
                 match_summary: self.match_summary.as_ref(),
                 match_meta: self.match_meta.as_ref(),
                 review_tools,
+                more: self
+                    .more_menu(current_locale(cx), cx)
+                    .map(IntoElement::into_any_element),
                 current_game_no: self.current_game_no,
                 active_tab: self.active_tab,
                 catalog_items: &self.catalog_items,
@@ -313,27 +316,24 @@ impl AnalysisWorkspace {
         p: NeonPalette,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let recorded_move = self.active_recorded_move();
-        let current_pos = self.shown_position();
-        let active_cube = self.active_cube_decision();
+        let rows = self.listed_mistakes();
+        let mistakes = (!rows.is_empty())
+            .then(|| (rows.iter().position(|row| row.is_shown(self)), rows.len()));
         render_board_pane(
             BoardPaneProps {
                 width_px: board_width,
                 board_view: self.board_view.clone(),
-                position: current_pos,
-                recorded_move,
-                cube_decision: active_cube,
-                cube_caption: self.cube_caption(&players, cx),
-                hides_answer: self.session.testing,
-                move_name: self.shown_move_name(cx),
+                heading: self.board_heading(&players, cx),
+                play: self
+                    .shown_position()
+                    .filter(|_| self.active_cube_decision().is_none()),
                 preview: &self.preview,
+                choices: (!self.session.testing).then(|| self.board_choices(cx)),
+                shows: self.board_shows(cx),
+                caption: self.board_caption(cx),
+                mistakes,
                 players,
-                bookmarked: self.bookmarked,
-                bookmark_busy: self.bookmark_busy || self.opening_book_loading,
-                can_prev_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
-                can_next_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
-                copied_feedback: self.copied_feedback,
-                callbacks: board_callbacks(&cx.entity(), current_pos.map(|position| position.id)),
+                callbacks: board_callbacks(&cx.entity()),
                 palette: p,
             },
             cx,
@@ -667,7 +667,7 @@ impl AnalysisWorkspace {
         cx: &mut Context<Self>,
     ) -> impl ParentElement + IntoElement + use<> {
         // Analysis keeps Left/Right unconditionally for Prev/Next Decision;
-        // board view mode uses V / Space and [ / ].
+        // the board uses 1–3, V / Space and [ / ].
         let mut key_ctx = KeyContext::default();
         key_ctx.add(CTX_ANALYSIS);
         div()
@@ -683,6 +683,9 @@ impl AnalysisWorkspace {
             .on_action(cx.listener(Self::on_next_position))
             .on_action(cx.listener(Self::on_next_error))
             .on_action(cx.listener(Self::on_prev_error))
+            .on_action(cx.listener(Self::on_show_position))
+            .on_action(cx.listener(Self::on_show_played_move))
+            .on_action(cx.listener(Self::on_show_best_move))
             .on_action(cx.listener(Self::on_show_initial_board))
             .on_action(cx.listener(Self::on_show_final_board))
             .on_action(cx.listener(Self::on_cycle_board_view_mode))

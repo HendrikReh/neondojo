@@ -9,6 +9,7 @@
 
 mod answer;
 pub mod board_pane;
+mod board_views;
 mod callbacks;
 mod candidate_data;
 pub mod candidates;
@@ -35,6 +36,7 @@ use self::board_pane::{
     BoardPaneCallbacks, BoardPaneProps, BoardPreviewState, HypotheticalDicePreview,
     compute_game_plans, render_board_pane, sync_board_view, sync_recorded_move_board,
 };
+use self::board_views::BoardShows;
 use self::candidate_data::{
     CandidatePreview, CheckerCandidate, comparison_options, extract_candidates,
 };
@@ -3356,8 +3358,12 @@ impl AnalysisWorkspace {
         cx: &mut Context<Self>,
     ) {
         self.end_test(cx);
-        if self.review_view != view && self.preview.is_custom_preview() {
-            // A play or roll picked in one view has no meaning in the next.
+        if self.review_view != view
+            && self.preview.is_custom_preview()
+            && self.board_shows(cx) != Some(BoardShows::Best)
+        {
+            // A play or roll picked in one view has no meaning in the next. The best move is
+            // picked below the board.
             self.show_played(cx);
         }
         self.review_view = view;
@@ -3532,13 +3538,8 @@ impl AnalysisWorkspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pid_str) = self
-            .active_cube_decision()
-            .and_then(|c| c.review_position.as_ref())
-            .or_else(|| self.active_position())
-            .map(|p| p.position_id.clone())
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(pid_str));
+        if let Some((position_id, _)) = self.board_ids() {
+            cx.write_to_clipboard(ClipboardItem::new_string(position_id.to_owned()));
             self.mark_copied_feedback(cx);
         }
     }

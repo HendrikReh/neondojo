@@ -62,7 +62,7 @@ shows **−0.255** to mark a shortfall. Summaries can show its size as
 **0.255**. The cost is in equity units. It is different from the change of
 5.5 percentage points in game wins.
 
-**What to take to the board.** Select **Final**. On the better board White
+**What to take to the board.** Select **Best** and press **]**. On the better board White
 has two checkers together on point 5. Black cannot land there. On the other
 board Black has a chance to hit on half the ordinary dice results. That is
 the part you can recognize next time.

@@ -48,8 +48,6 @@ pub(super) struct Answer {
     pub reasons: Option<Reasons>,
     /// Candidates besides the best and the played one.
     pub others: Vec<usize>,
-    /// There is a better play to look at on the board.
-    pub compares: bool,
     /// No evaluation was saved, but the position can be analyzed.
     pub can_analyze: bool,
 }
@@ -189,7 +187,6 @@ impl Answer {
                 .facts(pos, &pos.notation)
                 .map(|facts| play_reasons(locale, pos, &facts.0, best_name, &played_name)),
             others,
-            compares: true,
             ..Self::default()
         };
         match graded {
@@ -638,7 +635,7 @@ impl AnalysisWorkspace {
                     .p(px(14.))
                     .gap(px(14.))
                     .children(self.own_choice(locale, p))
-                    .child(self.verdict(&answer, play.as_ref(), locale, p, cx))
+                    .child(self.verdict(&answer, locale, p, cx))
                     .child(content),
             )
             .child(self.review_footer(play.as_ref(), answer.can_analyze, locale, p, cx))
@@ -649,7 +646,6 @@ impl AnalysisWorkspace {
     fn verdict(
         &self,
         answer: &Answer,
-        play: Option<&(&Position, Rc<Prepared>)>,
         locale: Locale,
         p: NeonPalette,
         cx: &mut Context<Self>,
@@ -688,42 +684,6 @@ impl AnalysisWorkspace {
                 .palette(p)
                 .on_click(cx.listener(|ws, _, window, cx| ws.open_recalculation(window, cx)))
         });
-        let on_board = play
-            .filter(|_| answer.compares)
-            .and_then(|(pos, prepared)| Some((pos, prepared, prepared.best()?)))
-            .map(|(pos, prepared, best)| {
-                let shown = self.preview.effective_candidate();
-                let index = shown
-                    .as_ref()
-                    .map(|shown| prepared.index_of(pos, &shown.route));
-                let button = |id, name, route: &str, active| {
-                    let route = route.to_owned();
-                    ActionButton::new(id)
-                        .label(I18n::t(locale, "candidate", name))
-                        .tooltip(I18n::t(locale, "candidate", "switchPlay"))
-                        .active(active)
-                        .palette(p)
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.preview_candidate(CandidatePreview::move_only(route.clone()), cx)
-                        }))
-                };
-                div()
-                    .h_flex()
-                    .gap(px(4.))
-                    .pt(px(4.))
-                    .child(button(
-                        "pin-played",
-                        "played",
-                        &pos.notation,
-                        index.is_none_or(|index| index.is_some() && index == prepared.played()),
-                    ))
-                    .child(button(
-                        "pin-best",
-                        "best",
-                        prepared.candidates[best].preview(),
-                        index == Some(Some(best)),
-                    ))
-            });
         div()
             .v_flex()
             .items_start()
@@ -749,7 +709,6 @@ impl AnalysisWorkspace {
                     .child(note)
             }))
             .children(analyze)
-            .children(on_board)
     }
 
     fn reasons(
@@ -946,15 +905,7 @@ impl AnalysisWorkspace {
         cx: &App,
     ) -> AnyElement {
         let locale = current_locale(cx);
-        let position = self
-            .active_cube_decision()
-            .and_then(|review| review.review_position.as_ref())
-            .or(self.shown_position());
-        let ids = self
-            .active_recorded_move()
-            .map(|mv| (&mv.position_id, &mv.gnubg_match_id))
-            .or_else(|| position.map(|pos| (&pos.position_id, &pos.gnubg_match_id)));
-        let row = |name: &'static str, value: &String| {
+        let row = |name: &'static str, value: &str| {
             div()
                 .v_flex()
                 .child(div().text_micro().text_color(p.muted).child(name))
@@ -963,16 +914,42 @@ impl AnalysisWorkspace {
                         .mono_font()
                         .text_meta()
                         .text_color(p.text)
-                        .child(value.clone()),
+                        .child(value.to_owned()),
                 )
         };
+        // The evaluation of a cube decision names it already.
+        let player = self
+            .active_recorded_move()
+            .map(|mv| mv.player)
+            .or(self.shown_position().map(|pos| pos.player))
+            .filter(|_| self.active_cube_decision().is_none());
+        let situation = player
+            .zip(self.board_ids())
+            .and_then(|(player, (_, match_id))| {
+                neondojo::cube_context::cube_context(match_id, player).ok()
+            })
+            .and_then(|context| context.score_situation);
         div()
             .v_flex()
             .gap(px(10.))
             .children(self.game_plans(cx).map(|plans| {
                 board_pane::render_game_plan_panel(&plans, players, p, locale).into_any_element()
             }))
-            .children(ids.map(|(position_id, match_id)| {
+            .children(situation.map(|situation| {
+                let text = format!(
+                    "{}: {}",
+                    I18n::t(locale, "decision-search", "scoreSituation"),
+                    crate::review::score_situation_label(locale, situation)
+                );
+                div()
+                    .id("analysis-score-situation")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .text_meta()
+                    .text_color(p.text)
+                    .child(text)
+            }))
+            .children(self.board_ids().map(|(position_id, match_id)| {
                 div()
                     .id("analysis-position-ids")
                     .test_support()
@@ -1016,6 +993,18 @@ impl AnalysisWorkspace {
                     ws.show_review(ReviewView::Engine(EngineView::Evaluation), window, cx)
                 }),
             ));
+            if self.selected_checker_decision().is_none()
+                && let Some(play) = self.active_checker_position_id()
+            {
+                links.push(link(
+                    "answer-checker-move",
+                    I18n::t(locale, "board-review", "returnToMove").into(),
+                    p,
+                    cx.listener(move |ws, _, window, cx| {
+                        ws.select_checker_position(play, window, cx)
+                    }),
+                ));
+            }
             if let Some(review) = self.cube_before_roll() {
                 let (id, no) = (review.id.clone(), review.decision.decision_no);
                 let play = self.selected_checker_decision();

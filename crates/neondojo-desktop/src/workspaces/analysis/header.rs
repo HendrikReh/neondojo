@@ -12,7 +12,7 @@ use super::AnalysisWorkspace;
 use super::jobs::MatchAnalysisJobEntity;
 use super::state::{Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, is_cube_only_game};
 use crate::i18n::current_locale;
-use crate::theme::{CONTROL_HEIGHT, NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_radios};
@@ -21,15 +21,10 @@ use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::searchable_select::searchable_select;
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::{
-        WindowExt,
-        button::{Button, ButtonVariants},
-        menu::{DropdownMenu, PopupMenuItem},
-        searchable_list::SearchableListItem,
-    },
+    component::{WindowExt, searchable_list::SearchableListItem},
     div,
     prelude::FluentBuilder,
     px,
@@ -58,7 +53,6 @@ pub struct HeaderCallbacks {
     pub on_open_study_report: ActionCb<Uuid>,
     pub on_open_player: ActionCb<String>,
     pub on_open_welcome_drop: ClickCb,
-    pub on_collect_cards: ClickCb,
 }
 
 /// Snapshot of header state passed to [`render_analysis_header`].
@@ -67,6 +61,8 @@ pub struct HeaderProps<'a> {
     pub match_meta: Option<&'a DatabaseMatch>,
     /// Review modes and pins, in the tabs that show decisions on the board.
     pub review_tools: Option<AnyElement>,
+    /// The **More** menu at the right end.
+    pub more: Option<AnyElement>,
     pub current_game_no: Option<i32>,
     pub active_tab: AnalysisDetailTab,
     pub catalog_items: &'a [AnalysisCatalogEntry],
@@ -440,10 +436,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 .gap(px(8.0))
                 .children(props.review_tools),
         )
-        // A saved position without its match has nothing to collect.
-        .when(source_available && match_id.is_some(), |el| {
-            el.child(div().ml_auto().child(more_menu(&props.callbacks, locale)))
-        });
+        .children(props.more.map(|more| div().ml_auto().child(more)));
 
     // 3. Optional Analysis Options and job feedback
     let mut root = div()
@@ -493,24 +486,6 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     }
 
     root
-}
-
-/// What belongs to the whole match and is needed less often.
-fn more_menu(callbacks: &HeaderCallbacks, locale: Locale) -> impl IntoElement + use<> {
-    let on_collect = callbacks.on_collect_cards.clone();
-    Button::new("analysis-more")
-        .ghost()
-        .h(px(CONTROL_HEIGHT))
-        .text_control()
-        .label(I18n::t(locale, "workspace", "more"))
-        .dropdown_caret(true)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let on_collect = on_collect.clone();
-            menu.item(
-                PopupMenuItem::new(format!("{}…", I18n::t(locale, "workspace", "collectCards")))
-                    .on_click(move |ev, window, cx| on_collect(ev, window, cx)),
-            )
-        })
 }
 
 #[derive(Clone, Hash)]

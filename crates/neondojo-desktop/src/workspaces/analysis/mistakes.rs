@@ -14,7 +14,7 @@ use crate::{
 };
 use gpui_kit::{FontWeight, component::tooltip::Tooltip};
 use neondojo::move_catalog::HistoryMarks;
-use neondojo_i18n::{I18n, Locale, Param, format_decimal};
+use neondojo_i18n::{I18n, Locale, format_decimal};
 
 /// Every row of the left pane has this height.
 pub(super) const ROW_HEIGHT: f32 = 48.0;
@@ -113,7 +113,7 @@ pub(super) fn mark_texts(locale: Locale, marks: &HistoryMarks) -> Option<RowMark
 }
 
 /// The number of the checker move a decision belongs to.
-fn move_number(review: &ReviewDecision, games: &[MatchGame]) -> i32 {
+pub(super) fn move_number(review: &ReviewDecision, games: &[MatchGame]) -> i32 {
     // A cube action after the last checker move belongs to the one that never came.
     review
         .decision
@@ -126,22 +126,12 @@ fn move_number(review: &ReviewDecision, games: &[MatchGame]) -> i32 {
         .unwrap_or(review.decision.decision_no)
 }
 
-fn place(
-    locale: Locale,
-    game_no: i32,
-    move_no: i32,
-    player: i32,
-    players: &[SharedString; 2],
-) -> String {
+pub(super) fn game_and_move(locale: Locale, game_no: i32, move_no: i32) -> String {
     I18n::format(
         locale,
         "candidate",
-        "mistakePlace",
-        &[
-            ("game", game_no.into()),
-            ("move", move_no.into()),
-            ("player", players[usize::from(player != 0)].as_ref().into()),
-        ],
+        "place",
+        &[("game", game_no.into()), ("move", move_no.into())],
     )
 }
 
@@ -466,36 +456,6 @@ impl AnalysisWorkspace {
         }
     }
 
-    /// Where the cube action on the board happened, named the way the list of mistakes
-    /// does, and what was played.
-    pub(super) fn cube_caption(
-        &self,
-        players: &[SharedString; 2],
-        cx: &App,
-    ) -> Option<(String, String)> {
-        let locale = current_locale(cx);
-        if let Some(review) = self.active_cube_decision() {
-            let move_no = move_number(review, &self.games);
-            let player = review.decision.player;
-            return Some((
-                place(locale, review.game_no, move_no, player, players),
-                review.decision.played.clone(),
-            ));
-        }
-        let mv = self.active_recorded_move()?;
-        // It has the number of the checker move that follows it.
-        let before = opening::linked_play(&self.source_moves, mv.id);
-        let move_no = self
-            .positions
-            .iter()
-            .find(|pos| Some(pos.id) == before)
-            .map_or(1, |pos| pos.ply + 1);
-        Some((
-            place(locale, mv.game_no, move_no, mv.player, players),
-            mv.notation.clone(),
-        ))
-    }
-
     /// Game, move and whether the play itself is shown rather than the double before it.
     fn place_shown(&self) -> Option<(i32, usize, bool)> {
         let game_no = self.current_game_no?;
@@ -668,7 +628,7 @@ impl AnalysisWorkspace {
                             .child(title),
                     )
                     .when(!all_moves && !rows.is_empty(), |el| {
-                        el.child(self.mistake_count(locale, shown, rows.len(), p))
+                        el.children(self.partial_label(locale, p))
                     })
                     .when(
                         all_moves && self.current_game().is_some_and(|game| game.crawford),
@@ -749,45 +709,22 @@ impl AnalysisWorkspace {
             }))
     }
 
-    fn mistake_count(
-        &self,
-        locale: Locale,
-        shown: Option<usize>,
-        total: usize,
-        p: NeonPalette,
-    ) -> gpui_kit::AnyElement {
-        let mut count = match shown {
-            Some(index) => I18n::format(
-                locale,
-                "candidate",
-                "indexOfTotal",
-                &[
-                    ("index", Param::from(index as i64 + 1)),
-                    ("total", Param::from(total as i64)),
-                ],
-            ),
-            None => total.to_string(),
-        };
-        let partial = self.mistakes.coverage == MistakeCoverage::Partial;
-        if partial {
-            count.push_str(" · ");
-            count.push_str(I18n::t(locale, "library", "partial"));
-        }
-        div()
-            .id("analysis-mistake-count")
-            .test_support()
-            .aria_label(count.clone())
-            .flex_shrink_0()
-            .text_micro()
-            .tabular_nums()
-            .text_color(p.muted)
-            .when(partial, |el| {
-                el.tooltip(move |window, cx| {
+    /// Warns that the list can miss mistakes.
+    fn partial_label(&self, locale: Locale, p: NeonPalette) -> Option<impl IntoElement + use<>> {
+        let name = I18n::t(locale, "library", "partial");
+        (self.mistakes.coverage == MistakeCoverage::Partial).then(|| {
+            div()
+                .id("analysis-mistakes-partial")
+                .test_support()
+                .aria_label(name)
+                .flex_shrink_0()
+                .text_micro()
+                .text_color(p.muted)
+                .tooltip(move |window, cx| {
                     Tooltip::new(label(locale, "partialHint")).build(window, cx)
                 })
-            })
-            .child(count)
-            .into_any_element()
+                .child(name)
+        })
     }
 
     /// Why the list is empty, with the way out.
@@ -962,12 +899,10 @@ fn mistake_row(
     } else {
         play_label(locale, &decision.played)
     };
-    let place = place(
-        locale,
-        row.review.game_no,
-        row.move_no,
-        decision.player,
-        players,
+    let place = format!(
+        "{} · {}",
+        game_and_move(locale, row.review.game_no, row.move_no),
+        players[usize::from(decision.player != 0)]
     );
     let marks = row
         .review

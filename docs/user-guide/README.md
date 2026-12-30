@@ -57,14 +57,14 @@ The recording is deliberately imperfect.
    Look for **Lesson White** and **Lesson Black**. Importing the same file
    again into the same collection opens the existing copy.
 2. White’s opening **3–1** is on the board. Under the board, choose
-   **Initial** to see the board before White moved. Which two checkers would
+   **Position** to see the board before White moved. Which two checkers would
    you move to put a pair on point 5?
 3. Click the **Analysis options** gear beside **Analyze**. Choose **NeonGammon**,
    **2-ply** and **Entire match**, then **Start**. The depth controls how far
    the engine looks ahead. This shallow search is enough for the exercise.
 4. When the job finishes, choose its result in **Displayed analysis**.
-   On the right, select **Played**, then **Best**.
-   Use **Final** to count White’s checkers on point 5 after each play.
+   Under the board, select **Played**, then **Best**.
+   Press **]** each time to count White’s checkers on point 5 after the play.
 
 **Check your answer.** White played `13/10 6/5`. The 3 moved a checker
 from 13 to 10 and the 1 moved another from 6 to 5. Only one checker landed
@@ -74,8 +74,8 @@ can recognize on another board.
 
 [![White’s best move with 3–1. Both green arrows point to 5, one from 8 and the other from 6](images/first-move.webp)](images/first-move.webp)
 
-Select **Arrows** to see the paths shown here. The green arrows meet on
-point 5. Switch to **Final** to see the pair there.
+Select **Best** to see the paths shown here. The green arrows meet on
+point 5. Press **]** to see the pair there.
 
 **Try the next roll.** Use **Pin A**, **Pin B** and **Explore** to
 [give Black 4–2 on both boards](analysis.md#trying-two-lines).

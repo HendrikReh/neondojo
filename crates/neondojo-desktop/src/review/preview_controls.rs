@@ -57,17 +57,6 @@ pub(crate) fn board_view_radios(
     show_arrows: bool,
     on_mode: Option<ModeSelectHandler>,
 ) -> ChoiceGroup {
-    board_view_radios_with_shortcuts(id, locale, selected, show_arrows, false, on_mode)
-}
-
-pub(crate) fn board_view_radios_with_shortcuts(
-    id: &'static str,
-    locale: Locale,
-    selected: BoardViewMode,
-    show_arrows: bool,
-    bracket_shortcuts: bool,
-    on_mode: Option<ModeSelectHandler>,
-) -> ChoiceGroup {
     use BoardViewMode::{After, Arrows, Before};
     let modes: &'static [BoardViewMode] = if show_arrows {
         &[Before, Arrows, After]
@@ -85,13 +74,10 @@ pub(crate) fn board_view_radios_with_shortcuts(
                     handler(modes[target], window, cx)
                 })
             });
-            match (mode, bracket_shortcuts) {
-                (Before, true) => radio.tooltip(format!("{label} ([)")),
-                (Arrows, true) => radio.tooltip(format!("{label} (V / Space)")),
-                (After, true) => radio.tooltip(format!("{label} (])")),
-                (Before, false) => radio.tooltip(format!("{label} (←)")),
-                (After, false) => radio.tooltip(format!("{label} (→)")),
-                (Arrows, false) => radio,
+            match mode {
+                Before => radio.tooltip(format!("{label} (←)")),
+                After => radio.tooltip(format!("{label} (→)")),
+                Arrows => radio,
             }
         }))
         .when_some(on_mode, |group, handler| {
@@ -126,7 +112,6 @@ pub struct PreviewBoardControls {
     preview_player: Option<SharedString>,
     preview_move: Option<SharedString>,
     can_reset: bool,
-    bracket_shortcuts: bool,
     palette: Option<NeonPalette>,
     on_mode: Option<ModeSelectHandler>,
     on_reset: Option<ResetPreviewHandler>,
@@ -140,16 +125,10 @@ impl PreviewBoardControls {
             preview_player: None,
             preview_move: None,
             can_reset: false,
-            bracket_shortcuts: false,
             palette: None,
             on_mode: None,
             on_reset: None,
         }
-    }
-
-    pub fn bracket_shortcuts(mut self, enabled: bool) -> Self {
-        self.bracket_shortcuts = enabled;
-        self
     }
 
     pub fn preview_summary(
@@ -196,14 +175,7 @@ impl RenderOnce for PreviewBoardControls {
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
 
-        let modes = board_view_radios_with_shortcuts(
-            "preview-mode-nav",
-            locale,
-            self.mode,
-            true,
-            self.bracket_shortcuts,
-            self.on_mode,
-        );
+        let modes = board_view_radios("preview-mode-nav", locale, self.mode, true, self.on_mode);
         let summary = match (&self.preview_player, &self.preview_move) {
             (Some(player), Some(mv)) => Some(I18n::format(
                 locale,

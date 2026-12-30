@@ -10,7 +10,7 @@ use std::{cmp::Reverse, collections::HashSet};
 
 /// The legal plays are shown side by side, since a double can have hundreds.
 const CHOICE_COLUMNS: usize = 2;
-const CHOICE_WIDTH: f32 = 214.;
+const CHOICES_WIDTH: f32 = 440.;
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -238,9 +238,10 @@ impl AnalysisWorkspace {
                                         let choices = choices.skip(first).take(CHOICE_COLUMNS);
                                         div()
                                             .h(px(34.))
+                                            .w_full()
+                                            .max_w(px(CHOICES_WIDTH))
                                             .h_flex()
                                             .items_start()
-                                            .gap(px(6.))
                                             .children(choices.map(|(index, (route, name))| {
                                                 let route = route.clone();
                                                 let entity = entity.clone();
@@ -254,7 +255,12 @@ impl AnalysisWorkspace {
                                                                 ws.reveal_choice(Some(&route), cx)
                                                             })
                                                         });
-                                                div().w(px(CHOICE_WIDTH)).child(button)
+                                                div()
+                                                    .w(gpui_kit::relative(
+                                                        1. / CHOICE_COLUMNS as f32,
+                                                    ))
+                                                    .pr(px(6.))
+                                                    .child(button)
                                             }))
                                             .into_any_element()
                                     })

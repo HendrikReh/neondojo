@@ -1,23 +1,21 @@
-//! Center Analysis Board Pane embedding `neondojo_board::BoardView`,
-//! `PreviewBoardControls` (`Before` / `Arrows` / `After`), synchronous move
-//! projection via `neondojo_board::project_move`, hypothetical Dice Equity
-//! preview, `MatchErrorNavigation` (`E`/`Shift+E`), Bookmark toggle,
-//! Search-this-position, Copy Position ID, the place of a cube decision, and the
-//! `GamePlanPanel` for **Engine data** (`facade.classify_game_plans` / `game_plan::classify`).
+//! The board in the middle of **Analysis** with the decision above it and the choice of
+//! view below it, synchronous move projection via `neondojo_board::project_move`, the
+//! hypothetical Dice Equity preview, and the `GamePlanPanel` for **Engine data**
+//! (`facade.classify_game_plans` / `game_plan::classify`).
 
-use super::candidate_data::{CandidatePreview, route_label};
-use super::state::{ActionCb, ClickCb};
+use super::board_views::{BoardHeading, BoardShows};
+use super::candidate_data::CandidatePreview;
+use super::state::ActionCb;
 use crate::i18n::current_locale;
-use crate::review::preview_controls::PreviewBoardControls;
-use crate::review::score_situation_label;
-use crate::theme::{NeonPalette, NeonTypographyExt};
-use crate::ui::action_button::{ActionButton, ActionButtonVariant};
+use crate::theme::{CONTROL_HEIGHT, NeonPalette, NeonTypographyExt};
+use crate::ui::action_button::ActionButton;
+use crate::ui::choice::{Choice, ChoiceGroup};
 use crate::ui::icons::ActionIconName;
-use gpui_kit::component::{Disableable, button::Toggle};
+use crate::ui::radio_navigation::navigable_radio;
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt,
+    component::tooltip::Tooltip, div, px,
 };
 use neondojo::{
     game_plan::{GamePlan, GamePlans, classify as classify_plans_sync},
@@ -28,7 +26,7 @@ use neondojo::{
 use neondojo_board::{
     BoardGeometry, BoardPosition, BoardView, BoardViewMode, MovePreview, project_move,
 };
-use neondojo_i18n::{I18n, Locale, localize_decision};
+use neondojo_i18n::{I18n, Locale, Param};
 
 /// Hypothetical roll preview triggered by clicking a cell in the 6×6 Dice Equity matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +69,7 @@ impl BoardPreviewState {
             .or_else(|| self.candidate.clone())
     }
 
-    fn effective_mode(&self) -> BoardViewMode {
+    pub(super) fn effective_mode(&self) -> BoardViewMode {
         if self.mode == BoardViewMode::Before
             && (self.hover_candidate.is_some() || self.hypothetical_dice.is_some())
         {
@@ -131,16 +129,9 @@ impl BoardPreviewState {
 /// Callbacks wired from `AnalysisWorkspace` into the center board pane.
 #[derive(Clone)]
 pub struct BoardPaneCallbacks {
-    pub on_prev_move: ClickCb,
-    pub on_next_move: ClickCb,
-    pub on_view_mode: ActionCb<BoardViewMode>,
-    pub on_reset_preview: ClickCb,
-    pub on_toggle_bookmark: ActionCb<bool>,
-    pub on_edit_position: ClickCb,
-    pub on_search_position: ActionCb<String>,
-    pub on_copy_position_id: ActionCb<String>,
-    pub on_return_to_checker: ClickCb,
-    pub on_open_move_notes: ClickCb,
+    pub on_show: ActionCb<BoardShows>,
+    /// Goes to the next mistake, or back to the previous one.
+    pub on_step_mistake: ActionCb<bool>,
 }
 
 /// Synchronizes `BoardView` entity state from the active position, optional cube
@@ -241,23 +232,17 @@ pub(crate) fn sync_recorded_move_board(
 pub struct BoardPaneProps<'a> {
     pub width_px: f32,
     pub board_view: Entity<BoardView>,
-    pub position: Option<&'a Position>,
-    pub recorded_move: Option<&'a StoredMove>,
-    pub cube_decision: Option<&'a ReviewDecision>,
-    /// Game, move and player of the cube decision, and what was played.
-    pub cube_caption: Option<(String, String)>,
-    /// A test asks for the decision, so the board must not tell it.
-    pub hides_answer: bool,
-    /// The move on the board, as the list and the answer write it. A move of another engine
-    /// keeps the caption of its preview.
-    pub move_name: Option<String>,
+    pub heading: Option<BoardHeading>,
+    /// The checker play on the board. A cube decision has none.
+    pub play: Option<&'a Position>,
     pub preview: &'a BoardPreviewState,
+    /// The views this decision has. A test hides all three.
+    pub choices: Option<Vec<BoardShows>>,
+    pub shows: Option<BoardShows>,
+    pub caption: Option<String>,
+    /// The place of the decision in the list of mistakes, and the length of the list.
+    pub mistakes: Option<(Option<usize>, usize)>,
     pub players: [SharedString; 2],
-    pub bookmarked: bool,
-    pub bookmark_busy: bool,
-    pub can_prev_move: bool,
-    pub can_next_move: bool,
-    pub copied_feedback: bool,
     pub callbacks: BoardPaneCallbacks,
     pub palette: NeonPalette,
 }
@@ -276,40 +261,153 @@ pub fn compute_game_plans(
     }
 }
 
+fn heading_lines(heading: BoardHeading, locale: Locale, p: NeonPalette) -> impl IntoElement {
+    let BoardHeading {
+        decision,
+        place,
+        bookmarked,
+    } = heading;
+    let mark = bookmarked.then(|| I18n::t(locale, "candidate", "markBookmark"));
+    let name = [decision.as_str(), &place]
+        .into_iter()
+        .chain(mark)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    div()
+        .id("analysis-board-heading")
+        .test_support()
+        .aria_label(name.clone())
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        .v_flex()
+        .w_full()
+        .flex_none()
+        // Two lines that never wrap, so the board keeps its place. The tooltip has the rest.
+        .child(
+            div()
+                .text_label()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .truncate()
+                .child(decision),
+        )
+        .child(
+            div()
+                .text_meta()
+                .tabular_nums()
+                .text_color(p.muted)
+                .truncate()
+                .child(if bookmarked {
+                    format!("{place} ★")
+                } else {
+                    place
+                }),
+        )
+}
+
+fn view_label(locale: Locale, view: BoardShows) -> &'static str {
+    match view {
+        BoardShows::Position => I18n::t(locale, "board-review", "position"),
+        BoardShows::Played => I18n::t(locale, "candidate", "played"),
+        BoardShows::Best => I18n::t(locale, "candidate", "best"),
+    }
+}
+
+fn view_choice(
+    choices: Vec<BoardShows>,
+    shows: Option<BoardShows>,
+    locale: Locale,
+    on_show: ActionCb<BoardShows>,
+) -> impl IntoElement {
+    let on_click = on_show.clone();
+    ChoiceGroup::new("analysis-board-shows")
+        .selected_index(BoardShows::ALL.iter().position(|&view| Some(view) == shows))
+        .children(BoardShows::ALL.iter().enumerate().map(|(index, &view)| {
+            let label = view_label(locale, view);
+            let choice = Choice::new(label).tooltip(format!("{label} ({})", index + 1));
+            let Some(place) = choices.iter().position(|&choice| choice == view) else {
+                return choice.disabled(true);
+            };
+            let (choices, on_show) = (choices.clone(), on_show.clone());
+            navigable_radio(choice, place, choices.len(), move |target, window, cx| {
+                on_show(choices[target], window, cx)
+            })
+        }))
+        .on_change(move |&index, window, cx| on_click(BoardShows::ALL[index], window, cx))
+}
+
+fn mistake_steps(
+    (shown, total): (Option<usize>, usize),
+    locale: Locale,
+    p: NeonPalette,
+    on_step: ActionCb<bool>,
+) -> impl IntoElement {
+    let count = match shown {
+        Some(index) => I18n::format(
+            locale,
+            "candidate",
+            "indexOfTotal",
+            &[
+                ("index", Param::from(index as i64 + 1)),
+                ("total", Param::from(total as i64)),
+            ],
+        ),
+        None => I18n::format(
+            locale,
+            "candidate",
+            "mistakeCount",
+            &[("count", Param::from(total as i64))],
+        ),
+    };
+    let step = |id, icon, tooltip, key, forward| {
+        let on_step = on_step.clone();
+        ActionButton::new(id)
+            .icon(icon)
+            .dense_nav()
+            .tooltip(tooltip)
+            .shortcut(key)
+            .palette(p)
+            .on_click(move |_, window, cx| on_step(forward, window, cx))
+    };
+    div()
+        .h_flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            div()
+                .id("analysis-mistake-count")
+                .test_support()
+                .aria_label(count.clone())
+                .pr(px(4.0))
+                .text_meta()
+                .tabular_nums()
+                .text_color(p.muted)
+                .child(count),
+        )
+        .child(step(
+            "board-prev-mistake",
+            ActionIconName::StepBack,
+            I18n::t(locale, "board-review", "previousError"),
+            "Shift+E",
+            false,
+        ))
+        .child(step(
+            "board-next-mistake",
+            ActionIconName::StepForward,
+            I18n::t(locale, "workspace", "nextError"),
+            "E",
+            true,
+        ))
+}
+
+/// A narrower board has the move and the mistakes in a second row below the views.
+const ONE_ROW_WIDTH: f32 = 480.0;
+
 /// Renders the center Analysis board column.
 pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
-    let effective_pos = props
-        .cube_decision
-        .and_then(|c| c.review_position.as_ref())
-        .or(props.position);
-
-    let board_ids = props
-        .recorded_move
-        .map(|mv| (&mv.position_id, &mv.gnubg_match_id))
-        .or_else(|| effective_pos.map(|pos| (&pos.position_id, &pos.gnubg_match_id)));
-    let pos_id_text = board_ids.map(|(position_id, _)| position_id.clone());
-    let player_idx = effective_pos
-        .map(|pos| usize::try_from(pos.player).unwrap_or(0).min(1))
-        .unwrap_or(0);
-    let effective_candidate = props.preview.effective_candidate();
-    let preview_move_label = if let Some(hyp) = &props.preview.hypothetical_dice {
-        Some(format!(
-            "{}–{}: {}",
-            hyp.dice[0],
-            hyp.dice[1],
-            route_label(locale, &hyp.best_notation)
-        ))
-    } else if props.move_name.is_some() {
-        props.move_name.clone()
-    } else if let Some(cand) = &effective_candidate {
-        Some(cand.caption(locale))
-    } else {
-        effective_pos
-            .filter(|_| props.cube_decision.is_none())
-            .map(|pos| route_label(locale, &pos.notation))
-    };
 
     let mut root = div()
         .id("analysis-board-pane")
@@ -321,127 +419,12 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         .p(px(10.0))
         .bg(p.bg)
         .overflow_y_scroll()
-        .test_support();
-
-    // Top controls row: Move steppers + Error navigation (E / Shift+E) + utility actions.
-    // Kept unconditionally at the top of the board column so the board canvas Y-coordinate
-    // never jumps when switching between Checker and Cube decisions.
-    let on_prev = props.callbacks.on_prev_move.clone();
-    let on_next = props.callbacks.on_next_move.clone();
-    let on_bookmark = props.callbacks.on_toggle_bookmark.clone();
-    let on_search = props.callbacks.on_search_position.clone();
-    let on_copy = props.callbacks.on_copy_position_id.clone();
-
-    let nav_row =
-        div()
-            .id("analysis-board-nav-bar")
-            .test_support()
-            .h_flex()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        ActionButton::new("board-prev-move")
-                            .icon(ActionIconName::Back)
-                            .dense_nav()
-                            .tooltip(I18n::t(locale, "board-review", "previousDecision"))
-                            .shortcut("Left")
-                            .disabled(!props.can_prev_move)
-                            .palette(p)
-                            .on_click(move |ev, w, cx| on_prev(ev, w, cx)),
-                    )
-                    .child(
-                        ActionButton::new("board-next-move")
-                            .icon(ActionIconName::Next)
-                            .dense_nav()
-                            .tooltip(I18n::t(locale, "board-review", "nextDecision"))
-                            .shortcut("Right")
-                            .disabled(!props.can_next_move)
-                            .palette(p)
-                            .on_click(move |ev, w, cx| on_next(ev, w, cx)),
-                    ),
-            )
-            .child(div().h_flex().items_center().gap(px(4.0)).when_some(
-                pos_id_text,
-                |el, pid_str| {
-                    let search_id = pid_str.clone();
-                    let copy_id = pid_str;
-                    let s_cb = on_search.clone();
-                    let c_cb = on_copy.clone();
-                    let b_cb = on_bookmark.clone();
-                    el.child(
-                        Toggle::new("board-bookmark-btn")
-                            .icon(if props.bookmarked {
-                                ActionIconName::Unbookmark
-                            } else {
-                                ActionIconName::Bookmark
-                            })
-                            .checked(props.bookmarked)
-                            .disabled(props.bookmark_busy || props.position.is_none())
-                            .tooltip(format!(
-                                "{} (B)",
-                                if props.bookmarked {
-                                    I18n::t(locale, "position-bookmark", "remove")
-                                } else {
-                                    I18n::t(locale, "position-bookmark", "save")
-                                }
-                            ))
-                            .on_click(move |&checked, w, cx| b_cb(checked, w, cx)),
-                    )
-                    .when(
-                        props.position.is_some() && props.cube_decision.is_none(),
-                        |el| {
-                            let edit = props.callbacks.on_edit_position.clone();
-                            el.child(
-                                ActionButton::new("board-edit-position-btn")
-                                    .icon(ActionIconName::Edit)
-                                    .dense_nav()
-                                    .tooltip(I18n::t(locale, "position-editor", "edit"))
-                                    .palette(p)
-                                    .on_click(move |ev, window, cx| edit(ev, window, cx)),
-                            )
-                        },
-                    )
-                    .child(
-                        ActionButton::new("board-search-pos-btn")
-                            .icon(ActionIconName::Search)
-                            .dense_nav()
-                            .tooltip(I18n::t(locale, "workspace", "findPosition"))
-                            .palette(p)
-                            .on_click(move |_, w, cx| s_cb(search_id.clone(), w, cx)),
-                    )
-                    .child(
-                        ActionButton::new("board-copy-pos-id-btn")
-                            .icon(ActionIconName::Copy)
-                            .dense_nav()
-                            .tooltip(if props.copied_feedback {
-                                I18n::t(locale, "library", "copied").to_string()
-                            } else {
-                                format!(
-                                    "{}: {}",
-                                    I18n::t(locale, "library", "copy"),
-                                    I18n::t(locale, "app", "app.positionId")
-                                )
-                            })
-                            .shortcut("Cmd+Shift+C")
-                            .variant(if props.copied_feedback {
-                                ActionButtonVariant::Primary
-                            } else {
-                                ActionButtonVariant::Default
-                            })
-                            .palette(p)
-                            .on_click(move |_, w, cx| c_cb(copy_id.clone(), w, cx)),
-                    )
-                },
-            ));
-
-    root = root.child(nav_row);
+        .test_support()
+        .children(
+            props
+                .heading
+                .map(|heading| heading_lines(heading, locale, p)),
+        );
 
     // Embedded GPU BoardView canvas (scales proportionally with pane width up to natural aspect ratio)
     let aspect_h = props.width_px / BoardGeometry::BuiltIn.aspect_ratio();
@@ -462,158 +445,58 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
             .child(props.board_view),
     );
 
-    // Bottom preview/action slot (directly beneath the board canvas so the board never jumps):
-    // Checker mode shows PreviewBoardControls; Cube mode shows the compact cube summary banner.
-    if let Some((place, played)) = props.cube_caption {
-        let on_back = props.callbacks.on_return_to_checker.clone();
-        let on_notes = props.callbacks.on_open_move_notes.clone();
-        let headline = if props.hides_answer {
-            place
-        } else {
-            format!("{place} · {}", localize_decision(locale, &played))
-        };
-
-        root = root.child(
-            div()
-                .id("analysis-cube-caption")
-                .test_support()
-                .aria_label(headline.clone())
-                .h_flex()
-                .flex_wrap()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(6.0))
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.border)
-                .child(
-                    div()
-                        .text_label()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(headline),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .child(
-                            ActionButton::new("cube-banner-notes")
-                                .label(I18n::t(locale, "annotation", "moveNotes"))
-                                .icon(ActionIconName::Notes)
-                                .palette(p)
-                                .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
-                        )
-                        .child(
-                            ActionButton::new("cube-banner-back")
-                                .label(I18n::t(locale, "board-review", "returnToMove"))
-                                .icon(ActionIconName::Back)
-                                .palette(p)
-                                .on_click(move |ev, w, cx| on_back(ev, w, cx)),
-                        ),
-                ),
-        );
-    } else if effective_pos.is_some() && !props.hides_answer {
-        let on_mode = props.callbacks.on_view_mode.clone();
-        let on_reset = props.callbacks.on_reset_preview.clone();
-        let mut controls =
-            PreviewBoardControls::new("analysis-preview-controls", props.preview.effective_mode())
-                .can_reset(props.preview.is_custom_preview())
-                .bracket_shortcuts(true)
-                .palette(p)
-                .on_mode(move |mode, w, cx| on_mode(mode, w, cx))
-                .on_reset(move |ev, w, cx| on_reset(ev, w, cx));
-        if let Some(mv_label) = preview_move_label {
-            controls = controls.preview_summary(props.players[player_idx].clone(), mv_label);
-        }
-        root = root.child(controls);
-    }
-
-    // Compact Score / Away / Crawford / ScoreSituation badge strip
-    if let Some((_, match_id)) = board_ids {
-        let ctx_opt = neondojo::cube_context::cube_context(match_id, player_idx as i32).ok();
-        let mut ctx_badges = div()
-            .id("analysis-board-score-strip")
+    // As high for one decision as for the next, so the board above never moves.
+    let caption = props.caption.map(|caption| {
+        div()
+            .id("analysis-board-caption")
             .test_support()
+            .role(gpui_kit::accesskit::Role::Status)
+            .aria_label(caption.clone())
+            .text_meta()
+            .text_color(p.text)
+            .truncate()
+            .child(caption)
+    });
+    let row = || {
+        div()
             .h_flex()
-            .flex_wrap()
+            .flex_none()
+            .w_full()
+            .min_h(px(CONTROL_HEIGHT))
             .items_center()
-            .gap(px(5.0));
-        if let Some(ctx) = ctx_opt {
-            if let Some(away) = ctx.away {
-                ctx_badges = ctx_badges.child(
-                    div()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .bg(p.surface_alt)
-                        .text_micro()
-                        .tabular_nums()
-                        .text_color(p.text)
-                        .child(format!(
-                            "{}–{} ({}a/{}a)",
-                            ctx.scores[0], ctx.scores[1], away[0], away[1]
-                        )),
-                );
-                if ctx.crawford {
-                    ctx_badges = ctx_badges.child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(p.warning_bg)
-                            .text_micro()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.warning_text)
-                            .child(I18n::t(locale, "review-statistics", "crawford")),
-                    );
-                } else if ctx.post_crawford {
-                    ctx_badges = ctx_badges.child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(p.surface_alt)
-                            .text_micro()
-                            .text_color(p.muted)
-                            .child(I18n::t(locale, "cube-context", "postCrawford")),
-                    );
-                }
-            } else {
-                ctx_badges = ctx_badges.child(
-                    div()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .bg(p.surface_alt)
-                        .text_micro()
-                        .text_color(p.muted)
-                        .child(I18n::t(locale, "app", "common.moneyGame")),
-                );
-            }
-            if let Some(sit) = ctx.score_situation {
-                ctx_badges = ctx_badges.child(
-                    div()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .bg(p.selected)
-                        .text_micro()
-                        .text_color(p.accent)
-                        .child(score_situation_label(locale, sit)),
-                );
-            }
-        }
-        root = root.child(ctx_badges);
-    }
+            .gap(px(12.0))
+    };
+    let views = props.choices.map(|choices| {
+        view_choice(
+            choices,
+            props.shows,
+            locale,
+            props.callbacks.on_show.clone(),
+        )
+    });
+    let steps = props
+        .mistakes
+        .map(|place| mistake_steps(place, locale, p, props.callbacks.on_step_mistake));
+    let move_and_steps = |row: Div| {
+        row.child(div().flex_1().min_w_0().children(caption))
+            .children(steps)
+    };
+    let controls = div()
+        .id("analysis-board-controls")
+        .test_support()
+        .v_flex()
+        .flex_none()
+        .w_full()
+        .gap(px(4.0));
+    root = root.child(if props.width_px < ONE_ROW_WIDTH {
+        controls
+            .children(views.map(|views| row().child(views)))
+            .child(move_and_steps(row()))
+    } else {
+        controls.child(move_and_steps(row().children(views)))
+    });
 
-    if props.cube_decision.is_none()
-        && let Some(pos) = effective_pos
+    if let Some(pos) = props.play
         && let Some(after) = props.preview.final_board(pos)
         && let Ok(before) = <&[i32; 26]>::try_from(pos.board.as_slice())
     {
@@ -621,7 +504,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         let (start, end) = (pips(before), pips(&after));
         let changed = (1..=24)
             .filter(|&i| before[i] != after[i])
-            .map(|i| (if player_idx == 0 { i } else { 25 - i }).to_string())
+            .map(|i| (if pos.player == 0 { i } else { 25 - i }).to_string())
             .collect::<Vec<_>>()
             .join(", ");
         root = root.child(
@@ -642,9 +525,8 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         );
     }
     // Validate projection errors subtly if any
-    if let Some(pos) = effective_pos
-        && props.cube_decision.is_none()
-        && let Some(cand) = effective_candidate.as_ref().map(|c| c.route.as_str())
+    if let Some(pos) = props.play
+        && let Some(cand) = props.preview.effective_candidate().map(|c| c.route)
         && let Ok(board_arr) = <&[i32; 26]>::try_from(pos.board.as_slice())
     {
         let d: Vec<u8> = pos
@@ -654,7 +536,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
             .collect();
         let player_u8 = u8::try_from(pos.player).unwrap_or(0).min(1);
         if d.len() == 2
-            && let MovePreview::Unavailable(reason) = project_move(board_arr, player_u8, &d, cand)
+            && let MovePreview::Unavailable(reason) = project_move(board_arr, player_u8, &d, &cand)
         {
             root = root.child(
                 div()

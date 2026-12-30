@@ -630,13 +630,15 @@
     "before": "Initial",
     "cubeNotEvaluated": "This analysis has no evaluation for this cube decision.",
     "cubeOption": "Option",
-    "nextDecision": "Next decision",
+    "doubleOrRoll": "{player}: double or roll?",
+    "position": "Position",
     "previewUnavailable": "Preview unavailable: {reason}",
-    "previousDecision": "Previous decision",
     "previousError": "Previous mistake",
     "reset": "Reset preview",
     "returnToMove": "Back to the checker move",
-    "showing": "{view} · {player} · {move}"
+    "showing": "{view} · {player} · {move}",
+    "takeOrPass": "{opponent} doubles to {cube}. {player}: take or pass?",
+    "toPlay": "{player} to play {dice}"
   },
   "candidate": {
     "recentGap": "Latest rollout",
@@ -646,7 +648,7 @@
     "markRollout": "Rollout",
     "invalidPin": "This preview has no legal continuation.",
     "pinPosition": "Pin",
-    "pinHelp": "Keep this checker decision. Arrows and Final pin the result of the displayed play.",
+    "pinHelp": "Keep the position on the board. While a move is shown, this is the position after it.",
     "explore": "Explore",
     "variationHelp": "Temporary lines · choose a roll and a play. Evaluations use the selected engine.",
     "rollsForPlayer": "All 21 rolls",
@@ -680,7 +682,6 @@
     "percentile": "Percentile",
     "rollPercentile": "Share of the 36 rolls with equity at or below this roll",
     "probabilities": "Probabilities",
-    "switchPlay": "⌥B switches between played and best",
     "gammonRisk": "Lose G+",
     "winRate": "Win",
     "closeRollout": "Close decision · consider a rollout",
@@ -724,13 +725,14 @@
     "inOrder": "In order",
     "bothPlayers": "Both",
     "indexOfTotal": "{index} of {total}",
-    "mistakePlace": "Game {game}, move {move} · {player}",
+    "place": "Game {game}, move {move}",
     "noMistakes": "No mistakes found.",
     "noMatchingMistakes": "No mistakes match this selection.",
     "mistakesNotLoaded": "Mistakes not loaded",
     "analyzeHint": "Analyze the match to see its mistakes.",
     "showAllMistakes": "Show all mistakes",
-    "showInList": "Show these mistakes in the list"
+    "showInList": "Show these mistakes in the list",
+    "mistakeCount": "{count, plural, one {# mistake} other {# mistakes}}"
   },
   "card-practice": {
     "addTag": "Add tag",

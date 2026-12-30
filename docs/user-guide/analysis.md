@@ -23,7 +23,8 @@ You can then save a question for your next study session.
 ## Screen layout
 
 Read from left to right. **What went wrong?** lists the mistakes of the match,
-the costliest first. The **board** shows the selected decision. **Review** on
+the costliest first. The **board** shows the selected decision. The sentence above
+it says who has to decide what, with the game, the move and the score. **Review** on
 the right names the better move, what the played one cost and why. The top row
 lets you run an analysis.
 
@@ -31,17 +32,20 @@ lets you run an analysis.
 
 ### Navigating and resizing
 
-- Click a mistake on the left, or press **E** for the next one.
+- Click a mistake on the left, or press **E** for the next one. The arrows below
+  the board do the same. **2 of 15** is the place in the list.
 - **All moves of game 1** shows every move instead, with a picker for the other
   games. **Mistakes only** leads back.
 - Use **←** and **→** to step through positions, even while previewing another
-  move. Select **Initial** to think
-  before seeing the answer, **Arrows** to follow the steps and **Final** to
-  inspect the resulting board. **V** or **Space** cycles through the views.
-- Above the board, **Save position** (**B**) bookmarks this decision in
-  [Saved positions](library.md#saved-positions). The search control looks up
-  the same checker arrangement. Check the dice and score before treating two
-  occurrences as equivalent.
+  move.
+- Below the board, **Position** (**1**) shows the decision before the move,
+  **Played** (**2**) the recorded move and **Best** (**3**) the better one.
+  **Played** stays on for the next decision, **Best** does not.
+  Press **]** to see where the checkers end up and **[** for the position again.
+- **More → Save position** (**B**) bookmarks this decision in
+  [Saved positions](library.md#saved-positions). A ★ above the board marks it.
+  **More → Find position** looks up the same checker arrangement. Check the dice
+  and score before treating two occurrences as equivalent.
 - Drag the divider to give the board or the table more space. Double-click it
   or use **View → Reset Pane Widths** to start over.
 
@@ -103,9 +107,9 @@ questions, covered under [Cube](#cube).
 1. Read the first two lines. `8/5 6/5` **was better**, and `13/10 6/5` cost 0.255.
    Read `13/10 6/5` as “move one checker from 13 to 10 and another from 6 to 5.”
    An asterisk marks a hit.
-2. Click **Best**. With the opening 3–1, `8/5 6/5` brings both checkers to
-   the same point. Press **⌥B** to switch back and forth. With **Final**
-   selected, look for a point you now block or a lone checker you now expose.
+2. Click **Best** below the board. With the opening 3–1, `8/5 6/5` brings both
+   checkers to the same point. Press **2** and **3** to switch between the two moves.
+   Press **]** and look for a point you now block or a lone checker you now expose.
 3. Under **What changes** compare the chances of both moves. Under **On the board**
    pick one line you can check yourself. In this example, how many opposing
    rolls could hit a single checker?
@@ -141,7 +145,7 @@ and then leads to the next mistake.
 
 Select any row to preview another route. **Hover preview** follows the pointer.
 **Probabilities** separates the outcomes
-and **Reset preview** returns to the recording. Use **⌥↑** and **⌥↓** to
+and **Played** below the board returns to the recording. Use **⌥↑** and **⌥↓** to
 step through the current sort order.
 
 [Work through these two rows, including the 0.255 loss](reading-results.md#one-move) · [Candidate details and grading](../reference/analysis.md#candidate-comparison-and-decision-review) · [Error colors](settings-and-extras.md#error-grades)
@@ -159,15 +163,15 @@ another way to use the current roll.
 #### Pin A, Pin B and Explore
 
 1. Select the [practice game](README.md#your-first-decision), White’s **3–1**
-   and **All … moves**. Choose **Arrows** under the board.
-2. Click **Played** (`13/10 6/5`), then **Pin A** above the table.
+   and **All … moves**.
+2. Click **Played** (`13/10 6/5`) below the board, then **Pin A** above the table.
 3. Click **Best** (`8/5 6/5`), then **Pin B**. Click **Explore**, which appears
    beside the pins after the first pin is set.
 
 [![Pin A and Pin B are active above the table, with Explore immediately to their right](images/analysis-pins.webp)](images/analysis-pins.webp)
 
-**Check the view before pinning.** With **Initial**, you keep the position
-*before* the move, with the original dice. With **Arrows** or **Final**,
+**Check the view before pinning.** With **Position**, you keep the position
+*before* the move, with the original dice. With **Played** or **Best**,
 you keep the position *after* the selected play. In the exercise, both
 boards should now say **On roll · Lesson Black**. If they look identical,
 choose **Back to analysis**, check the view and replace each pin by clicking
@@ -212,7 +216,7 @@ consider all rolls. [Why 21 rolls cover 36 possible results](#dice-equity)
 
 #### Change only the match score
 
-Go **Back to analysis** and pin the **same Initial position** to A and B.
+Go **Back to analysis** and pin the same **Position** to A and B.
 In **Explore**, pick **2–4** and **4–2** in the **Away W/B** row, leaving
 the dice alone. Here the numbers mean points still needed by White and Black.
 On A White needs two points, on B White needs four. Click **Evaluate roll**
@@ -252,8 +256,8 @@ Each non-double occurs twice, each double once. The grid evaluates all of
 them, including forced passes. It models an ordinary roll even when you use
 the starting board. An actual opening roll cannot be a double.
 
-Click a cell or **Worst** or **Best** to preview a move. **Reset preview**
-returns to the recorded dice. **Recalculate dice equity** runs a new calculation.
+Click a cell or **Worst** or **Best** to preview a move. **Position** below the
+board returns to the recorded dice. **Recalculate dice equity** runs a new calculation.
 [Read Ø, Δ, percentile and σ in this example](reading-results.md#dice-equity) · [How the grid is calculated](../reference/analysis.md#dice-equity)
 
 ### Game rolls
@@ -371,7 +375,7 @@ why both players can make a mistake even when one wins.
 2. Under **Why**, read what doubling and waiting are worth and how the opponent
    should answer.
 3. Select White’s **Pass** separately. **Taking was better**. The cost of the pass
-   belongs to White. Use **Back to the checker move** below the board to
+   belongs to White. Use **Back to the checker move** at the bottom of the panel to
    revisit the move.
 4. **Engine data** shows all three outcomes. **No double** keeps play going at the
    current stakes. **Double / take** continues at twice the stakes. **Double / pass**

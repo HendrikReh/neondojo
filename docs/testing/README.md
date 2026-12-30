@@ -65,6 +65,7 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 - [ ] Switch **Displayed analysis** between imported and local results; confirm missing positions show `—` / **Not evaluated** without mixing engines.
 - [ ] Verify a dead-cube double analyzed by PureTD displays **Not evaluated** in **Analysis → Review** and **Partial** in **Match database**, with **Roll out cube decision** disabled and an explanatory tooltip.
 - [ ] Run a short checker rollout (for example 36 trials at 1-ply) and a cube rollout on `WC2014.xg`, reopen via **Saved rollouts**, and confirm trial counts and intervals display properly.
+- [ ] In **Analysis**, press **1**, **2** and **3** on a mistake and confirm **Position**, **Played** and **Best** on the board, then open a double and confirm that only **Position** is available. Save, find and copy the position under **More**.
 - [ ] Open **Engine data → Dice equity** and verify the 6 × 6 heatmap, **Ø**, **σ**, **Worst**/**Best** chips, and **Delete dice equity**.
 
 ### 6. Study, flashcards, and Anki

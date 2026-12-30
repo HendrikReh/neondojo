@@ -13,6 +13,7 @@
 //!   Dice 6×6 cell click projection, `set_visible` persistence, and `invalidate_match`.
 
 use super::AnalysisWorkspace;
+use super::board_views::BoardShows;
 use super::cube_stats::stats_uses_two_columns;
 use super::mistakes::{MistakeCoverage, MistakeKind, MistakeOrder, Narrowing};
 use super::state::{
@@ -45,6 +46,13 @@ use neondojo_rules::backgammon::initial_board;
 use std::collections::HashMap;
 use tempfile::tempdir;
 use uuid::Uuid;
+
+/// Items of the **More** menu. The separator counts too.
+const SAVE_POSITION: usize = 0;
+const EDIT_POSITION: usize = 1;
+const FIND_POSITION: usize = 2;
+const COPY_ID: usize = 3;
+const COLLECT_CARDS: usize = 5;
 
 #[gpui_kit::test]
 fn suggestion_thumbnails_use_the_applied_board_artwork(cx: &mut TestAppContext) {
@@ -1682,7 +1690,10 @@ fn the_list_shows_what_went_wrong_in_both_orders(cx: &mut TestAppContext) {
             "{label}"
         );
         // The open play is not in this list, so there is no place to name.
-        assert_eq!(window.find("analysis-mistake-count").label(), Some("3"));
+        assert_eq!(
+            window.find("analysis-mistake-count").label(),
+            Some("3 Fehler")
+        );
         window.within(players).click(2usize, cx);
         window.render_frame(cx);
         assert!(window.try_find("mistake-skipped").is_none());
@@ -1715,18 +1726,67 @@ async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
                 .read(cx)
                 .last_hitboxes()
                 .board_bounds;
-            let score = window.find("analysis-board-score-strip").bounds();
+            let heading = window.find("analysis-board-heading").bounds();
+            let controls = window.find("analysis-board-controls").bounds();
             assert!(history.right() <= pane.left() && pane.right() <= inspector.left());
             assert!(inspector.right() <= px(width) + px(1.));
             assert!(
                 board.size.width >= pane.size.width * 0.84,
                 "{width}×{height}: painted board {board:?} in {pane:?}"
             );
-            assert!(pane.contains(&board.origin) && board.bottom() <= score.top());
-            assert!(score.bottom() <= pane.bottom());
+            assert!(heading.top() >= pane.top() && heading.bottom() <= board.top());
+            assert!(board.left() >= pane.left() && board.bottom() <= controls.top());
+            assert!(controls.bottom() <= pane.bottom());
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+async fn the_self_test_choices_fit_the_smallest_window(cx: &mut TestAppContext) {
+    let (window, _) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, crate::window_size::minimum_content());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("analysis-test", cx);
+        window.render_frame(cx);
+        let choice = window.find("attempt-1").bounds();
+        let panel = window.find("analysis-blind").bounds();
+        assert!(choice.right() < panel.right(), "{choice:?} in {panel:?}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_narrow_board_keeps_its_views_and_the_mistake_arrows(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px};
+    let open = ImportedMatch::open(cx);
+    cx.simulate_window_resize(open.window, crate::window_size::minimum_content());
+    let play = open.workspace.read_with(cx, |ws, _| ws.positions[0].id);
+    open.update(cx, |ws, window, cx| {
+        ws.select_checker_position(play, window, cx);
+        ws.focus_handle.focus(window, cx);
+    });
+    act(open.window, cx, |window, cx| window.press("2", cx));
+    for narrow in [false, true] {
+        if narrow {
+            act(open.window, cx, |window, cx| {
+                let start = window.find("analysis-board-splitter").bounds().center();
+                window.drag(start, point(start.x - px(300.), start.y), cx);
+            });
+        }
+        act(open.window, cx, |window, _| {
+            let pane = window.find("analysis-board-pane").bounds();
+            assert_eq!(pane.size.width == px(320.), narrow, "{pane:?}");
+            let caption = window.find("analysis-board-caption").bounds();
+            let view = window.within("analysis-board-shows").find(0usize).bounds();
+            let next = window.find("board-next-mistake").bounds();
+            assert!(next.right() <= pane.right(), "{next:?} in {pane:?}");
+            assert!(caption.size.width > px(20.), "{caption:?}");
+            assert_eq!(next.top() >= view.bottom(), narrow);
+        });
+    }
+    open.close(cx);
 }
 
 #[gpui_kit::test]
@@ -3023,7 +3083,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         // **Collect cards…** opens from any tab.
         window.click("analysis-more", cx);
         window.render_frame(cx);
-        window.within("popup-menu").click(0_usize, cx);
+        window.within("popup-menu").click(COLLECT_CARDS, cx);
         window.render_frame(cx);
         assert!(window.find("analysis-cards-inspector").visible());
         for (locale, create, refresh) in [
@@ -3429,9 +3489,11 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
 
         window.render_frame(cx);
 
-        // Emit OpenStudyReport and SearchPositionInLibrary via header & board buttons.
+        // Emit OpenStudyReport and SearchPositionInLibrary from the header.
         window.click("analysis-open-study-report", cx);
-        window.click("board-search-pos-btn", cx);
+        window.click("analysis-more", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").click(FIND_POSITION, cx);
         window.render_frame(cx);
 
         // Open Compare moves and Game rolls in the engine data.
@@ -3476,7 +3538,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         window.click("compare-cell-0-0", cx);
         assert!(
             window
-                .find("preview-summary")
+                .find("analysis-board-caption")
                 .label()
                 .unwrap()
                 .contains("XG · #1 · 24/18 13/11")
@@ -3485,7 +3547,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         window.press("enter", cx);
         assert!(
             window
-                .find("preview-summary")
+                .find("analysis-board-caption")
                 .label()
                 .unwrap()
                 .contains("GNUbg · #1 · 13/11 24/18")
@@ -3493,7 +3555,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         window.click("compare-cell-0-2", cx);
         assert!(
             window
-                .find("preview-summary")
+                .find("analysis-board-caption")
                 .label()
                 .unwrap()
                 .contains("GNUbg · #1 · 13/11 24/18")
@@ -3502,7 +3564,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         assert_eq!(window.find("compare-cell-1-1").selected(), Some(true));
         assert!(
             window
-                .find("preview-summary")
+                .find("analysis-board-caption")
                 .label()
                 .unwrap()
                 .contains("GNUbg · #1 · 13/11 24/18")
@@ -4112,10 +4174,16 @@ async fn board_preview_line_translates_a_forced_pass(cx: &mut TestAppContext) {
             ws.open_match(match_id, Some(1), Some(pos.id), None, window, cx);
             *ws.positions = vec![pos.clone()];
             ws.select_checker_position(pos.id, window, cx);
+            ws.show_on_board(BoardShows::Played, cx);
         });
         window.render_frame(cx);
-        let label =
-            |window: &gpui_kit::Window| window.find("preview-summary").label().unwrap().to_owned();
+        let label = |window: &gpui_kit::Window| {
+            window
+                .find("analysis-board-caption")
+                .label()
+                .unwrap()
+                .to_owned()
+        };
         assert!(label(window).ends_with("Aussetzen"), "{}", label(window));
 
         for (best_notation, expected) in [
@@ -4328,7 +4396,7 @@ async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
         window.render_frame(cx);
         assert!(
             !window
-                .try_find("board-next-move")
+                .try_find("analysis-board-pane")
                 .is_some_and(|el| el.visible())
         );
         assert!(
@@ -5811,21 +5879,21 @@ fn check_library_note_opens_recorded_take(
     });
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let caption = window.find("analysis-cube-caption");
-        let place = caption.label().unwrap();
-        assert!(
-            place.starts_with("Game 9, move ") && place.ends_with(" · Take"),
-            "{place}"
-        );
+        let heading = window.find("analysis-board-heading");
+        let heading = heading.label().unwrap();
+        assert!(heading.contains(" · Game 9, move "), "{heading}");
+        // Without an evaluation the heading is the only place that names the action.
+        assert_eq!(heading.contains(" · Take · "), !has_review, "{heading}");
+        assert_eq!(heading.contains(": take or pass?"), has_review, "{heading}");
         window.click("analysis-tab-review", cx);
         window.render_frame(cx);
         let headline = window.find("answer-headline");
         let headline = headline.label().unwrap();
         assert_eq!(headline == "Not evaluated", !has_review, "{headline}");
         // The way back to the play is the same with and without an evaluation.
-        window.click("cube-banner-back", cx);
+        window.click("answer-checker-move", cx);
         window.render_frame(cx);
-        assert!(window.try_find("analysis-cube-caption").is_none());
+        assert!(window.try_find("answer-checker-move").is_none());
     })
     .unwrap();
     cx.update(|cx| {
@@ -6144,7 +6212,7 @@ fn move_history_player_filter_filters_checker_and_cube_rows() {
 }
 
 #[gpui_kit::test]
-async fn pre_double_cube_does_not_double_displayed_cube_and_number_keys_switch_tabs(
+async fn pre_double_cube_does_not_double_displayed_cube_and_option_number_keys_switch_tabs(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     init_headless_test_env(cx);
@@ -6243,14 +6311,14 @@ async fn pre_double_cube_does_not_double_displayed_cube_and_number_keys_switch_t
             "take/drop response must display pending offered cube"
         );
 
-        // Tab shortcuts 1..3 switch Analysis detail tabs cleanly.
-        window.press("2", cx);
+        // Tab shortcuts ⌥1..3 switch Analysis detail tabs cleanly.
+        window.press("alt-2", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Statistics);
-        window.press("3", cx);
+        window.press("alt-3", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Notes);
-        window.press("1", cx);
+        window.press("alt-1", cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Review);
 
@@ -7041,7 +7109,7 @@ async fn cube_decisions_load_the_candidates_of_the_checker_position_they_return_
                 Some(position_id),
                 "{played}"
             );
-            window.click("cube-banner-back", cx);
+            window.click("answer-checker-move", cx);
             window.render_frame(cx);
             let ws = workspace.read(cx);
             assert_eq!(ws.active_tab, AnalysisDetailTab::Review, "{played}");
@@ -7164,7 +7232,7 @@ async fn a_play_links_to_the_cube_decision_before_its_roll(cx: &mut TestAppConte
             assert_eq!(ws.active_cube_decision().unwrap().id, review.id, "{tab}");
         });
     }
-    click("cube-banner-back", cx);
+    click("answer-checker-move", cx);
     open.settle(cx, |ws| ws.position_result.is_some());
     open.workspace.read_with(cx, |ws, cx| {
         assert_eq!(ws.selected_checker_decision(), Some(play.id));
@@ -7238,13 +7306,16 @@ async fn an_unanalyzed_match_offers_an_analysis_instead_of_no_mistakes(cx: &mut 
 #[gpui_kit::test]
 async fn an_incomplete_analysis_marks_the_number_of_mistakes(cx: &mut TestAppContext) {
     let open = ImportedMatch::open(cx);
+    // The place in the list, and whether the list is marked as incomplete.
     let count = |cx: &mut TestAppContext| {
         cx.update_window(open.window, |_, window, cx| {
             crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
             open.workspace.update(cx, |_, cx| cx.notify());
             window.render_frame(cx);
             let count = window.find("analysis-mistake-count");
-            count.label().unwrap().to_owned()
+            let partial = window.try_find("analysis-mistakes-partial");
+            let partial = partial.map(|mark| mark.label().unwrap().to_owned());
+            (count.label().unwrap().to_owned(), partial)
         })
         .unwrap()
     };
@@ -7266,19 +7337,16 @@ async fn an_incomplete_analysis_marks_the_number_of_mistakes(cx: &mut TestAppCon
     });
     open.settle(cx, |_| true);
     let total = open.workspace.read_with(cx, |ws, _| ws.mistakes.rows.len());
-    assert!(
-        count(cx).ends_with(&format!(" of {total}")),
-        "{}",
-        count(cx)
-    );
+    let place = open.workspace.read_with(cx, |ws, _| {
+        let rows = ws.listed_mistakes();
+        rows.iter().position(|row| row.is_shown(ws)).unwrap() + 1
+    });
+    let place = format!("{place} of {total}");
+    assert_eq!(count(cx), (place.clone(), None));
     open.update(cx, |ws, _, _| {
         ws.mistakes.coverage = MistakeCoverage::Partial;
     });
-    assert!(
-        count(cx).ends_with(&format!(" of {total} · Partial")),
-        "{}",
-        count(cx)
-    );
+    assert_eq!(count(cx), (place, Some("Partial".into())));
 
     open.update(cx, |ws, _, _| {
         let games = ws.games.len() as i32;
@@ -7481,8 +7549,8 @@ async fn the_keys_keep_working_when_the_focused_control_goes_away(cx: &mut TestA
     };
     let number = "stats-grade-1-blunder-total";
     open.update(cx, |ws, window, cx| ws.focus_handle.focus(window, cx));
-    for first in ["e", "1"] {
-        press(cx, "2");
+    for first in ["e", "alt-1"] {
+        press(cx, "alt-2");
         open.settle(cx, |ws| ws.statistics.is_some());
         cx.update_window(open.window, |_, window, cx| {
             window.render_frame(cx);
@@ -7748,7 +7816,7 @@ fn the_answer_names_the_better_play_its_cost_and_the_reasons() {
     assert_eq!(right.headline, "8/5 6/5 was the best move");
     assert_eq!(right.note.as_deref(), Some("Nothing lost."));
     assert_eq!((&right.cost, &right.numbers), (&None, &None));
-    assert!(right.reasons.is_none() && !right.compares);
+    assert!(right.reasons.is_none());
     assert_eq!(right.others, [1, 2]);
 
     pos.notation = "13/10 6/5".into();
@@ -8271,7 +8339,7 @@ fn the_answer_opens_every_view_and_escape_leads_back(cx: &mut TestAppContext) {
     assert_eq!(route(cx), None);
     act(window, cx, |window, cx| window.press("alt-b", cx));
     assert_eq!(route(cx).as_deref(), Some("8/5 6/5"));
-    act(window, cx, |window, cx| window.click("pin-played", cx));
+    act(window, cx, |window, cx| window.press("2", cx));
 
     act(window, cx, |window, _| {
         assert_eq!(
@@ -8348,7 +8416,8 @@ fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
             for id in [
                 "answer-headline",
                 "answer-cost",
-                "analysis-preview-controls",
+                "analysis-board-shows",
+                "analysis-board-caption",
                 "review-action",
                 "analysis-test",
             ] {
@@ -8356,7 +8425,7 @@ fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
             }
             assert!(!row_names_the_play(window), "{way}");
             // The keys that show a move on the board must not tell it either.
-            for key in ["v", "]", "alt-b", "alt-down"] {
+            for key in ["2", "3", "v", "]", "alt-b", "alt-down"] {
                 window.press(key, cx);
             }
             let ws = workspace.read(cx);
@@ -8855,7 +8924,7 @@ async fn shortcuts_work_after_a_window_from_a_menu(cx: &mut TestAppContext) {
     act(open.window, cx, |window, cx| {
         window.click("analysis-more", cx);
         window.render_frame(cx);
-        window.within("popup-menu").click(0_usize, cx);
+        window.within("popup-menu").click(COLLECT_CARDS, cx);
     });
     open.settle(cx, |ws| ws.collecting_cards && !ws.card_suggestions_loading);
     let before = open
@@ -8879,7 +8948,7 @@ async fn collect_cards_adds_all_errors_of_the_match(cx: &mut TestAppContext) {
     act(open.window, cx, |window, cx| {
         window.click("analysis-more", cx);
         window.render_frame(cx);
-        window.within("popup-menu").click(0_usize, cx);
+        window.within("popup-menu").click(COLLECT_CARDS, cx);
     });
     open.settle(cx, |ws| ws.collecting_cards && !ws.card_suggestions_loading);
     act(open.window, cx, |window, cx| {
@@ -8890,5 +8959,316 @@ async fn collect_cards_adds_all_errors_of_the_match(cx: &mut TestAppContext) {
     assert!(added > 1);
     open.workspace
         .read_with(cx, |ws, _| assert_eq!(ws.decks[0].card_count, added as i64));
+    open.close(cx);
+}
+
+fn board_heading(window: &gpui_kit::Window) -> String {
+    let heading = window.find("analysis-board-heading");
+    heading.label().unwrap().to_owned()
+}
+
+/// What the board shows, as the selected view and the line next to it.
+fn board_state(window: &mut gpui_kit::Window) -> (Option<&'static str>, Option<String>) {
+    let views = window.within("analysis-board-shows");
+    let selected = ["Position", "Played", "Best"]
+        .into_iter()
+        .find(|name| views.find_by_label(name).checked() == Some(true));
+    let caption = window.try_find("analysis-board-caption");
+    (
+        selected,
+        caption.map(|caption| caption.label().unwrap().to_owned()),
+    )
+}
+
+#[gpui_kit::test]
+fn the_board_shows_the_position_the_played_and_the_best_move(cx: &mut TestAppContext) {
+    let (window, workspace, _) = open_analyzed_mistake(cx);
+    let played = (Some("Played"), Some("13/10 6/5".to_owned()));
+    let best = (Some("Best"), Some("8/5 6/5".to_owned()));
+    act(window, cx, |window, _| {
+        let heading = board_heading(window);
+        assert!(
+            heading.contains(" to play 3–1 · Game 1, move "),
+            "{heading}"
+        );
+        assert_eq!(board_state(window), (Some("Position"), None));
+        // They stand once on the screen: under the board.
+        assert!(window.try_find("pin-played").is_none());
+    });
+    for (key, view, expected) in [
+        ("3", 2usize, best.clone()),
+        ("1", 0, (Some("Position"), None)),
+        ("2", 1, played.clone()),
+    ] {
+        act(window, cx, |window, cx| window.press(key, cx));
+        act(window, cx, |window, cx| {
+            assert_eq!(board_state(window), expected, "{key}");
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+        });
+        act(window, cx, |window, cx| {
+            assert_eq!(board_state(window).0, None, "another move is on the board");
+            window.within("analysis-board-shows").click(view, cx);
+        });
+        act(window, cx, |window, _| {
+            assert_eq!(board_state(window), expected, "{view}");
+        });
+    }
+
+    // The keys of the board and the tabs keep apart.
+    for (key, tab) in [
+        ("alt-2", AnalysisDetailTab::Statistics),
+        ("alt-3", AnalysisDetailTab::Notes),
+        ("alt-1", AnalysisDetailTab::Review),
+    ] {
+        act(window, cx, |window, cx| window.press(key, cx));
+        assert_eq!(workspace.read_with(cx, |ws, _| ws.active_tab), tab);
+    }
+
+    // `]` and V still show how a move ends.
+    act(window, cx, |window, cx| window.press("3", cx));
+    act(window, cx, |window, cx| window.press("]", cx));
+    act(window, cx, |window, cx| {
+        let end = (Some("Best"), Some("8/5 6/5 · Final".to_owned()));
+        assert_eq!(board_state(window), end);
+        window.press("v", cx);
+    });
+    act(window, cx, |window, _| {
+        assert_eq!(board_state(window), (Some("Position"), None));
+    });
+
+    // A decision opens with the view that was used last.
+    act(window, cx, |window, cx| window.press("2", cx));
+    act(window, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let play = ws.active_checker_position_id().unwrap();
+            ws.select_checker_position(play, window, cx);
+        });
+    });
+    act(window, cx, |window, _| {
+        assert_eq!(board_state(window), played)
+    });
+    act(window, cx, |window, cx| window.press("1", cx));
+
+    // The best move stays on the board when the engine data opens. Another play does not.
+    act(window, cx, |window, cx| window.press("3", cx));
+    act(window, cx, |window, cx| {
+        window.click("answer-engine-data", cx)
+    });
+    act(window, cx, |window, _| {
+        assert_eq!(board_state(window), best)
+    });
+    act(window, cx, |window, cx| window.press("escape", cx));
+    act(window, cx, |window, cx| {
+        window.click(("answer-other-move", 2usize), cx)
+    });
+    act(window, cx, |window, cx| {
+        window.click("answer-engine-data", cx)
+    });
+    act(window, cx, |window, _| {
+        assert_eq!(board_state(window).0, Some("Position"));
+    });
+
+    // Without an evaluation there is no best move.
+    act(window, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.position_result = None;
+            cx.notify();
+        });
+        window.press("2", cx);
+    });
+    act(window, cx, |window, cx| {
+        let views = window.within("analysis-board-shows");
+        assert_eq!(views.find_by_label("Best").disabled(), Some(true));
+        window.press("3", cx);
+    });
+    act(window, cx, |window, _| {
+        assert_eq!(board_state(window), played)
+    });
+}
+
+/// A cube decision has no move to show, and its sentence asks the question that was open.
+#[gpui_kit::test]
+async fn the_board_asks_the_cube_question_and_steps_through_the_mistakes(cx: &mut TestAppContext) {
+    use neondojo_i18n::Locale;
+    let open = ImportedMatch::open(cx);
+    let (double, take, total) = open.workspace.read_with(cx, |ws, _| {
+        let find = |played: &[&str]| {
+            ws.cube_decisions
+                .iter()
+                .find(|row| played.contains(&row.decision.played.as_str()))
+                .unwrap()
+                .clone()
+        };
+        let total = ws.listed_mistakes().len();
+        (
+            find(&["double", "no double"]),
+            find(&["take", "drop"]),
+            total,
+        )
+    });
+    for (row, english, german) in [
+        (
+            &double,
+            ": double or roll? · ",
+            ": doppeln oder würfeln? · ",
+        ),
+        (&take, ": take or pass? · ", ": annehmen oder passen? · "),
+    ] {
+        open.update(cx, |ws, window, cx| {
+            ws.select_cube_decision(row.id.clone(), row.decision.decision_no, None, window, cx);
+            ws.focus_handle.focus(window, cx);
+        });
+        for (locale, question, place) in [
+            (Locale::De, german, "Spiel 1, Zug "),
+            (Locale::En, english, "Game 1, move "),
+        ] {
+            act(open.window, cx, |_, cx| crate::i18n::set_locale(locale, cx));
+            act(open.window, cx, |window, _| {
+                let heading = board_heading(window);
+                assert!(
+                    heading.contains(question) && heading.contains(place),
+                    "{heading}"
+                );
+            });
+        }
+        for key in ["3", "2"] {
+            act(open.window, cx, |window, cx| window.press(key, cx));
+            act(open.window, cx, |window, _| {
+                assert_eq!(board_state(window), (Some("Position"), None));
+                let views = window.within("analysis-board-shows");
+                for name in ["Played", "Best"] {
+                    assert_eq!(views.find_by_label(name).disabled(), Some(true), "{name}");
+                }
+            });
+        }
+    }
+    act(open.window, cx, |window, _| {
+        let heading = board_heading(window);
+        assert!(heading.contains(" doubles to 2. "), "{heading}");
+    });
+
+    // The arrows below the board go through the list on the left, in its order.
+    let place = |cx: &mut TestAppContext| {
+        let mut label = String::new();
+        act(open.window, cx, |window, _| {
+            let count = window.find("analysis-mistake-count");
+            label = count.label().unwrap().to_owned();
+        });
+        label
+    };
+    open.update(cx, |ws, window, cx| {
+        let first = ws.listed_mistakes()[0].clone();
+        ws.open_mistake(&first, window, cx);
+    });
+    open.settle(cx, |_| true);
+    assert_eq!(place(cx), format!("1 of {total}"));
+    // The sentence names the same place as the list, for plays and for the cube.
+    let mut kinds = std::collections::HashSet::new();
+    for index in 0..total {
+        let row = open.update(cx, |ws, window, cx| {
+            let row = ws.listed_mistakes()[index].clone();
+            ws.open_mistake(&row, window, cx);
+            row
+        });
+        open.settle(cx, |_| true);
+        act(open.window, cx, |window, _| {
+            let list = window.find(format!("mistake-{}", row.review.id));
+            let named = format!("Game {}, move {} · ", row.review.game_no, row.move_no);
+            assert!(list.label().unwrap().contains(&named), "{named}");
+            let heading = board_heading(window);
+            assert!(heading.contains(&named), "{heading}: {named}");
+        });
+        kinds.insert(row.review.decision.kind.clone());
+    }
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    open.update(cx, |ws, window, cx| {
+        let first = ws.listed_mistakes()[0].clone();
+        ws.open_mistake(&first, window, cx);
+    });
+    open.settle(cx, |_| true);
+    for (button, shown) in [("board-next-mistake", 2), ("board-prev-mistake", 1)] {
+        act(open.window, cx, |window, cx| window.click(button, cx));
+        open.settle(cx, |_| true);
+        assert_eq!(place(cx), format!("{shown} of {total}"), "{button}");
+    }
+    open.close(cx);
+}
+
+/// The tools for the position left the board, but every one of them is still there.
+#[gpui_kit::test]
+async fn more_has_the_tools_for_the_position(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let choose = |item: usize, cx: &mut TestAppContext| {
+        act(open.window, cx, |window, cx| {
+            window.click("analysis-more", cx);
+            window.render_frame(cx);
+            window.within("popup-menu").click(item, cx);
+        });
+    };
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = events.clone();
+    cx.update(|cx| {
+        cx.subscribe(&open.workspace, move |_, event, _| {
+            if let super::WorkspaceEvent::SearchPositionInLibrary { position_id } = event {
+                seen.borrow_mut().push(position_id.clone());
+            }
+        })
+        .detach();
+    });
+
+    for saved in [true, false] {
+        choose(SAVE_POSITION, cx);
+        open.settle(cx, |ws| !ws.bookmark_busy && ws.bookmarked == saved);
+        act(open.window, cx, |window, _| {
+            assert_eq!(board_heading(window).ends_with("Bookmark"), saved);
+        });
+    }
+    let id = open
+        .workspace
+        .read_with(cx, |ws, _| ws.shown_position().unwrap().position_id.clone());
+    choose(COPY_ID, cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_ref(), Some(&id));
+    act(open.window, cx, |window, _| {
+        assert_eq!(
+            board_state(window).1.as_deref(),
+            Some("GNUbg position ID: Copied")
+        );
+    });
+    choose(FIND_POSITION, cx);
+    assert_eq!(*events.borrow(), [id]);
+    choose(EDIT_POSITION, cx);
+    act(open.window, cx, |window, _| {
+        assert!(window.try_find("position-editor").is_some());
+    });
+    // The editor stays open while it loads the position.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut closed = false;
+    while !closed {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the editor stays open"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        act(open.window, cx, |window, cx| window.press("escape", cx));
+        act(open.window, cx, |window, _| {
+            closed = window.try_find("position-editor").is_none();
+        });
+    }
+
+    // A saved position whose match was deleted keeps its tools and has no cards to collect.
+    open.update(cx, |ws, _, cx| {
+        ws.match_summary.as_mut().unwrap().source_available = false;
+        cx.notify();
+    });
+    act(open.window, cx, |window, cx| {
+        window.click("analysis-more", cx);
+        window.render_frame(cx);
+        let menu = window.within("popup-menu");
+        assert!(menu.try_find(COPY_ID).is_some());
+        assert!(menu.try_find(COLLECT_CARDS).is_none());
+    });
     open.close(cx);
 }

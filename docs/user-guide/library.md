@@ -132,8 +132,8 @@ enlarge the preview.
 
 ### Saved positions
 
-1. In **Analysis**, select the 3–1 and click the bookmark above
-   the board or press **B**. If already highlighted, leave it on.
+1. In **Analysis**, select the 3–1 and choose **More → Save position**
+   or press **B**. If a ★ is already above the board, leave it on.
 2. Open **Positions → Saved positions** and select `first-game.sgf`.
    Check the dice, deck and any notes in the preview.
 3. Turn on **Hide answers** before solving it. **Reveal this decision**
