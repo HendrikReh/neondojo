@@ -183,7 +183,7 @@ for a compatible archive. [Boards and imported artwork](../reference/settings.md
 For the [opening lesson](README.md#your-first-decision), choose **NeonGammon**
 and **2-ply**. Set **Analysis scope** to **Entire match** if you usually
 want to review every game. Choose **Game analysis** for a quick look. Check the
-scope again under **Analysis options** before starting a long job.
+scope again under **Analysis → Match → Analyze…** before starting a long job.
 
 [![The saved 3-ply and Game analysis defaults can be changed to 2-ply and Entire match for the exercise](images/settings-analysis.webp)](images/settings-analysis.webp)
 

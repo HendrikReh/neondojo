@@ -5551,7 +5551,8 @@ mod tests {
                 shell.analysis_workspace().unwrap().update(cx, |ws, cx| {
                     ws.match_id = Some(uuid::Uuid::new_v4());
                     ws.current_game_no = Some(1);
-                    ws.open_welcome_drop(cx);
+                    ws.welcome_mode = true;
+                    cx.emit(WorkspaceEvent::AnalysisMatchChanged);
                 });
                 shell.go_home(window, cx);
                 shell.open_command_palette(window, cx);

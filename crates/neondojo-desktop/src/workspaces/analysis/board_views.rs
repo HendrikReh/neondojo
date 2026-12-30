@@ -1,17 +1,6 @@
-//! What stands around the board: the decision in one sentence, the move the board shows,
-//! and the tools for its position under **More**.
+//! What stands around the board: the decision in one sentence and the move the board shows.
 use super::*;
-use crate::{
-    keybindings::{ShowBestMove, ShowPlayedMove, ShowPosition},
-    theme::{CONTROL_HEIGHT, NeonTypographyExt},
-};
-use gpui_kit::{
-    Anchor,
-    component::{
-        button::{Button, ButtonVariants},
-        menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-    },
-};
+use crate::keybindings::{ShowBestMove, ShowPlayedMove, ShowPosition};
 use neondojo::cube_context::cube_context;
 use neondojo_i18n::{I18n, Locale, localize_decision};
 
@@ -284,101 +273,5 @@ impl AnalysisWorkspace {
         } else {
             name
         })
-    }
-
-    // ── More ─────────────────────────────────────────────────────────────────
-
-    /// What is needed less often: tools for the position and for the whole match.
-    pub(super) fn more_menu(
-        &self,
-        locale: Locale,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        self.match_id?;
-        let shown = self.shown_position().is_some();
-        let bookmarks = shown && !self.bookmark_busy && !self.opening_book_loading;
-        let bookmarked = self.bookmarked && shown;
-        let edits = shown && self.active_cube_decision().is_none();
-        let has_id = self.board_ids().is_some();
-        // A saved position without its match has nothing to collect.
-        let collects = self.source_available();
-        let focus = self.focus_handle.clone();
-        let workspace = cx.weak_entity();
-        let menu = move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-            type Tool = fn(&mut AnalysisWorkspace, &mut Window, &mut Context<AnalysisWorkspace>);
-            let item = |label: String, run: Tool| {
-                let workspace = workspace.clone();
-                PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                    let _ = workspace.update(cx, |ws, cx| run(ws, window, cx));
-                })
-            };
-            let dialog = |group, key| format!("{}…", I18n::t(locale, group, key));
-            let bookmark = if bookmarked { "remove" } else { "save" };
-            menu.action_context(focus.clone())
-                .item(
-                    PopupMenuItem::new(I18n::t(locale, "position-bookmark", bookmark))
-                        .action(Box::new(ToggleBookmark))
-                        .disabled(!bookmarks),
-                )
-                .item(item(dialog("position-editor", "edit"), Self::edit_position).disabled(!edits))
-                .item(
-                    item(
-                        I18n::t(locale, "workspace", "findPosition").into(),
-                        Self::find_position,
-                    )
-                    .disabled(!has_id),
-                )
-                .item(
-                    PopupMenuItem::new(I18n::t(locale, "position-editor", "copyPositionId"))
-                        .action(Box::new(CopyPositionId))
-                        .disabled(!has_id),
-                )
-                .when(collects, |menu| {
-                    menu.separator().item(item(
-                        dialog("workspace", "collectCards"),
-                        Self::collect_cards,
-                    ))
-                })
-        };
-        Some(
-            Button::new("analysis-more")
-                .ghost()
-                .h(px(CONTROL_HEIGHT))
-                .text_control()
-                .label(I18n::t(locale, "workspace", "more"))
-                .dropdown_caret(true)
-                .dropdown_menu_with_anchor(Anchor::TopRight, menu),
-        )
-    }
-
-    fn edit_position(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.shown_position().map(|pos| pos.id) else {
-            return;
-        };
-        // The window gives the focus back to whatever has it now. A menu would be gone by then.
-        self.focus_handle.focus(window, cx);
-        let workspace = cx.entity();
-        crate::workspaces::position_editor::open(
-            Some(id),
-            move |position, cx| {
-                workspace.update(cx, |_, cx| {
-                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                        match_id: position.match_uuid,
-                        game_no: Some(position.game_no),
-                        position_id: Some(position.id),
-                        decision_no: None,
-                    });
-                });
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn find_position(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((position_id, _)) = self.board_ids() {
-            let position_id = position_id.to_owned();
-            cx.emit(WorkspaceEvent::SearchPositionInLibrary { position_id });
-        }
     }
 }

@@ -18,6 +18,7 @@ mod comparison_picker;
 pub mod cube_stats;
 pub mod header;
 pub mod jobs;
+mod match_menu;
 mod mistakes;
 pub mod move_history;
 pub mod notes_cards;
@@ -44,7 +45,6 @@ use self::candidates::{CheckerCallbacks, CheckerViewProps};
 use self::cube_stats::{
     CubeCallbacks, CubeViewProps, StatsCallbacks, StatsViewProps, render_statistics_inspector,
 };
-use self::header::{HeaderCallbacks, HeaderProps, render_analysis_header};
 use self::jobs::{AnalysisJobEvent, MatchAnalysisJobEntity};
 use self::move_history::{AnalysisMoveHistoryView, MoveHistoryInputs};
 use self::notes_cards::{
@@ -214,9 +214,7 @@ pub struct AnalysisWorkspace {
     pub(crate) drag_start_width: f32,
     pub(crate) last_viewport_width: f32,
 
-    // Header popovers & catalog
-    pub(crate) catalog_menu_open: bool,
-    pub(crate) options_popover_open: bool,
+    // Stored analyses of the match
     pub(crate) catalog_items: Vec<AnalysisCatalogEntry>,
     pub(crate) catalog_selected: Option<AnalysisCatalogEntry>,
     pub(crate) catalog_selected_id: Option<String>,
@@ -511,8 +509,6 @@ impl AnalysisWorkspace {
             drag_start_x: 0.0,
             drag_start_width: 560.0,
             last_viewport_width: 1440.0,
-            catalog_menu_open: false,
-            options_popover_open: false,
             catalog_items: Vec::new(),
             catalog_selected: None,
             catalog_selected_id: None,
@@ -713,8 +709,6 @@ impl AnalysisWorkspace {
         let same_match = self.match_id == Some(match_id) && self.match_summary.is_some();
         let leaving_welcome = self.welcome_mode;
         self.welcome_mode = false;
-        self.catalog_menu_open = false;
-        self.options_popover_open = false;
 
         if !same_match {
             self.match_epoch = self.match_epoch.wrapping_add(1);
@@ -953,15 +947,6 @@ impl AnalysisWorkspace {
                 }
             });
         })
-    }
-
-    /// Switches to the Welcome drop zone to import a match directly into Analysis.
-    pub fn open_welcome_drop(&mut self, cx: &mut Context<Self>) {
-        self.welcome_mode = true;
-        cx.emit(WorkspaceEvent::AnalysisMatchChanged);
-        self.catalog_menu_open = false;
-        self.options_popover_open = false;
-        cx.notify();
     }
 
     // ── Job Events Handler ───────────────────────────────────────────────────
@@ -1996,7 +1981,6 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        self.catalog_menu_open = false;
         let write = TokioBridge::write(cx, move || async move {
             facade
                 .select_displayed_analysis(match_id, analysis_id)

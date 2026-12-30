@@ -749,6 +749,8 @@ impl AnalysisWorkspace {
             ),
             MistakeCoverage::Complete => (label(locale, "noMistakes"), None),
         };
+        // Engine and depth the button uses. **Match** ▸ **Analyze…** changes them.
+        let mut next_analysis = None;
         let action = match self.mistakes.coverage {
             _ if filtered => None,
             MistakeCoverage::Failed => Some(
@@ -764,10 +766,11 @@ impl AnalysisWorkspace {
             ),
             MistakeCoverage::NotAnalyzed | MistakeCoverage::Partial => {
                 let jobs = self.job_controller.read(cx);
-                let ready = jobs.can_start_match(jobs.options.engine, jobs.options.plies)
+                let ready = jobs.can_start()
                     && self
                         .match_id
                         .is_some_and(|id| jobs.active_jobs_for_match(id).is_empty());
+                next_analysis = jobs.next_analysis_name(locale);
                 Some(
                     ActionButton::new("analysis-analyze-mistakes")
                         .label(I18n::t(locale, "analysis-catalog", "analyze"))
@@ -796,6 +799,15 @@ impl AnalysisWorkspace {
             .child(reason)
             .children(hint.map(|hint| div().text_meta().text_color(p.muted).child(hint)))
             .children(action)
+            .children(next_analysis.map(|name| {
+                div()
+                    .id("analysis-next-analysis")
+                    .test_support()
+                    .aria_label(name.clone())
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(name)
+            }))
             .into_any_element()
     }
 

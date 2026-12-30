@@ -20,7 +20,7 @@ use neondojo::{
     model::{Job, JobEvent},
     settings::EngineInfo,
 };
-use neondojo_i18n::{I18n, Locale};
+use neondojo_i18n::{I18n, Locale, format_ply};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -83,7 +83,7 @@ pub enum AnalysisJobEvent {
     Error(String),
 }
 
-/// Analysis launch options shown inside the header Options popover.
+/// What the next match analysis uses. **Match** ▸ **Analyze again…** changes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalysisLaunchOptions {
     pub engine: MatchAnalysisEngine,
@@ -315,6 +315,20 @@ impl MatchAnalysisJobEntity {
                         Some(EstimateUnavailableReason::EngineUnavailable)
                     )
             })
+    }
+
+    /// Whether an analysis with the chosen options can start now.
+    pub fn can_start(&self) -> bool {
+        self.can_start_match(self.options.engine, self.options.plies)
+    }
+
+    /// Engine and depth of the next analysis, once the engine is known to support them.
+    pub fn next_analysis_name(&self, locale: Locale) -> Option<String> {
+        let AnalysisLaunchOptions { engine, plies, .. } = self.options;
+        self.allowed_plies(engine).contains(&plies).then(|| {
+            let engine = crate::review::engine_display_name(engine_id(engine));
+            format!("{engine} · {}", format_ply(locale, plies as u32))
+        })
     }
 
     pub fn set_options(

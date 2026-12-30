@@ -116,7 +116,7 @@ first. A focused button can take Enter and a focused table can take the arrows.
 
 | What you see | Try this |
 | --- | --- |
-| **—** or **Not evaluated** | Check **Displayed analysis**. The chosen run may cover just one game. Analyze the missing game or select a complete result. Some engines skip irrelevant cube decisions. A dash means no value is available. |
+| **—** or **Not evaluated** | Check **Match → Displayed analysis…**. The chosen run may cover just one game. Analyze the missing game or select a complete result. Some engines skip irrelevant cube decisions. A dash means no value is available. |
 | **Explore** is missing | Select a recorded checker turn in **Analysis** and open **All … moves**. Leave any alternative dice preview with **Position** below the board, select a play and click **Pin A**. [Compare two lines](analysis.md#trying-two-lines) |
 | Both pinned boards show the same player and position | Use **Back to analysis**, pin **Played** on one side and **Best** on the other. With **Position**, both pins can hold the same starting board. |
 | A better move seems to give the opponent a higher number | Check whose turn the evaluation describes, which dice are selected and whether both scores match. In Explore a higher equity for Black favors Black. Compare the averages as well as that roll. |

@@ -17,15 +17,16 @@ Then choose the kind of comparison you need.
 
 ## Analysis workspace
 
-The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to return there; **Quick start** resumes your last match, game, and move). The workspace header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras**, followed by **Help** and **Settings**. Arrow keys and **Home**/**End** navigate both header tabs and Analysis detail tabs (**Review**, **Statistics**, **Notes**); inside Analysis outside text inputs and modals, **1**–**3** jump directly to those three tabs.
+The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to return there; **Quick start** resumes your last match, game, and move). The workspace header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras**, followed by **Help** and **Settings**. Arrow keys and **Home**/**End** navigate both header tabs and Analysis detail tabs (**Review**, **Statistics**, **Notes**); inside Analysis outside text inputs and modals, **⌥1**–**⌥3** jump directly to those three tabs.
 
 - **Match restoration & error recovery:** NeonDojo remembers the last match, game, and move locally. If a match was deleted, Analysis forgets it and returns to the welcome screen with a notice. If a match fails to load temporarily, Analysis keeps it selected and offers **Try again** and a close button. Switching tabs preserves filters, note drafts, and pending job tracking.
-- **Match header:** Displays clickable player links (opening **Player database**), match ID, length, result, date, event (plus round, location, and **Import notes** count when present), and PR per player (one decimal, shown when **Displayed analysis** is a complete whole-match analysis of an eligible match).
+- **Header:** One row with the players, the result, the tabs and the **Match** menu. A click on a player opens **Player database**. A warning marks a match with **Import notes** and a bookmarked position whose source match was deleted.
+- **Match menu:** **Match details…** (match number, length, result, date, event, round, location, and the PR of both players when the [displayed analysis](#displayed-analysis) is a complete whole-match analysis of an eligible match), **Displayed analysis…**, **Analyze…** or **Analyze again…**, **Test yourself**, **Collect cards…**, **Study report**, the [tools for the position](#search-from-the-analysis-board), **Import match…** (**⌘O**) and **Export match…**. For a bookmarked position whose source match was deleted, the menu leaves out the entries that need the match.
 - **Layout:** The [mistakes of the match](#finding-the-mistakes) are on the left, the [board](#preview-a-move) in the center, and [**Review**](#reading-the-answer) on the right. The next decision replaces the open one only once its board, evaluation and place in the list are ready. For a bookmarked position whose source match was deleted, **Statistics** is hidden.
 - **Starting analyses:**
   - **Single position:** Open **Engine data → Recalculate position** (or **Recalculate dice equity** in **Dice equity**). A decision without an evaluation offers **Analyze position** in its place.
-  - **Game or match:** Open **Analysis options** (gear beside **Analyze**), pick engine, depth, and scope (numbered game or **Entire match**), and click **Start** (or click **Analyze** to run the saved scope directly; when the current match is already completely analyzed, **Analyze** renders as a secondary action).
-  - **Displayed analysis:** Choose a completed run in the header selector to switch Review, Statistics, move colors, and new flashcards to that saved result. Engine labels omit internal build/SHA-256 fingerprints while keeping the full raw string in tooltips.
+  - **Game or match:** Open **Match → Analyze…** (**Analyze again…** once the match has an analysis), pick engine, depth, and scope (numbered game or **Entire match**), and click **Start** or press **Enter**. Without an analysis, **Analyze** in the list on the left runs the saved choice directly. The engine and depth are below the button. A running analysis shows its progress in a line below the header, with **Cancel** at the end.
+  - **Displayed analysis:** Choose a completed run under **Match → Displayed analysis…** to switch Review, Statistics, move colors, and new flashcards to that saved result. Engine labels omit internal build/SHA-256 fingerprints while keeping the full raw string in tooltips.
 - **Keyboard shortcuts:** Outside text inputs and modals, **←** / **→** always step to the previous or next position, **E** / **Shift+E** open the next or previous mistake in the list on the left, **1**, **2** and **3** show the position, the played move and the best move, **V** or **Space** cycles through position, arrows and final position, **[** and **]** jump directly to the position and the final position, **Alt+↑** / **Alt+↓** step through the moves of the selected decision, **⌥B** switches between the played and the best move, **⌥1**–**⌥3** switch Analysis tabs, **D** adds the decision to the deck named on the button, **B** toggles the **Save position** bookmark, and **⌘S** saves the active note draft (including while typing in **Notes**).
 
 ### Finding the mistakes
@@ -58,7 +59,7 @@ When the list is empty, it says why:
 | --- | --- |
 | **Loading …** | The mistakes are still being read. |
 | **Mistakes not loaded** | Reading them failed. Choose **Retry**. |
-| **Not analyzed** | The match has no analysis yet. **Analyze** starts one with the settings under **Analysis options**. |
+| **Not analyzed** | The match has no analysis yet. **Analyze** starts one with the engine and depth shown below it. **Match → Analyze…** changes them. |
 | **No mistakes found.** | Every evaluated decision stayed below your smallest [error threshold](settings.md#error-thresholds). |
 | **No mistakes match this selection.** | The other player or grade has mistakes. |
 
@@ -103,7 +104,7 @@ evaluations. Each player has their own counts, an expected-frequency tick, a
 
 ### Testing yourself
 
-**Test yourself** beside the tabs hides the answer in the same panel, the result in the
+**Match → Test yourself** hides the answer in **Review**, the result in the
 list and the played move on the board. Choose a legal checker play or a cube action.
 The panel then shows your choice above the answer. Different legal routes to the same
 board share an evaluation. A legal choice outside the saved list has no saved grade.
@@ -192,7 +193,7 @@ offer loss. Select the responder's decision to inspect their loss.
   - Clicking a cell (or pressing **Enter**/**Space**) previews that engine's route on the board with arrows and names engine, rank, and route below it.
 - **Saving the decision as a card:** **Add to “[deck]”** (**D**) is the filled button at the bottom of **Review**, for checker plays and evaluated cube decisions alike. It saves the original decision, even while previewing an alternative, and preserves existing review history if the card is already in the collection. The arrow beside it saves in another deck or creates one. Afterwards the button becomes **Next mistake** (**E**).
 - **Undo:** Beside **Added to “[deck]”**, **Undo** removes the card from this deck, like **Remove from this deck** in **Study**. Other decks, the review history and later changes to the deck stay as they are. **Undo** is only offered if this click added the card to the deck. It disappears when you open another match or return from another workspace.
-- **Collect cards…:** The last entry under **More** at the right end of the tabs. Choose or create a deck, add all errors of the match, or save suggested positions. Suggestions refresh when you switch the displayed analysis. They include **Open on board** to jump directly to the decision and a **Hide already in deck** toggle to filter out cards already in the chosen deck.
+- **Collect cards…:** In the **Match** menu. Choose or create a deck, add all errors of the match, or save suggested positions. Suggestions refresh when you switch the displayed analysis. They include **Open on board** to jump directly to the decision and a **Hide already in deck** toggle to filter out cards already in the chosen deck.
 
 ### Position rollouts
 
@@ -237,7 +238,7 @@ Select any other candidate (imported, book, or local) with click, **Hover previe
 
 ### Search from the analysis board
 
-**More** at the right end of the tabs holds the tools for the position on the board: **Save position** (**B**), **Edit position…**, **Find position** and **Copy GNUbg Position ID** (**⇧⌘C**). They also work for a bookmarked position whose source match was deleted. **Edit position…** needs a checker play. **Find position** switches to **Match database**, selects **All databases**, clears other filters, and runs an exact GNUbg Position ID search for the current board.
+The **Match** menu holds the tools for the position on the board: **Save position** (**B**), **Edit position…**, **Find a position** and **Copy GNUbg Position ID** (**⇧⌘C**). They also work for a bookmarked position whose source match was deleted. **Edit position…** needs a checker play. **Find a position** switches to **Match database**, selects **All databases**, clears other filters, and runs an exact GNUbg Position ID search for the current board.
 
 ### Desktop layout
 
@@ -250,7 +251,7 @@ Select any other candidate (imported, book, or local) with click, **Hover previe
 
 ### Displayed analysis
 
-**Displayed analysis** is one persistent selection per match governing Review, Statistics, move colors, and new flashcards.
+**Match → Displayed analysis…** is one persistent selection per match governing Review, Statistics, move colors, and new flashcards. A choice closes the window.
 
 - **Automatic** picks in priority order: (1) a complete current whole-match analysis, (2) meaningful imported analysis, (3) a completed scoped/partial analysis — breaking ties by time and identity, never cross-engine ply counts.
 - Explicit choices survive reloads and profile switches. Gaps stay unavailable; other analyses never fill in missing positions.
@@ -300,7 +301,7 @@ Before launching a game or match analysis, **Estimated analysis time: approx. �
 
 ### During analysis
 
-While running, the header shows **Estimated time remaining: approx. …** using a monotonic clock (excluding queue/CPU wait time), switching from the benchmark baseline to actual measured per-move pace after the first completed game and counting down smoothly between games. Confirmed timing survives restarts and resumptions; if a game outlasts its estimate, the UI shows **Recalculating time remaining …**.
+While running, the line below the header shows **Estimated time remaining: approx. …** using a monotonic clock (excluding queue/CPU wait time), switching from the benchmark baseline to actual measured per-move pace after the first completed game and counting down smoothly between games. Confirmed timing survives restarts and resumptions; if a game outlasts its estimate, the UI shows **Recalculating time remaining …**.
 
 ---
 
@@ -311,5 +312,5 @@ Supported analysis depths: **NeonGammon** 1–4 ply, **GNUbg** 1–5 ply, and **
 - **Lifecycle & deduplication:** Jobs progress `queued → running → completed|failed`. Active jobs deduplicate by target, scope, depth, engine, and pinned installation/version. Up to `1–8` simultaneous jobs run (default `1`, configured in **Settings → Engines**), sharing the host CPU budget with interactive playing/hints/Study reserved ahead of background batches.
 - **Checkpointing & recovery:** Match analyses validate and checkpoint each completed game atomically in batches of 500 decisions so completed games survive cancellations or later failures. Workers renew a 120-second lease every 20 seconds (retrying transient errors); expired jobs reclaim automatically up to 3 attempts, resuming at the next incomplete game.
 - **Time limits:** Limits begin only once the job acquires its CPU threads. GNUbg allows 90 s per position/dice roll and 600 s per game; NeonGammon allows 180 s per batch row/evaluation, 600 s per game, and 120 s for init/verification.
-- **Cancellation & deletion:** **Cancel** terminates queued or running jobs immediately (ending as `failed` / `Cancelled by user`, shown as cancelled, while retaining finished games). **Delete analysis** under **Displayed analysis** permanently removes a saved analysis without touching the match or source file.
+- **Cancellation & deletion:** **Cancel** terminates queued or running jobs immediately (ending as `failed` / `Cancelled by user`, shown as cancelled, while retaining finished games). **Delete analysis**, the bin beside a result under **Displayed analysis…**, permanently removes a saved analysis without touching the match or source file.
 - **Saved candidates & forced passes:** New native game/match analyses persist ranked checker candidates, equities, probabilities, and actual depths (export cap 64 MiB for GNUbg SGF output). Forced passes record zero loss with no alternative equity (`forced`). Cube equities use the deciding player's perspective and pre-offer cube value.

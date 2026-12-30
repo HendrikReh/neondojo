@@ -25,33 +25,17 @@ fn label(locale: Locale, key: &'static str) -> &'static str {
 }
 
 impl AnalysisWorkspace {
-    /// Hides the answer for a test. Sits in the header.
-    pub(super) fn review_tools(
-        &self,
-        p: NeonPalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let locale = current_locale(cx);
-        let active = self
-            .active_cube_decision()
+    /// Whether the decision on screen has a position to answer.
+    pub(super) fn can_test(&self) -> bool {
+        self.active_cube_decision()
             .is_some_and(|d| d.review_position.is_some())
-            || self.selected_checker_decision().is_some();
-        div()
-            .id("analysis-review-tools")
-            .test_support()
-            .h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(4.))
-            .when(active && !self.session.testing, |el| {
-                el.child(
-                    ActionButton::new("analysis-test")
-                        .label(label(locale, "test"))
-                        .ghost()
-                        .palette(p)
-                        .on_click(cx.listener(|ws, _, _, cx| ws.start_test(cx))),
-                )
-            })
+            || self.selected_checker_decision().is_some()
+    }
+
+    /// Hides the answer for a test, which takes its place in **Review**.
+    pub(super) fn test_yourself(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_detail_tab(AnalysisDetailTab::Review, window, cx);
+        self.start_test(cx);
     }
 
     /// The choice made in a test, above the answer until another decision is opened.

@@ -147,7 +147,6 @@
     "loading": "Loading …",
     "matchLoadFailed": "Couldn’t open the match",
     "matchMissing": "This match no longer exists, so Analysis closed it.",
-    "more": "More",
     "nextError": "Next mistake",
     "notes": "Notes",
     "openMatch": "Open match",
@@ -167,7 +166,7 @@
   "analysis-catalog": {
     "analysis": "Displayed analysis",
     "analyze": "Analyze",
-    "analyzeAtDepth": "Analyze ({engine} {depth})",
+    "analyzeAgain": "Analyze again",
     "automatic": "Automatic",
     "calculate": "Calculate",
     "chooseDepth": "Select engine and depth",
@@ -207,6 +206,8 @@
   },
   "analysis-match-header": {
     "blackPr": "PR Black",
+    "details": "Match details",
+    "export": "Export match",
     "gameLoadError": "Could not load this game.",
     "loadingGame": "Loading game…",
     "retainedPosition": "Original match removed; saved position retained",
@@ -435,7 +436,6 @@
     "analysis.distributionMethod": "Color scale centered on mean equity Ø (red below, green above). Doubles count 1/36, other combinations 2/36. {plies}-ply.",
     "analysis.failed": "Analysis failed.",
     "analysis.jobQueued": "Analysis queued …",
-    "analysis.matchOptions": "Analysis options",
     "analysis.observed": "Match rolls",
     "analysis.observedGame": "Game rolls",
     "analysis.probability": "{value} probability",

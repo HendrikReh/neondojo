@@ -3,64 +3,6 @@
 use super::*;
 use crate::ui::wire::Wire;
 
-/// Tabs, analysis versions and jobs.
-pub(super) fn header_callbacks(workspace: &Entity<AnalysisWorkspace>) -> HeaderCallbacks {
-    let wire = Wire(workspace);
-    HeaderCallbacks {
-        on_select_tab: wire.call(|ws, tab, w, cx| ws.select_detail_tab(tab, w, cx)),
-        on_toggle_catalog_menu: wire.call(|ws, open, _, cx| {
-            ws.catalog_menu_open = open;
-            cx.notify();
-        }),
-        on_select_analysis: wire.call(|ws, aid, w, cx| ws.select_displayed_analysis(aid, w, cx)),
-        on_load_more_catalog: wire.click(|ws, w, cx| {
-            if let (Some(mid), Some(cur)) = (ws.match_id, ws.catalog_next_cursor.clone()) {
-                ws.refresh_catalog(mid, Some(cur), w, cx);
-            }
-        }),
-        on_delete_analysis: wire
-            .call2(|ws, aid, rev, w, cx| ws.delete_catalog_entry(aid, rev, w, cx)),
-        on_toggle_options_popover: wire.call(|ws, open, _, cx| {
-            ws.options_popover_open = open;
-            if ws.options_popover_open
-                && let Some(mid) = ws.match_id
-            {
-                let gno = ws.current_game_no;
-                ws.job_controller.update(cx, |jc, cx| {
-                    let scope_g = if jc.options.scope_current_game {
-                        gno
-                    } else {
-                        None
-                    };
-                    jc.refresh_estimate(mid, scope_g, cx);
-                });
-            }
-            cx.notify();
-        }),
-        on_start_analysis: wire.call(|ws, scope_game, _, cx| {
-            if let Some(mid) = ws.match_id {
-                let gno = if scope_game { ws.current_game_no } else { None };
-                ws.options_popover_open = false;
-                ws.job_controller.update(cx, |jc, cx| {
-                    jc.start_match_analysis(mid, gno, None, None, cx);
-                });
-                cx.notify();
-            }
-        }),
-        on_cancel_job: wire.call(|ws, jid, _, cx| {
-            ws.job_controller
-                .update(cx, |jc, cx| jc.cancel_job(jid, cx));
-        }),
-        on_open_study_report: wire.call(|_ws, mid, _, cx| {
-            cx.emit(WorkspaceEvent::OpenStudyReport { match_id: mid });
-        }),
-        on_open_player: wire.call(|_ws, name, _, cx| {
-            crate::events::open_player_by_name(name, None, false, cx);
-        }),
-        on_open_welcome_drop: wire.click(|ws, _, cx| ws.open_welcome_drop(cx)),
-    }
-}
-
 /// The controls below the board.
 pub(super) fn board_callbacks(workspace: &Entity<AnalysisWorkspace>) -> BoardPaneCallbacks {
     let wire = Wire(workspace);

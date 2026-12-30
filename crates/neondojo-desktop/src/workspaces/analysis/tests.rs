@@ -47,12 +47,24 @@ use std::collections::HashMap;
 use tempfile::tempdir;
 use uuid::Uuid;
 
-/// Items of the **More** menu. The separator counts too.
-const SAVE_POSITION: usize = 0;
-const EDIT_POSITION: usize = 1;
-const FIND_POSITION: usize = 2;
-const COPY_ID: usize = 3;
-const COLLECT_CARDS: usize = 5;
+/// The items of the open **Match** menu.
+fn match_menu_items(window: &mut gpui_kit::Window) -> Vec<(usize, String)> {
+    let menu = window.within("popup-menu");
+    (0..20_usize)
+        .filter_map(|index| Some((index, menu.try_find(index)?.label()?.to_owned())))
+        .collect()
+}
+
+/// Opens **Match** and clicks an item.
+fn choose_in_match_menu(window: &mut gpui_kit::Window, name: &str, cx: &mut gpui_kit::App) {
+    window.click("analysis-match-menu", cx);
+    window.render_frame(cx);
+    let items = match_menu_items(window);
+    let item = items.iter().find(|(_, label)| label == name);
+    let (index, _) = item.unwrap_or_else(|| panic!("{name} in {items:?}"));
+    window.within("popup-menu").click(*index, cx);
+    window.render_frame(cx);
+}
 
 #[gpui_kit::test]
 fn suggestion_thumbnails_use_the_applied_board_artwork(cx: &mut TestAppContext) {
@@ -1748,8 +1760,7 @@ async fn the_self_test_choices_fit_the_smallest_window(cx: &mut TestAppContext) 
     cx.simulate_window_resize(window, crate::window_size::minimum_content());
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("analysis-test", cx);
-        window.render_frame(cx);
+        choose_in_match_menu(window, "Test yourself", cx);
         let choice = window.find("attempt-1").bounds();
         let panel = window.find("analysis-blind").bounds();
         assert!(choice.right() < panel.right(), "{choice:?} in {panel:?}");
@@ -1891,12 +1902,16 @@ fn long_imported_analysis_captions_wrap_in_the_catalog(cx: &mut TestAppContext) 
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("catalog-dropdown-trigger", cx);
-        window.render_frame(cx);
+        choose_in_match_menu(window, "Displayed analysis…", cx);
         let menu = window.find("analysis-catalog-menu").bounds();
         let option = window.find("catalog-pick-xg").bounds();
         assert!(option.left() >= menu.left() && option.right() <= menu.right());
-        assert!(option.size.height > window.find("catalog-opt-auto").bounds().size.height);
+        let automatic = window.find("catalog-opt-auto").bounds();
+        assert!(option.size.height > automatic.size.height);
+        assert_eq!(
+            (option.left(), option.right()),
+            (automatic.left(), automatic.right())
+        );
     })
     .unwrap();
 }
@@ -1951,11 +1966,8 @@ async fn game_picker_searches_and_steps_through_match_order(cx: &mut TestAppCont
         });
         window.render_frame(cx);
         assert_eq!(window.find("game-prev-btn").disabled(), Some(true));
-        window.click("catalog-dropdown-trigger", cx);
-        assert!(workspace.read(cx).catalog_menu_open);
         window.click(picker, cx);
         assert_eq!(window.find(picker).expanded(), Some(true));
-        assert!(!workspace.read(cx).catalog_menu_open);
         window.input("crawford", cx);
     })
     .unwrap();
@@ -2149,8 +2161,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("analysis-options-btn", cx);
-        window.render_frame(cx);
+        choose_in_match_menu(window, "Analyze…", cx);
         let engines = "analysis-match-engine-group";
         let depths = "analysis-match-depth-group";
         assert_eq!(
@@ -2218,8 +2229,8 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         assert_eq!(jobs.read(cx).options.plies, 2);
         assert!(jobs.read(cx).options.scope_current_game);
         assert_eq!(
-            window.find("analysis-start-btn").label(),
-            Some("Analyze (NeonGammon 2-ply)")
+            jobs.read(cx).next_analysis_name(Locale::En).as_deref(),
+            Some("NeonGammon · 2-ply")
         );
         window.within(engines).click(0usize, cx);
         window.render_frame(cx);
@@ -2259,7 +2270,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
         assert!(
             window
-                .within("analysis-options-popover")
+                .within("analysis-options")
                 .try_find_by_label("2-ply")
                 .is_none()
         );
@@ -2279,9 +2290,16 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         );
         window.within(scope).click(1usize, cx);
         assert!(!jobs.read(cx).options.scope_current_game);
-        window.click("opt-start-now", cx);
-        assert!(workspace.read(cx).options_popover_open);
-        assert!(!jobs.read(cx).busy_submitting);
+        for start in ["click", "enter"] {
+            if start == "click" {
+                window.click("opt-start-now", cx);
+            } else {
+                window.press("enter", cx);
+            }
+            window.render_frame(cx);
+            assert!(window.find("analysis-options").visible(), "{start}");
+            assert!(!jobs.read(cx).busy_submitting, "{start}");
+        }
     })
     .unwrap();
 }
@@ -2632,7 +2650,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         }
         crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
         window.render_frame(cx);
-        window.click("catalog-dropdown-trigger", cx);
+        choose_in_match_menu(window, "Displayed analysis…", cx);
         window.click("catalog-del-job:1", cx);
         for (locale, cancel, delete) in [
             (neondojo_i18n::Locale::De, "Abbrechen", "Löschen"),
@@ -2647,7 +2665,18 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             assert_eq!(window.find("confirm-del-analysis-ok").label(), Some(delete));
         }
         window.click("confirm-del-analysis-cancel", cx);
-        window.click("catalog-dropdown-trigger", cx);
+        window.render_frame(cx);
+        // Only the question closes. The list stays open until something is chosen.
+        assert!(window.try_find("confirm-del-analysis-ok").is_none());
+        assert!(window.find("analysis-catalog-menu").visible());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("analysis-catalog-menu").is_none());
+    })
+    .expect("look at the stored analyses");
+    // The menu is gone once this step is over.
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
 
         // The selected archived GNUbg analysis continues to supply the board and
         // candidates when new jobs use the NeonGammon calculation profile.
@@ -3079,12 +3108,12 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.render_frame(cx);
         assert_eq!(field.read(cx).value().as_ref(), &long_line);
         assert!(field.read(cx).display_map().wrap_row_count() > 1);
-
+    })
+    .expect("replace the note");
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
         // **Collect cards…** opens from any tab.
-        window.click("analysis-more", cx);
-        window.render_frame(cx);
-        window.within("popup-menu").click(COLLECT_CARDS, cx);
-        window.render_frame(cx);
+        choose_in_match_menu(window, "Collect cards…", cx);
         assert!(window.find("analysis-cards-inspector").visible());
         for (locale, create, refresh) in [
             (neondojo_i18n::Locale::De, "Deck erstellen", "Aktualisieren"),
@@ -3490,10 +3519,17 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         window.render_frame(cx);
 
         // Emit OpenStudyReport and SearchPositionInLibrary from the header.
-        window.click("analysis-open-study-report", cx);
-        window.click("analysis-more", cx);
+        choose_in_match_menu(window, "Study report", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.within("popup-menu").click(FIND_POSITION, cx);
+        choose_in_match_menu(window, "Find a position", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
 
         // Open Compare moves and Game rolls in the engine data.
@@ -6528,8 +6564,7 @@ async fn sorted_candidates_blind_choices_and_pins_keep_the_source(cx: &mut TestA
         assert!(window.find("analysis-variations").visible());
         window.click("return-analysis", cx);
         window.render_frame(cx);
-        window.click("analysis-test", cx);
-        window.render_frame(cx);
+        choose_in_match_menu(window, "Test yourself", cx);
         assert!(window.find("analysis-blind").visible());
         assert_eq!(entity.read(cx).preview.mode, BoardViewMode::Before);
         // Every play has a name of its own, from the highest point down.
@@ -7263,6 +7298,12 @@ async fn an_unanalyzed_match_offers_an_analysis_instead_of_no_mistakes(cx: &mut 
                 .find_map(|id| window.try_find(id))
                 .map(|button| button.label().unwrap().to_owned());
             let reason = window.find("analysis-no-mistakes");
+            // The only filled button. It says below what it starts.
+            assert!(window.try_find("review-action").is_none());
+            assert_eq!(
+                window.try_find("analysis-next-analysis").is_some(),
+                window.try_find("analysis-analyze-mistakes").is_some()
+            );
             (reason.label().unwrap().to_owned(), action)
         })
         .unwrap()
@@ -8410,7 +8451,9 @@ fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
     act(window, cx, |window, _| assert!(row_names_the_play(window)));
 
     for way in ["escape", "exit", "reveal", "choice", "tab"] {
-        act(window, cx, |window, cx| window.click("analysis-test", cx));
+        act(window, cx, |window, cx| {
+            choose_in_match_menu(window, "Test yourself", cx)
+        });
         act(window, cx, |window, cx| {
             assert!(window.find("analysis-blind").visible(), "{way}");
             for id in [
@@ -8419,7 +8462,6 @@ fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
                 "analysis-board-shows",
                 "analysis-board-caption",
                 "review-action",
-                "analysis-test",
             ] {
                 assert!(window.try_find(id).is_none(), "{way}: {id}");
             }
@@ -8458,7 +8500,9 @@ fn a_test_hides_the_answer_until_it_ends(cx: &mut TestAppContext) {
     }
 
     // Another decision ends it as well.
-    act(window, cx, |window, cx| window.click("analysis-test", cx));
+    act(window, cx, |window, cx| {
+        choose_in_match_menu(window, "Test yourself", cx)
+    });
     act(window, cx, |window, cx| {
         workspace.update(cx, |ws, cx| {
             let next = sample_position(ws.match_id.unwrap(), 1, 2);
@@ -8922,9 +8966,7 @@ async fn shortcuts_work_after_a_window_from_a_menu(cx: &mut TestAppContext) {
     );
 
     act(open.window, cx, |window, cx| {
-        window.click("analysis-more", cx);
-        window.render_frame(cx);
-        window.within("popup-menu").click(COLLECT_CARDS, cx);
+        choose_in_match_menu(window, "Collect cards…", cx);
     });
     open.settle(cx, |ws| ws.collecting_cards && !ws.card_suggestions_loading);
     let before = open
@@ -8946,9 +8988,7 @@ async fn collect_cards_adds_all_errors_of_the_match(cx: &mut TestAppContext) {
         unreachable!()
     };
     act(open.window, cx, |window, cx| {
-        window.click("analysis-more", cx);
-        window.render_frame(cx);
-        window.within("popup-menu").click(COLLECT_CARDS, cx);
+        choose_in_match_menu(window, "Collect cards…", cx);
     });
     open.settle(cx, |ws| ws.collecting_cards && !ws.card_suggestions_loading);
     act(open.window, cx, |window, cx| {
@@ -9198,13 +9238,11 @@ async fn the_board_asks_the_cube_question_and_steps_through_the_mistakes(cx: &mu
 
 /// The tools for the position left the board, but every one of them is still there.
 #[gpui_kit::test]
-async fn more_has_the_tools_for_the_position(cx: &mut TestAppContext) {
+async fn the_match_menu_has_the_tools_for_the_position(cx: &mut TestAppContext) {
     let open = ImportedMatch::open(cx);
-    let choose = |item: usize, cx: &mut TestAppContext| {
+    let choose = |item: &str, cx: &mut TestAppContext| {
         act(open.window, cx, |window, cx| {
-            window.click("analysis-more", cx);
-            window.render_frame(cx);
-            window.within("popup-menu").click(item, cx);
+            choose_in_match_menu(window, item, cx)
         });
     };
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -9219,7 +9257,12 @@ async fn more_has_the_tools_for_the_position(cx: &mut TestAppContext) {
     });
 
     for saved in [true, false] {
-        choose(SAVE_POSITION, cx);
+        let item = if saved {
+            "Save position"
+        } else {
+            "Remove from collection"
+        };
+        choose(item, cx);
         open.settle(cx, |ws| !ws.bookmark_busy && ws.bookmarked == saved);
         act(open.window, cx, |window, _| {
             assert_eq!(board_heading(window).ends_with("Bookmark"), saved);
@@ -9228,7 +9271,7 @@ async fn more_has_the_tools_for_the_position(cx: &mut TestAppContext) {
     let id = open
         .workspace
         .read_with(cx, |ws, _| ws.shown_position().unwrap().position_id.clone());
-    choose(COPY_ID, cx);
+    choose("Copy GNUbg Position ID", cx);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_ref(), Some(&id));
     act(open.window, cx, |window, _| {
@@ -9237,9 +9280,9 @@ async fn more_has_the_tools_for_the_position(cx: &mut TestAppContext) {
             Some("GNUbg position ID: Copied")
         );
     });
-    choose(FIND_POSITION, cx);
+    choose("Find a position", cx);
     assert_eq!(*events.borrow(), [id]);
-    choose(EDIT_POSITION, cx);
+    choose("Edit position…", cx);
     act(open.window, cx, |window, _| {
         assert!(window.try_find("position-editor").is_some());
     });
@@ -9258,17 +9301,272 @@ async fn more_has_the_tools_for_the_position(cx: &mut TestAppContext) {
         });
     }
 
-    // A saved position whose match was deleted keeps its tools and has no cards to collect.
+    open.close(cx);
+}
+
+/// Everything the two header rows had is still there, in one place.
+#[gpui_kit::test]
+async fn the_match_menu_replaces_the_header_buttons(cx: &mut TestAppContext) {
+    use crate::keybindings::{ExportCurrentMatch, ImportMatchFiles};
+
+    let open = ImportedMatch::open(cx);
+    let items = |cx: &mut TestAppContext| {
+        let mut items = Vec::new();
+        act(open.window, cx, |window, cx| {
+            window.click("analysis-match-menu", cx);
+            window.render_frame(cx);
+            items = match_menu_items(window);
+            window.press("escape", cx);
+        });
+        items.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
+    };
+    let position = [
+        "Save position",
+        "Edit position…",
+        "Find a position",
+        "Copy GNUbg Position ID",
+    ];
+    let whole = [
+        "Match details…",
+        "Displayed analysis…",
+        "Analyze again…",
+        "Test yourself",
+        "Collect cards…",
+        "Study report",
+    ];
+    let files = ["Import match…", "Export match…"];
+    assert_eq!(items(cx), [&whole[..], &position, &files].concat());
+
+    // Both reach the window around Analysis, which opens the file dialogs.
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (import, export) = (asked.clone(), asked.clone());
+    cx.update(|cx| {
+        cx.on_action(move |_: &ImportMatchFiles, _| import.borrow_mut().push("import"));
+        cx.on_action(move |_: &ExportCurrentMatch, _| export.borrow_mut().push("export"));
+    });
+    for name in files {
+        act(open.window, cx, |window, cx| {
+            choose_in_match_menu(window, name, cx)
+        });
+    }
+    assert_eq!(*asked.borrow(), ["import", "export"]);
+
+    // A test shows its answer in **Review**, from whatever tab it starts.
+    act(open.window, cx, |window, cx| {
+        window.click("analysis-tab-notes", cx);
+        window.render_frame(cx);
+        choose_in_match_menu(window, "Test yourself", cx);
+    });
+    open.workspace.read_with(cx, |ws, _| {
+        assert!(ws.session.testing);
+        assert_eq!(ws.active_tab, AnalysisDetailTab::Review);
+    });
+    // The item has nothing to do during a test, so the menu stays open.
+    act(open.window, cx, |window, cx| {
+        choose_in_match_menu(window, "Test yourself", cx)
+    });
+    act(open.window, cx, |window, cx| {
+        assert!(!match_menu_items(window).is_empty());
+        window.press("escape", cx);
+    });
+    act(open.window, cx, |window, cx| window.press("escape", cx));
+    open.workspace
+        .read_with(cx, |ws, _| assert!(!ws.session.testing));
+
+    // A saved position whose match was deleted keeps its tools.
     open.update(cx, |ws, _, cx| {
         ws.match_summary.as_mut().unwrap().source_available = false;
         cx.notify();
     });
-    act(open.window, cx, |window, cx| {
-        window.click("analysis-more", cx);
-        window.render_frame(cx);
-        let menu = window.within("popup-menu");
-        assert!(menu.try_find(COPY_ID).is_some());
-        assert!(menu.try_find(COLLECT_CARDS).is_none());
+    let kept = ["Match details…", "Displayed analysis…", "Test yourself"];
+    assert_eq!(items(cx), [&kept[..], &position, &files[..1]].concat());
+    open.close(cx);
+}
+
+/// Names, result, notices, tabs and menu share a row and stay apart at every width.
+#[gpui_kit::test]
+async fn the_header_is_one_row(cx: &mut TestAppContext) {
+    use gpui_kit::px;
+
+    let open = ImportedMatch::open(cx);
+    open.workspace.read_with(cx, |ws, _| {
+        assert!(ws.match_meta.is_some(), "the result comes from the library");
+    });
+    let long = "Maximiliane von Hohenlohe-Langenburg";
+    for (names, source_available) in [
+        (None, true),
+        (Some([long, long]), true),
+        (Some([long, long]), false),
+    ] {
+        open.update(cx, |ws, _, cx| {
+            let summary = ws.match_summary.as_mut().unwrap();
+            summary.source_available = source_available;
+            if let Some([white, black]) = names {
+                summary.white = white.into();
+                summary.black = black.into();
+                ws.match_meta.as_mut().unwrap().import_warning_count = 12;
+            }
+            cx.notify();
+        });
+        for size in [
+            crate::window_size::minimum_content(),
+            gpui_kit::size(px(1920.), px(1080.)),
+        ] {
+            cx.simulate_window_resize(open.window, size);
+            for locale in [neondojo_i18n::Locale::De, neondojo_i18n::Locale::En] {
+                act(open.window, cx, |window, cx| {
+                    crate::i18n::set_locale(locale, cx);
+                    window.render_frame(cx);
+                    let header = window.find("analysis-header-bar").bounds();
+                    if names.is_some() {
+                        let white = window.find("analysis-header-white-player");
+                        assert_eq!(white.label(), Some(long), "the full name is read out");
+                    }
+                    assert!(header.size.height <= px(48.), "{header:?}");
+                    let mut parts = vec![
+                        "analysis-header-white-player",
+                        "analysis-header-black-player",
+                        "analysis-match-result",
+                    ];
+                    if !source_available {
+                        parts.push("analysis-retained-badge");
+                    }
+                    if names.is_some() {
+                        parts.push("analysis-import-notes-badge");
+                    }
+                    parts.extend(["analysis-tab-review", "analysis-tab-notes"]);
+                    parts.push("analysis-match-menu");
+                    let mut end = header.left();
+                    for id in parts {
+                        let part = window.find(id).bounds();
+                        let case = format!("{id} {part:?} at {size:?} in {locale:?}");
+                        assert!(part.left() >= end, "{case} starts before {end:?}");
+                        assert!(part.size.width >= px(20.), "{case}");
+                        assert!(
+                            part.top() >= header.top() && part.bottom() <= header.bottom(),
+                            "{case}"
+                        );
+                        end = part.right();
+                    }
+                    assert!(end <= size.width, "{end:?} of {size:?} in {locale:?}");
+                });
+            }
+        }
+    }
+    act(open.window, cx, |_, cx| {
+        crate::i18n::set_locale(neondojo_i18n::Locale::En, cx)
     });
     open.close(cx);
+}
+
+/// What left the header row is one click away, without empty lines for unknown facts.
+#[gpui_kit::test]
+async fn match_details_show_what_the_library_knows(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    open.update(cx, |ws, _, cx| {
+        let meta = ws.match_meta.as_mut().unwrap();
+        (meta.white_score, meta.black_score) = (Some(9), Some(11));
+        (meta.tournament, meta.round) = (Some("World Championship".into()), Some(" ".into()));
+        (meta.place, meta.white_pr, meta.black_pr) = (None, Some(4.3), None);
+        cx.notify();
+    });
+    let detail = |window: &gpui_kit::Window, label: &str| {
+        let row = window.try_find(format!("match-detail-{label}"))?;
+        Some(row.label().unwrap().to_owned())
+    };
+    act(open.window, cx, |window, cx| {
+        choose_in_match_menu(window, "Match details…", cx);
+        for (label, value) in [
+            ("Match length", Some("Match length: 11-point match")),
+            ("Result", Some("Result: 9–11")),
+            ("Event", Some("Event: World Championship")),
+            ("Round", None),
+            ("Location", None),
+            ("PR White", Some("PR White: 4.3")),
+            ("PR Black", None),
+        ] {
+            assert_eq!(detail(window, label).as_deref(), value, "{label}");
+        }
+        window.press("escape", cx);
+    });
+    act(open.window, cx, |window, _| {
+        assert!(window.try_find("match-details").is_none());
+    });
+    open.close(cx);
+}
+
+/// A running analysis has one line below the header, with the way to stop it.
+#[gpui_kit::test]
+fn a_running_analysis_stays_visible(cx: &mut TestAppContext) {
+    let (window, workspace) = open_analysis_with_position(cx);
+    cx.simulate_window_resize(window, crate::window_size::minimum_content());
+    let mut job = sample_job(Uuid::new_v4(), "running", None, None);
+    let id = job.id;
+    let line = format!("analysis-job-{id}");
+    let mut before = None;
+    act(window, cx, |window, cx| {
+        before = Some(window.find("analysis-match-header").bounds());
+        workspace.update(cx, |ws, cx| {
+            job.match_uuid = ws.match_id;
+            (job.completed_games, job.total_games) = (2, 10);
+            ws.job_controller.update(cx, |jobs, cx| {
+                jobs.active_match_jobs.insert(id, job);
+                cx.notify();
+            });
+        });
+    });
+    act(window, cx, |window, cx| {
+        assert_eq!(Some(window.find("analysis-match-header").bounds()), before);
+        let row = window.find(line.clone());
+        assert_eq!(
+            row.label(),
+            Some("Analysis running … GNUbg 2-ply · 2/10 Games · 40%")
+        );
+        assert!(row.bounds().size.height <= gpui_kit::px(36.));
+        let cancel = window.find(format!("cancel-job-{id}")).bounds();
+        assert!(cancel.right() <= row.bounds().right());
+        workspace.update(cx, |ws, cx| {
+            ws.job_controller.update(cx, |jobs, cx| {
+                jobs.active_match_jobs.clear();
+                cx.notify();
+            });
+        });
+    });
+    act(window, cx, |window, _| {
+        assert!(window.try_find(line).is_none());
+    });
+}
+
+/// **Start** closes the window, and what went wrong stays below the header.
+#[gpui_kit::test]
+fn the_analysis_window_closes_when_the_analysis_starts(cx: &mut TestAppContext) {
+    let (window, workspace) = open_analysis_with_position(cx);
+    act(window, cx, |_, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.job_controller.update(cx, |jobs, cx| {
+                jobs.engines = vec![engine_info("gnubg", "GNUbg", vec![1, 2, 3])];
+                cx.notify();
+            });
+        });
+    });
+    for start in ["click", "enter"] {
+        act(window, cx, |window, cx| {
+            choose_in_match_menu(window, "Analyze…", cx);
+            if start == "click" {
+                window.click("opt-start-now", cx);
+            } else {
+                window.press("enter", cx);
+            }
+        });
+        act(window, cx, |window, cx| {
+            assert!(window.try_find("analysis-options").is_none(), "{start}");
+            // Nothing is connected here, so the start fails.
+            assert!(window.find("analysis-job-error-bar").visible(), "{start}");
+            let jobs = workspace.read(cx).job_controller.clone();
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.last_error.take().is_some());
+                cx.notify();
+            });
+        });
+    }
 }

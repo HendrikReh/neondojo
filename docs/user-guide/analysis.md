@@ -25,8 +25,13 @@ You can then save a question for your next study session.
 Read from left to right. **What went wrong?** lists the mistakes of the match,
 the costliest first. The **board** shows the selected decision. The sentence above
 it says who has to decide what, with the game, the move and the score. **Review** on
-the right names the better move, what the played one cost and why. The top row
-lets you run an analysis.
+the right names the better move, what the played one cost and why.
+
+The top row has the players, the result and the tabs **Review**, **Statistics** and
+**Notes**. Everything else you can do with the match or the position on the board is
+in the **Match** menu at its right end, for example a new analysis, **Test yourself**,
+**Study report** or **Export match…**. **Match details…** there shows the date, the
+event and the PR of both players. Click a player’s name to open their profile.
 
 [![White’s 3–1 selected on the left, its arrows on the board, the better move with its cost and reasons on the right and Add to “Openings” below them](images/analysis-checker.webp)](images/analysis-checker.webp)
 
@@ -42,9 +47,9 @@ lets you run an analysis.
   **Played** (**2**) the recorded move and **Best** (**3**) the better one.
   **Played** stays on for the next decision, **Best** does not.
   Press **]** to see where the checkers end up and **[** for the position again.
-- **More → Save position** (**B**) bookmarks this decision in
+- **Match → Save position** (**B**) bookmarks this decision in
   [Saved positions](library.md#saved-positions). A ★ above the board marks it.
-  **More → Find position** looks up the same checker arrangement. Check the dice
+  **Match → Find a position** looks up the same checker arrangement. Check the dice
   and score before treating two occurrences as equivalent.
 - Drag the divider to give the board or the table more space. Double-click it
   or use **View → Reset Pane Widths** to start over.
@@ -57,30 +62,31 @@ evaluation. You can [read the answer now](#review). If both sides say
 
 [![White’s roll is present but the right panel has no evaluation yet](images/analysis-empty.webp)](images/analysis-empty.webp)
 
-1. Click the **Analysis options** gear beside **Analyze**. The gear at the far
-   right of the app opens general settings instead.
+1. Open **Match → Analyze…**. If the match already has an analysis, the entry says
+   **Analyze again…**. The **Analyze** button on the left starts right away with the
+   engine and depth shown below it.
 2. Choose **NeonGammon** and **2-ply** for a quick first pass. **Ply** describes
    search depth. A deeper search examines more replies and usually takes longer.
 3. Choose the numbered game for a quick review or **Entire match** to find
    mistakes across all games. For the practice file choose **Entire match**.
-4. Click **Start**. Keep using the app while it works. When the job finishes,
-   check the engine and depth shown in **Displayed analysis**.
+4. Click **Start**. Keep using the app while it works. A thin line below the top row
+   shows the progress. When the job finishes, the mistakes appear on the left.
 
-[![Analysis options with 2-ply and Entire match selected, the time estimate and Start](images/analysis-options.webp)](images/analysis-options.webp)
+[![The Analyze window with NeonGammon, 2-ply and Entire match selected and the Start button](images/analysis-options.webp)](images/analysis-options.webp)
 
 For just one roll, use **Engine data → Recalculate position** on the right. If the
 roll has no evaluation yet, **Analyze position** is right there.
 For a folder of games, use [bulk analysis](library.md#bulk-actions).
-**Cancel** beside a running analysis keeps completed games. The remaining coverage may be partial.
+**Cancel** at the end of the progress line keeps completed games. The remaining coverage may be partial.
 
 [How estimates work](../reference/analysis.md#analysis-time-estimates) · [Jobs and retries](../reference/analysis.md#analysis-jobs) · [Depth by engine](../reference/settings.md#ply-convention)
 
 ## Displayed analysis and new calculations
 
 A match can hold several answers, including results imported from another app
-and calculations you ran locally. **Displayed analysis** selects the source for
-the board, colors, statistics and new cards. Selecting a result costs no calculation
-time. **Analyze** starts a calculation.
+and calculations you ran locally. **Match → Displayed analysis…** selects the source
+for the board, colors, statistics and new cards. Selecting a result costs no
+calculation time. **Match → Analyze again…** starts a calculation.
 
 **Automatic** prefers a complete current whole-match result, then useful
 imported results, then a completed partial result. A specific choice stays
@@ -88,8 +94,8 @@ selected across visits. If a new run seems to have made no difference, choose
 it explicitly and check the engine and depth under **Engine data**.
 
 A dash or **Not evaluated** means this source has no value here. It never means
-zero loss. Use **Load more analyses** for older runs. **Delete analysis** permanently
-removes the selected result. You can switch results without deleting any of them.
+zero loss. Use **Load more analyses** for older runs. The bin beside a result
+permanently deletes it. You can switch results without deleting any of them.
 
 [How NeonDojo chooses a saved result](../reference/analysis.md#displayed-analysis)
 
@@ -332,7 +338,7 @@ is often enough: take the three costliest mistakes and ask what they have in com
 **Partial** after the number means that some decisions are not evaluated yet. If
 the list says **Not analyzed**, click **Analyze** right there.
 
-**Test yourself** beside the tabs hides the answer and asks for it in its place.
+**Match → Test yourself** hides the answer and asks for it in its place.
 Choose a legal play or a cube action, or **Reveal** if you are stuck. The panel then
 shows your choice above the answer. A legal move absent from the saved results may
 have no grade. **Exit test** or **Escape** stops without an answer. To schedule another
@@ -431,7 +437,7 @@ missing when the deck already had the card.
 Open [Study → Overview](study.md#overview) and try the question. If you just
 want to rehearse it once, use [Practice this card](study.md#organizing-and-searching-cards).
 
-To save several decisions at once, open **More → Collect cards…** at the top right.
+To save several decisions at once, open **Match → Collect cards…** at the top right.
 **Add match errors** collects the mistakes of the match, and **Suggest
 positions** lists up to ten recommendations. **Refresh** updates the
 list. Choose **Open on board** to check a suggestion, **Hide already in deck**

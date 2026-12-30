@@ -35,9 +35,7 @@ impl Render for AnalysisWorkspace {
             return self.load_failure(failure, p, cx);
         }
 
-        let review_tools = (self.active_tab == AnalysisDetailTab::Review)
-            .then(|| self.review_tools(p, cx).into_any_element());
-        let header = self.header(review_tools, p, cx);
+        let header = self.header(p, cx);
         // Another decision only replaces the one on screen once it was read.
         if self.current_game_id.is_none()
             && (self.start_pending || self.loading_game || self.game_navigation.is_some())
@@ -190,39 +188,6 @@ impl AnalysisWorkspace {
                 ),
             )
             .into_any_element()
-    }
-
-    fn header(
-        &self,
-        review_tools: Option<gpui_kit::AnyElement>,
-        p: NeonPalette,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        render_analysis_header(
-            HeaderProps {
-                match_summary: self.match_summary.as_ref(),
-                match_meta: self.match_meta.as_ref(),
-                review_tools,
-                more: self
-                    .more_menu(current_locale(cx), cx)
-                    .map(IntoElement::into_any_element),
-                current_game_no: self.current_game_no,
-                active_tab: self.active_tab,
-                catalog_items: &self.catalog_items,
-                catalog_selected: self.catalog_selected.as_ref(),
-                catalog_selected_id: self.catalog_selected_id.as_deref(),
-                catalog_source_revision: self.catalog_source_revision,
-                catalog_next_cursor: self.catalog_next_cursor.as_deref(),
-                catalog_loading: self.catalog_loading,
-                catalog_menu_open: self.catalog_menu_open,
-                options_popover_open: self.options_popover_open,
-                job_controller: &self.job_controller,
-                callbacks: header_callbacks(&cx.entity()),
-                palette: p,
-            },
-            cx,
-        )
-        .into_any_element()
     }
 
     /// Stands in for the panes while the first decision loads or failed to load.
@@ -644,11 +609,9 @@ impl AnalysisWorkspace {
             },
             cx,
         );
-        // Everything the window leaves after the dialog's title, padding and margins.
-        let height = (window.viewport_size().height - px(180.)).max(px(320.));
         div()
             .id("collect-cards-body")
-            .max_h(height)
+            .max_h(match_menu::dialog_height(window))
             .overflow_y_scroll()
             .child(content)
             .into_any_element()

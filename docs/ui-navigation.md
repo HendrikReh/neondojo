@@ -204,6 +204,17 @@ for the position and the final position). In **Playing** and **Study** board rev
 
 ## Match analysis
 
+One header row has the players, the result, **Review**, **Statistics** and **Notes**,
+and the **Match** menu. The names lead to the players. The menu holds **Match
+details…**, **Displayed analysis…**, **Analyze…** (**Analyze again…** with an
+analysis), **Test yourself**, **Collect cards…**, **Study report**, the tools for the
+position on the board, **Import match…** and **Export match…**. The first three open a
+window. A running analysis has one line below the header with a thin progress bar and
+**Cancel**. A bookmarked position without its match and import notes have a label
+beside the result. The header has no filled button: **Analyze** is in the list on the
+left while the match has no analysis, and **Add to “[deck]”** or **Next mistake** is
+in **Review** afterwards.
+
 **Review** beside the board shows one answer to the selected decision, checker play
 or cube decision: the better move, cost and grade, the chances of both moves, at most
 two board facts and one for the played move, and two other moves. **All N moves**
@@ -216,7 +227,7 @@ Above the board, one sentence names the decision, with game, move and score belo
 Below the board are **Position**, **Played** and **Best**, the name of the move shown
 and the arrows through the mistakes. Both rows keep their height, so the board stays
 in place from one decision to the next.
-**Test yourself** hides the answer in the same panel.
+**Match → Test yourself** hides the answer in the same panel.
 **Game rolls** loads the selected game's recorded roll frequencies on demand
 when opened, splitting White and Black counts with an expected-frequency tick,
 doubles rate, and average pips; failed requests offer **Try again**. The left pane asks
@@ -231,15 +242,14 @@ Native match and
 game statistics — including match **Luck** KPIs and per-game **Result**,
 **Moves**, **Luck W**, **Luck B**, and color-coded **PR** — are available in **Statistics**. Clicking a count
 limits the list on the left to those mistakes and shows that as a removable label. Matches imported with
-irregularities show their **Import notes** count in the analysis header and
+irregularities show their **Import notes** count beside the result and
 list the read-only **Import notes** above the match or game comment in **Notes** (saved via **⌘S**).
-**Displayed analysis** in the header chooses one saved result for checker and
-cube review, move marks, statistics and new learning cards. The list starts
-with engine and evaluation depth, followed by scope and date. The selected
-entry's details include origin and coverage.
+**Match → Displayed analysis…** chooses one saved result for checker and
+cube review, move marks, statistics and new learning cards. Each entry has
+engine and evaluation depth, followed by scope and coverage. A choice closes the window.
 The choice persists per match and is independent of calculation preferences.
 Missing results remain explicitly unavailable. Older results are paginated;
-**Load more analyses** includes them in the same selector. The table under
+**Load more analyses** adds them to the list. The table under
 **All N moves** has the **EMG** / **MWC** toggle in match play, the clickable
 **Rollout (N)** badge, **Probabilities**, **Hover preview** and **Pin A** / **Pin B**
 above it. It shows rank, equity, signed loss with severity
@@ -266,19 +276,17 @@ Select a move row, enable **Hover preview**, or press **Alt+↑** / **Alt+↓** 
 with arrows.
 Select a cell in an engine column to preview that engine's move. Each engine's
 rank button also works with Enter or Space.
-Use **Delete analysis** beside the selector to permanently remove the chosen
-result after confirming its details. The selector returns to **Automatic** if
+Use **Delete analysis** beside an entry to permanently remove that
+result after confirming its details. The choice returns to **Automatic** if
 the explicitly selected result is deleted. Deleting imported analysis values
 preserves the original match file.
 **Opening book** is an expandable reference beneath the selected result.
 Opening **Dice equity** displays the saved calculation or starts a missing one.
-**Analysis options** in the header includes **Recalculate position …** and
-**Recalculate dice equity …** for explicit calculations at a selected depth,
-and **Analyze entire match …**, which opens the whole-match analysis dialog for
-the open match; a completed run opens its **Statistics**.
+**Recalculate position** and **Recalculate dice equity** under **Engine data** start
+explicit calculations for one position.
 
-**Analyze game** in the Analysis header always starts the selected game (rendered as a secondary action when the match is already completely analyzed). Its
-options show the engine, depth and estimated time. In the **Match database**,
+**Match → Analyze…** has the engine, the depth, the scope (one game or **Entire
+match**) and the estimated time. In the **Match database**,
 select matches with the checkboxes (or **Space** / **⌘A**) and use **Analyze selected matches …** in
 the docked bottom selection bar (or **Analyze N unanalyzed…** in the database header). **Open match**, **Resume match** and **Edit match
 details** are disabled for multiple selected matches. For a single match, the
@@ -319,8 +327,8 @@ rows scroll. **Statistics** places the player summaries side by side when
 their pane is wide enough. The comment field in **Notes** grows with the
 available height. The one filled button of **Review** stays at the bottom of the
 pane: it saves the decision as a card and then leads to the next mistake. The tools
-for the position on the board and **Collect cards…** are under **More** at the right
-end of the tabs. **Collect cards…** opens the decks and the suggested positions with their board
+for the position on the board and **Collect cards…** are in the **Match**
+menu. **Collect cards…** opens the decks and the suggested positions with their board
 previews in a window. The board scales
 to the available height between the sentence and the row of views in every
 analysis tab. The default width grows
@@ -643,7 +651,6 @@ cell previews that roll's best play on the board with its dice; **Reset
 preview**, **V** / **Space**, and **[** / **]** work as for candidate previews
 while **←** / **→** continue stepping positions.
 After a submission or engine failure, selecting **Dice equity** again retries
-once. Use **Analysis options → Recalculate dice equity …** to choose a different
-depth explicitly. **Delete dice equity** removes the displayed finished
+once. Use **Recalculate dice equity** to run it again. **Delete dice equity** removes the displayed finished
 calculation after a confirmation and does not start a new one until
 **Dice equity** is selected again.

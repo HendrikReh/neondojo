@@ -54,7 +54,7 @@ list of games that need attention, [save a filter](#search-and-filters).
    transcription error.
 4. Choose **Analyze imported** if you want to calculate results for these
    games. Where an imported evaluation already exists, you can inspect it
-   first under **Displayed analysis**.
+   first under **Analysis → Match → Displayed analysis…**.
 
 | File | What to know before opening |
 | --- | --- |
@@ -132,7 +132,7 @@ enlarge the preview.
 
 ### Saved positions
 
-1. In **Analysis**, select the 3–1 and choose **More → Save position**
+1. In **Analysis**, select the 3–1 and choose **Match → Save position**
    or press **B**. If a ★ is already above the board, leave it on.
 2. Open **Positions → Saved positions** and select `first-game.sgf`.
    Check the dice, deck and any notes in the preview.

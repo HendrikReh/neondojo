@@ -78,7 +78,7 @@ Groups a selected player's errors by **game plan** and **decision type** (*Check
 
 ### Create and manage decks
 
-- **Adding cards from Analysis:** **Add to “[deck]”** in **Analysis → Review** saves the current decision. **More → Collect cards…** adds the errors of the match that cost at least `0.040`, or runs **Suggest positions** (up to 10 decisions: up to 3 from recurring mistake groups plus largest losses). Supports checker, double/no-double, and take/pass questions.
+- **Adding cards from Analysis:** **Add to “[deck]”** in **Analysis → Review** saves the current decision. **Match → Collect cards…** adds the errors of the match that cost at least `0.040`, or runs **Suggest positions** (up to 10 decisions: up to 3 from recurring mistake groups plus largest losses). Supports checker, double/no-double, and take/pass questions.
 - **Card identity & limits:** Identity is the board, full match context, and question type. A card can belong to multiple decks while sharing one FSRS schedule and review history. Each deck holds up to **1,000 cards**.
 - **Deck management:** Open **Deck actions → Manage decks** to create, rename, or delete decks (deleting removes deck memberships while preserving cards, positions, and review history). **Find duplicates** detects shared or duplicated cards so you can consolidate memberships and pick which copy's review history to keep.
 
