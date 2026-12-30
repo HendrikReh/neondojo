@@ -323,15 +323,22 @@ impl AnalysisWorkspace {
                 MistakeCoverage::Complete
             };
         }
-        // An analysis of one position has no match statistics.
+        // An analysis of one position has no match statistics. It covers a position that was
+        // set up by hand. A match has other decisions, even if they are only about the cube.
         let one_position = self
             .catalog_selected
             .as_ref()
             .is_some_and(|entry| entry.position_id.is_some() && entry.status == "completed");
-        match self.match_summary.as_ref().map(|m| m.position_count) {
-            Some(1) if one_position => MistakeCoverage::Complete,
-            _ if one_position => MistakeCoverage::Partial,
-            _ => MistakeCoverage::NotAnalyzed,
+        if !one_position {
+            MistakeCoverage::NotAnalyzed
+        } else if self
+            .match_summary
+            .as_ref()
+            .is_some_and(|m| m.manual_position)
+        {
+            MistakeCoverage::Complete
+        } else {
+            MistakeCoverage::Partial
         }
     }
 

@@ -55,6 +55,20 @@ fn match_menu_items(window: &mut gpui_kit::Window) -> Vec<(usize, String)> {
         .collect()
 }
 
+fn sample_deck(name: &str) -> super::Deck {
+    super::Deck {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        version: 1,
+        card_count: 1,
+        due_count: 0,
+        review_due_count: 0,
+        new_count: 0,
+        today_due_count: 0,
+        created_at: Utc::now(),
+    }
+}
+
 /// Opens **Match** and clicks an item.
 fn choose_in_match_menu(window: &mut gpui_kit::Window, name: &str, cx: &mut gpui_kit::App) {
     window.click("analysis-match-menu", cx);
@@ -1361,22 +1375,13 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
         })
         .unwrap()
     });
-    let deck = |name: &str| super::Deck {
-        id: Uuid::new_v4(),
-        name: name.into(),
-        version: 1,
-        card_count: 1,
-        due_count: 0,
-        review_due_count: 0,
-        new_count: 0,
-        today_due_count: 0,
-        created_at: Utc::now(),
-    };
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
             ws.welcome_mode = false;
             ws.match_id = Some(Uuid::new_v4());
-            ws.decks = ["Openings", "Blitz", "Holding", "Race"].map(deck).into();
+            ws.decks = ["Openings", "Blitz", "Holding", "Race"]
+                .map(sample_deck)
+                .into();
             ws.selected_deck_id = Some(ws.decks[2].id);
             ws.card_suggestions = Some(super::CardSuggestions {
                 items: Vec::new(),
@@ -1405,7 +1410,7 @@ fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAp
         assert!(ws.card_suggestions.is_none());
         assert!(ws.selected_suggestions.is_empty());
         workspace.update(cx, |ws, cx| {
-            ws.decks.push(deck("Bearoff"));
+            ws.decks.push(sample_deck("Bearoff"));
             cx.notify();
         });
         window.render_frame(cx);
@@ -1752,6 +1757,198 @@ async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
         })
         .unwrap();
     }
+}
+
+/// German labels are longer than English ones, and players can have long names.
+#[gpui_kit::test]
+async fn every_control_of_a_decision_fits_from_the_smallest_window_to_4k(cx: &mut TestAppContext) {
+    use gpui_kit::{Bounds, Pixels, px, size};
+    use neondojo_i18n::Locale;
+
+    let open = ImportedMatch::open(cx);
+    let (play, cube) = open.workspace.read_with(cx, |ws, _| {
+        let wrong = |review: &&ReviewDecision| review.decision.severity != "none";
+        let cube = ws.cube_decisions.iter().find(wrong);
+        (ws.positions[0].id, cube.unwrap().clone())
+    });
+    open.update(cx, |ws, _, cx| {
+        let summary = ws.match_summary.as_mut().unwrap();
+        summary.white = "Weiß mit einem besonders langen Namen".into();
+        summary.black = "Schwarz mit einem noch längeren Namen".into();
+        ws.decks = vec![sample_deck("Rückspiele und Halteposition mit Kontakt")];
+        ws.selected_deck_id = Some(ws.decks[0].id);
+        cx.notify();
+    });
+    for on_cube in [false, true] {
+        open.update(cx, |ws, window, cx| {
+            if on_cube {
+                let no = cube.decision.decision_no;
+                ws.select_cube_decision(cube.id.clone(), no, None, window, cx);
+            } else {
+                ws.select_checker_position(play, window, cx);
+            }
+        });
+        open.settle(cx, |_| true);
+        for content in [
+            crate::window_size::minimum_content(),
+            size(px(1920.), px(1080.)),
+            size(px(3840.), px(2160.)),
+        ] {
+            cx.simulate_window_resize(open.window, content);
+            for locale in [Locale::De, Locale::En] {
+                act(open.window, cx, |_, cx| crate::i18n::set_locale(locale, cx));
+                act(open.window, cx, |window, _| {
+                    let case = format!("cube {on_cube} at {content:?} in {locale:?}");
+                    let inside = |part: Bounds<Pixels>, area: Bounds<Pixels>, id: &str| {
+                        assert!(
+                            part.left() >= area.left()
+                                && part.right() <= area.right()
+                                && part.top() >= area.top()
+                                && part.bottom() <= area.bottom()
+                                && part.size.width >= px(16.),
+                            "{id} {part:?} in {area:?}, {case}"
+                        );
+                    };
+                    let list = window.find("analysis-move-history-pane").bounds();
+                    let board = window.find("analysis-board-pane").bounds();
+                    for (group, count, area) in [
+                        ("analysis-move-player-filter-bar", 3usize, list),
+                        ("analysis-mistake-order", 2, list),
+                        ("analysis-board-shows", 3, board),
+                    ] {
+                        for index in 0..count {
+                            let choice = window.within(group).find(index).bounds();
+                            inside(choice, area, group);
+                        }
+                    }
+                    let answer = window.find("analysis-inspector-pane").bounds();
+                    assert!(answer.bottom() <= content.height, "{case}");
+                    let footer = window.find("analysis-review-footer").bounds();
+                    inside(footer, answer, "footer");
+                    let mut parts = vec![
+                        ("analysis-all-moves", list),
+                        ("board-prev-mistake", board),
+                        ("board-next-mistake", board),
+                        ("answer-engine-data", footer),
+                        ("review-action", footer),
+                        ("review-action-decks", footer),
+                    ];
+                    // Only a checker play has a table of moves.
+                    let table = window.try_find("answer-all-moves");
+                    assert_eq!(table.is_none(), on_cube, "{case}");
+                    if table.is_some() {
+                        parts.push(("answer-all-moves", footer));
+                    }
+                    for (id, area) in parts {
+                        inside(window.find(id).bounds(), area, id);
+                    }
+                    // The better move is on screen without scrolling, above the footer.
+                    let headline = window.find("answer-headline").bounds();
+                    inside(headline, answer, "headline");
+                    assert!(headline.bottom() <= footer.top(), "{case}");
+                });
+            }
+        }
+    }
+    act(open.window, cx, |_, cx| {
+        crate::i18n::set_locale(Locale::En, cx)
+    });
+    open.close(cx);
+}
+
+/// The loss is the column that matters most, and it is the last one.
+#[gpui_kit::test]
+async fn the_smallest_window_shows_the_loss_of_every_move(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open_file("analysis-game1.sgf", cx);
+    cx.simulate_window_resize(open.window, crate::window_size::minimum_content());
+    open.settle(cx, |ws| ws.position_result.is_some());
+    let plays = open.workspace.read_with(cx, |ws, _| {
+        // The first play comes again for the last check.
+        let plays = ws.positions.iter().chain(ws.positions.first());
+        plays.map(|pos| pos.id).collect::<Vec<_>>()
+    });
+    let mut tables = 0;
+    for play in plays {
+        open.update(cx, |ws, window, cx| {
+            ws.select_checker_position(play, window, cx);
+            ws.show_review(super::ReviewView::AllMoves, window, cx);
+        });
+        open.settle(cx, |ws| {
+            let result = ws.position_result.as_ref();
+            result.is_some_and(|result| result.position_id == play)
+        });
+        act(open.window, cx, |window, _| {
+            let Some(loss) = window.try_find("candidate-loss-0") else {
+                return;
+            };
+            tables += 1;
+            let (loss, pane) = (
+                loss.bounds(),
+                window.find("analysis-inspector-pane").bounds(),
+            );
+            assert!(loss.right() <= pane.right(), "{loss:?} in {pane:?}");
+            // Above the table, once for all rows.
+            assert!(window.find("candidates-engine-caption").visible());
+            assert!(window.try_find("candidate-depth-0").is_none());
+        });
+    }
+    assert!(tables > 5, "{tables} tables");
+
+    // Local analyses name the depth in full above the table and shortly in the rows.
+    // A row whose depth is not the one above the table has to say so.
+    for (above, repeated) in [
+        ("1-ply cubeful deterministic", false),
+        ("3-ply cubeful", true),
+    ] {
+        open.update(cx, |ws, _, cx| {
+            let result = ws.position_result.as_mut().unwrap();
+            result.analysis_id = above.into();
+            result.depth = Some(above.into());
+            cx.notify();
+        });
+        act(open.window, cx, |window, _| {
+            let notation = window.find("candidate-move-0").bounds();
+            let depth = window.try_find("candidate-depth-0").map(|d| d.bounds());
+            assert_eq!(depth.is_some(), repeated, "{above}");
+            assert!(
+                depth.is_none_or(|depth| {
+                    depth.left() >= notation.right() && depth.top() < notation.bottom()
+                }),
+                "candidate notation and depth must fit side by side",
+            );
+        });
+    }
+    open.close(cx);
+}
+
+/// German plan names are long, and so are some players' names.
+#[gpui_kit::test]
+async fn the_smallest_window_shows_the_game_plans_of_both_players(cx: &mut TestAppContext) {
+    use neondojo_i18n::Locale;
+
+    let open = ImportedMatch::open(cx);
+    cx.simulate_window_resize(open.window, crate::window_size::minimum_content());
+    let play = open.workspace.read_with(cx, |ws, _| ws.positions[0].id);
+    open.update(cx, |ws, window, cx| {
+        ws.select_checker_position(play, window, cx);
+        let view = super::ReviewView::Engine(super::EngineView::Evaluation);
+        ws.show_review(view, window, cx);
+    });
+    open.settle(cx, |ws| ws.position_result.is_some());
+    for locale in [Locale::De, Locale::En] {
+        act(open.window, cx, |_, cx| crate::i18n::set_locale(locale, cx));
+        act(open.window, cx, |window, _| {
+            let panel = window.find("analysis-game-plan-panel").bounds();
+            for side in ["white", "black"] {
+                let plan = window.find(format!("game-plan-{side}")).bounds();
+                assert!(
+                    plan.right() <= panel.right() && plan.bottom() <= panel.bottom(),
+                    "{side} {plan:?} in {panel:?}, {locale:?}"
+                );
+            }
+        });
+    }
+    open.close(cx);
 }
 
 #[gpui_kit::test]
@@ -2602,12 +2799,6 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert_eq!(
             window.find("candidate-equity-0").role(),
             Some(gpui_kit::Role::Cell)
-        );
-        let notation = window.find("candidate-move-2").bounds();
-        let depth = window.find("candidate-depth-2").bounds();
-        assert!(
-            depth.left() >= notation.right() && depth.top() < notation.bottom(),
-            "candidate notation and depth must fit side by side",
         );
         for (locale, by_cost) in [
             (neondojo_i18n::Locale::En, "By cost"),
@@ -7411,6 +7602,24 @@ async fn an_incomplete_analysis_marks_the_number_of_mistakes(cx: &mut TestAppCon
             ws.mistake_coverage(Some(&statistics)),
             MistakeCoverage::NotAnalyzed
         );
+
+        // One calculated position says nothing about the doubles of a match with a
+        // single play. A position set up by hand has no other decision.
+        let analysis = ws.catalog_selected.as_mut().unwrap();
+        analysis.position_id = Some(Uuid::new_v4());
+        analysis.status = "completed".into();
+        for (manual, coverage) in [
+            (false, MistakeCoverage::Partial),
+            (true, MistakeCoverage::Complete),
+        ] {
+            let summary = ws.match_summary.as_mut().unwrap();
+            (summary.position_count, summary.manual_position) = (1, manual);
+            assert_eq!(
+                ws.mistake_coverage(Some(&statistics)),
+                coverage,
+                "set up by hand: {manual}"
+            );
+        }
     });
     open.close(cx);
 }
@@ -9392,7 +9601,7 @@ async fn the_header_is_one_row(cx: &mut TestAppContext) {
     open.workspace.read_with(cx, |ws, _| {
         assert!(ws.match_meta.is_some(), "the result comes from the library");
     });
-    let long = "Maximiliane von Hohenlohe-Langenburg";
+    let long = "Weiß mit einem besonders langen Namen";
     for (names, source_available) in [
         (None, true),
         (Some([long, long]), true),
@@ -9492,6 +9701,48 @@ async fn match_details_show_what_the_library_knows(cx: &mut TestAppContext) {
     act(open.window, cx, |window, _| {
         assert!(window.try_find("match-details").is_none());
     });
+    open.close(cx);
+}
+
+/// The names in the header only tell who plays. The way to a player is in the details.
+#[gpui_kit::test]
+async fn match_details_lead_to_the_players(cx: &mut TestAppContext) {
+    let open = ImportedMatch::open(cx);
+    let black = open.update(cx, |ws, _, _| {
+        ws.match_summary.as_ref().unwrap().black.clone()
+    });
+    let facade = open.rt.facade();
+    let player = open
+        .handle
+        .block_on(crate::events::resolve_player_selection_by_name(
+            &facade, &black, false,
+        ));
+    let player = player.expect("the import adds the player");
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = opened.clone();
+    cx.update(|cx| {
+        cx.subscribe(
+            &open.workspace,
+            move |_, event: &crate::events::WorkspaceEvent, _| {
+                if let crate::events::WorkspaceEvent::OpenPlayer { selection, .. } = event {
+                    seen.borrow_mut().push(*selection);
+                }
+            },
+        )
+        .detach();
+    });
+    act(open.window, cx, |window, cx| {
+        let name = window.find("analysis-header-black-player");
+        assert_ne!(name.role(), Some(Role::Button));
+        choose_in_match_menu(window, "Match details…", cx);
+        assert!(window.try_find("match-details-white-player").is_some());
+        window.click("match-details-black-player", cx);
+    });
+    pump_until(cx, |_| !opened.borrow().is_empty()).await;
+    act(open.window, cx, |window, _| {
+        assert!(window.try_find("match-details").is_none());
+    });
+    assert_eq!(*opened.borrow(), [player]);
     open.close(cx);
 }
 

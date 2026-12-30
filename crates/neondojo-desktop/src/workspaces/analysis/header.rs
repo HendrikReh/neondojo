@@ -122,7 +122,7 @@ impl AnalysisWorkspace {
                     .gap(px(10.))
                     .flex_1()
                     .min_w_0()
-                    .child(self.header_title(locale, p, cx))
+                    .child(self.header_title(locale, p))
                     .children(result.map(|result| {
                         div()
                             .id("analysis-match-result")
@@ -148,13 +148,8 @@ impl AnalysisWorkspace {
             .children(self.match_menu(locale, cx))
     }
 
-    /// The names lead to the players.
-    fn header_title(
-        &self,
-        locale: Locale,
-        p: NeonPalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    /// Who plays. **Match details…** leads to the players.
+    fn header_title(&self, locale: Locale, p: NeonPalette) -> impl IntoElement + use<> {
         let title = div()
             .h_flex()
             .items_center()
@@ -173,30 +168,23 @@ impl AnalysisWorkspace {
                 return title.child(div().min_w_0().truncate().child(name));
             }
         };
-        let player = |id: &'static str, name: &str, cx: &mut Context<Self>| {
-            let opens = I18n::t(locale, "player-directory", "openPlayerProfile");
+        let player = |id: &'static str, name: &str| {
+            let name = SharedString::from(name.to_owned());
             // A long name is cut off, so the tooltip repeats it.
-            let tip = SharedString::from(format!("{name} · {opens}"));
-            let open = name.to_owned();
-            gpui_kit::base::Button::new(id)
-                .aria_label(SharedString::from(name.to_owned()))
-                .p_0()
+            let full = name.clone();
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(name.clone())
                 .min_w_0()
-                .text_panel()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(p.accent).underline())
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    crate::events::open_player_by_name(open.clone(), None, false, cx);
-                }))
-                .child(div().min_w_0().truncate().child(name.to_owned()))
+                .truncate()
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .child(name)
         };
         title
-            .child(player("analysis-header-white-player", &summary.white, cx))
+            .child(player("analysis-header-white-player", &summary.white))
             .child(div().text_color(p.muted).child("–"))
-            .child(player("analysis-header-black-player", &summary.black, cx))
+            .child(player("analysis-header-black-player", &summary.black))
     }
 
     fn header_tabs(

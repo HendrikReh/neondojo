@@ -31,7 +31,7 @@ The top row has the players, the result and the tabs **Review**, **Statistics** 
 **Notes**. Everything else you can do with the match or the position on the board is
 in the **Match** menu at its right end, for example a new analysis, **Test yourself**,
 **Study report** or **Export match…**. **Match details…** there shows the date, the
-event and the PR of both players. Click a player’s name to open their profile.
+event and the PR of both players. Click a player’s name there to open their profile.
 
 [![White’s 3–1 selected on the left, its arrows on the board, the better move with its cost and reasons on the right and Add to “Openings” below them](images/analysis-checker.webp)](images/analysis-checker.webp)
 

@@ -561,15 +561,15 @@ pub(super) fn render_game_plan_panel(
     p: NeonPalette,
     locale: Locale,
 ) -> impl IntoElement {
-    let white_label = game_plan_label(locale, plans.white);
-    let black_label = game_plan_label(locale, plans.black);
+    let sides = [("white", plans.white), ("black", plans.black)];
     div()
         .id("analysis-game-plan-panel")
         .test_support()
         .h_flex()
+        .flex_wrap()
         .items_center()
-        .justify_between()
-        .gap(px(8.0))
+        .gap_x(px(12.0))
+        .gap_y(px(4.0))
         .px(px(10.0))
         .py(px(6.0))
         .rounded(px(6.0))
@@ -583,13 +583,14 @@ pub(super) fn render_game_plan_panel(
                 .text_color(p.muted)
                 .child(I18n::t(locale, "game-plan", "title")),
         )
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(12.0))
-                .child(
+        .children(
+            sides
+                .into_iter()
+                .zip(players)
+                .map(|((side, plan), player)| {
                     div()
+                        .id(SharedString::from(format!("game-plan-{side}")))
+                        .test_support()
                         .h_flex()
                         .items_center()
                         .gap(px(4.0))
@@ -597,7 +598,7 @@ pub(super) fn render_game_plan_panel(
                             div()
                                 .text_micro()
                                 .text_color(p.muted)
-                                .child(format!("{}:", players[0])),
+                                .child(format!("{player}:")),
                         )
                         .child(
                             div()
@@ -608,32 +609,9 @@ pub(super) fn render_game_plan_panel(
                                 .text_micro()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text)
-                                .child(white_label),
-                        ),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .text_micro()
-                                .text_color(p.muted)
-                                .child(format!("{}:", players[1])),
+                                .child(game_plan_label(locale, plan)),
                         )
-                        .child(
-                            div()
-                                .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded(px(4.0))
-                                .bg(p.surface_alt)
-                                .text_micro()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
-                                .child(black_label),
-                        ),
-                ),
+                }),
         )
 }
 

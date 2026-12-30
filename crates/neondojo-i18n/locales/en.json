@@ -713,6 +713,7 @@
     "precisionTooltip": "Toggle 3-decimal compact vs 6-decimal full precision",
     "preview": "Preview",
     "rollsDoublesSummary": "Doubles: {count} ({pct} · exp 16.7%)",
+    "rollsExpected": "{pct} (exp {count})",
     "rollsPipSummary": "Avg pips: {avg} (exp 8.17)",
     "selectMoveToCompare": "Select a checker move to compare engines.",
     "status": "Status",

@@ -713,6 +713,7 @@
     "precisionTooltip": "Zwischen 3 Dezimalstellen und voller 6-stelliger Genauigkeit wechseln",
     "preview": "Vorschau",
     "rollsDoublesSummary": "Pasche: {count} ({pct} · erw. 16,7 %)",
+    "rollsExpected": "{pct} (erw. {count})",
     "rollsPipSummary": "Ø Pips: {avg} (erw. 8,17)",
     "selectMoveToCompare": "Wähle einen Checkerzug, um die Engines zu vergleichen.",
     "status": "Status",

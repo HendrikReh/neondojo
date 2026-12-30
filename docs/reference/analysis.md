@@ -20,8 +20,8 @@ Then choose the kind of comparison you need.
 The macOS app opens on **Home** (click the NeonDojo logo or press **⌘0** to return there; **Quick start** resumes your last match, game, and move). The workspace header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras**, followed by **Help** and **Settings**. Arrow keys and **Home**/**End** navigate both header tabs and Analysis detail tabs (**Review**, **Statistics**, **Notes**); inside Analysis outside text inputs and modals, **⌥1**–**⌥3** jump directly to those three tabs.
 
 - **Match restoration & error recovery:** NeonDojo remembers the last match, game, and move locally. If a match was deleted, Analysis forgets it and returns to the welcome screen with a notice. If a match fails to load temporarily, Analysis keeps it selected and offers **Try again** and a close button. Switching tabs preserves filters, note drafts, and pending job tracking.
-- **Header:** One row with the players, the result, the tabs and the **Match** menu. A click on a player opens **Player database**. A warning marks a match with **Import notes** and a bookmarked position whose source match was deleted.
-- **Match menu:** **Match details…** (match number, length, result, date, event, round, location, and the PR of both players when the [displayed analysis](#displayed-analysis) is a complete whole-match analysis of an eligible match), **Displayed analysis…**, **Analyze…** or **Analyze again…**, **Test yourself**, **Collect cards…**, **Study report**, the [tools for the position](#search-from-the-analysis-board), **Import match…** (**⌘O**) and **Export match…**. For a bookmarked position whose source match was deleted, the menu leaves out the entries that need the match.
+- **Header:** One row with the players, the result, the tabs and the **Match** menu. A warning marks a match with **Import notes** and a bookmarked position whose source match was deleted.
+- **Match menu:** **Match details…** (both players as links to **Player database**, match number, length, result, date, event, round, location, and the PR of both players when the [displayed analysis](#displayed-analysis) is a complete whole-match analysis of an eligible match), **Displayed analysis…**, **Analyze…** or **Analyze again…**, **Test yourself**, **Collect cards…**, **Study report**, the [tools for the position](#search-from-the-analysis-board), **Import match…** (**⌘O**) and **Export match…**. For a bookmarked position whose source match was deleted, the menu leaves out the entries that need the match.
 - **Layout:** The [mistakes of the match](#finding-the-mistakes) are on the left, the [board](#preview-a-move) in the center, and [**Review**](#reading-the-answer) on the right. The next decision replaces the open one only once its board, evaluation and place in the list are ready. For a bookmarked position whose source match was deleted, **Statistics** is hidden.
 - **Starting analyses:**
   - **Single position:** Open **Engine data → Recalculate position** (or **Recalculate dice equity** in **Dice equity**). A decision without an evaluation offers **Analyze position** in its place.
@@ -60,7 +60,7 @@ When the list is empty, it says why:
 | **Loading …** | The mistakes are still being read. |
 | **Mistakes not loaded** | Reading them failed. Choose **Retry**. |
 | **Not analyzed** | The match has no analysis yet. **Analyze** starts one with the engine and depth shown below it. **Match → Analyze…** changes them. |
-| **No mistakes found.** | Every evaluated decision stayed below your smallest [error threshold](settings.md#error-thresholds). |
+| **No mistakes found.** | Every evaluated decision stayed below your smallest [error threshold](settings.md#error-thresholds). If decisions have no evaluation, for example because you calculated only one position, the list says so and offers **Analyze**. |
 | **No mistakes match this selection.** | The other player or grade has mistakes. |
 
 **Partial** after the number means that some games or decisions have no evaluation, so
@@ -85,7 +85,8 @@ doubles all use the same panel.
 Three links are at the bottom:
 
 - **All N moves** opens the [candidate table](#candidate-comparison-and-decision-review)
-  with the unit, probabilities, pins and rollouts.
+  with the unit, probabilities, pins and rollouts. The engine and depth are above the
+  table. The rows name their depth only if one of them was searched to another depth.
 - **Engine data** opens **Evaluation**, **Compare moves**, **Dice equity** and
   **Game rolls**. **Evaluation** names the engine and depth and holds **Recalculate
   position**, the opening book, the game plan, the score situation and the Position ID

@@ -101,8 +101,8 @@ dialogs that return focus to their trigger; the member and name dialogs focus
 their field.
 
 Other workspaces link directly into **Player database**: click either player
-name in the **Analysis** header, either **White** or **Black** in **Match
-database**, either player name in the **Positions → All analyzed decisions**
+name under **Analysis → Match → Match details…**, either **White** or **Black** in
+**Match database**, either player name in the **Positions → All analyzed decisions**
 preview, **Players → Insights** in **Study → Overview**, or **Open player
 profile** in **Study → My recurring mistakes**.
 
@@ -205,8 +205,8 @@ for the position and the final position). In **Playing** and **Study** board rev
 ## Match analysis
 
 One header row has the players, the result, **Review**, **Statistics** and **Notes**,
-and the **Match** menu. The names lead to the players. The menu holds **Match
-details…**, **Displayed analysis…**, **Analyze…** (**Analyze again…** with an
+and the **Match** menu. The menu holds **Match details…** with the links to the
+players, **Displayed analysis…**, **Analyze…** (**Analyze again…** with an
 analysis), **Test yourself**, **Collect cards…**, **Study report**, the tools for the
 position on the board, **Import match…** and **Export match…**. The first three open a
 window. A running analysis has one line below the header with a thin progress bar and

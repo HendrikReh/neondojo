@@ -244,7 +244,7 @@ Each **player profile** has a display name and may have several **aliases**. An 
 - **Entire profile · Analyze …** counts the actual match IDs offered in the dialog, across all databases. It skips assisted or running bot games, matches with a PR and matches with queued, running or completed whole-match analysis. The difference between rated and eligible counts may therefore exceed the number waiting for analysis.
 - In Stats and Insights, **All displayed analyses** includes imported and native decisions. Choose an analysis profile beside the tabs to restrict the report to complete, displayed ratings with that exact engine version, depth and cube rules. The filter applies before the recent match limit. Selecting a profile leaves each match's displayed analysis unchanged.
 - On the PR chart, choose a **Rolling average** of 5, 10, 25 or 50 rated points. Changing this window smooths the plotted lines without changing the report filters, selected analysis profile or underlying match list.
-- **Cross-workspace links:** Click either player name in the **Analysis** header, either **White** or **Black** in **Match database**, either player name in the **Positions → All analyzed decisions** preview, or **Open player profile** in **Study → My recurring mistakes** to jump straight to that profile in **Player database**.
+- **Cross-workspace links:** Click either player name under **Analysis → Match → Match details…**, either **White** or **Black** in **Match database**, either player name in the **Positions → All analyzed decisions** preview, or **Open player profile** in **Study → My recurring mistakes** to jump straight to that profile in **Player database**.
 
 ### Stats and Insights
 

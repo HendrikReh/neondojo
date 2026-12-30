@@ -100,6 +100,8 @@ pub(super) struct Prepared {
     /// The board after each candidate, which tells apart equal routes.
     boards: Vec<String>,
     played: String,
+    /// The rows name their depth. Otherwise it is only above the table.
+    row_depths: bool,
     width: std::cell::OnceCell<Pixels>,
     legal_moves: std::cell::OnceCell<usize>,
     facts: RefCell<HashMap<String, Option<Facts>>>,
@@ -115,8 +117,17 @@ impl Prepared {
         let candidates = result
             .map(|res| extract_candidates(res, pos.player, None))
             .unwrap_or_default();
+        // "3-ply" in a row is the "3-ply cubeful" above the table.
+        let depth = result.and_then(|result| result.depth.as_deref());
+        let same_depth = |cand: &CheckerCandidate| {
+            let rest = depth
+                .zip(cand.depth.as_deref())
+                .and_then(|(all, row)| all.strip_prefix(row));
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        };
         Self {
             id: pos.id,
+            row_depths: !candidates.iter().all(same_depth),
             source: result.map(|r| r.analysis_id.clone()).unwrap_or_default(),
             revision,
             locale,
@@ -185,7 +196,7 @@ impl Prepared {
             .get_or_init(|| super::session::legal_plays(pos).len())
     }
 
-    /// Room for the longest move and its depth in the table.
+    /// Room for the longest move in the table, and for its depth if the rows name it.
     fn width(&self, window: &Window) -> Pixels {
         *self.width.get_or_init(|| {
             let best = self.best();
@@ -197,8 +208,12 @@ impl Prepared {
                 } else {
                     FontWeight::NORMAL
                 };
+                let notation = table_text_width(window, label, FONT_SIZE_TABLE, weight).ceil();
+                if !self.row_depths {
+                    return notation;
+                }
                 let depth = cand.depth.as_deref().unwrap_or("—");
-                table_text_width(window, label, FONT_SIZE_TABLE, weight).ceil()
+                notation
                     + px(4.)
                     + table_text_width(window, depth, FONT_SIZE_MICRO, FontWeight::NORMAL).ceil()
             })
@@ -815,7 +830,9 @@ fn render_candidates(
                     let cand = &data.candidates[i];
                     let best = best_index.map(|j| &data.candidates[j]);
                     let notation = data.labels[i].clone();
-                    let depth = cand.depth.as_deref().unwrap_or("—");
+                    let depth = data
+                        .row_depths
+                        .then(|| cand.depth.clone().unwrap_or_else(|| "—".into()));
                     let is_played = data.boards[i] == data.played;
                     let weight = if cand.rank() == 1 || is_played {
                         FontWeight::SEMIBOLD
@@ -964,7 +981,7 @@ fn render_candidates(
                                                     })
                                                     .child(notation),
                                             )
-                                            .child(
+                                            .children(depth.map(|depth| {
                                                 div()
                                                     .id(SharedString::from(format!(
                                                         "candidate-depth-{ix}"
@@ -972,8 +989,8 @@ fn render_candidates(
                                                     .test_support()
                                                     .text_micro()
                                                     .text_color(p.muted)
-                                                    .child(depth.to_owned()),
-                                            ),
+                                                    .child(depth)
+                                            })),
                                     )
                                     .when_some(rollout_button, |el, button| el.child(button)),
                             )
@@ -3175,10 +3192,14 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
                         .text_right()
                         .text_micro()
                         .text_color(p.muted)
-                        .child(format!(
-                            "{} (exp {:.1})",
-                            format_percent(locale, actual_pct, 1),
-                            expected_count
+                        .child(I18n::format(
+                            locale,
+                            "candidate",
+                            "rollsExpected",
+                            &[
+                                ("pct", format_percent(locale, actual_pct, 1).into()),
+                                ("count", format_decimal(locale, expected_count, 1, 1).into()),
+                            ],
                         )),
                 )
         }));

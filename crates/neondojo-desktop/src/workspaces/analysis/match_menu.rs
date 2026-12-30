@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     keybindings::{ExportCurrentMatch, ImportMatchFiles},
-    theme::{CONTROL_HEIGHT, NeonTypographyExt},
+    theme::{CONTROL_HEIGHT, NeonPalette, NeonTypographyExt},
     ui::{
         action_button::ActionButton,
         choice::{Choice, ChoiceGroup},
@@ -117,6 +117,24 @@ fn change_options(
             cx,
         );
     });
+}
+
+/// A name that closes the window and opens the player.
+fn player_link(
+    id: &'static str,
+    name: &str,
+    p: NeonPalette,
+    cx: &Context<AnalysisWorkspace>,
+) -> impl IntoElement + use<> {
+    let workspace = cx.weak_entity();
+    let player = name.to_owned();
+    super::answer::link(id, name.to_owned(), p, move |_, window, cx| {
+        window.close_dialog(cx);
+        let player = player.clone();
+        let _ = workspace.update(cx, |_, cx| {
+            crate::events::open_player_by_name(player, None, false, cx);
+        });
+    })
 }
 
 /// Everything the window leaves after a dialog's title, padding and margins.
@@ -288,9 +306,32 @@ impl AnalysisWorkspace {
         let p = NeonTheme::current_palette(cx);
         let summary = self.match_summary.as_ref();
         let meta = self.match_meta.as_ref();
-        let title = summary.map(|summary| match meta {
-            Some(meta) => format!("{} · #{}", match_title(summary), meta.match_no),
-            None => match_title(summary),
+        let title = summary.map(|summary| {
+            let title = div()
+                .h_flex()
+                .flex_wrap()
+                .gap_x(px(4.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text);
+            let title = if summary.manual_position {
+                title.child(match_title(summary))
+            } else {
+                title
+                    .child(player_link(
+                        "match-details-white-player",
+                        &summary.white,
+                        p,
+                        cx,
+                    ))
+                    .child("–")
+                    .child(player_link(
+                        "match-details-black-player",
+                        &summary.black,
+                        p,
+                        cx,
+                    ))
+            };
+            title.children(meta.map(|meta| format!("· #{}", meta.match_no)))
         });
         let length = summary.map(|summary| {
             let label = I18n::t(locale, "profile", "match_length");
@@ -303,12 +344,7 @@ impl AnalysisWorkspace {
             .v_flex()
             .gap(px(6.))
             .text_body()
-            .children(title.map(|title| {
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text)
-                    .child(title)
-            }))
+            .children(title)
             .children(length.into_iter().chain(known.into_iter().flatten()).map(
                 |(label, value)| {
                     div()
