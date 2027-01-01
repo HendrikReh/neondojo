@@ -11,6 +11,13 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 
 | Question | Follow the evidence |
 | --- | --- |
+| Where did the Checker and Cube tabs go? | [Review and board previews](neondojo/analysis.md#how-do-i-read-the-selected-decision) → [Position rollouts](neondojo/rollouts.md#choose-the-question) |
+| What does Undo remove after I save a mistake? | [Adding decisions to decks](neondojo/study.md#how-do-i-save-a-mistake) |
+| How can I search for the position on the board? | [Exact Position ID search](neondojo/positions.md#how-do-i-find-this-board-in-the-library) |
+| How do I reopen the dashboard after a restart? | [Local Control Room session](puretd/control-room.md#how-do-i-open-the-control-room) |
+| Which PureTD tests need a reservation? | [Five verification profiles](playbooks/verification.md#which-puretd-profile-should-i-run) → [Reserve the Mac](playbooks/experiments.md#before-launch) |
+| How do I continue a paused self-play run? | [Recovery file and saved schedule](puretd/control-room.md#after-an-interruption) |
+| Does the validation bank exclude protected games? | [Collected games](puretd/training.md#can-i-use-a-collected-bank-for-validation) → [Frozen partitions](puretd/game-partitions.md) → [Experiment plan](playbooks/experiments.md#what-must-be-frozen-before-labeling) |
 | Why did my deck switch to All flashcards? | [Saved deck and library identity](neondojo/study.md#why-did-the-deck-selection-change) |
 | Can I cancel an AI report or retry a failed prompt? | [Report controls and time limits](neondojo/assessments.md#how-do-i-cancel-or-retry-an-assessment) |
 | Which NeonGammon version does NeonDojo 3.1.2 use? | [Stage 13 and the pinned engine](suite/stage-13.md) |
@@ -18,9 +25,9 @@ Start with the [project map](suite/projects.md) or go straight to a question.
 | When is doubling free in match play? | [Score, cube and playing on](neongammon/search.md#when-is-a-double-free) |
 | Did the new Stage 13 rollout beat 0.2 PR in matches? | [Held-out scores and unfinished test](metrics/stage-13-rollouts.md) → [Candidate filters and trial lengths](neongammon/rollouts.md#which-stage-13-moves-get-a-rollout) |
 | When does an AI explanation call a checker trapped? | [Prime length and opposing points](neondojo/checker-explanations.md#when-is-a-checker-trapped) → [Cloud benchmark limitations](metrics/cloud-coaching.md) |
-| Why does a cube decision return to an earlier play? | [Move list and Cube scope](neondojo/analysis.md#how-do-i-find-a-missing-decision) |
+| Why does a cube decision return to an earlier play? | [Returning from a cube decision](neondojo/analysis.md#how-do-i-find-a-missing-decision) |
 | Did the benchmark count decisions after a win? | [Archived sample and generator fixes](metrics/benchmark-pr.md) → [Search filters](neongammon/search.md) |
-| Why is a move missing from review? | [Review filters](neondojo/analysis.md#how-do-i-find-a-missing-decision) → [Player selection](neondojo/positions.md#whose-decisions-am-i-searching) |
+| Why is a move missing from review? | [Mistakes and missing evaluations](neondojo/analysis.md#how-do-i-find-a-missing-decision) → [Player selection](neondojo/positions.md#whose-decisions-am-i-searching) |
 | Why does a source build require a newer extension? | [Extension ABI](neongammon/analyzer.md#which-extension-should-i-load) → [Rollout stopping](neongammon/rollouts.md#when-does-the-next-batch-run) |
 | Does the desktop include the faster PureTD money search? | [Embedded version](puretd/interfaces.md#which-version-am-i-running) → [Measurement](puretd/search.md) |
 | Does starting a dashboard run reserve the Mac? | [Control Room](puretd/control-room.md#what-does-the-dashboard-check) → [Reservation procedure](playbooks/experiments.md) |
