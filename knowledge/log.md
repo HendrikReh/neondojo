@@ -1,5 +1,32 @@
 # Bundle history
 
+## 2026-12-31
+
+### PureTD Control Room and local verification after 0.1.8
+
+* Open a [local session](puretd/control-room.md#how-do-i-open-the-control-room) and check the [reservation for queued or resumed work](playbooks/experiments.md#before-launch).
+* Choose a [verification profile](playbooks/verification.md#which-puretd-profile-should-i-run) and keep latency measurements separate from release checks.
+
+### Source snapshots
+
+* [NeonDojo at `c770f7f272fc`](https://github.com/HendrikReh/neondojo/tree/c770f7f272fcc3e946e141170d1378bd9f1de121)
+* [NeonGammon at `e9584e0042d6`](https://github.com/HendrikReh/neongammon/tree/e9584e0042d6f3471ee863dcc72670d704395e9d)
+* [PureTD at `10460673f504`](https://github.com/HendrikReh/puretd/tree/10460673f504932f99882f237d2fd5fe5b47e073)
+
+## 2026-12-30
+
+### Analysis after 3.1.2 and PureTD training tools after 0.1.8
+
+* Follow the [match-wide mistake list](neondojo/analysis.md) to a [rollout](neondojo/rollouts.md), [deck](neondojo/study.md) or [library search](neondojo/positions.md).
+* Distinguish [continuing a paused run](puretd/control-room.md) from starting with saved weights.
+* Check [collected games](puretd/training.md), [frozen game partitions and coverage](puretd/game-partitions.md) and the [experiment plan](playbooks/experiments.md) before interpreting validation results.
+
+### Source snapshots
+
+* [NeonDojo at `c770f7f272fc`](https://github.com/HendrikReh/neondojo/tree/c770f7f272fcc3e946e141170d1378bd9f1de121)
+* [NeonGammon at `e9584e0042d6`](https://github.com/HendrikReh/neongammon/tree/e9584e0042d6f3471ee863dcc72670d704395e9d)
+* [PureTD at `d495f5059a79`](https://github.com/HendrikReh/puretd/tree/d495f5059a79676477e74afbd2b84a0797b90ab1)
+
 ## 2026-12-25
 
 ### Stage 13 in NeonDojo 3.1.2

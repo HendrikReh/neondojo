@@ -1,22 +1,23 @@
 ---
 type: Reference
 title: "Displayed analysis and missing results"
-description: "Find filtered decisions, return from a cube decision and identify incompatible saved jobs."
+description: "Find mistakes across a match, read the selected decision and distinguish missing evaluations from zero loss."
 tags: [neondojo, analysis, comparison, coverage]
-generated: { by: "codex/gpt-6", at: "2026-12-24T17:13:11Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-30T17:07:53Z" }
 status: stable
-stale_after: "2027-03-25T18:32:33Z"
+stale_after: "2027-04-01T17:08:29Z"
 verified:
   - { by: "codex/gpt-6", at: "2026-12-16T22:00:50Z" }
   - { by: "claude/opus-5.5", at: "2026-12-20T08:45:00Z" }
   - { by: "codex/gpt-6", at: "2026-12-23T15:09:41Z" }
   - { by: "codex/gpt-6", at: "2026-12-25T18:32:33Z" }
+  - { by: "codex/gpt-6", at: "2027-01-01T17:08:29Z" }
 sources:
   - id: analysis
-    resource: "https://github.com/HendrikReh/neondojo/blob/c2402ebcb697be0745b69bad20118e1df94757c3/docs/reference/analysis.md"
-    title: "Review filters, candidates, saved results and recovery"
+    resource: "https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/docs/reference/analysis.md"
+    title: "Analysis workspace, saved results, decision review and rollouts"
     author: "human:HendrikReh"
-    last_modified: "2026-12-23T22:37:50Z"
+    last_modified: "2026-12-30T13:15:19Z"
   - id: catalog
     resource: "https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/analysis.rs#L221"
     title: "Analysis catalog, import and rollout entry points"
@@ -73,18 +74,38 @@ sources:
     author: "human:HendrikReh"
     last_modified: "2026-12-22T14:21:06Z"
   - id: release
-    resource: "https://github.com/HendrikReh/neondojo/blob/c2402ebcb697be0745b69bad20118e1df94757c3/CHANGELOG.md#L7-L42"
-    title: "Release history and pending changes after NeonDojo 3.1.2"
+    resource: "https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/CHANGELOG.md#L7-L46"
+    title: "Analysis changes since the NeonDojo 3.1.2 release"
     author: "human:HendrikReh"
-    last_modified: "2026-12-24T10:12:10Z"
+    last_modified: "2026-12-30T13:15:41Z"
   - id: navigation
-    resource: "https://github.com/HendrikReh/neondojo/blob/c2402ebcb697be0745b69bad20118e1df94757c3/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L6910-L7283"
-    title: "Move list selection, Cube scope and checker candidates on return"
+    resource: "https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L7195-L7330"
+    title: "Checker candidates after a double or a skipped double"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-30T13:15:19Z"
+  - id: review312
+    resource: "https://github.com/HendrikReh/neondojo/blob/dbd294e1f67b2824cd31723263998be8137053f0/docs/reference/analysis.md#L33-L39"
+    title: "Match order in NeonDojo 3.1.2"
     author: "human:HendrikReh"
     last_modified: "2026-12-23T22:37:50Z"
+  - id: mistakes
+    resource: "https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/mistakes.rs#L259-L432"
+    title: "Opening choice, coverage, sorting and navigation"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-30T13:15:19Z"
+  - id: views
+    resource: "https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L8380-L8665"
+    title: "Decision consistency, detail views and testing yourself"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-30T13:15:19Z"
+  - id: board
+    resource: "https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L9233-L9450"
+    title: "Board previews and stepping through mistakes"
+    author: "human:HendrikReh"
+    last_modified: "2026-12-30T13:15:19Z"
 ---
 
-**Displayed analysis** is a persistent per-match selection. It controls Checker, Cube, Statistics, history colors and new [flashcards](study.md). **Automatic** prefers a complete current whole-match result, then meaningful imported evidence, then a completed scoped or partial analysis. Time and identity break ties. Selecting an entry explicitly preserves its gaps.[^analysis][^catalog]
+The source checkout after NeonDojo 3.1.2 combines the Checker and Cube tabs in **Review**. **Match → Displayed analysis…** selects the saved result for this match. The choice persists and controls Review, Statistics, move colors and new [flashcards](study.md).[^release][^analysis] **Automatic** prefers a complete current whole-match result, then meaningful imported evidence, then a completed scoped or partial analysis. Time and identity break ties. Selecting an entry explicitly preserves its gaps.[^analysis][^catalog]
 
 # Which positions can the engine score?
 
@@ -100,13 +121,19 @@ The library and batch position views translate this specific error into English 
 
 # How do I find a missing decision?
 
-**Review errors** follows checker and cube errors in match order. A missed double and the checker play that follows have separate entries. Check the grade and player in move history. The **Loss timeline** shares the grade filter and has its own **Both**, **White** or **Black** selection. In **Cube**, turn off **Inaccuracies** to include choices better than **Questionable**.[^analysis]
+In 3.1.2, **Review errors** followed match order.[^review312] In the later source checkout, a single list replaces it and the Loss timeline. A match opens at its costliest known mistake unless you follow a link or resume a saved position. If there are no known mistakes it opens at the first play.[^release][^analysis][^mistakes]
 
-The move list scrolls to the selected play. A missed double has no separate row, so look for its checker play. Opening a cube decision from **Review errors** limits the **Cube** list to that game. The one-game filter follows you to the next game. **All games in this analysis** stays selected if you choose it.[^analysis][^navigation]
+* Choose **By cost** or **In order** and check the player selection. **E** and **Shift+E** move through the list and wrap at either end. A count in **Statistics** narrows the list. Click the resulting label to remove that restriction.[^analysis][^mistakes]
+* **Partial** means that some decisions or games lack evaluations. Loading, a failed read and an unanalyzed match each have a separate message. **All moves of game N** shows a dash for an unevaluated checker play and `0.000` for zero loss.[^analysis][^release]
+* A missed double and a checker mistake on the same turn can share a move number. For a correctly skipped double, use **Cube decision before this roll** from the checker play. **Back to the checker move** returns to the preceding play for a double or the same turn for a skipped double.[^analysis][^navigation]
 
-After reopening a cube decision, **Back to the checker move** returns to the associated play. For a double that means the preceding play. For a skipped double it means the play on that turn. The **Checker** tab loads the candidates for that position.[^navigation][^release]
+# How do I read the selected decision?
 
-Switching the displayed analysis refreshes the move list. **Cancel** keeps completed games. **Displayed analysis → Delete analysis** permanently removes the saved result and leaves the match and source file intact.[^switch][^analysis]
+**Review** shows the better action, the cost of the played action and the outcome chances. The board and answer change together. Use **1** for the position, **2** for the played move and **3** for the best move when available. The next decision remembers Position or Played. Best applies only to the current decision.[^analysis][^views][^board]
+
+**All N moves** opens the candidate table. **Engine data** contains the evaluation, **Compare moves**, **Dice equity** and **Game rolls** for a checker play. **Escape** returns from the detail view. **Match → Test yourself** hides the answer and never submits a [study rating](study.md).[^analysis][^views]
+
+Switching the displayed analysis refreshes the move list. **Cancel** keeps completed games. The bin beside a saved result under **Match → Displayed analysis…** permanently deletes that analysis and preserves the match and source file.[^switch][^analysis]
 
 # Read a disagreement
 
@@ -118,7 +145,7 @@ Use a separate [position rollout](rollouts.md) to investigate close choices whil
 
 [NeonDojo](index.md) · [All topics](../index.md)
 
-[^analysis]: NeonDojo · [Review filters, candidates, saved results and recovery](https://github.com/HendrikReh/neondojo/blob/c2402ebcb697be0745b69bad20118e1df94757c3/docs/reference/analysis.md) · `docs/reference/analysis.md`
+[^analysis]: NeonDojo · [Analysis workspace, saved results, decision review and rollouts](https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/docs/reference/analysis.md) · `docs/reference/analysis.md`
 [^catalog]: NeonDojo · [Analysis catalog, import and rollout entry points](https://github.com/HendrikReh/neondojo/blob/ee9be65df568b823659fb485a807a6eed611dc33/backend/src/facade/analysis.rs#L221) · `backend/src/facade/analysis.rs`
 [^long]: NeonDojo · [Analysis beyond 25-away](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/backend/tests/native/neongammon.rs#L92-L111) · `backend/tests/native/neongammon.rs`
 [^behavior]: NeonDojo · [Stage 13 behavior in the desktop app](https://github.com/HendrikReh/neondojo/blob/bf4abab74f3e84b3a717a29692d90963d3112769/docs/neongammon-native.md#engine-behavior) · `docs/neongammon-native.md`
@@ -130,5 +157,9 @@ Use a separate [position rollout](rollouts.md) to investigate close choices whil
 [^libraryview]: NeonDojo · [Library job error display](https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/crates/neondojo-desktop/src/workspaces/library/table.rs#L490-L502) · `crates/neondojo-desktop/src/workspaces/library/table.rs`
 [^batchview]: NeonDojo · [Batch position error display](https://github.com/HendrikReh/neondojo/blob/cd4502dcd8ce2a966429008b596153c7f5e658a6/crates/neondojo-desktop/src/workspaces/positions/batch.rs#L149-L161) · `crates/neondojo-desktop/src/workspaces/positions/batch.rs`
 [^switch]: NeonDojo · [Move history immediately after switching analysis](https://github.com/HendrikReh/neondojo/blob/093b990636e098c67d54d644abce13cc4f4594d0/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L6223-L6257) · `crates/neondojo-desktop/src/workspaces/analysis/tests.rs`
-[^release]: NeonDojo · [Release history and pending changes after NeonDojo 3.1.2](https://github.com/HendrikReh/neondojo/blob/c2402ebcb697be0745b69bad20118e1df94757c3/CHANGELOG.md#L7-L42) · `CHANGELOG.md`
-[^navigation]: NeonDojo · [Move list selection, Cube scope and checker candidates on return](https://github.com/HendrikReh/neondojo/blob/c2402ebcb697be0745b69bad20118e1df94757c3/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L6910-L7283) · `crates/neondojo-desktop/src/workspaces/analysis/tests.rs`
+[^release]: NeonDojo · [Analysis changes since the NeonDojo 3.1.2 release](https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/CHANGELOG.md#L7-L46) · `CHANGELOG.md`
+[^navigation]: NeonDojo · [Checker candidates after a double or a skipped double](https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L7195-L7330) · `crates/neondojo-desktop/src/workspaces/analysis/tests.rs`
+[^review312]: NeonDojo · [Match order in NeonDojo 3.1.2](https://github.com/HendrikReh/neondojo/blob/dbd294e1f67b2824cd31723263998be8137053f0/docs/reference/analysis.md#L33-L39) · `docs/reference/analysis.md`
+[^mistakes]: NeonDojo · [Opening choice, coverage, sorting and navigation](https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/mistakes.rs#L259-L432) · `crates/neondojo-desktop/src/workspaces/analysis/mistakes.rs`
+[^views]: NeonDojo · [Decision consistency, detail views and testing yourself](https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L8380-L8665) · `crates/neondojo-desktop/src/workspaces/analysis/tests.rs`
+[^board]: NeonDojo · [Board previews and stepping through mistakes](https://github.com/HendrikReh/neondojo/blob/c770f7f272fcc3e946e141170d1378bd9f1de121/crates/neondojo-desktop/src/workspaces/analysis/tests.rs#L9233-L9450) · `crates/neondojo-desktop/src/workspaces/analysis/tests.rs`
